@@ -12,30 +12,32 @@ pub mod main_retired;
 mod params;
 mod remote;
 mod scan;
-pub mod shutdown;
 mod windows;
 
 pub(crate) use crate::event::lifecycle::leave::getout;
+use crate::upcalls_l4_eval::{
+    reovim_upcall_l4e_time_init as time_init, reovim_upcall_l4e_time_start as time_start,
+};
 
-use core::ffi::{c_char, c_int};
-use core::slice;
+use core::ffi::c_int;
+use std::ffi::CString;
 
-use crate::ffi::libc_ext::atoi;
-
-// Preserve the C runtime's behavior for numbers outside the range of an int.
-unsafe fn get_number_arg(text: *const c_char, index: *mut c_int, default: c_int) -> c_int {
-    unsafe {
-        let mut digit = text.offset(*index as isize);
-        if !(*digit as u8).is_ascii_digit() {
-            return default;
-        }
-        let number = atoi(digit.cast());
-        while (*digit as u8).is_ascii_digit() {
-            *index += 1;
-            digit = digit.add(1);
-        }
-        number
+fn parse_number_arg(bytes: &[u8], index: &mut usize, default: c_int) -> c_int {
+    let start = *index;
+    if !bytes.get(start).is_some_and(u8::is_ascii_digit) {
+        return default;
     }
+    let mut end = start;
+    let mut val: i64 = 0;
+    while let Some(&b) = bytes.get(end) {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        val = val.saturating_mul(10).saturating_add(i64::from(b - b'0'));
+        end += 1;
+    }
+    *index = end;
+    val.clamp(i64::from(c_int::MIN), i64::from(c_int::MAX)) as c_int
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -48,7 +50,7 @@ fn edit_stdin(
     text: bool,
     tty: bool,
     edit_type: c_int,
-    scriptin: *const c_char,
+    scriptin: bool,
 ) -> bool {
     explicit
         || (!headless
@@ -56,27 +58,24 @@ fn edit_stdin(
             && (!exmode || text)
             && !tty
             && edit_type <= 2
-            && scriptin.is_null())
+            && !scriptin)
 }
 
-unsafe fn edit_stdin_params(parmp: *mut params::StartupParams) -> bool {
-    unsafe {
-        let p = &*parmp;
-        edit_stdin(
-            p.had_stdin_file,
-            *(&raw const globals_retired::headless_mode).cast::<bool>(),
-            *(&raw const globals_retired::embedded_mode).cast::<bool>(),
-            *(&raw const globals_retired::stdin_fd).cast::<c_int>(),
-            *(&raw const globals_retired::exmode_active).cast::<bool>(),
-            p.input_istext,
-            *(&raw const globals_retired::stdin_isatty).cast::<bool>(),
-            p.edit_type,
-            p.scriptin,
-        )
-    }
+fn edit_stdin_params(p: &params::StartupParams) -> bool {
+    edit_stdin(
+        p.had_stdin_file,
+        reovim_base::editor_globals::headless_mode(),
+        reovim_base::editor_globals::embedded_mode(),
+        reovim_base::editor_globals::stdin_fd(),
+        reovim_base::editor_globals::exmode_active(),
+        p.input_istext,
+        reovim_base::editor_globals::stdin_isatty(),
+        p.edit_type,
+        p.scriptin.is_some(),
+    )
 }
 
-unsafe fn set_window_layout(diff: bool, layout: c_int) -> c_int {
+fn set_window_layout(diff: bool, layout: c_int) -> c_int {
     if diff && layout == 0 {
         if main_retired::diffopt_horizontal() {
             1
@@ -88,53 +87,45 @@ unsafe fn set_window_layout(diff: bool, layout: c_int) -> c_int {
     }
 }
 
-unsafe fn init_startuptime(argc: c_int, argv: *const *const c_char) {
-    if argc < 3 {
+fn init_startuptime(args: &[CString]) {
+    if args.len() < 3 {
         return;
     }
-    unsafe {
-        let args = slice::from_raw_parts(argv.add(1), argc as usize - 1);
-        // Both upstream scans omit the final argument, even for --embed.
-        let mut options = args.windows(2);
-        let embedded = options
-            .clone()
-            .any(|pair| main_retired::startup_stricmp(pair[0], c"--embed".as_ptr()) == 0);
-        if let Some(pair) = options
-            .find(|pair| main_retired::startup_stricmp(pair[0], c"--startuptime".as_ptr()) == 0)
-        {
-            let role = if embedded {
-                c"Embedded"
-            } else {
-                c"Primary (or UI client)"
-            };
-            main_retired::time_init(pair[1], role.as_ptr());
-            main_retired::time_start(c"--- NVIM STARTING ---".as_ptr());
-        }
+    let is = |arg: &CString, name: &[u8]| arg.to_bytes().eq_ignore_ascii_case(name);
+    // Both upstream scans omit the final argument, even for --embed.
+    let mut options = args[1..].windows(2);
+    let embedded = options.clone().any(|pair| is(&pair[0], b"--embed"));
+    if let Some(pair) = options.find(|pair| is(&pair[0], b"--startuptime")) {
+        let role = if embedded {
+            c"Embedded"
+        } else {
+            c"Primary (or UI client)"
+        };
+        time_init(&pair[1], role);
+        time_start(c"--- NVIM STARTING ---");
     }
 }
 
-unsafe fn check_and_set_isatty() {
-    unsafe {
-        *(&raw mut globals_retired::stdin_isatty).cast::<bool>() = main_retired::os_isatty(0);
-        *(&raw mut globals_retired::stdout_isatty).cast::<bool>() = main_retired::os_isatty(1);
-        *(&raw mut globals_retired::stderr_isatty).cast::<bool>() = main_retired::os_isatty(2);
-        main_retired::startup_time_msg(c"window checked".as_ptr());
-    }
+fn check_and_set_isatty() {
+    reovim_base::editor_globals::set_stdin_isatty(main_retired::os_isatty(0));
+    reovim_base::editor_globals::set_stdout_isatty(main_retired::os_isatty(1));
+    reovim_base::editor_globals::set_stderr_isatty(main_retired::os_isatty(2));
+    main_retired::startup_time_msg(c"window checked");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::ptr;
 
     #[test]
     fn window_counts_leave_the_next_option_letter_unconsumed() {
-        for (arg, value, end) in [(c"-o123R", 123, 5), (c"-oR", -1, 2), (c"-o", -1, 2)] {
+        for (arg, value, end) in [
+            (b"-o123R".as_slice(), 123, 5),
+            (b"-oR", -1, 2),
+            (b"-o", -1, 2),
+        ] {
             let mut index = 2;
-            assert_eq!(
-                unsafe { get_number_arg(arg.as_ptr(), &mut index, -1) },
-                value
-            );
+            assert_eq!(parse_number_arg(arg, &mut index, -1), value);
             assert_eq!(index, end);
         }
     }
@@ -146,11 +137,41 @@ mod tests {
                 explicit, false, embedded, fd, false, false, tty, edit_type, script,
             )
         };
-        assert!(decision(true, true, -1, true, 4, c"-".as_ptr()));
-        assert!(decision(false, true, 1, false, 2, ptr::null()));
-        assert!(!decision(false, true, 0, false, 2, ptr::null()));
-        assert!(!decision(false, false, -1, true, 2, ptr::null()));
-        assert!(!decision(false, false, -1, false, 3, ptr::null()));
-        assert!(!decision(false, false, -1, false, 2, c"-".as_ptr()));
+        assert!(decision(true, true, -1, true, 4, true));
+        assert!(decision(false, true, 1, false, 2, false));
+        assert!(!decision(false, true, 0, false, 2, false));
+        assert!(!decision(false, false, -1, true, 2, false));
+        assert!(!decision(false, false, -1, false, 3, false));
+        assert!(!decision(false, false, -1, false, 2, true));
+    }
+
+    #[test]
+    fn startup_params_shortmess_and_remote_keys_are_safe() {
+        let params = params::StartupParams::new([c"rvim".to_owned()].into());
+        assert_eq!(params.args.len(), 1);
+        assert_eq!(params.use_debug_break_level, -1);
+        assert_eq!(params.window_count, -1);
+        assert!(params.lua_script.is_none());
+        assert!(!params.clean);
+
+        assert_eq!(
+            windows::shortmess_with_f(c"ltToOCF").as_c_str(),
+            c"FltToOCF"
+        );
+
+        let long_input = std::ffi::CString::new([b'a'; 120]).unwrap();
+        let truncated = windows::shortmess_with_f(&long_input);
+        assert_eq!(truncated.as_bytes()[0], b'F');
+        assert_eq!(truncated.as_bytes()[1..], [b'a'; 98]);
+
+        assert_eq!(
+            remote::RemoteReplyKey::from_bytes(b"errmsg"),
+            Some(remote::RemoteReplyKey::ErrMsg)
+        );
+        assert_eq!(
+            remote::RemoteReplyKey::from_bytes(b"tabbed"),
+            Some(remote::RemoteReplyKey::Tabbed)
+        );
+        assert_eq!(remote::RemoteReplyKey::from_bytes(b"unknown"), None);
     }
 }

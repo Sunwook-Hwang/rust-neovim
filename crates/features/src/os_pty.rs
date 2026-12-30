@@ -1,119 +1,92 @@
-//! Unix pseudoterminal lifetime and window size, using the native PtyProc layout.
-use crate::event::{
-    libuv_proc::init_proc_object,
-    loop_state::{read, write},
-    proc_host, runtime,
+//! Unix pseudoterminal lifetime and window size.
+use crate::event::proc::{ChildPid, Pty, PtyStart, StartedPty};
+#[cfg(target_os = "linux")]
+use crate::ffi::libc_ext::{POLL_ONE, PollFd, poll_one};
+use crate::ffi::libc_ext::{
+    PTSNAME_CAP, PtsNameBuf, TerminalRequest, killpg, ptsname_r, request_terminal,
 };
-use crate::runtime_rs::uv::legacy;
-use core::ffi::{c_ulong, c_void};
+use core::{cell::RefCell, ffi::CStr};
+use std::{
+    ffi::CString,
+    os::fd::{AsRawFd, OwnedFd},
+};
 
-#[repr(C)]
 pub struct Config {
-    pub(super) size: usize,
-    pub(super) fd: usize,
-    pub(super) width: usize,
-    pub(super) height: usize,
-    pub(super) winsize: usize,
-    pub(super) set_winsize: c_ulong,
     pub(super) cont: i32,
+    #[cfg(target_os = "linux")]
     pub(super) interrupted: i32,
 }
-use crate::ffi::libc_ext::close;
 
 use retired::reovim_unix_pty;
 
-use crate::ffi::libc_ext::{ioctl, killpg, ptsname};
+/// `struct winsize`: rows, columns, and two sizes in pixels that nobody knows.
+type WindowSize = [u16; 4];
 
-pub unsafe fn reovim_pty_proc_init(p: *mut c_void, loop_: *mut c_void, data: *mut c_void) {
-    unsafe {
-        let c = &reovim_unix_pty;
-        let proc = proc_host::native_host();
-        init_proc_object(
-            p,
-            loop_,
-            data,
-            c.size,
-            crate::event::proc_host::PTY_KIND,
-            proc,
-        );
-        write(p, c.width, 80u16);
-        write(p, c.height, 24u16);
-        write(p, c.fd, -1i32);
-    }
+fn window_size(width: u16, height: u16) -> WindowSize {
+    [height, width, 0, 0]
 }
-pub(super) unsafe extern "C" fn reovim_pty_proc_tty_name(p: *mut c_void) -> *const u8 {
-    unsafe { ptsname(read(p, reovim_unix_pty.fd)) }
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_resize(p: *mut c_void, width: u16, height: u16) {
-    unsafe {
-        let c = &reovim_unix_pty;
-        write(p, c.winsize, [height, width, 0, 0]);
-        ioctl(read(p, c.fd), c.set_winsize, p.byte_add(c.winsize));
-    }
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_resume(p: *mut c_void) {
-    unsafe {
-        killpg(read(p, crate::event::proc_host::PID), reovim_unix_pty.cont);
-    }
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_flush_master(_p: *mut c_void) {
-    #[cfg(target_os = "linux")]
-    unsafe {
-        #[repr(C)]
-        struct PollFd {
-            fd: i32,
-            events: i16,
-            revents: i16,
-        }
 
-        // poll flushes work pending at the PTY master before each libuv poll.
-        let c = &reovim_unix_pty;
-        let mut fd = PollFd {
-            fd: read(_p, c.fd),
-            events: 1,
-            revents: 0,
-        };
-        while crate::ffi::libc_ext::poll((&raw mut fd).cast(), 1, 0) < 0
-            && std::io::Error::last_os_error().raw_os_error() == Some(c.interrupted)
-        {}
-    }
+/// The side of a pseudoterminal that the editor keeps, until it is closed.
+struct UnixPty {
+    master: RefCell<Option<OwnedFd>>,
 }
-pub(super) unsafe extern "C" fn reovim_pty_proc_close_master(p: *mut c_void) {
-    unsafe {
-        let offset = reovim_unix_pty.fd;
-        let fd: i32 = read(p, offset);
-        if fd >= 0 {
-            close(fd);
-            write(p, offset, -1i32);
+
+impl Pty for UnixPty {
+    fn resize(&self, width: u16, height: u16) {
+        let size = window_size(width, height);
+        if let Some(master) = &*self.master.borrow() {
+            request_terminal(master.as_raw_fd(), TerminalRequest::SetWindowSize(size));
         }
     }
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: *mut c_void) {
-    unsafe {
-        reovim_pty_proc_close_master(p);
-        if let Some(cb) = read::<Option<unsafe extern "C" fn(*mut c_void)>>(
-            p,
-            crate::event::proc_host::INTERNAL_CLOSE_CB,
-        ) {
-            cb(p);
+
+    fn resume(&self, child: ChildPid) {
+        // The child leads a group of its own since its start.
+        killpg(child.get(), reovim_unix_pty.cont);
+    }
+
+    /// Linux moves what is pending at the master when it is polled.
+    fn flush_master(&self) {
+        #[cfg(target_os = "linux")]
+        if let Some(master) = &*self.master.borrow() {
+            let mut fd = PollFd {
+                fd: master.as_raw_fd(),
+                events: 1,
+                revents: 0,
+            };
+            while poll_one(&mut fd, POLL_ONE, 0) < 0
+                && std::io::Error::last_os_error().raw_os_error()
+                    == Some(reovim_unix_pty.interrupted)
+            {}
         }
     }
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(loop_: *mut c_void) {
-    unsafe {
-        legacy::stop_signal(loop_.byte_add(runtime::CHILDREN_WATCHER));
+
+    fn close_master(&self) {
+        drop(self.master.take());
     }
+
+    fn tty_name(&self) -> Option<CString> {
+        let master = self.master.borrow();
+        let mut buf = PtsNameBuf([0u8; 128]);
+        if ptsname_r(master.as_ref()?.as_raw_fd(), &mut buf, PTSNAME_CAP) != 0 {
+            return None;
+        }
+        CStr::from_bytes_until_nul(&buf.0).ok().map(CStr::to_owned)
+    }
+
+    fn close(&self, closed: Box<dyn FnOnce()>) {
+        self.close_master();
+        closed();
+    }
+}
+
+pub(crate) fn spawn_pty(start: &PtyStart<'_>) -> Result<StartedPty, i32> {
+    let (master, child) = spawn::spawn(start)?;
+    let master = RefCell::new(Some(master));
+    Ok((Box::new(UnixPty { master }), child))
 }
 
 #[allow(unused_imports)]
 use reovim_base::os_pty_fallback as fallback;
 #[cfg(unix)]
 pub mod retired;
-#[cfg(unix)]
-pub use retired::{
-    pty_proc_close, pty_proc_close_master, pty_proc_flush_master, pty_proc_resize, pty_proc_resume,
-    pty_proc_spawn, pty_proc_teardown, pty_proc_tty_name,
-};
 mod spawn;
-
-pub(crate) use spawn::handle_pty_child_signal;

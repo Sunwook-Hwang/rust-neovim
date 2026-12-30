@@ -1,163 +1,240 @@
 //! Event gates and Ex dispatch preserve actual Native state and reentrant services.
-use super::{groups, parse, white};
-use crate::{garray::string_len, script::api_object::ApiString};
-use core::{ffi::c_void, ptr};
+use super::{groups, parse_event, white};
+use crate::script::api_object::ApiObject;
+use crate::value::abi_types::Exarg;
+use core::{ffi::CStr, sync::atomic::Ordering};
+use reovim_base::autocmd_event::AutoEvent;
+use std::ffi::CString;
+
+/// Selects `EVENT_CURSORHOLD` in `MODE_NORMAL_BUSY`, otherwise `EVENT_CURSORHOLDI`.
+#[inline]
+pub(crate) fn cursorhold_event_for_state(real_state: i32) -> i32 {
+    EVENTS[usize::from(real_state != NORMAL)]
+}
+
+/// Pure Safe Rust predicate for `trigger_cursorhold`.
+#[inline]
+pub(crate) fn should_trigger_cursorhold(
+    did_hold: bool,
+    has_hold: bool,
+    recording: i32,
+    type_length: i32,
+    compl_active: bool,
+    real_state: i32,
+) -> bool {
+    !did_hold
+        && has_hold
+        && recording == 0
+        && type_length == 0
+        && !compl_active
+        && (real_state == NORMAL || real_state & INSERT != 0)
+}
+
+/// Pure Safe Rust builder for temporarily appending `what` to `'eventignore'`.
+/// Returns a NUL-terminated byte vector, stripping a leading `,` when `ignored` is empty.
+pub(crate) fn build_disabled_eventignore(ignored: &[u8], what: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(ignored.len() + what.len() + 1);
+    if ignored.is_empty() && what.starts_with(b",") {
+        out.extend_from_slice(&what[1..]);
+    } else {
+        out.extend_from_slice(ignored);
+        out.extend_from_slice(what);
+    }
+    out.push(0);
+    out
+}
 /// Address token: `aborting` is the direct `aborting()` call and `engine` the constant
 /// `context::ENGINE` now; the type stays because entry points and other hosts still pass
 /// `&reovim_autocmd_dispatch_host`.
-pub type DispatchHost = u8;
-pub(super) unsafe fn has_event(event: i32) -> bool {
-    unsafe { (*crate::autocmd::registry::COMMANDS.add(event as usize)).size != 0 }
+pub(super) fn has_event(event: i32) -> bool {
+    crate::autocmd::registry::has_commands(event)
 }
-unsafe fn duplicate(text: *const u8, length: usize) -> *mut u8 {
-    unsafe {
-        let p = (*crate::autocmd::registry::ARRAYS)
-            .alloc(length + 1)
-            .cast::<u8>();
-        ptr::copy_nonoverlapping(text, p, length);
-        *p.add(length) = 0;
-        p
+#[allow(clippy::too_many_arguments)]
+/// Fires an event for the handlers of every group.
+pub fn fire(request: AutoEvent<'_>) -> bool {
+    fire_group(request, ALL_GROUPS, None)
+}
+/// [`fire`] for the handlers of `group`; `data` is what a Lua handler finds in `ev.data`.
+pub fn fire_group(request: AutoEvent<'_>, group: i32, data: Option<&ApiObject>) -> bool {
+    super::engine::apply(request, group, None, data)
+}
+/// [`fire`] on behalf of a command, for `v:cmdarg` and `v:cmdbang`.
+pub fn fire_command(request: AutoEvent<'_>, command: Option<&Exarg>) -> bool {
+    super::engine::apply(request, ALL_GROUPS, command, None)
+}
+/// [`fire`] unless `status` asks to stop; it becomes 0 when a handler aborted.
+pub fn fire_status(request: AutoEvent<'_>, status: &mut i32) -> bool {
+    if super::retired::should_abort(*status) {
+        return false;
+    }
+    let did = fire(request);
+    if did && crate::upcalls_features::reovim_upcall_feat_ex_aborting() {
+        *status = 0;
+    }
+    did
+}
+/// `AUGROUP_ALL`.
+const ALL_GROUPS: i32 = -3;
+fn cursorhold() -> bool {
+    let real_state = super::retired::get_real_state();
+    has_event(cursorhold_event_for_state(real_state))
+}
+pub fn reovim_autocmd_has_event(event: i32) -> bool {
+    has_event(event)
+}
+pub fn reovim_autocmd_trigger_cursorhold() -> bool {
+    if !reovim_base::editor_globals::did_cursorhold()
+        && cursorhold()
+        && reovim_base::editor_globals::reg_recording() == 0
+        && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
+        && !super::retired::ins_compl_active()
+    {
+        should_trigger_cursorhold(false, true, 0, 0, false, super::retired::get_real_state())
+    } else {
+        false
     }
 }
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn apply(
-    h: &DispatchHost,
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    buf: *mut c_void,
-    eap: *mut c_void,
-) -> bool {
-    unsafe { apply_group(h, event, fname, io, force, -3, buf, eap, ptr::null_mut()) }
+pub fn reovim_autocmd_is_blocked() -> bool {
+    super::retired::autocmd_blocked.load(Ordering::Relaxed) != 0
 }
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn apply_group(
-    h: &DispatchHost,
-    event: i32,
-    fname: *mut u8,
-    io: *mut u8,
-    force: bool,
-    group: i32,
-    buf: *mut c_void,
-    eap: *mut c_void,
-    data: *mut c_void,
-) -> bool {
-    unsafe {
-        {
-            let _ = h;
-            super::engine::apply(
-                &*super::context::ENGINE,
-                event,
-                fname,
-                io,
-                force,
-                group,
-                buf,
-                eap,
-                data.cast(),
-            )
+
+pub(crate) fn is_blocked() -> bool {
+    reovim_autocmd_is_blocked()
+}
+
+pub fn reovim_autocmd_block() {
+    if super::retired::autocmd_blocked.fetch_add(1, Ordering::Relaxed) == 0 {
+        super::retired::termresponse_changed.store(false, Ordering::Relaxed);
+    }
+}
+
+pub fn reovim_autocmd_unblock() {
+    let prev = super::retired::autocmd_blocked.fetch_sub(1, Ordering::Relaxed);
+    if prev == 1
+        && super::retired::termresponse_changed.load(Ordering::Relaxed)
+        && has_event(EVENTS[2])
+    {
+        let text = super::retired::reovim_autocmd_response();
+        super::execution::termresponse(text.to_bytes());
+    }
+}
+/// Adds `events`, that start with a comma, to 'eventignore' and gives its old value.
+pub fn disable_events(events: &CStr) -> CString {
+    let old = reovim_base::option_values::EVENTIGNORE.read().to_owned();
+    let new = build_disabled_eventignore(old.to_bytes(), events.to_bytes());
+    super::retired::reovim_autocmd_set_ignore(CStr::from_bytes_with_nul(&new).ok());
+    old
+}
+/// Gives 'eventignore' the value from before [`disable_events`].
+pub fn restore_events(old: &CStr) {
+    super::retired::reovim_autocmd_set_ignore(Some(old));
+}
+/// `:doautocmd` with the argument `start`: fires the events it names; 0 when that is refused or a
+/// command was aborted. `did` tells whether there was a handler.
+pub fn reovim_autocmd_do(start: &CStr, message: bool, did: Option<&mut bool>) -> i32 {
+    let mut unused = false;
+    let did = did.unwrap_or(&mut unused);
+    *did = false;
+    let (group, consumed) = groups::parse_argument_group(start.to_bytes());
+    let arg = &start[consumed..];
+    if arg.to_bytes().starts_with(b"*") {
+        super::retired::reovim_autocmd_dispatch_message(0, None);
+        return 0;
+    }
+    let Some(event_end) = groups::skip_event_list(arg, group != -3) else {
+        return 0;
+    };
+    let name = &arg.to_bytes()[event_end..];
+    let skip = name.iter().position(|&b| !white(b)).unwrap_or(name.len());
+    // The handlers can change the line this comes from.
+    let name = arg[event_end + skip..].to_owned();
+    let mut nothing = true;
+    let mut rest = arg.to_bytes();
+    while let Some(&b) = rest.first()
+        && !reovim_base::text::ends_excmd_byte(b as i8 as i32)
+        && !white(b)
+    {
+        let (event, next) = parse_event(rest);
+        rest = &rest[next..];
+        let request = AutoEvent::current(event)
+            .named(Some(name.as_c_str()))
+            .forced();
+        if fire_group(request, group, None) {
+            nothing = false;
         }
     }
-}
-unsafe fn cursorhold() -> bool {
-    unsafe {
-        has_event(
-            EVENTS[if super::retired::get_real_state() == NORMAL {
-                0
-            } else {
-                1
-            }],
-        )
+    let aborting = crate::upcalls_features::reovim_upcall_feat_ex_aborting;
+    if nothing && message && !aborting() {
+        super::retired::reovim_autocmd_dispatch_message(1, Some(start));
     }
+    *did = !nothing;
+    i32::from(!aborting())
 }
-macro_rules! export {
- ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Host points to actual editor state; input pointers follow the Native lifetime contract.
- #[unsafe(no_mangle)] pub unsafe extern "C-unwind" fn $name($($arg:$ty,)*host:*const DispatchHost)->$ret{unsafe{#[allow(unused_variables)] let $h=&*host;$body}}
- };
-}
-export!(reovim_autocmd_has_event,(event:i32)->bool,h,{has_event(event)});
-export!(reovim_autocmd_has_cursorhold,()->bool,h,{cursorhold()});
-export!(reovim_autocmd_trigger_cursorhold,()->bool,h,{
- if !*DID_HOLD && cursorhold() && *RECORDING==0 && *TYPE_LENGTH==0 && !super::retired::ins_compl_active(){let state=super::retired::get_real_state();state==NORMAL || state & INSERT!=0}else{false}
-});
-export!(reovim_autocmd_apply,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void)->bool,h,{apply(h,event,fname,io,force,buf,ptr::null_mut())});
-export!(reovim_autocmd_apply_exarg,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,eap:*mut c_void)->bool,h,{apply(h,event,fname,io,force,buf,eap)});
-export!(reovim_autocmd_apply_retval,(event:i32,fname:*mut u8,io:*mut u8,force:bool,buf:*mut c_void,retval:*mut i32)->bool,h,{
- if super::retired::should_abort(*retval){return false;}let did=apply(h,event,fname,io,force,buf,ptr::null_mut());if did && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){*retval=0;}did
-});
-export!(reovim_autocmd_is_blocked,()->bool,h,{*BLOCKED!=0});
 
-pub(crate) unsafe fn is_blocked() -> bool {
-    unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
-}
-export!(reovim_autocmd_block,()->(),h,{if *BLOCKED==0{*RESPONSE_CHANGED=false;}*BLOCKED+=1;});
-export!(reovim_autocmd_unblock,()->(),h,{
- *BLOCKED-=1;
- if *BLOCKED==0 && *RESPONSE_CHANGED && has_event(EVENTS[2]){
-  let text=super::retired::reovim_autocmd_response();let length=if text.is_null(){0}else{string_len(text)};
-  // Native cstr_to_string(NULL) retains a NULL data pointer, including size zero.
-  let copy=if text.is_null(){ptr::null_mut()}else{duplicate(text,length)};
-  super::retired::do_termresponse_autocmd(ApiString{data:copy,size:length});(*crate::autocmd::registry::ARRAYS).free(copy.cast());
- }
-});
-export!(reovim_autocmd_disable_event,(what:*mut u8)->*mut u8,h,{
- let ignored=*super::IGNORED;let length=string_len(ignored);let size=string_len(what);
- let saved=duplicate(ignored,length);let new=(*crate::autocmd::registry::ARRAYS).alloc(length+size+1).cast::<u8>();
- ptr::copy_nonoverlapping(ignored,new,length);
- if *what==b',' && *ignored==0{ptr::copy_nonoverlapping(what.add(1),new,size);}else{ptr::copy_nonoverlapping(what,new.add(length),size+1);}
- super::retired::reovim_autocmd_set_ignore(new);(*crate::autocmd::registry::ARRAYS).free(new.cast());saved
-});
-export!(reovim_autocmd_restore_event,(old:*mut u8)->(),h,{if !old.is_null(){super::retired::reovim_autocmd_set_ignore(old);(*crate::autocmd::registry::ARRAYS).free(old.cast());}});
-export!(reovim_autocmd_do,(start:*mut u8,message:bool,did:*mut bool)->i32,h,{
- let mut arg=start;let mut nothing=true;
- if !did.is_null(){*did=false;}let group=groups::argument_group(&mut arg);
- if *arg==b'*'{super::retired::reovim_autocmd_dispatch_message(0,ptr::null());return 0;}
- let mut fname=groups::event_skip(arg,group!=-3);if fname.is_null(){return 0;}
- while white(*fname){fname=fname.add(1);}
- while crate::upcalls_l4_eval::reovim_upcall_l4e_ends_excmd(*arg as i8 as i32)==0 && !white(*arg){
-  let event=parse(arg,&mut arg);
-  if apply_group(h,event,fname,ptr::null_mut(),true,group,*super::CURRENT_BUFFER,ptr::null_mut(),ptr::null_mut()){nothing=false;}
- }
- if nothing && message && !crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){super::retired::reovim_autocmd_dispatch_message(1,start);}
- if !did.is_null(){*did = !nothing;}
- if crate::upcalls_l4_eval::reovim_upcall_l4e_aborting(){0}else{1}
-});
-
-pub unsafe fn is_autocmd_blocked() -> bool {
-    unsafe { reovim_autocmd_is_blocked(crate::host_tables::autocmd_dispatch()) }
+pub fn is_autocmd_blocked() -> bool {
+    reovim_autocmd_is_blocked()
 }
 
 pub mod direct {
     use super::reovim_autocmd_has_event;
 
-    pub unsafe fn has_event(event: i32) -> bool {
-        unsafe { reovim_autocmd_has_event(event, crate::host_tables::autocmd_dispatch()) }
+    pub fn has_event(event: i32) -> bool {
+        reovim_autocmd_has_event(event)
     }
 }
 
 // Compile-time values that replaced `DispatchHost` fields (batch 21 h2). Each doc comment is the
 // C initializer expression of the removed field in the retired `autocmd.c`.
-/// `&autocmd_blocked`
-pub(crate) const BLOCKED: *mut i32 = &raw mut crate::autocmd::retired::autocmd_blocked;
-/// `&termresponse_changed`
-pub(crate) const RESPONSE_CHANGED: *mut bool =
-    &raw mut crate::autocmd::retired::termresponse_changed;
-/// `&did_cursorhold`
-pub(crate) const DID_HOLD: *const bool =
-    (&raw const crate::startup::globals_retired::did_cursorhold).cast();
-/// `&reg_recording`
-pub(crate) const RECORDING: *const i32 =
-    (&raw const crate::startup::globals_retired::reg_recording).cast();
-/// `&typebuf.tb_len`
-pub(crate) const TYPE_LENGTH: *const i32 = (&raw const crate::startup::globals_retired::typebuf)
-    .wrapping_byte_add(crate::autocmd::retired::TYPEBUF_LEN)
-    .cast();
 /// `{EVENT_CURSORHOLD, EVENT_CURSORHOLDI, EVENT_TERMRESPONSE}`
 pub(crate) const EVENTS: [i32; 3] = [37, 38, 123];
 /// `MODE_NORMAL_BUSY`
 pub(crate) const NORMAL: i32 = 4097;
 /// `MODE_INSERT`
 pub(crate) const INSERT: i32 = 16;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cursorhold_event_and_trigger_predicates() {
+        assert_eq!(cursorhold_event_for_state(NORMAL), EVENTS[0]);
+        assert_eq!(cursorhold_event_for_state(INSERT), EVENTS[1]);
+        assert_eq!(cursorhold_event_for_state(0), EVENTS[1]);
+
+        assert!(should_trigger_cursorhold(false, true, 0, 0, false, NORMAL));
+        assert!(should_trigger_cursorhold(
+            false,
+            true,
+            0,
+            0,
+            false,
+            INSERT | 1
+        ));
+        assert!(!should_trigger_cursorhold(true, true, 0, 0, false, NORMAL));
+        assert!(!should_trigger_cursorhold(
+            false, false, 0, 0, false, NORMAL
+        ));
+        assert!(!should_trigger_cursorhold(false, true, 1, 0, false, NORMAL));
+        assert!(!should_trigger_cursorhold(false, true, 0, 2, false, NORMAL));
+        assert!(!should_trigger_cursorhold(false, true, 0, 0, true, NORMAL));
+        assert!(!should_trigger_cursorhold(false, true, 0, 0, false, 0));
+    }
+
+    #[test]
+    fn build_disabled_eventignore_strips_leading_comma_when_empty() {
+        assert_eq!(
+            build_disabled_eventignore(b"", b",BufRead"),
+            b"BufRead\0".to_vec()
+        );
+        assert_eq!(
+            build_disabled_eventignore(b"BufEnter", b",BufRead"),
+            b"BufEnter,BufRead\0".to_vec()
+        );
+        assert_eq!(
+            build_disabled_eventignore(b"", b"BufRead"),
+            b"BufRead\0".to_vec()
+        );
+        assert_eq!(build_disabled_eventignore(b"", b""), b"\0".to_vec());
+    }
+}

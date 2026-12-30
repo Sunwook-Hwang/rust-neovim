@@ -1,353 +1,598 @@
 //! Loop scheduling and shutdown own their queue transitions in Rust.
-use super::{
-    multiqueue as q,
-    runtime::{self, Host, native_host, runtime_hf},
+use super::multiqueue::{Event, Queue};
+use crate::runtime_rs::uv::{
+    Waker,
+    main_loop::{self, RunMode},
+    os,
+    signal::{SignalId, signal_new, signal_start, signal_stop},
+    timer::{TimerId, timer_new, timer_start, timer_stop},
+    wakeup,
 };
-use crate::runtime_rs::uv::{legacy, os};
-use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc},
-    os_time::reovim_os_hrtime,
+use core::{
+    cell::{Cell, RefCell},
+    marker::PhantomData,
 };
-use core::{ffi::c_void, mem, ptr};
-pub unsafe fn read<T: Copy>(base: *mut c_void, offset: usize) -> T {
-    unsafe { ptr::read(base.byte_add(offset).cast::<T>()) }
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
+
+/// What the main loop has besides its libuv part. The loop is there from `loop_init` to `loop_close`, in the thread
+/// of the editor.
+struct EventLoop {
+    events: Cell<Option<Queue>>,
+    fast_events: Cell<Option<Queue>>,
+    resize_events: Cell<Option<Queue>>,
+    before_blocking: Cell<Option<Queue>>,
+    timers: Cell<Option<Timers>>,
+    /// Whether the timer of the running poll ran.
+    poll_expired: Cell<bool>,
+    /// When the last wait for an event ended; `None` before the first.
+    woke: Cell<Option<Instant>>,
+    closing: Cell<bool>,
 }
-pub unsafe fn write<T>(base: *mut c_void, offset: usize, value: T) {
-    unsafe { ptr::write(base.byte_add(offset).cast::<T>(), value) }
+
+/// The handles that the main loop keeps for itself.
+#[derive(Clone, Copy)]
+struct Timers {
+    poll: TimerId,
+    children_kill: TimerId,
+    exit_delay: TimerId,
+    /// Tells that a child process of a pseudo terminal changed.
+    children: SignalId,
 }
-unsafe fn queue(loop_: *mut c_void, offset: usize) -> *mut q::Queue {
-    unsafe { read(loop_, offset) }
-}
-unsafe extern "C" fn on_put_cb(_queue: *mut q::Queue, data: *mut c_void) {
-    unsafe { on_put(ptr::null_mut(), data, native_host()) }
-}
-pub(crate) unsafe fn handle_loop_wakeup(handle: *mut c_void) {
-    unsafe { async_callback(handle, native_host()) }
-}
-pub(crate) unsafe fn handle_loop_poll_timeout(handle: *mut c_void) {
-    unsafe { timer_callback(handle, native_host()) }
-}
-pub(crate) unsafe fn handle_loop_poll_timer_closed(handle: *mut c_void) {
-    unsafe { timer_close(handle, native_host()) }
-}
-pub(crate) unsafe fn handle_loop_close_walk(handle: *mut c_void, data: *mut c_void) {
-    unsafe { walk(handle, data, native_host()) }
-}
-unsafe extern "C" fn deferred_native(argv: *mut *mut c_void) {
-    unsafe { deferred(argv, native_host()) }
-}
-unsafe fn init(loop_: *mut c_void, _data: *mut c_void, _h: &Host) {
-    unsafe {
-        let uv = legacy::raw_loop(loop_);
-        legacy::init_loop(uv);
-        write(loop_, runtime::RECURSIVE, 0i32);
-        write(loop_, runtime::CLOSING, false);
-        legacy::set_loop_owner(uv, loop_);
-        write(loop_, runtime::CHILDREN_SIZE, 0usize);
-        write(loop_, runtime::CHILDREN_CAPACITY, 0usize);
-        write(loop_, runtime::CHILDREN_ITEMS, ptr::null_mut::<c_void>());
-        let events = q::reovim_multiqueue_new(Some(on_put_cb), loop_, runtime_hf::allocation());
-        write(loop_, runtime::LOOP_EVENTS, events);
-        write(
-            loop_,
-            runtime::LOOP_FAST_EVENTS,
-            q::reovim_multiqueue_new_child(events, runtime_hf::allocation()),
-        );
-        write(
-            loop_,
-            runtime::LOOP_THREAD_EVENTS,
-            q::reovim_multiqueue_new(None, ptr::null_mut(), runtime_hf::allocation()),
-        );
-        os::mutex_init(loop_.byte_add(runtime::MUTEX));
-        legacy::init_wakeup(
-            uv,
-            loop_.byte_add(runtime::ASYNC_HANDLE),
-            legacy::loop_wakeup,
-        );
-        legacy::init_signal(uv, loop_.byte_add(runtime::CHILDREN_WATCHER));
-        for offset in [
-            runtime::CHILDREN_KILL_TIMER,
-            runtime::POLL_TIMER,
-            runtime::EXIT_DELAY_TIMER,
-        ] {
-            legacy::init_timer(uv, loop_.byte_add(offset));
+
+thread_local! {
+    static LOOP: EventLoop = const {
+        EventLoop {
+            events: Cell::new(None),
+            fast_events: Cell::new(None),
+            resize_events: Cell::new(None),
+            before_blocking: Cell::new(None),
+            timers: Cell::new(None),
+            poll_expired: Cell::new(false),
+            woke: Cell::new(None),
+            closing: Cell::new(false),
         }
-        let timeout = reovim_xmalloc(mem::size_of::<bool>(), runtime_hf::allocation());
-        legacy::set_handle_data(loop_.byte_add(runtime::POLL_TIMER), timeout);
-        crate::runtime_rs::uv::attach_if_main(loop_);
-    }
-}
-use core::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-
-/// Minimum interval between consecutive non-blocking (`ms == 0`) `os_breakcheck` / `inbuf_poll(0)`
-/// kernel `kevent`/`epoll` polls when no cross-thread wakeup is pending (250 µs = 4,000 Hz).
-const NOWAIT_POLL_COALESCE_NS: u64 = 250_000;
-
-/// Monotonic nanosecond timestamp (`reovim_os_hrtime`) of the last `poll_uv` call (`0` = never).
-static LAST_POLL_NS: AtomicU64 = AtomicU64::new(0);
-/// Set whenever `schedule_fast` / `schedule_deferred` posts a cross-thread event so the next
-/// non-blocking poll never gets coalesced.
-static WAKE_PENDING: AtomicBool = AtomicBool::new(false);
-
-#[inline]
-pub(crate) fn should_skip_nowait_poll_at(now_ns: u64, last_ns: u64, wake_pending: bool) -> bool {
-    if wake_pending || last_ns == 0 {
-        return false;
-    }
-    now_ns.saturating_sub(last_ns) < NOWAIT_POLL_COALESCE_NS
+    };
 }
 
-/// Returns `true` if a non-blocking (`0 ms`) input/breakcheck poll can safely skip entering
-/// `uv_run(UV_RUN_NOWAIT)` because we already polled within `NOWAIT_POLL_COALESCE_NS` and no
-/// cross-thread wakeup has been scheduled since.
+/// The live main loop. Whoever has one got it from [`main_loop`], in the thread of the editor.
+#[derive(Clone, Copy)]
+pub(crate) struct MainLoop(PhantomData<*mut ()>);
+
+impl MainLoop {
+    pub(crate) fn events(self) -> Option<Queue> {
+        LOOP.with(|state| state.events.get())
+    }
+
+    pub(crate) fn fast_events(self) -> Option<Queue> {
+        LOOP.with(|state| state.fast_events.get())
+    }
+
+    /// Runs the waiting events of the loop and tells whether there were any.
+    pub(crate) fn run_events(self) -> bool {
+        run_waiting(self.events())
+    }
+
+    fn start(self, timer: impl Fn(&Timers) -> TimerId, ms: u64, call: fn()) {
+        if let Some(timers) = LOOP.with(|state| state.timers.get()) {
+            // A loop that closes starts no timer any more.
+            let _ = timer_start(timer(&timers), ms, 0, call);
+        }
+    }
+
+    /// Looks after the stopped children in two seconds.
+    pub(crate) fn start_children_kill_timer(self) {
+        self.start(
+            |timers| timers.children_kill,
+            2000,
+            super::proc::handle_process_kill_timer,
+        );
+    }
+
+    /// Calls `proc::handle_process_exit_delay` in the next turn of the loop.
+    pub(crate) fn start_exit_delay_timer(self) {
+        self.start(
+            |timers| timers.exit_delay,
+            0,
+            super::proc::handle_process_exit_delay,
+        );
+    }
+
+    fn recursive(self) -> i32 {
+        reovim_base::editor_globals::running_polls()
+    }
+
+    fn set_recursive(self, value: i32) {
+        reovim_base::editor_globals::set_running_polls(value);
+    }
+}
+
+/// Calls `changed` when the signal `number` tells that a child process changed, in place of what was called before.
+pub fn watch_children(number: i32, changed: impl FnMut(i32) + 'static) {
+    if let Some(timers) = LOOP.with(|state| state.timers.get()) {
+        let _ = signal_start(timers.children, number, changed);
+    }
+}
+
+pub fn unwatch_children() {
+    if let Some(timers) = LOOP.with(|state| state.timers.get()) {
+        let _ = signal_stop(timers.children);
+    }
+}
+
+/// Pure Safe Rust selection of `uv_run` mode for `poll_uv`.
 #[inline]
-pub fn can_skip_nowait_poll(now_ns: u64) -> bool {
-    should_skip_nowait_poll_at(
-        now_ns,
-        LAST_POLL_NS.load(Ordering::Relaxed),
-        WAKE_PENDING.load(Ordering::Acquire),
+const fn poll_run_mode(ms: i64) -> RunMode {
+    if ms == 0 {
+        RunMode::NoWait
+    } else {
+        RunMode::Once
+    }
+}
+
+/// Pure Safe Rust selection of `uv_run` mode during `loop_close`.
+#[inline]
+const fn close_run_mode(didstop: bool) -> RunMode {
+    if didstop {
+        RunMode::Default
+    } else {
+        RunMode::NoWait
+    }
+}
+
+/// Pure Safe Rust 2-second hang detection predicate for `loop_close`.
+#[inline]
+const fn close_timed_out(now_ns: u64, start_ns: u64) -> bool {
+    now_ns.wrapping_sub(start_ns) / 1_000_000_000 >= 2
+}
+
+/// Runs the events of `queue` and tells whether there were any.
+#[inline]
+pub fn run_waiting(queue: Option<Queue>) -> bool {
+    queue.is_some_and(Queue::run)
+}
+
+/// The calls that other threads have for the main loop.
+struct Scheduled {
+    /// Whether the loop takes calls.
+    open: bool,
+    waker: Option<Waker>,
+    calls: Vec<(Turn, Box<dyn FnOnce() + Send>)>,
+}
+/// When a call from another thread runs.
+enum Turn {
+    Fast,
+    /// With the events, behind those that the fast events before it put there.
+    Deferred,
+}
+
+static SCHEDULED: Mutex<Scheduled> = Mutex::new(Scheduled {
+    open: false,
+    waker: None,
+    calls: Vec::new(),
+});
+
+fn scheduled() -> MutexGuard<'static, Scheduled> {
+    SCHEDULED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn handle_loop_wakeup() {
+    let Some(fast) = fast_events() else {
+        return;
+    };
+    for (turn, call) in scheduled().calls.drain(..) {
+        match turn {
+            Turn::Fast => fast.put_event(call),
+            Turn::Deferred => {
+                DEFERRED.with_borrow_mut(|calls| calls.push_back(call));
+                fast.put(put_deferred);
+            }
+        }
+    }
+}
+
+/// Puts the first call of [`DEFERRED`] behind the events.
+fn put_deferred() {
+    let call = DEFERRED.with_borrow_mut(VecDeque::pop_front);
+    if let (Some(call), Some(events)) = (call, main_events()) {
+        events.put_event(call);
+    }
+}
+thread_local! {
+    /// The calls for which a [`put_deferred`] waits in the fast events.
+    static DEFERRED: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
+}
+fn init_live() {
+    main_loop::init();
+    crate::runtime_rs::uv::attach_if_main(crate::runtime_rs::uv::raw_main_loop());
+    let handle = "a new loop has room for its handles";
+    let timers = Timers {
+        poll: timer_new().expect(handle),
+        children_kill: timer_new().expect(handle),
+        exit_delay: timer_new().expect(handle),
+        children: signal_new().expect(handle),
+    };
+    let events = Queue::root(Some(on_put));
+    reovim_base::editor_globals::set_running_polls(0);
+    LOOP.with(|state| {
+        state.closing.set(false);
+        state.timers.set(Some(timers));
+        state.resize_events.set(Some(events.child()));
+        state.before_blocking.set(Some(events.child()));
+        state.events.set(Some(events));
+        state.fast_events.set(Some(events.child()));
+    });
+    // As in Neovim, a loop that could not get this handle runs on: what other threads want is taken with nothing to
+    // wake the loop for it.
+    let waker = wakeup(handle_loop_wakeup).ok();
+    let mut scheduled = scheduled();
+    scheduled.waker = waker;
+    scheduled.open = true;
+}
+use core::sync::atomic::{AtomicUsize, Ordering};
+use reovim_base::own_work;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+/// How many `TurnsAreSeen` there are.
+static TURNS_ARE_SEEN: AtomicUsize = AtomicUsize::new(0);
+
+/// While it lives, every poll turns the loop, also when nothing waits: Lua has a handle that libuv calls on every
+/// turn of the loop, or asked for the number of turns.
+pub struct TurnsAreSeen(());
+
+impl TurnsAreSeen {
+    #[must_use]
+    pub fn begin() -> Self {
+        TURNS_ARE_SEEN.fetch_add(1, Ordering::Relaxed);
+        Self(())
+    }
+}
+
+impl Drop for TurnsAreSeen {
+    fn drop(&mut self) {
+        TURNS_ARE_SEEN.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// How a poll of the loop ended.
+enum Polled {
+    /// The loop turned, or an event of its own queue ran.
+    Turned { expired: bool },
+    /// Nothing was due, so that the turn was left out.
+    NothingDue(NothingDue),
+}
+
+/// Work of this length can leave much freed memory, and giving all of it back is less than a hundredth of it.
+const LONG_WORK: Duration = Duration::from_millis(1);
+
+/// Before a wait: an editor with nothing to do does not keep the memory that its last work freed.
+fn give_memory_back() {
+    let woke = LOOP.with(|state| state.woke.get());
+    let long = woke.is_none_or(|woke| woke.elapsed() >= LONG_WORK);
+    reovim_base::allocation::give_back(long);
+}
+
+/// Polls the loop. With `may_know`, an answer of the kernel that still counts is enough, see `own_work`.
+fn poll_uv(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
+    let recursive = lp.recursive();
+    lp.set_recursive(recursive.wrapping_add(1));
+    if recursive != 0 {
+        std::process::abort();
+    }
+    // The timer runs only for a wait with an end: a poll before a key does not look it up.
+    let timer = (ms > 0)
+        .then(|| LOOP.with(|state| state.timers.get()))
+        .flatten()
+        .map(|timers| timers.poll);
+    if let Some(timer) = timer {
+        LOOP.with(|state| state.poll_expired.set(false));
+        let expired = || LOOP.with(|state| state.poll_expired.set(true));
+        let _ = timer_start(timer, ms as u64, ms as u64, expired);
+    }
+    // Only macOS tells for less than a turn costs whether an event waits, see `kernel_event_waits`.
+    if cfg!(target_os = "macos") && ms == 0 && TURNS_ARE_SEEN.load(Ordering::Relaxed) == 0 {
+        // Before a key mostly nothing is due, and then a turn of the loop does nothing.
+        if main_loop::due_in() != 0 {
+            let now = main_loop::now();
+            if may_know && own_work::none_since(now) {
+                lp.set_recursive(recursive);
+                return Polled::NothingDue(NothingDue { from_kernel: false });
+            }
+            // Asked once, of a queue with an event in it: does this kernel count?
+            static COUNTS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            let counts = *COUNTS.get_or_init(|| {
+                let waker = scheduled().waker.clone();
+                waker.is_some_and(|waker| {
+                    waker.wake();
+                    main_loop::kernel_event_waits()
+                })
+            });
+            if counts && !main_loop::kernel_event_waits() {
+                lp.set_recursive(recursive);
+                own_work::kernel_had_none(now);
+                return Polled::NothingDue(NothingDue { from_kernel: true });
+            }
+        }
+    }
+    if ms != 0 {
+        give_memory_back();
+    }
+    main_loop::run(poll_run_mode(ms));
+    if ms != 0 {
+        LOOP.with(|state| state.woke.set(Some(Instant::now())));
+    }
+    own_work::done();
+    let expired = timer.is_some_and(|timer| {
+        let _ = timer_stop(timer);
+        LOOP.with(|state| state.poll_expired.get())
+    });
+    lp.set_recursive(lp.recursive().wrapping_sub(1));
+    Polled::Turned { expired }
+}
+
+fn poll_and_run(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
+    let polled = poll_uv(lp, ms, may_know);
+    let had_events = run_waiting(lp.fast_events());
+    match polled {
+        Polled::NothingDue(_) if had_events => Polled::Turned { expired: false },
+        polled => polled,
+    }
+}
+
+pub(crate) fn poll_live(lp: MainLoop, ms: i64) -> bool {
+    matches!(
+        poll_and_run(lp, ms, false),
+        Polled::Turned { expired: true }
     )
 }
 
-unsafe fn poll_uv(loop_: *mut c_void, ms: i64, _h: &Host) -> bool {
-    unsafe {
-        let recursive = read::<i32>(loop_, runtime::RECURSIVE);
-        write(loop_, runtime::RECURSIVE, recursive.wrapping_add(1));
-        if recursive != 0 {
-            std::process::abort();
+/// The editor's main loop, the only one there is; `None` before `loop_init`, after `loop_close` and in another thread.
+pub(crate) fn main_loop() -> Option<MainLoop> {
+    LOOP.with(|state| state.fast_events.get())
+        .map(|_| MainLoop(PhantomData))
+}
+
+/// The queue of the main loop; `None` before `loop_init` and after `loop_close`.
+#[inline]
+pub fn main_events() -> Option<Queue> {
+    main_loop().and_then(MainLoop::events)
+}
+
+/// The queue that every poll of the main loop empties.
+#[inline]
+pub fn fast_events() -> Option<Queue> {
+    main_loop().and_then(MainLoop::fast_events)
+}
+
+/// A child of [`main_events`] for a new size of the screen, which the more-prompt handles too.
+#[inline]
+pub fn resize_events() -> Option<Queue> {
+    LOOP.with(|state| state.resize_events.get())
+}
+
+/// A child of [`main_events`] that is emptied before the editor blocks for a key.
+#[inline]
+pub fn before_blocking() -> Option<Queue> {
+    LOOP.with(|state| state.before_blocking.get())
+}
+
+/// Runs what waits in the events of the main loop. Without events it polls the loop for up to `ms` milliseconds
+/// (`-1`: until an event).
+pub fn run_or_poll(ms: i64) {
+    if let Some(lp) = main_loop()
+        && !lp.run_events()
+    {
+        poll_live(lp, ms);
+    }
+}
+
+/// As [`run_or_poll`], with only the fast events of the main loop.
+pub fn run_fast_or_poll(ms: i64) {
+    if let Some(lp) = main_loop()
+        && !run_waiting(lp.fast_events())
+    {
+        poll_live(lp, ms);
+    }
+}
+
+/// True from the moment the main loop begins to close.
+pub fn main_loop_is_closing() -> bool {
+    main_loop().is_some_and(|_| LOOP.with(|state| state.closing.get()))
+}
+
+/// How many events other threads scheduled that the main loop did not take over yet.
+pub fn scheduled_events() -> usize {
+    scheduled().calls.len()
+}
+
+/// Drops the scheduled and the fast events of the main loop.
+pub fn purge_scheduled() {
+    if let Some(lp) = main_loop() {
+        purge_live(lp);
+    }
+}
+
+/// Polls the editor's main loop for up to `ms` milliseconds (`-1`: until an event) and tells whether
+/// the time ran out.
+pub fn poll_main_loop(ms: i64) -> bool {
+    main_loop().is_some_and(|lp| poll_live(lp, ms))
+}
+
+/// The main loop was polled and had nothing to do: no callback ran, no timer was due and the kernel had no event.
+///
+/// Until this process does something that can make work, such as run a command, a callback or a script, one more poll
+/// finds only what came from outside in that moment. That has no order with what runs here, so the next key may find
+/// it as well, and whoever holds this may leave that poll out. It is passed on by value for that: nothing that runs
+/// in between can keep it valid by mistake, as it could with a flag.
+///
+/// From one key to the next the loop is asked again for its timers and handles, which takes no system call. The kernel
+/// is asked again when this process did something that can make an event, which `own_work` keeps track of, and in
+/// each new millisecond of the loop's clock, for a descriptor that another process made ready.
+#[must_use]
+pub struct NothingDue {
+    from_kernel: bool,
+}
+
+impl NothingDue {
+    /// Whether the kernel was asked in this poll, and not for a key before.
+    pub fn is_from_kernel(&self) -> bool {
+        self.from_kernel
+    }
+}
+
+/// Polls the main loop for what is due before a key.
+pub fn poll_due() -> Option<NothingDue> {
+    match poll_and_run(main_loop()?, 0, true) {
+        Polled::NothingDue(due) => Some(due),
+        Polled::Turned { .. } => None,
+    }
+}
+
+/// Wakes the main loop, which then runs `call`. Any thread may do this.
+pub fn schedule_fast(call: impl FnOnce() + Send + 'static) {
+    schedule(Turn::Fast, Box::new(call));
+}
+
+fn schedule(turn: Turn, call: Box<dyn FnOnce() + Send>) {
+    own_work::done();
+    let mut scheduled = scheduled();
+    if scheduled.open {
+        scheduled.calls.push((turn, call));
+        if let Some(waker) = &scheduled.waker {
+            waker.wake();
         }
-        WAKE_PENDING.store(false, Ordering::Relaxed);
-        let timer = loop_.byte_add(runtime::POLL_TIMER);
-        let expired = legacy::handle_data(timer).cast::<bool>();
-        *expired = false;
-        let mut mode = runtime::RUN_ONCE;
-        if ms > 0 {
-            legacy::start_timer(timer, legacy::loop_poll_timeout, ms as u64, ms as u64);
-        } else if ms == 0 {
-            mode = runtime::RUN_NOWAIT;
-        }
-        legacy::run_loop(legacy::raw_loop(loop_), mode);
-        LAST_POLL_NS.store(reovim_os_hrtime(), Ordering::Relaxed);
-        if ms > 0 {
-            legacy::stop_timer(timer);
-        }
-        write(
-            loop_,
-            runtime::RECURSIVE,
-            read::<i32>(loop_, runtime::RECURSIVE).wrapping_sub(1),
-        );
-        *expired
     }
 }
-unsafe fn poll(loop_: *mut c_void, ms: i64, h: &Host) -> bool {
-    unsafe {
-        let expired = poll_uv(loop_, ms, h);
-        q::reovim_multiqueue_process_events(
-            queue(loop_, runtime::LOOP_FAST_EVENTS),
-            runtime_hf::allocation(),
-        );
-        expired
+
+/// Runs `call` from the events of the main loop.
+pub fn queue(call: impl FnOnce() + 'static) {
+    if let Some(events) = main_events() {
+        events.put(call);
     }
 }
-unsafe fn schedule_fast(loop_: *mut c_void, event: q::Event, _h: &Host) {
-    unsafe {
-        let mutex = loop_.byte_add(runtime::MUTEX);
-        os::mutex_lock(mutex);
-        q::reovim_multiqueue_put_event(
-            queue(loop_, runtime::LOOP_THREAD_EVENTS),
-            event,
-            runtime_hf::allocation(),
-        );
-        legacy::wake_loop(loop_.byte_add(runtime::ASYNC_HANDLE));
-        WAKE_PENDING.store(true, Ordering::Release);
-        os::mutex_unlock(mutex);
+
+/// Runs `call` from the fast events of the main loop.
+pub fn queue_fast(call: impl FnOnce() + 'static) {
+    if let Some(events) = fast_events() {
+        events.put(call);
     }
 }
-unsafe fn schedule_deferred(loop_: *mut c_void, event: q::Event, h: &Host) {
-    unsafe {
-        let eventp =
-            reovim_xmalloc(mem::size_of::<q::Event>(), runtime_hf::allocation()).cast::<q::Event>();
-        eventp.write(event);
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = loop_;
-        argv[1] = eventp.cast();
-        schedule_fast(
-            loop_,
-            q::Event {
-                handler: Some(deferred_native),
-                argv,
-            },
-            h,
-        );
+
+/// Wakes the main loop, which then puts `call` behind its events. Any thread may do this.
+pub fn defer(call: impl FnOnce() + Send + 'static) {
+    schedule(Turn::Deferred, Box::new(call));
+}
+
+/// A queue that takes the place of [`main_events`] for a while: an event in one of its children ends a poll as well.
+pub fn root_of_loop() -> Queue {
+    Queue::root(Some(on_put))
+}
+
+/// Ends the running poll, because an event waits.
+fn on_put() {
+    if let Some(lp) = main_loop()
+        && lp.recursive() != 0
+    {
+        main_loop::stop();
     }
 }
-unsafe fn deferred(argv: *mut *mut c_void, _h: &Host) {
-    unsafe {
-        let loop_ = *argv;
-        let eventp = (*argv.add(1)).cast::<q::Event>();
-        q::reovim_multiqueue_put_event(
-            queue(loop_, runtime::LOOP_EVENTS),
-            eventp.read(),
-            runtime_hf::allocation(),
-        );
-        reovim_xfree(eventp.cast(), runtime_hf::allocation());
-    }
-}
-unsafe fn on_put(_queue: *mut q::Queue, data: *mut c_void, _h: &Host) {
-    unsafe {
-        if read::<i32>(data, runtime::RECURSIVE) != 0 {
-            legacy::stop_loop(legacy::raw_loop(data));
-        }
-    }
-}
-unsafe fn walk(handle: *mut c_void, _data: *mut c_void, _h: &Host) {
-    unsafe {
-        if legacy::handle_is_closing(handle) == 0 {
-            legacy::close_handle(handle, None);
-        }
-    }
-}
-unsafe fn close(loop_: *mut c_void, wait: bool, _h: &Host) -> bool {
-    unsafe {
-        let mut result = true;
-        crate::runtime_rs::uv::close_if_main(loop_);
-        write(loop_, runtime::CLOSING, true);
-        os::mutex_destroy(loop_.byte_add(runtime::MUTEX));
-        for offset in [runtime::CHILDREN_WATCHER, runtime::CHILDREN_KILL_TIMER] {
-            legacy::close_handle(loop_.byte_add(offset), None);
-        }
-        legacy::close_handle(
-            loop_.byte_add(runtime::POLL_TIMER),
-            Some(legacy::loop_poll_timer_closed),
-        );
-        for offset in [runtime::EXIT_DELAY_TIMER, runtime::ASYNC_HANDLE] {
-            legacy::close_handle(loop_.byte_add(offset), None);
-        }
-        let start = if wait { reovim_os_hrtime() } else { 0 };
-        let mut didstop = false;
-        let uv = legacy::raw_loop(loop_);
-        loop {
-            legacy::run_loop(
-                uv,
-                if didstop {
-                    runtime::RUN_DEFAULT
-                } else {
-                    runtime::RUN_NOWAIT
-                },
-            );
-            if legacy::close_loop(uv) != runtime::BUSY || !wait {
-                break;
-            }
-            if reovim_os_hrtime().wrapping_sub(start) / 1_000_000_000 >= 2 {
-                result = false;
-                super::libuv_proc::retired::reovim_event_loop_report_hang(uv);
-                break;
-            }
-            if !runtime::EXITFREE && !didstop {
-                legacy::stop_loop(uv);
-                legacy::walk_handles(uv, legacy::loop_close_walk, ptr::null_mut());
-                didstop = true;
-            }
-        }
-        for offset in [
-            runtime::LOOP_FAST_EVENTS,
-            runtime::LOOP_THREAD_EVENTS,
-            runtime::LOOP_EVENTS,
-        ] {
-            q::reovim_multiqueue_free(queue(loop_, offset), runtime_hf::allocation());
-        }
-        reovim_xfree(
-            read(loop_, runtime::CHILDREN_ITEMS),
-            runtime_hf::allocation(),
-        );
-        result
-    }
-}
-unsafe fn purge(loop_: *mut c_void, _h: &Host) {
-    unsafe {
-        let mutex = loop_.byte_add(runtime::MUTEX);
-        os::mutex_lock(mutex);
-        for offset in [runtime::LOOP_THREAD_EVENTS, runtime::LOOP_FAST_EVENTS] {
-            q::reovim_multiqueue_purge_events(queue(loop_, offset), runtime_hf::allocation());
-        }
-        os::mutex_unlock(mutex);
-    }
-}
-unsafe fn size(loop_: *mut c_void, _h: &Host) -> usize {
-    unsafe {
-        let mutex = loop_.byte_add(runtime::MUTEX);
-        os::mutex_lock(mutex);
-        let result = q::reovim_multiqueue_size(
-            queue(loop_, runtime::LOOP_THREAD_EVENTS),
-            runtime_hf::allocation(),
-        );
-        os::mutex_unlock(mutex);
-        result
-    }
-}
-unsafe fn async_callback(handle: *mut c_void, _h: &Host) {
-    unsafe {
-        let loop_ = legacy::handle_loop_owner(handle);
-        let mutex = loop_.byte_add(runtime::MUTEX);
-        os::mutex_lock(mutex);
-        q::reovim_multiqueue_move_events(
-            queue(loop_, runtime::LOOP_FAST_EVENTS),
-            queue(loop_, runtime::LOOP_THREAD_EVENTS),
-            runtime_hf::allocation(),
-        );
-        os::mutex_unlock(mutex);
-    }
-}
-unsafe fn timer_callback(handle: *mut c_void, _h: &Host) {
-    unsafe {
-        *legacy::handle_data(handle).cast::<bool>() = true;
-    }
-}
-unsafe fn timer_close(handle: *mut c_void, _h: &Host) {
-    unsafe {
-        reovim_xfree(legacy::handle_data(handle), runtime_hf::allocation());
-    }
-}
-macro_rules! export {
-    (entry $c_name:literal, $entry:ident, $helper:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        pub unsafe fn $helper($($arg: $ty,)* host: *const Host) -> $ret {
-            unsafe { $kernel($($arg,)* &*host) }
-        }
-        /// # Safety
-        /// Retains Neovim's C event loop entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* native_host()) }
-        }
+
+fn close_live(wait: bool) -> bool {
+    let mut result = true;
+    LOOP.with(|state| state.closing.set(true));
+    let (never_run, waker) = {
+        let mut scheduled = scheduled();
+        scheduled.open = false;
+        (
+            core::mem::take(&mut scheduled.calls),
+            scheduled.waker.take(),
+        )
     };
-    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C event loop entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* native_host()) }
+    drop((never_run, waker));
+    // Closes the handles of the registry, with those of the loop itself.
+    crate::runtime_rs::uv::close_if_main(crate::runtime_rs::uv::raw_main_loop());
+    let start = if wait { os::hrtime_ns() } else { 0 };
+    let mut didstop = false;
+    loop {
+        main_loop::run(close_run_mode(didstop));
+        if main_loop::close() || !wait {
+            break;
         }
-    };
+        if close_timed_out(os::hrtime_ns(), start) {
+            result = false;
+            super::libuv_proc::retired::reovim_event_loop_report_hang();
+            break;
+        }
+        if !didstop {
+            main_loop::stop();
+            main_loop::close_handles();
+            didstop = true;
+        }
+    }
+    // From here on there is no main loop, see `main_loop`.
+    let queues = LOOP.with(|state| {
+        state.timers.set(None);
+        [
+            state.fast_events.take(),
+            state.resize_events.take(),
+            state.before_blocking.take(),
+            state.events.take(),
+        ]
+    });
+    queues.into_iter().flatten().for_each(Queue::free);
+    drop(DEFERRED.take());
+    result
 }
-export!(entry "loop_init", entry_loop_init, reovim_event_loop_loop_init, init, (loop_: *mut c_void, data: *mut c_void) -> ());
-export!(entry "loop_poll_events", entry_loop_poll_events, reovim_event_loop_loop_poll_events, poll, (loop_: *mut c_void, ms: i64) -> bool);
-export!(entry "loop_schedule_fast", entry_loop_schedule_fast, reovim_event_loop_loop_schedule_fast, schedule_fast, (loop_: *mut c_void, event: q::Event) -> ());
-export!(entry "loop_schedule_deferred", entry_loop_schedule_deferred, schedule_deferred, (loop_: *mut c_void, event: q::Event) -> ());
-export!(entry "loop_on_put", entry_loop_on_put, on_put, (queue: *mut q::Queue, data: *mut c_void) -> ());
-export!(entry "loop_close", entry_loop_close, reovim_event_loop_loop_close, close, (loop_: *mut c_void, wait: bool) -> bool);
-export!(entry "loop_purge", entry_loop_purge, reovim_event_loop_loop_purge, purge, (loop_: *mut c_void) -> ());
-export!(entry "loop_size", entry_loop_size, reovim_event_loop_loop_size, size, (loop_: *mut c_void) -> usize);
+
+fn purge_live(lp: MainLoop) {
+    // What a call owns goes without the lock.
+    let never_run = core::mem::take(&mut scheduled().calls);
+    drop(never_run);
+    if let Some(fast) = lp.fast_events() {
+        fast.purge();
+    }
+    drop(DEFERRED.take());
+}
+
+/// Starts the main loop, once, in the thread that runs the editor.
+pub fn start_main_loop() {
+    init_live();
+}
+
+/// Closes the main loop and tells whether all its handles went. With `wait` they get two seconds for that.
+pub fn close_main_loop(wait: bool) -> bool {
+    main_loop().is_none() || close_live(wait)
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn nowait_poll_coalesce_respects_interval_and_wakeup() {
-        assert!(!should_skip_nowait_poll_at(1_000_000, 0, false));
-        assert!(should_skip_nowait_poll_at(1_100_000, 1_000_000, false));
-        assert!(should_skip_nowait_poll_at(1_249_999, 1_000_000, false));
-        assert!(!should_skip_nowait_poll_at(1_250_000, 1_000_000, false));
-        assert!(!should_skip_nowait_poll_at(1_010_000, 1_000_000, true));
+    fn poll_and_close_run_modes_and_timeout_match_contract() {
+        assert_eq!(poll_run_mode(0), RunMode::NoWait);
+        assert_eq!(poll_run_mode(-1), RunMode::Once);
+        assert_eq!(poll_run_mode(50), RunMode::Once);
+        assert_eq!(close_run_mode(false), RunMode::NoWait);
+        assert_eq!(close_run_mode(true), RunMode::Default);
+        assert!(!close_timed_out(1_999_999_999, 0));
+        assert!(close_timed_out(2_000_000_000, 0));
+    }
+
+    #[test]
+    fn the_loop_takes_the_calls_of_another_thread_and_ends() {
+        start_main_loop();
+        let (done, waits) = std::sync::mpsc::channel();
+        std::thread::spawn(move || schedule_fast(move || done.send(()).unwrap()))
+            .join()
+            .unwrap();
+        assert!(!poll_main_loop(10_000));
+        assert_eq!(waits.try_recv(), Ok(()));
+        assert!(poll_main_loop(1));
+        assert!(close_main_loop(true));
+        assert!(main_events().is_none());
+        assert!(close_main_loop(true));
     }
 }

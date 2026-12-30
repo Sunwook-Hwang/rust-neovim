@@ -1,537 +1,556 @@
 //! Line movement, Ex insertion and character display controllers.
 use super::{
-    ex_cmds_retired::{append_indent, reovim_printing_host},
-    lines::Getter,
-    operations::cursor,
-    ranges::{Exarg, lines, read},
+    ex_cmds_retired::{set_append_indent, take_append_indent},
+    ranges::lines,
 };
 use crate::command::ex_docmd_retired::normal_native;
-use crate::{
-    allocation::{reovim_xfree, reovim_xmemdupz, reovim_xstrdup, reovim_xstrnsave},
-    garray::string_len,
-    unicode::reovim_utf_char2bytes,
-    utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len},
-    value::mbyte::Position,
+use crate::value::mbyte::Position;
+use core::{
+    ffi::{CStr, c_void},
+    mem,
 };
-use core::{ffi::c_void, mem, ptr};
+use reovim_base::window_cursor;
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{WindowRef, buf, win};
 
 const IOSIZE: usize = 1025;
-const OFFSETS: [usize; 8] = [40, 8, 640, 7704, 7728, 40, 10108, 7840];
 const IDS: [i32; 14] = [0, 1, 2048, 1, 1, 43, 0, 16, 1, 32, 8, 1, 6, 2];
 
 use super::ex_cmds_retired::{
-    check_cursor_lnum, foldMoveRange, get_cursor_pos_ptr, get_digraph_for_char, get_fileformat,
-    get_indent_lnum, mark_adjust_nofold, transchar_nonprint, utf_iscomposing_first, vim_isprintc,
+    check_cursor_lnum, get_digraph_for_char, get_indent_lnum, mark_adjust_nofold,
+    transchar_nonprint, utf_iscomposing_first, vim_isprintc,
 };
-unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(OFFSETS[i]).cast() }
-}
 
-unsafe fn allocation() -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*reovim_printing_host.range()).lookup()).arguments()).allocation() }
-}
-
-unsafe fn move_folds(first: i32, last: i32, dest: i32) {
-    unsafe {
-        let r = &*reovim_printing_host.range();
-        let mut tab = *r.first_tab();
-        while !tab.is_null() {
-            let mut win = if tab == *r.tab() {
-                *r.first_window()
-            } else {
-                *field::<*mut c_void>(tab, 0)
-            };
-            while !win.is_null() {
-                if *field::<*mut c_void>(win, 1) == *r.buffer() {
-                    foldMoveRange(win, field::<c_void>(win, 2), first, last, dest);
-                }
-                win = read(win, 5, r);
-            }
-            tab = read(tab, 10, r);
-        }
+fn move_folds(first: i32, last: i32, dest: i32) {
+    for win in super::ranges::live_buffer().windows() {
+        crate::fold::move_range(win, first, last, dest);
     }
 }
 
-/// # Safety
-/// Validated ranges and Native undo/line/mark callbacks preserve the buffer lifetime and event ordering.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
-    unsafe {
-        let p = &reovim_printing_host;
-        let r = &*p.range();
-        let alloc = allocation();
-        let ml = crate::host_tables::memline();
-        let change = crate::host_tables::storage_change();
-        if dest >= first && dest < last {
-            crate::message::emsg(
-                c"E134: Cannot move a range of lines into itself"
-                    .as_ptr()
-                    .cast(),
-            );
-            return 0;
-        }
-        if dest == first - 1 || dest == last {
-            (*cursor(&*p.operations())).line = if dest >= first {
-                dest
-            } else {
-                dest + (last - first) + 1
-            };
-            return 1;
-        }
-        let start = crate::storage::memline::reovim_ml_find_offset(
-            *r.buffer(),
-            first,
-            ptr::null_mut(),
-            true,
-            ml,
-        ) as isize;
-        let end = crate::storage::memline::reovim_ml_find_offset(
-            *r.buffer(),
-            last + 1,
-            ptr::null_mut(),
-            true,
-            ml,
-        ) as isize;
-        let extent = end - start;
-        let target = crate::storage::memline::reovim_ml_find_offset(
-            *r.buffer(),
-            dest + 1,
-            ptr::null_mut(),
-            true,
-            ml,
-        ) as isize;
-        let count = last - first + 1;
-        if crate::storage::undo::reovim_undo_save_current(dest, dest + 1, (*change).undo()) == 0 {
-            return 0;
-        }
-        let mut extra = 0;
-        for line in first..=last {
-            let text = crate::storage::memline::reovim_ml_get(line + extra, ml);
-            let len = crate::storage::memline::reovim_ml_length(line + extra, ml);
-            let copied = reovim_xstrnsave(text, len as usize, alloc);
-            crate::storage::memline::reovim_ml_append_current(
-                dest + line - first,
-                copied,
-                0,
-                0,
-                ml,
-            );
-            reovim_xfree(copied.cast(), alloc);
-            if dest < first {
-                extra += 1;
-            }
-        }
-        let mut last_line = lines(r);
-        mark_adjust_nofold(first, last, last_line - last, 0, IDS[0]);
-        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) += 1;
-        crate::storage::change::views::changed_lines(
-            *r.buffer(),
-            last_line - count + 1,
-            0,
-            last_line + 1,
-            count,
-            false,
-        );
-        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) -= 1;
-        let mut line_offset = 0;
-        let mut byte_offset = 0;
-        if dest >= last {
-            mark_adjust_nofold(last + 1, dest, -count, 0, IDS[0]);
-            move_folds(first, last, dest);
-            if *p.modifier_flags() & IDS[2] == 0 {
-                (*field::<Position>(*r.buffer(), 3)).line = dest - count + 1;
-                (*field::<Position>(*r.buffer(), 4)).line = dest;
-            }
-            line_offset = -count;
-            byte_offset = -extent;
-        } else {
-            mark_adjust_nofold(dest + 1, first - 1, count, 0, IDS[0]);
-            move_folds(dest + 1, first - 1, last);
-            if *p.modifier_flags() & IDS[2] == 0 {
-                (*field::<Position>(*r.buffer(), 3)).line = dest + 1;
-                (*field::<Position>(*r.buffer(), 4)).line = dest + count;
-            }
-        }
-        if *p.modifier_flags() & IDS[2] == 0 {
-            (*field::<Position>(*r.buffer(), 3)).col = 0;
-            (*field::<Position>(*r.buffer(), 4)).col = 0;
-        }
-        mark_adjust_nofold(
-            last_line - count + 1,
-            last_line,
-            -(last_line - dest - extra),
-            0,
-            IDS[0],
-        );
-        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) += 1;
-        crate::storage::change::views::changed_lines(
-            *r.buffer(),
-            last_line - count + 1,
-            0,
-            last_line + 1,
-            -extra,
-            false,
-        );
-        (*(&raw mut crate::startup::globals_retired::disable_fold_update).cast::<i32>()) -= 1;
-        crate::storage::updates::buf_updates_send_changes(
-            *r.buffer(),
-            dest + 1,
-            i64::from(count),
-            0,
-        );
-        if crate::storage::undo::reovim_undo_save_current(
-            first + extra - 1,
-            last + extra + 1,
-            (*change).undo(),
-        ) == 0
-        {
-            return 0;
-        }
-        for _ in first..=last {
-            crate::storage::memline::reovim_ml_delete_current(first + extra, IDS[3], ml);
-        }
-        if *p.busy() == 0 && i64::from(count) > *p.report() {
-            let fmt = if count == 1 {
-                c"%lld line moved"
-            } else {
-                c"%lld lines moved"
-            };
-            crate::message::smsg_fmt(
-                0,
-                fmt.as_ptr().cast(),
-                &[crate::message::FormatArg::Unsigned(i64::from(count) as u64)],
-            );
-        }
-        crate::upcalls_l4_display::reovim_upcall_l4d_em_move_region(
-            *r.buffer(),
-            first - 1,
-            0,
-            start,
-            last - first + 1,
-            0,
-            extent,
-            dest + line_offset,
-            0,
-            target + byte_offset,
-            IDS[1],
-        );
-        (*cursor(&*p.operations())).line = if dest >= first {
+/// Changes the marks `'[` and `']` of the current buffer.
+fn change_marks(change: impl FnOnce(&mut Position, &mut Position)) {
+    let mut buffer = super::ranges::live_buffer_mut();
+    let (mut start, mut end) = (
+        buffer.as_ref().read(buf::OP_START),
+        buffer.as_ref().read(buf::OP_END),
+    );
+    change(&mut start, &mut end);
+    buffer.write(buf::OP_START, start);
+    buffer.write(buf::OP_END, end);
+}
+
+pub(crate) fn reovim_do_move(first: i32, last: i32, mut dest: i32) -> i32 {
+    if dest >= first && dest < last {
+        crate::message::emsg_cstr(c"E134: Cannot move a range of lines into itself");
+        return 0;
+    }
+    if dest == first - 1 || dest == last {
+        window_cursor::set_cursor_line(if dest >= first {
             dest
         } else {
             dest + (last - first) + 1
-        };
-        if first < dest {
-            dest += count + 1;
-            last_line = lines(r);
-            dest = dest.min(last_line + 1);
-            crate::storage::change::views::changed_lines(*r.buffer(), first, 0, dest, 0, false);
-        } else {
-            crate::storage::change::views::changed_lines(
-                *r.buffer(),
-                dest + 1,
-                0,
-                first + count,
-                0,
-                false,
-            );
+        });
+        return 1;
+    }
+    let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
+    let start = crate::storage::memline::find_line_or_offset(buffer, first, None, true) as isize;
+    let end = crate::storage::memline::find_line_or_offset(buffer, last + 1, None, true) as isize;
+    let extent = end - start;
+    let target =
+        crate::storage::memline::find_line_or_offset(buffer, dest + 1, None, true) as isize;
+    let count = last - first + 1;
+    if crate::storage::undo::reovim_undo_save_current(dest, dest + 1) == 0 {
+        return 0;
+    }
+    // A FileChangedRO that went to another window leaves another current buffer.
+    let buffer = crate::value::window::host::curbuf_live().expect("live curbuf");
+    let mut extra = 0;
+    for line in first..=last {
+        let mut current = buffer.to_mut();
+        let text = crate::storage::memline::ml_get_line_bytes(&mut current, line + extra);
+        let copied = crate::storage::memline::line_text(&text).to_vec();
+        drop(text);
+        crate::storage::memline::append_current_line(dest + line - first, &copied);
+        if dest < first {
+            extra += 1;
         }
-        crate::storage::updates::buf_updates_send_changes(
-            *r.buffer(),
-            first + extra,
+    }
+    let mut last_line = lines();
+    mark_adjust_nofold(first, last, last_line - last, 0, IDS[0]);
+    reovim_base::editor_globals::add_disable_fold_update(1);
+    crate::storage::change::views::changed_lines(
+        super::ranges::cur_buffer(),
+        last_line - count + 1,
+        0,
+        last_line + 1,
+        count,
+        false,
+    );
+    reovim_base::editor_globals::add_disable_fold_update(-1);
+    let mut line_offset = 0;
+    let mut byte_offset = 0;
+    if dest >= last {
+        mark_adjust_nofold(last + 1, dest, -count, 0, IDS[0]);
+        move_folds(first, last, dest);
+        if super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
+            change_marks(|start, end| (start.line, end.line) = (dest - count + 1, dest));
+        }
+        line_offset = -count;
+        byte_offset = -extent;
+    } else {
+        mark_adjust_nofold(dest + 1, first - 1, count, 0, IDS[0]);
+        move_folds(dest + 1, first - 1, last);
+        if super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
+            change_marks(|start, end| (start.line, end.line) = (dest + 1, dest + count));
+        }
+    }
+    if super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0 {
+        change_marks(|start, end| (start.col, end.col) = (0, 0));
+    }
+    mark_adjust_nofold(
+        last_line - count + 1,
+        last_line,
+        -(last_line - dest - extra),
+        0,
+        IDS[0],
+    );
+    reovim_base::editor_globals::add_disable_fold_update(1);
+    crate::storage::change::views::changed_lines(
+        super::ranges::cur_buffer(),
+        last_line - count + 1,
+        0,
+        last_line + 1,
+        -extra,
+        false,
+    );
+    reovim_base::editor_globals::add_disable_fold_update(-1);
+    crate::storage::updates::buf_updates_send_changes(
+        super::ranges::live_buffer_mut(),
+        dest + 1,
+        i64::from(count),
+        0,
+    );
+    if crate::storage::undo::reovim_undo_save_current(first + extra - 1, last + extra + 1) == 0 {
+        return 0;
+    }
+    for _ in first..=last {
+        crate::storage::memline::reovim_ml_delete_current(first + extra, IDS[3]);
+    }
+    if reovim_base::editor_globals::global_busy() == 0
+        && i64::from(count) > reovim_base::option_values::REPORT.get()
+    {
+        let fmt = if count == 1 {
+            c"%lld line moved"
+        } else {
+            c"%lld lines moved"
+        };
+        crate::message::smsg_fmt(
             0,
-            i64::from(count),
+            fmt,
+            &[crate::message::FormatArg::Unsigned(i64::from(count) as u64)],
         );
-        1
+    }
+    reovim_display::extmark::extmark_move_region(
+        &mut reovim_base::live_state::current_buffer_mut().expect("a current buffer"),
+        crate::storage::undo::extmark::Move {
+            start_row: first - 1,
+            start_col: 0,
+            start_byte: start,
+            extent_row: last - first + 1,
+            extent_col: 0,
+            extent_byte: extent,
+            new_row: dest + line_offset,
+            new_col: 0,
+            new_byte: target + byte_offset,
+        },
+        IDS[1],
+    );
+    window_cursor::set_cursor_line(if dest >= first {
+        dest
+    } else {
+        dest + (last - first) + 1
+    });
+    if first < dest {
+        dest += count + 1;
+        last_line = lines();
+        dest = dest.min(last_line + 1);
+        crate::storage::change::views::changed_lines(
+            super::ranges::cur_buffer(),
+            first,
+            0,
+            dest,
+            0,
+            false,
+        );
+    } else {
+        crate::storage::change::views::changed_lines(
+            super::ranges::cur_buffer(),
+            dest + 1,
+            0,
+            first + count,
+            0,
+            false,
+        );
+    }
+    crate::storage::updates::buf_updates_send_changes(
+        super::ranges::live_buffer_mut(),
+        first + extra,
+        0,
+        i64::from(count),
+    );
+    1
+}
+
+/// Saves lines `first..=last` for undo; false when the buffer cannot be changed.
+pub(super) fn save_range(first: i32, last: i32) -> bool {
+    crate::storage::undo::reovim_undo_save_current(first - 1, last + 1) != 0
+}
+
+/// How much text a change removes or adds: whole lines, columns of the last one, and bytes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Extent {
+    pub(super) lines: i32,
+    pub(super) columns: i32,
+    pub(super) bytes: isize,
+}
+
+impl Extent {
+    /// `len` bytes inside one line.
+    pub(super) fn in_line(len: usize) -> Self {
+        Self {
+            lines: 0,
+            columns: len as i32,
+            bytes: len as isize,
+        }
     }
 }
 
-/// # Safety
-/// Getter owns each returned line; the Ex stack and buffer remain live while the callback may replace current state.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_append(e: *mut Exarg) {
-    unsafe {
-        let p = &reovim_printing_host;
-        let r = &*p.range();
-        let alloc = allocation();
-        let mut undo = false;
-        let mut line = (*e).line2;
-        let mut indent = 0;
-        let mut empty = *field::<i32>(*r.buffer(), 5) & IDS[4] != 0;
-        if (*e).forceit != 0 {
-            let ai = field::<i32>(*r.buffer(), 6);
-            *ai = i32::from(*ai == 0);
-        }
-        if (*e).cmdidx != IDS[5] && *field::<i32>(*r.buffer(), 6) != 0 && line > 0 {
-            append_indent = get_indent_lnum(line);
-        }
-        if (*e).cmdidx != IDS[6] {
-            line -= 1;
-        }
-        if empty && line == 1 {
-            line = 0;
-        }
-        *normal_native::state() = IDS[7];
-        if *field::<i64>(*r.buffer(), 7) == i64::from(IDS[8]) {
-            *normal_native::state() |= IDS[9];
-        }
-        loop {
-            *normal_native::scroll() = 1;
-            (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
-            if *field::<i32>(*r.buffer(), 6) != 0 {
-                if append_indent >= 0 {
-                    indent = append_indent;
-                    append_indent = -1;
-                } else if line > 0 {
-                    indent = get_indent_lnum(line);
-                }
-            }
-            let text = if *(*e).arg == b'|' {
-                let text = reovim_xstrdup((*e).arg.add(1), alloc);
-                *(*e).arg = 0;
-                text
-            } else if (*e).ea_getline.is_null() {
-                if (*e).nextcmd.is_null() {
-                    break;
-                }
-                let mut end = (*e).nextcmd;
-                while !matches!(*end, 0 | b'\n') {
-                    end = end.add(1);
-                }
-                let text = reovim_xmemdupz(
-                    (*e).nextcmd.cast(),
-                    end.offset_from((*e).nextcmd) as usize,
-                    alloc,
-                )
-                .cast::<u8>();
-                (*e).nextcmd = if *end != 0 {
-                    end.add(1)
-                } else {
-                    ptr::null_mut()
-                };
-                text
-            } else {
-                let saved = *normal_native::state();
-                *normal_native::state() = IDS[10];
-                let getter: Getter = mem::transmute((*e).ea_getline);
-                let text = getter(
-                    if (*(*e)
-                        .cstack
-                        .cast::<crate::ex_eval::cleanup::ConditionalStack>())
-                    .loop_level
-                        > 0
-                    {
-                        -1
-                    } else {
-                        0
-                    },
-                    (*e).cookie,
-                    indent,
-                    true,
-                );
-                *normal_native::state() = saved;
-                text
-            };
-            (*(&raw mut crate::startup::globals_retired::lines_left).cast::<i32>()) = *p.rows() - 1;
-            if text.is_null() {
-                break;
-            }
-            let mut position = text;
-            let mut column = 0;
-            while indent > column {
-                match *position {
-                    b' ' => column += 1,
-                    b'\t' => column += 8 - column % 8,
-                    _ => break,
-                }
-                position = position.add(1);
-            }
-            let ml = crate::host_tables::memline();
-            let change = crate::host_tables::storage_change();
-            if (*position == b'.' && *position.add(1) == 0)
-                || (!undo
-                    && crate::storage::undo::reovim_undo_save_current(
-                        line,
-                        line + 1 + i32::from(empty),
-                        (*change).undo(),
-                    ) == 0)
-            {
-                reovim_xfree(text.cast(), alloc);
-                break;
-            }
-            if *position == 0 {
-                *text = 0;
-            }
-            undo = true;
-            crate::storage::memline::reovim_ml_append_current(line, text, 0, 0, ml);
-            if empty {
-                crate::storage::change::reovim_change_appended(*r.buffer(), line, 1, change);
-            } else {
-                crate::storage::change::reovim_change_line_marks(line, 1, false, change);
-            }
-            reovim_xfree(text.cast(), alloc);
-            line += 1;
-            if empty {
-                crate::storage::memline::reovim_ml_delete_current(2, 0, ml);
-                empty = false;
+/// Moves the extmarks of the current buffer, and tells its listeners, when `old` at `row` and
+/// `column` (from 0) became `new`. Undo does the same backwards.
+pub(super) fn splice_marks((row, column): (i32, i32), old: Extent, new: Extent) {
+    const FOR_UNDO: i32 = 1;
+    let Some(mut buf) = reovim_base::live_state::current_buffer_mut() else {
+        return;
+    };
+    let extent = |of: Extent| crate::storage::undo::extmark::Extent {
+        rows: of.lines,
+        cols: of.columns,
+        bytes: of.bytes,
+    };
+    let (old, new) = (extent(old), extent(new));
+    crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
+        &mut buf, row, column, old, new, FOR_UNDO,
+    );
+}
+
+/// What a command did to a line of the current buffer.
+pub(super) enum LineChange {
+    /// A line was put in above the line that is now one below.
+    Added(i32),
+    /// That many lines are gone from this line on.
+    Removed(i32, i32),
+    /// The text is different.
+    Text(i32),
+    /// Lines from the first up to the second are different, and there are so many more of them. The
+    /// marks have been moved.
+    Replaced(i32, i32, i32),
+}
+
+/// Moves the marks after `change` and, when it is to be seen `at_once`, has it drawn.
+pub(super) fn after_change(change: LineChange, at_once: bool) {
+    let buffer = super::ranges::cur_buffer();
+    match change {
+        LineChange::Added(line) => {
+            super::ex_cmds_retired::mark_adjust(line + 1, i32::MAX, 1, 0, 0);
+            if at_once {
+                crate::storage::change::reovim_change_appended(buffer, line - 1, 1);
             }
         }
-        *normal_native::state() = IDS[11];
-        super::ex_docmd_retired::ui_cursor_shape();
-        if (*e).forceit != 0 {
-            let ai = field::<i32>(*r.buffer(), 6);
-            *ai = i32::from(*ai == 0);
-        }
-        if *p.modifier_flags() & IDS[2] == 0 {
-            let start = field::<Position>(*r.buffer(), 3);
-            let end = field::<Position>(*r.buffer(), 4);
-            (*start).line = if (*e).line2 < lines(r) {
-                (*e).line2 + 1
-            } else {
-                lines(r)
-            };
-            if (*e).cmdidx != IDS[6] {
-                (*start).line -= 1;
+        LineChange::Removed(line, count) => {
+            super::ex_cmds_retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
+            if at_once {
+                crate::storage::change::reovim_change_deleted(buffer, line, count);
             }
-            (*end).line = if (*e).line2 < line {
-                line
-            } else {
-                (*start).line
-            };
-            (*start).col = 0;
-            (*end).col = 0;
         }
-        (*cursor(&*p.operations())).line = line;
-        check_cursor_lnum(*r.window());
-        crate::command::ex_docmd_retired::beginline(IDS[12]);
-        (*(&raw mut crate::startup::globals_retired::need_wait_return).cast::<bool>()) = false;
-        *(*p.operations()).no_reprint() = true;
+        LineChange::Text(line) => crate::storage::change::views::changed_bytes(
+            reovim_base::live_state::CurrentView::get(),
+            line,
+            0,
+        ),
+        LineChange::Replaced(first, end, more) => {
+            let added = i64::from(end - first);
+            crate::storage::change::views::changed_lines(buffer, first, 0, end - more, more, false);
+            crate::storage::updates::buf_updates_send_changes(
+                super::ranges::live_buffer_mut(),
+                first,
+                added,
+                added - i64::from(more),
+            );
+        }
     }
+}
+
+/// Deletes line `lnum` of the current buffer, which undo has saved.
+pub(super) fn delete_line(lnum: i32) {
+    crate::storage::memline::reovim_ml_delete_current(lnum, 0);
+}
+
+/// Inserts `text` below line `after` of the current buffer.
+pub(super) fn append_line(after: i32, text: &CStr) -> bool {
+    crate::storage::memline::append_current_terminated(after, text.to_bytes_with_nul())
+}
+
+/// The next line `:append` inserts: the text after a `|`, the next line of the command text, or
+/// what the source of the command reads. `None` at the end of the input.
+fn next_appended_line(e: &mut ExCommand<'_>, indent: i32) -> Option<Vec<u8>> {
+    if let Some((b'|', rest)) = e.arg().split_first() {
+        let line = rest.to_vec();
+        e.split_arg_at(0);
+        return Some(line);
+    }
+    if e.source().is_none() {
+        return e.take_next_line();
+    }
+    let saved = normal_native::state();
+    normal_native::set_state(IDS[10]);
+    let in_loop = e.conditionals().loop_level > 0;
+    let first_char = if in_loop { -1 } else { 0 };
+    let line = e
+        .source()
+        .and_then(|source| source.next_line(first_char, indent, true))
+        .map(|line| line.to_bytes().to_vec());
+    normal_native::set_state(saved);
+    line
+}
+
+/// How many leading blanks of `text` make up `indent` columns.
+fn indent_len(text: &[u8], indent: i32) -> usize {
+    let mut column = 0;
+    text.iter()
+        .take_while(|&&byte| {
+            let inside = column < indent;
+            match byte {
+                b' ' => column += 1,
+                b'\t' => column += 8 - column % 8,
+                _ => return false,
+            }
+            inside
+        })
+        .count()
+}
+
+fn toggle_autoindent() {
+    if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
+        let on = buffer.read(buf::AUTOINDENT) != 0;
+        buffer.write(buf::AUTOINDENT, i32::from(!on));
+    }
+}
+
+/// `:append`, `:insert` and the second half of `:change`.
+pub(crate) fn reovim_ex_append(e: &mut ExCommand<'_>) {
+    let autoindent = || super::ranges::live_buffer().read(buf::AUTOINDENT) != 0;
+    let mut undo = false;
+    let mut line = e.line2;
+    let mut indent = 0;
+    let mut empty = super::ranges::live_buffer().has_no_lines();
+    if e.forceit != 0 {
+        toggle_autoindent();
+    }
+    if e.cmdidx != IDS[5] && autoindent() && line > 0 {
+        set_append_indent(get_indent_lnum(line));
+    }
+    if e.cmdidx != IDS[6] {
+        line -= 1;
+    }
+    if empty && line == 1 {
+        line = 0;
+    }
+    normal_native::set_state(IDS[7]);
+    if super::ranges::live_buffer().read(buf::INSERT_MODE) == i64::from(IDS[8]) {
+        normal_native::set_state(normal_native::state() | IDS[9]);
+    }
+    loop {
+        reovim_base::editor_globals::set_msg_scroll(1);
+        reovim_base::editor_globals::set_need_wait_return(false);
+        if autoindent() {
+            if let Some(left) = take_append_indent() {
+                indent = left;
+            } else if line > 0 {
+                indent = get_indent_lnum(line);
+            }
+        }
+        let read = next_appended_line(e, indent);
+        if read.is_some() || e.source().is_some() {
+            reovim_base::editor_globals::set_lines_left(
+                super::ex_cmds_retired::printing_native::rows() - 1,
+            );
+        }
+        let Some(mut text) = read else {
+            break;
+        };
+        let content = &text[indent_len(&text, indent)..];
+        if content == b"." || (!undo && !save_range(line + 1, line + i32::from(empty))) {
+            break;
+        }
+        if content.is_empty() {
+            text.clear();
+        }
+        undo = true;
+        text.push(0);
+        append_line(line, CStr::from_bytes_until_nul(&text).unwrap_or(c""));
+        if empty {
+            crate::storage::change::reovim_change_appended(super::ranges::cur_buffer(), line, 1);
+        } else {
+            crate::storage::change::reovim_change_line_marks(line, 1, false);
+        }
+        line += 1;
+        if empty {
+            delete_line(2);
+            empty = false;
+        }
+    }
+    normal_native::set_state(IDS[11]);
+    super::ex_docmd_retired::ui_cursor_shape();
+    if e.forceit != 0 {
+        toggle_autoindent();
+    }
+    if super::ex_cmds_retired::printing_native::modifier_flags() & IDS[2] == 0
+        && let Some(mut buffer) = crate::value::window::host::curbuf_live_mut()
+    {
+        let mut start = (e.line2 + 1).min(lines());
+        if e.cmdidx != IDS[6] {
+            start -= 1;
+        }
+        let end = if e.line2 < line { line } else { start };
+        for (mark, line) in [(buf::OP_START, start), (buf::OP_END, end)] {
+            let mut position = buffer.read(mark);
+            position.line = line;
+            position.col = 0;
+            buffer.write(mark, position);
+        }
+    }
+    window_cursor::set_cursor_line(line);
+    check_cursor_lnum(super::ranges::live_window());
+    crate::command::ex_docmd_retired::beginline(IDS[12]);
+    reovim_base::editor_globals::set_need_wait_return(false);
+    reovim_base::editor_globals::set_ex_no_reprint(true);
 }
 
 /// # Safety
 /// Cursor data is readable through its cluster; Native display/format callbacks preserve message buffer ownership.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_ascii() {
-    unsafe {
-        let p = &reovim_printing_host;
-        let r = &*p.range();
-        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        let data = get_cursor_pos_ptr();
-        let len = crate::os_shell::utfc_ptr2len(data) as usize;
-        if len == 0 {
-            crate::message::reovim_msg(c"NUL".as_ptr().cast(), 0, msg_host);
-            return;
-        }
-        let mut clear = true;
-        crate::message::reovim_msg_sb_eol(msg_host);
-        crate::message::reovim_msg_start(msg_host);
-        let mut character = reovim_utf_ptr2char(data);
-        let mut offset = 0;
-        if character < 0x80 {
-            if character == 10 {
-                character = 0;
-            }
-            let value = if character == 13 && get_fileformat(*r.buffer()) == IDS[13] {
-                10
-            } else {
-                character
-            };
-            let mut extra = [0u8; 20];
-            if vim_isprintc(character) && !(32..=126).contains(&character) {
-                let mut nonprint = [0u8; 7];
-                transchar_nonprint(*r.buffer(), nonprint.as_mut_ptr(), character);
-                let len = string_len(nonprint.as_ptr());
-                ptr::copy_nonoverlapping(b"  <".as_ptr(), extra.as_mut_ptr(), 3);
-                ptr::copy_nonoverlapping(nonprint.as_ptr(), extra.as_mut_ptr().add(3), len);
-                extra[3 + len] = b'>';
-            }
-            let digraph = get_digraph_for_char(value);
-            let trans = crate::message::translated(character, false, &*msg_host);
-            let trans_bytes = core::slice::from_raw_parts(trans, string_len(trans));
-            let extra_bytes =
-                core::slice::from_raw_parts(extra.as_ptr(), string_len(extra.as_ptr()));
-            let mut buf = Vec::with_capacity(64);
-            buf.push(b'<');
-            buf.extend_from_slice(trans_bytes);
-            buf.push(b'>');
-            buf.extend_from_slice(extra_bytes);
-            if !digraph.is_null() {
-                let dig_bytes = core::slice::from_raw_parts(digraph, string_len(digraph));
-                let _ = std::io::Write::write_fmt(
-                    &mut buf,
-                    format_args!("  {value},  Hex {value:02x},  Oct {value:03o}, Digr "),
-                );
-                buf.extend_from_slice(dig_bytes);
-            } else {
-                let _ = std::io::Write::write_fmt(
-                    &mut buf,
-                    format_args!("  {value},  Hex {value:02x},  Octal {value:03o}"),
-                );
-            }
-            let dst = core::slice::from_raw_parts_mut(io, IOSIZE);
-            let written = crate::message::copy_fixed_message(dst, &buf);
-            let borrowed = crate::decoration::ApiString {
-                data: io,
-                size: written,
-            };
-            crate::message::reovim_msg_multiline(borrowed, 0, true, false, &mut clear, msg_host);
-            offset += reovim_utf_ptr2len(data) as usize;
-        }
-        while offset < len {
-            character = reovim_utf_ptr2char(data.add(offset));
-            let mut used = 0;
-            if offset > 0 {
-                *io = b' ';
-                used += 1;
-            }
-            *io.add(used) = b'<';
-            used += 1;
-            if utf_iscomposing_first(character) {
-                *io.add(used) = b' ';
-                used += 1;
-            }
-            used += reovim_utf_char2bytes(character, io.add(used)) as usize;
-            let digraph = get_digraph_for_char(character);
-            let mut buf = Vec::with_capacity(64);
-            if !digraph.is_null() {
-                let dig_bytes = core::slice::from_raw_parts(digraph, string_len(digraph));
-                if character < 0x10000 {
-                    let _ = std::io::Write::write_fmt(
-                        &mut buf,
-                        format_args!(
-                            "> {character}, Hex {character:04x}, Oct {character:o}, Digr "
-                        ),
-                    );
-                } else {
-                    let _ = std::io::Write::write_fmt(
-                        &mut buf,
-                        format_args!(
-                            "> {character}, Hex {character:08x}, Oct {character:o}, Digr "
-                        ),
-                    );
-                }
-                buf.extend_from_slice(dig_bytes);
-            } else if character < 0x10000 {
-                let _ = std::io::Write::write_fmt(
-                    &mut buf,
-                    format_args!("> {character}, Hex {character:04x}, Octal {character:o}"),
-                );
-            } else {
-                let _ = std::io::Write::write_fmt(
-                    &mut buf,
-                    format_args!("> {character}, Hex {character:08x}, Octal {character:o}"),
-                );
-            }
-            let tail = core::slice::from_raw_parts_mut(io.add(used), IOSIZE - used);
-            let tail_len = crate::message::copy_fixed_message(tail, &buf);
-            let borrowed = crate::decoration::ApiString {
-                data: io,
-                size: used + tail_len,
-            };
-            crate::message::reovim_msg_multiline(borrowed, 0, true, false, &mut clear, msg_host);
-            offset += reovim_utf_ptr2len(data.add(offset)) as usize;
-        }
-        if clear {
-            crate::message::reovim_msg_clr_eos(msg_host);
-        }
-        crate::message::reovim_msg_end(msg_host);
+pub fn reovim_do_ascii() {
+    let file_format =
+        || reovim_base::typed_refs::buffer_file_format(crate::value::window::host::curbuf_live());
+    let mut shown = [0u8; IOSIZE];
+    // The character with its composing characters: a copy, since what is shown can run code.
+    let data = {
+        let at = window_cursor::cursor();
+        let mut buffer = super::ranges::live_buffer_mut();
+        let line = crate::storage::memline::ml_get_line_bytes(&mut buffer, at.line);
+        let line = crate::storage::memline::line_text(&line);
+        let rest = &line[(at.col.max(0) as usize).min(line.len())..];
+        rest[..reovim_base::mbyte::cluster_len(rest)].to_vec()
+    };
+    let len = data.len();
+    if len == 0 {
+        crate::message::msg_cstr(c"NUL", 0);
+        return;
     }
+    let mut clear = true;
+    crate::message::reovim_msg_sb_eol();
+    crate::message::reovim_msg_start();
+    let (first_len, mut character) = reovim_base::utf8::decode_with_length_slice(&data);
+    let mut offset = 0;
+    if character < 0x80 {
+        if character == 10 {
+            character = 0;
+        }
+        let value = if character == 13 && file_format() == reovim_base::text::FileFormat::Mac {
+            10
+        } else {
+            character
+        };
+        let mut extra = Vec::new();
+        if vim_isprintc(character) && !(32..=126).contains(&character) {
+            let mut nonprint = [0u8; 5];
+            transchar_nonprint(
+                crate::value::window::host::curbuf_live(),
+                &mut nonprint,
+                character,
+            );
+            let shown = crate::hashtab::cstr_prefix(&nonprint).0;
+            extra = [b"  <", shown, b">"].concat();
+        }
+        let digraph = get_digraph_for_char(value);
+        let trans = crate::message::translated(character, false, file_format());
+        let trans_bytes = crate::hashtab::cstr_prefix(&trans).0;
+        let mut buf = Vec::with_capacity(64);
+        buf.push(b'<');
+        buf.extend_from_slice(trans_bytes);
+        buf.push(b'>');
+        buf.extend_from_slice(&extra);
+        if let Some(dig_bytes) = &digraph {
+            let _ = std::io::Write::write_fmt(
+                &mut buf,
+                format_args!("  {value},  Hex {value:02x},  Oct {value:03o}, Digr "),
+            );
+            buf.extend_from_slice(dig_bytes);
+        } else {
+            let _ = std::io::Write::write_fmt(
+                &mut buf,
+                format_args!("  {value},  Hex {value:02x},  Octal {value:03o}"),
+            );
+        }
+        let written = crate::message::copy_fixed_message(&mut shown, &buf);
+        crate::message::msg_multiline_bytes(&shown[..written], 0, true, false, &mut clear);
+        offset += first_len;
+    }
+    while offset < len {
+        let (length, character) = reovim_base::utf8::decode_with_length_slice(&data[offset..]);
+        let mut used = 0;
+        if offset > 0 {
+            shown[0] = b' ';
+            used += 1;
+        }
+        shown[used] = b'<';
+        used += 1;
+        if utf_iscomposing_first(character) {
+            shown[used] = b' ';
+            used += 1;
+        }
+        used += reovim_base::unicode::char2bytes_slice(character, &mut shown[used..]);
+        let digraph = get_digraph_for_char(character);
+        let mut buf = Vec::with_capacity(64);
+        if let Some(dig_bytes) = &digraph {
+            if character < 0x10000 {
+                let _ = std::io::Write::write_fmt(
+                    &mut buf,
+                    format_args!("> {character}, Hex {character:04x}, Oct {character:o}, Digr "),
+                );
+            } else {
+                let _ = std::io::Write::write_fmt(
+                    &mut buf,
+                    format_args!("> {character}, Hex {character:08x}, Oct {character:o}, Digr "),
+                );
+            }
+            buf.extend_from_slice(dig_bytes);
+        } else if character < 0x10000 {
+            let _ = std::io::Write::write_fmt(
+                &mut buf,
+                format_args!("> {character}, Hex {character:04x}, Octal {character:o}"),
+            );
+        } else {
+            let _ = std::io::Write::write_fmt(
+                &mut buf,
+                format_args!("> {character}, Hex {character:08x}, Octal {character:o}"),
+            );
+        }
+        let tail_len = crate::message::copy_fixed_message(&mut shown[used..], &buf);
+        crate::message::msg_multiline_bytes(&shown[..used + tail_len], 0, true, false, &mut clear);
+        offset += length;
+    }
+    if clear {
+        crate::message::reovim_msg_clr_eos();
+    }
+    crate::message::reovim_msg_end();
 }

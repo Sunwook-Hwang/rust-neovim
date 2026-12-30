@@ -1,455 +1,411 @@
-//! Retired `debugger.c` (REOVIM_RUST_CORE): its C entry points, the file-scope debugger
-//! state, and its native callbacks now live here.
+//! Retired `debugger.c` (REOVIM_RUST_CORE): its C entry points, thread-local Safe Rust
+//! debugger state, and typed FFI boundary adapters now live here.
 //!
 //! The ported message callbacks keep C's `_()` calls as identity: the build has no
 //! working libintl (`ENABLE_LIBINTL=OFF`, so `_(x)` is `(char *)(x)`).
 #![allow(non_upper_case_globals, dead_code)]
 use super::{
-    Entry, ExCommand, reovim_debug_add, reovim_debug_breakpoint, reovim_debug_check_breakpoint,
-    reovim_debug_check_skipped, reovim_debug_command, reovim_debug_delete,
-    reovim_debug_find_breakpoint, reovim_debug_greedy, reovim_debug_has_profiling,
-    reovim_debug_list, reovim_debug_loop,
+    BreakKind, BreakTable, BreakpointEntry, no_breakpoints, reovim_debug_breakpoint,
+    reovim_debug_find_breakpoint, reovim_debug_loop,
 };
-use crate::garray::GArray;
-use core::ffi::c_void;
+use core::cell::{Cell, RefCell};
+use core::ffi::{CStr, c_void};
+use core::mem::ManuallyDrop;
 use core::ptr;
+use std::ffi::CString;
 
-use crate::completion::ex_getln_retired::{
-    c_getcmdline_prompt as getcmdline_prompt, c_getexline as getexline,
-};
-use crate::message::emsg;
-pub(super) use crate::paths::retired::entry_fix_fname as fix_fname;
-use crate::runtime::retired::{c_estack_sfile as estack_sfile, exestack};
-use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline as do_cmdline;
+use crate::completion::ex_getln_retired::c_getcmdline_prompt as getcmdline_prompt;
+use crate::message::emsg_cstr;
+use crate::runtime::retired::estack_sfile;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
-pub(super) use crate::value::expression::evaluator::vars::retired::reovim_evaluator_host;
-pub(super) use crate::value::expression::text::retired::reovim_text_host;
+use std::rc::Rc;
 
-#[inline]
-pub(super) unsafe fn vim_regcomp(expr: *const u8, flags: i32) -> *mut u8 {
-    unsafe { crate::regex::entry_vim_regcomp(expr, flags).cast() }
-}
-#[inline]
-pub(super) unsafe fn vim_regexec_prog(
-    prog: *mut *mut u8,
-    ignore_case: bool,
-    line: *const u8,
-    col: i32,
-) -> bool {
-    unsafe { crate::regex::entry_vim_regexec_prog(prog.cast(), ignore_case, line, col) }
-}
-#[inline]
-pub(super) unsafe fn vim_regfree(prog: *mut u8) {
-    unsafe { crate::regex::entry_vim_regfree(prog.cast()) }
-}
+// RE_MAGIC + RE_STRING
+const REGEX_FLAGS: i32 = 3;
 
-#[inline]
-pub(super) fn debug_backtrace_level() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::debug_backtrace_level).cast()
-}
-#[inline]
-pub(super) fn debug_break_level() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::debug_break_level).cast()
-}
-#[inline]
-pub(super) fn ex_nesting_level() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::ex_nesting_level).cast()
-}
-#[inline]
-pub(super) fn got_int() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::got_int).cast()
-}
-#[inline]
-pub(super) fn emsg_off() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_off).cast()
-}
-#[inline]
-pub(super) fn debug_tick() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::debug_tick).cast()
-}
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn NameBuff() -> *mut [u8; MAXPATHL] {
-    (&raw mut crate::startup::globals_retired::NameBuff).cast()
-}
-#[inline]
-fn curbuf() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
-}
-#[inline]
-fn curwin() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
-}
-#[inline]
-pub(super) fn msg_scroll() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_scroll).cast()
-}
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn State() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::State).cast()
-}
-#[inline]
-pub(super) fn did_emsg() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::did_emsg).cast()
-}
-#[inline]
-pub(super) fn msg_silent() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_silent).cast()
-}
-#[inline]
-pub(super) fn emsg_silent() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_silent).cast()
-}
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn RedrawingDisabled() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::RedrawingDisabled).cast()
-}
-#[inline]
-pub(super) fn no_wait_return() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::no_wait_return).cast()
-}
-#[inline]
-pub(super) fn ex_normal_busy() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::ex_normal_busy).cast()
-}
-#[inline]
-pub(super) fn cmdline_row() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::cmdline_row).cast()
-}
-#[inline]
-pub(super) fn msg_row() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::msg_row).cast()
-}
-#[inline]
-pub(super) fn lines_left() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::lines_left).cast()
-}
-#[allow(non_snake_case)]
-#[inline]
-pub(super) fn Rows() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::Rows).cast()
-}
-#[inline]
-pub(super) fn cmd_silent() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::cmd_silent).cast()
-}
-#[inline]
-pub(super) fn redir_off() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::redir_off).cast()
-}
-#[inline]
-pub(super) fn debug_mode() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::debug_mode).cast()
-}
-#[inline]
-pub(super) fn debug_did_msg() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::debug_did_msg).cast()
-}
-#[inline]
-pub(super) fn need_wait_return() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::need_wait_return).cast()
-}
-#[inline]
-pub(super) fn ignore_script() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::ignore_script).cast()
-}
-#[inline]
-fn e_invarg2() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_invarg2).cast()
-}
-#[inline]
-fn e_noname() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_noname).cast()
-}
-pub(super) use crate::environment::expand::expand_env_save_c as expand_env_save;
-use crate::environment::home::home_replace_c as home_replace;
-use crate::fileio::retired::c_file_pat_to_reg_pat as file_pat_to_reg_pat;
-use crate::message::retired::msg::msg;
-pub(super) use crate::message::retired::msg::msg_starthere;
+use crate::environment::expand::expand_env_owned;
+use crate::message::msg_cstr;
+pub(super) use crate::message::reovim_msg_starthere as msg_starthere;
 
 // MAXPATHL
 const MAXPATHL: usize = 4096;
 /// Offsets the ported callbacks read, for the layout test: `offsetof(buf_T, b_ffname)`,
-/// `offsetof(win_T, w_cursor)` (`lnum` first), `sizeof(estack_T)`, `offsetof(estack_T, es_lnum)`.
+/// `offsetof(win_T, w_cursor)` (`lnum` first).
 #[allow(dead_code)]
 pub static reovim_debugger_native_offsets: [usize; 4] = [160, 136, 32, 0];
 const BUFFER_FULLNAME: usize = 160;
 const WINDOW_CURSOR: usize = 136;
-const ESTACK_SIZE: usize = 32;
-const ESTACK_LINE: usize = 0;
 
-/// `static bool debug_greedy` of the retired `debugger.c`.
-pub(super) static mut debug_greedy: bool = false;
-/// `static char *debug_oldval` / `debug_newval`: old and new value of debug expressions.
-pub(super) static mut debug_oldval: *mut u8 = ptr::null_mut();
-pub(super) static mut debug_newval: *mut u8 = ptr::null_mut();
-/// `static char *debug_breakpoint_name` / `static linenr_T debug_breakpoint_lnum`.
-pub(super) static mut debug_breakpoint_name: *mut u8 = ptr::null_mut();
-pub(super) static mut debug_breakpoint_lnum: i32 = 0;
-/// `static bool debug_skipped` / `static char *debug_skipped_name`.
-pub(super) static mut debug_skipped: bool = false;
-pub(super) static mut debug_skipped_name: *mut u8 = ptr::null_mut();
-/// `static garray_T dbg_breakp = { 0, 0, sizeof(struct debuggy), 4, NULL }`.
-pub(super) static mut dbg_breakp: GArray = GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: size_of::<Entry>() as i32,
-    growsize: 4,
-    data: ptr::null_mut(),
-};
-/// `static int last_breakp`: number of the last defined breakpoint.
-pub(super) static mut last_breakp: i32 = 0;
-/// `static bool has_expr_breakpoint`.
-pub(super) static mut has_expr_breakpoint: bool = false;
-/// `static garray_T prof_ga = { 0, 0, sizeof(struct debuggy), 4, NULL }`.
-pub(super) static mut prof_ga: GArray = GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: size_of::<Entry>() as i32,
-    growsize: 4,
-    data: ptr::null_mut(),
-};
-/// `static int reovim_debug_last_command`.
-pub(super) static mut reovim_debug_last_command: i32 = 0;
-const _: () = assert!(size_of::<Entry>() == 48);
-
-/// `reovim_debug_stack_name`: `estack_sfile(ESTACK_NONE)`.
-pub unsafe extern "C" fn reovim_debugger_native_stack_name() -> *mut u8 {
-    unsafe { estack_sfile(0) }
+/// Typed debugger message catalog (replaces C magic integer message kinds `0..=16`).
+pub(super) enum DebugMsg<'a> {
+    FrameIsZero,
+    FrameAtHighest(i32),
+    ActiveFrame {
+        level: i32,
+        text: &'a CStr,
+    },
+    InactiveFrame {
+        level: i32,
+        text: &'a CStr,
+    },
+    SourceLine {
+        line: i32,
+        cmd: &'a CStr,
+    },
+    SourceCmd {
+        cmd: &'a CStr,
+    },
+    BreakpointHit {
+        line: i32,
+        prefix: &'a CStr,
+        name: &'a CStr,
+    },
+    InvalidArg(&'a CStr),
+    NoName,
+    NotFound(&'a CStr),
+    NoBreakpoints,
+    EnteringDebug,
+    OldVal(&'a CStr),
+    NewVal(&'a CStr),
+    Plain(&'a CStr),
 }
-/// `reovim_debug_source_line`: `SOURCING_LNUM`, the `es_lnum` of the last `exestack` entry.
-pub unsafe extern "C" fn reovim_debugger_native_source_line() -> i32 {
-    unsafe {
-        let stack = &raw const exestack;
-        let entry = (*stack).data.add(((*stack).len - 1) as usize * ESTACK_SIZE);
-        *entry.add(ESTACK_LINE).cast::<i32>()
+
+/// What the check before each command looks at.
+struct NextCommand {
+    /// The breakpoint to stop at.
+    breakpoint: Cell<Option<Rc<CStr>>>,
+    /// The debugger would have stopped at the last command, which did not run.
+    skipped: Cell<bool>,
+}
+
+thread_local! {
+    /// The end of the thread drops nothing.
+    static NEXT_COMMAND: ManuallyDrop<NextCommand> = const {
+        ManuallyDrop::new(NextCommand {
+            breakpoint: Cell::new(None),
+            skipped: Cell::new(false),
+        })
+    };
+    static DEBUG_GREEDY: Cell<bool> = const { Cell::new(false) };
+    static DEBUG_OLDVAL: RefCell<Option<CString>> = const { RefCell::new(None) };
+    static DEBUG_NEWVAL: RefCell<Option<CString>> = const { RefCell::new(None) };
+    static DEBUG_BREAKPOINT_LNUM: Cell<i32> = const { Cell::new(0) };
+    static DEBUG_SKIPPED_NAME: Cell<Option<Rc<CStr>>> = const { Cell::new(None) };
+    static LAST_BREAKP: Cell<i32> = const { Cell::new(0) };
+    static HAS_EXPR_BREAKPOINT: Cell<bool> = const { Cell::new(false) };
+    static BREAKPOINTS: RefCell<Vec<BreakpointEntry>> = const { RefCell::new(Vec::new()) };
+    static PROFILING: RefCell<Vec<BreakpointEntry>> = const { RefCell::new(Vec::new()) };
+    static DEBUG_LAST_COMMAND: Cell<i32> = const { Cell::new(0) };
+}
+
+#[inline]
+pub(super) fn with_table<R>(table: BreakTable, f: impl FnOnce(&[BreakpointEntry]) -> R) -> R {
+    match table {
+        BreakTable::Breakpoints => BREAKPOINTS.with(|cell| f(&cell.borrow())),
+        BreakTable::Profiling => PROFILING.with(|cell| f(&cell.borrow())),
     }
 }
-/// `reovim_debug_message`: the debugger's msg/smsg/semsg/emsg calls by kind.
-pub unsafe extern "C" fn reovim_debugger_native_message(
-    kind: i32,
-    number: i32,
-    first: *const u8,
-    second: *const u8,
-) {
+
+#[inline]
+pub(super) fn with_table_mut<R>(
+    table: BreakTable,
+    f: impl FnOnce(&mut Vec<BreakpointEntry>) -> R,
+) -> R {
+    match table {
+        BreakTable::Breakpoints => BREAKPOINTS.with(|cell| f(&mut cell.borrow_mut())),
+        BreakTable::Profiling => PROFILING.with(|cell| f(&mut cell.borrow_mut())),
+    }
+}
+
+#[inline]
+pub(super) fn debug_greedy_get() -> bool {
+    DEBUG_GREEDY.get()
+}
+#[inline]
+pub(super) fn debug_greedy_set(v: bool) {
+    DEBUG_GREEDY.set(v);
+}
+#[inline]
+pub(super) fn set_debug_oldval(val: Option<CString>) {
+    DEBUG_OLDVAL.with(|cell| *cell.borrow_mut() = val);
+}
+#[inline]
+pub(super) fn take_debug_oldval() -> Option<CString> {
+    DEBUG_OLDVAL.with(|cell| cell.borrow_mut().take())
+}
+#[inline]
+pub(super) fn set_debug_newval(val: Option<CString>) {
+    DEBUG_NEWVAL.with(|cell| *cell.borrow_mut() = val);
+}
+#[inline]
+pub(super) fn take_debug_newval() -> Option<CString> {
+    DEBUG_NEWVAL.with(|cell| cell.borrow_mut().take())
+}
+/// Nothing was skipped yet for the command that comes. Gives the breakpoint to stop at.
+#[inline]
+pub(super) fn debug_start_command() -> Option<Rc<CStr>> {
+    NEXT_COMMAND.with(|next| {
+        next.skipped.set(false);
+        next.breakpoint.take()
+    })
+}
+#[inline]
+pub(super) fn debug_breakpoint_name_set(v: Option<Rc<CStr>>) {
+    NEXT_COMMAND.with(|next| next.breakpoint.set(v));
+}
+#[inline]
+pub(super) fn debug_breakpoint_lnum_get() -> i32 {
+    DEBUG_BREAKPOINT_LNUM.get()
+}
+#[inline]
+pub(super) fn debug_breakpoint_lnum_set(v: i32) {
+    DEBUG_BREAKPOINT_LNUM.set(v);
+}
+#[inline]
+pub(super) fn debug_skipped_get() -> bool {
+    NEXT_COMMAND.with(|next| next.skipped.get())
+}
+#[inline]
+pub(super) fn debug_skipped_set(v: bool) {
+    NEXT_COMMAND.with(|next| next.skipped.set(v));
+}
+#[inline]
+pub(super) fn debug_skipped_name_take() -> Option<Rc<CStr>> {
+    DEBUG_SKIPPED_NAME.take()
+}
+#[inline]
+pub(super) fn debug_skipped_name_set(v: Option<Rc<CStr>>) {
+    DEBUG_SKIPPED_NAME.set(v);
+}
+#[inline]
+pub(super) fn next_breakp() -> i32 {
+    let next = LAST_BREAKP.get().wrapping_add(1);
+    LAST_BREAKP.set(next);
+    next
+}
+#[inline]
+pub(super) fn has_expr_breakpoint_set(v: bool) {
+    HAS_EXPR_BREAKPOINT.set(v);
+}
+#[inline]
+pub(super) fn debug_last_command_get() -> i32 {
+    DEBUG_LAST_COMMAND.get()
+}
+#[inline]
+pub(super) fn debug_last_command_set(v: i32) {
+    DEBUG_LAST_COMMAND.set(v);
+}
+
+const _: () = assert!(size_of::<super::Entry>() == 48);
+
+/// All that runs, as one text.
+pub(super) fn stack_name() -> Option<std::ffi::CString> {
+    estack_sfile(crate::value::execution_stack::SourceName::Here)
+}
+
+/// `SOURCING_LNUM`.
+pub extern "C" fn reovim_debugger_native_source_line() -> i32 {
+    source_line()
+}
+
+/// Safe Rust query for `SOURCING_LNUM` on the main editor thread.
+pub(super) fn source_line() -> i32 {
+    crate::value::execution_stack::line()
+}
+
+/// Safe Rust message emitter for all debugger messages.
+pub(super) fn emit_message(kind: DebugMsg<'_>) {
     use crate::message::{FormatArg, semsg_fmt, smsg_bytes, smsg_fmt};
-    unsafe {
-        match kind {
-            0 => {
-                msg(c"frame is zero".as_ptr().cast(), 0);
-            }
-            1 => {
-                let text = format!("frame at highest level: {number}");
-                smsg_bytes(0, text.as_bytes());
-            }
-            2 => {
-                smsg_fmt(
-                    0,
-                    c"->%d %s".as_ptr().cast(),
-                    &[FormatArg::Signed(i64::from(number)), FormatArg::Str(first)],
-                );
-            }
-            3 => {
-                smsg_fmt(
-                    0,
-                    c"  %d %s".as_ptr().cast(),
-                    &[FormatArg::Signed(i64::from(number)), FormatArg::Str(first)],
-                );
-            }
-            4 => {
-                smsg_fmt(
-                    0,
-                    c"line %lld: %s".as_ptr().cast(),
-                    &[FormatArg::Signed(i64::from(number)), FormatArg::Str(first)],
-                );
-            }
-            5 => {
-                smsg_fmt(0, c"cmd: %s".as_ptr().cast(), &[FormatArg::Str(first)]);
-            }
-            6 => {
-                smsg_fmt(
-                    0,
-                    c"Breakpoint in \"%s%s\" line %lld".as_ptr().cast(),
-                    &[
-                        FormatArg::Str(first),
-                        FormatArg::Str(second),
-                        FormatArg::Signed(i64::from(number)),
-                    ],
-                );
-            }
-            7 => {
-                semsg_fmt(&raw const (*e_invarg2()), &[FormatArg::Str(first)]);
-            }
-            8 => {
-                emsg(&raw const (*e_noname()));
-            }
-            9 => {
-                semsg_fmt(
-                    c"E161: Breakpoint not found: %s".as_ptr().cast(),
-                    &[FormatArg::Str(first)],
-                );
-            }
-            10 => {
-                msg(c"No breakpoints defined".as_ptr().cast(), 0);
-            }
-            13 => {
-                msg(
-                    c"Entering Debug mode.  Type \"cont\" to continue."
-                        .as_ptr()
-                        .cast(),
-                    0,
-                );
-            }
-            14 => {
-                smsg_fmt(
-                    0,
-                    c"Oldval = \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(first)],
-                );
-            }
-            15 => {
-                smsg_fmt(
-                    0,
-                    c"Newval = \"%s\"".as_ptr().cast(),
-                    &[FormatArg::Str(first)],
-                );
-            }
-            _ => {
-                msg(first, 0);
-            }
+    match kind {
+        DebugMsg::FrameIsZero => {
+            msg_cstr(c"frame is zero", 0);
         }
-    }
-}
-/// `reovim_debug_file_name`: `curbuf->b_ffname`.
-pub unsafe extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
-    unsafe {
-        *(&raw const (*curbuf()))
-            .read()
-            .add(BUFFER_FULLNAME)
-            .cast::<*mut u8>()
-    }
-}
-/// `reovim_debug_cursor_line`: `curwin->w_cursor.lnum`.
-pub unsafe extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
-    unsafe {
-        *(&raw const (*curwin()))
-            .read()
-            .add(WINDOW_CURSOR)
-            .cast::<i32>()
-    }
-}
-/// `reovim_debug_pattern`: `file_pat_to_reg_pat(name, NULL, NULL, false)`.
-pub unsafe extern "C" fn reovim_debugger_native_pattern(name: *const u8) -> *mut u8 {
-    unsafe { file_pat_to_reg_pat(name, ptr::null(), ptr::null_mut(), 0) }
-}
-/// `reovim_debug_home`: `home_replace(NULL, name, NameBuff, MAXPATHL, true)`.
-pub unsafe extern "C" fn reovim_debugger_native_home(name: *const u8) {
-    unsafe {
-        home_replace(
-            ptr::null_mut(),
-            name,
-            (&raw mut (*NameBuff())).cast(),
-            MAXPATHL,
-            true,
-        );
-    }
-}
-/// `reovim_debug_list_message`: one `:breaklist` line.
-pub unsafe extern "C" fn reovim_debugger_native_list_message(
-    expression: bool,
-    number: i32,
-    kind: *const u8,
-    name: *const u8,
-    line: i32,
-) {
-    use crate::message::{FormatArg, smsg_fmt};
-    unsafe {
-        if expression {
+        DebugMsg::FrameAtHighest(number) => {
+            let text = format!("frame at highest level: {number}");
+            smsg_bytes(0, text.as_bytes());
+        }
+        DebugMsg::ActiveFrame { level, text } => {
             smsg_fmt(
                 0,
-                c"%3d  expr %s".as_ptr().cast(),
-                &[FormatArg::Signed(i64::from(number)), FormatArg::Str(name)],
+                c"->%d %s",
+                &[FormatArg::Signed(i64::from(level)), FormatArg::Str(text)],
             );
-        } else {
+        }
+        DebugMsg::InactiveFrame { level, text } => {
             smsg_fmt(
                 0,
-                c"%3d  %s %s  line %lld".as_ptr().cast(),
+                c"  %d %s",
+                &[FormatArg::Signed(i64::from(level)), FormatArg::Str(text)],
+            );
+        }
+        DebugMsg::SourceLine { line, cmd } => {
+            smsg_fmt(
+                0,
+                c"line %lld: %s",
+                &[FormatArg::Signed(i64::from(line)), FormatArg::Str(cmd)],
+            );
+        }
+        DebugMsg::SourceCmd { cmd } => {
+            smsg_fmt(0, c"cmd: %s", &[FormatArg::Str(cmd)]);
+        }
+        DebugMsg::BreakpointHit { line, prefix, name } => {
+            smsg_fmt(
+                0,
+                c"Breakpoint in \"%s%s\" line %lld",
                 &[
-                    FormatArg::Signed(i64::from(number)),
-                    FormatArg::Str(kind),
+                    FormatArg::Str(prefix),
                     FormatArg::Str(name),
                     FormatArg::Signed(i64::from(line)),
                 ],
             );
         }
+        DebugMsg::InvalidArg(arg) => {
+            semsg_fmt(reovim_base::errors::E_INVARG2, &[FormatArg::Str(arg)]);
+        }
+        DebugMsg::NoName => {
+            emsg_cstr(reovim_base::errors::E_NONAME);
+        }
+        DebugMsg::NotFound(arg) => {
+            semsg_fmt(c"E161: Breakpoint not found: %s", &[FormatArg::Str(arg)]);
+        }
+        DebugMsg::NoBreakpoints => {
+            msg_cstr(c"No breakpoints defined", 0);
+        }
+        DebugMsg::EnteringDebug => {
+            msg_cstr(c"Entering Debug mode.  Type \"cont\" to continue.", 0);
+        }
+        DebugMsg::OldVal(val) => {
+            smsg_fmt(0, c"Oldval = \"%s\"", &[FormatArg::Str(val)]);
+        }
+        DebugMsg::NewVal(val) => {
+            smsg_fmt(0, c"Newval = \"%s\"", &[FormatArg::Str(val)]);
+        }
+        DebugMsg::Plain(text) => {
+            msg_cstr(text, 0);
+        }
     }
-}
-/// `reovim_debug_prompt`: `getcmdline_prompt('>', NULL, 0, EXPAND_NOTHING, NULL,
-/// CALLBACK_NONE, false, NULL)`.
-pub unsafe extern "C" fn reovim_debugger_native_prompt() -> *mut u8 {
-    unsafe {
-        getcmdline_prompt(
-            b'>' as i32,
-            ptr::null(),
-            0,
-            0,
-            ptr::null(),
-            core::mem::zeroed(),
-            false,
-            ptr::null_mut(),
-        )
-    }
-}
-/// Same address as `getexline`: `do_cmdline` recognizes typed Ex lines by getter identity.
-const debug_getexline: unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8 = unsafe {
-    core::mem::transmute::<unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8, _>(
-        getexline,
-    )
-};
-/// `reovim_debug_execute_line`: `do_cmdline((char *)line, getexline, NULL, flags)`.
-pub unsafe extern "C" fn reovim_debugger_native_execute_line(line: *const u8, flags: i32) -> i32 {
-    unsafe {
-        do_cmdline(
-            line.cast_mut(),
-            Some(debug_getexline),
-            ptr::null_mut(),
-            flags,
-        )
-    }
-}
-/// `reovim_debug_redraw`: `redraw_all_later(kind)`.
-pub unsafe extern "C" fn reovim_debugger_native_redraw(kind: i32) {
-    unsafe { redraw_all_later(kind) }
 }
 
-macro_rules! entry {
-    ($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
-        /// Retains the C entry point of the retired `debugger.c`; same contract as the C function.
-        #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-    };
-    (internal $c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
-        /// # Safety
-        /// Internal Rust entry point of the retired `debugger.c`.
-        pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-    };
+/// `reovim_debug_file_name`: `curbuf->b_ffname`.
+pub extern "C" fn reovim_debugger_native_file_name() -> *mut u8 {
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), |b| {
+        b.text_ptr(reovim_state::typed_refs::buf::FULL_NAME)
+    })
 }
-entry!("do_debug",entry_do_debug,(cmd:*mut u8)->(),reovim_debug_loop(cmd));
-entry!("ex_debug",entry_ex_debug,(eap:*mut ExCommand)->(),reovim_debug_command(eap));
-entry!(internal "dbg_check_breakpoint",entry_dbg_check_breakpoint,(eap:*mut ExCommand)->(),
-    reovim_debug_check_breakpoint(eap));
-entry!(internal "dbg_check_skipped",entry_dbg_check_skipped,(eap:*mut ExCommand)->bool,
-    reovim_debug_check_skipped(eap));
-entry!("ex_breakadd",entry_ex_breakadd,(eap:*mut ExCommand)->(),reovim_debug_add(eap));
-entry!("ex_debuggreedy",entry_ex_debuggreedy,(eap:*mut ExCommand)->(),reovim_debug_greedy(eap));
-entry!("ex_breakdel",entry_ex_breakdel,(eap:*mut ExCommand)->(),reovim_debug_delete(eap));
-entry!("ex_breaklist",entry_ex_breaklist,(_eap:*mut ExCommand)->(),reovim_debug_list());
-entry!("dbg_find_breakpoint",entry_dbg_find_breakpoint,(file:bool,fname:*mut u8,after:i32)->i32,
-    reovim_debug_find_breakpoint(file,fname,after));
-entry!(internal "has_profiling",entry_has_profiling,(file:bool,fname:*mut u8,fp:*mut bool)->bool,
-    reovim_debug_has_profiling(file,fname,fp));
-entry!(internal "dbg_breakpoint",entry_dbg_breakpoint,(name:*mut u8,lnum:i32)->(),
-    reovim_debug_breakpoint(name,lnum));
+
+/// `reovim_debug_cursor_line`: `curwin->w_cursor.lnum`.
+pub extern "C" fn reovim_debugger_native_cursor_line() -> i32 {
+    crate::value::window::host::curwin_live()
+        .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
+}
+
+/// Safe Rust query for `(curbuf->b_ffname, curwin->w_cursor.lnum)` used by `:breakadd here`.
+pub(super) fn curbuf_fullname_and_line() -> Option<(CString, i32)> {
+    let buf = crate::value::window::host::curbuf_live()?;
+    if !buf.has_text(reovim_state::typed_refs::buf::FULL_NAME) {
+        return None;
+    }
+    let bytes = buf.read_cstr_bytes(reovim_state::typed_refs::buf::FULL_NAME);
+    let line = crate::value::window::host::curwin_live()
+        .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line);
+    CString::new(bytes).ok().map(|name| (name, line))
+}
+
+/// The expansion of environment variables (twice) and the full name for `:breakadd file` patterns.
+pub(super) fn expand_file_pattern(pattern: &CStr) -> Option<CString> {
+    let first = CString::new(expand_env_owned(pattern)).ok()?;
+    let second = CString::new(expand_env_owned(&first)).ok()?;
+    if second.to_bytes().first() == Some(&b'*') {
+        return Some(second);
+    }
+    Some(crate::paths::native::fix_name_text(&second))
+}
+
+/// Safe Rust `file_pat_to_reg_pat` + `vim_regcomp` giving the compiled pattern.
+pub(super) fn compile_file_pattern(name: &CStr) -> Option<crate::regex::Match> {
+    let pattern = crate::fileio::patterns::translate_name(name)?;
+    crate::regex::Match::compile(&pattern, REGEX_FLAGS)
+}
+
+/// Safe Rust `:breaklist` single-entry formatter (handles `home_replace` for file breakpoints).
+pub(super) fn emit_list_entry(number: i32, kind: BreakKind, name: &CStr, line: i32) {
+    use crate::message::{FormatArg, smsg_fmt};
+    if kind == BreakKind::Expr {
+        smsg_fmt(
+            0,
+            c"%3d  expr %s",
+            &[FormatArg::Signed(i64::from(number)), FormatArg::Str(name)],
+        );
+        return;
+    }
+    let shown = if kind == BreakKind::File {
+        let name = crate::environment::home::shown_buffer_name(None, Some(name), MAXPATHL);
+        std::borrow::Cow::Owned(std::ffi::CString::new(name).unwrap_or_default())
+    } else {
+        std::borrow::Cow::Borrowed(name)
+    };
+    smsg_fmt(
+        0,
+        c"%3d  %s %s  line %lld",
+        &[
+            FormatArg::Signed(i64::from(number)),
+            FormatArg::Str(kind.label_cstr()),
+            FormatArg::Str(&shown),
+            FormatArg::Signed(i64::from(line)),
+        ],
+    );
+}
+
+/// The line that the user types at the prompt of the debugger.
+pub(super) fn prompt_line() -> Option<crate::allocation::HeapText> {
+    getcmdline_prompt(
+        b'>' as i32,
+        None,
+        0,
+        0,
+        None,
+        crate::value::Callback::None,
+        reovim_base::expand::PromptKeys::default(),
+    )
+}
+
+/// Runs `line` as if it was typed at the `:` prompt, which more lines are read from.
+pub(super) fn execute_line(line: &CStr, flags: i32) -> i32 {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
+        Some(line),
+        Some(&reovim_state::key_lines::ExPrompt),
+        flags,
+    )
+}
+
+/// `reovim_debug_redraw`: `redraw_all_later(kind)`.
+pub use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as reovim_debugger_native_redraw;
+
+/// `do_debug()`: reads debugger commands before `cmd` runs.
+#[unsafe(export_name = "do_debug")]
+pub extern "C-unwind" fn do_debug(cmd: Option<reovim_base::cstr_arg::CStrArg<'_>>) {
+    if let Some(cmd) = cmd {
+        reovim_debug_loop(cmd.text());
+    }
+}
+
+/// `dbg_find_breakpoint()`: the line of the first breakpoint after `after`, 0 for none.
+///
+/// # Safety
+/// `fname` is a C string.
+pub fn dbg_find_breakpoint(file: bool, name: &CStr, after: i32) -> i32 {
+    if no_breakpoints() {
+        return 0;
+    }
+    reovim_debug_find_breakpoint(file, name, after)
+}
+
+/// Whether a breakpoint is set anywhere.
+pub fn has_breakpoints() -> bool {
+    !no_breakpoints()
+}
+
+pub fn entry_dbg_breakpoint(name: &CStr, lnum: i32) {
+    reovim_debug_breakpoint(name, lnum);
+}

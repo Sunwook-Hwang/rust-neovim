@@ -1,220 +1,199 @@
 //! Modified ranges, changelist ownership and window invalidation compose directly in Rust.
-use super::{retired, *};
+use super::retired;
+use super::*;
 use abi_types::{Mark, MarkView as View};
 
 const KEEP_JUMPS: i32 = 1024;
-const JUMP_CAPACITY: i32 = 100;
-const TAB_DIFF_UPDATE: usize = 164;
-const REDRAW_TOP: usize = 692;
-const CURSOR_FOLDED: usize = 588;
-const LAST_RELATIVE_LINE: usize = 192;
-const LAST_CURSORLINE: usize = 160;
 const NOT_VALID: i32 = 40;
 
-/// # Safety
-/// Buffer and all tab windows remain live across Native folding/diff callbacks.
-pub unsafe fn change_common(buffer: *mut c_void, mut line: i32, column: i32, end: i32, extra: i32) {
-    unsafe {
-        let c = &retired::reovim_storage_change_host;
-        let w = &*c.window();
-        let _v = &*c.views();
-        let l = &*c.lifecycle();
-        notify::reovim_change_modified(buffer);
-        let mut win = *w.first_win();
-        while !win.is_null() {
-            if *field::<*mut c_void>(win, window::WIN_BUFFER) == buffer
-                && *field::<i32>(win, window::WIN_DIFF) != 0
-                && super::retired::diff_internal() != 0
-            {
-                *field::<i32>(*w.current_tab(), TAB_DIFF_UPDATE) = 1;
+/// Whether two changes in one line are more than a screen line apart.
+fn far_apart(newest: Position, column: i32, textwidth: i32) -> bool {
+    let columns = if textwidth == 0 { 79 } else { textwidth };
+    newest.col + columns < column || column + columns < newest.col
+}
+
+fn adjust_cursorline(last_cursorline: i32, line: i32, end: i32, extra: i32) -> i32 {
+    if last_cursorline < line {
+        last_cursorline
+    } else if last_cursorline < end {
+        0
+    } else {
+        last_cursorline + extra
+    }
+}
+
+/// Records a change of `line..end` (shifting later lines by `extra`) in `buf_ref`'s changelist
+/// and invalidates every window that shows it.
+///
+/// `current` is the current window before the change.
+pub fn change_common(
+    buf_ref: LiveBuffer<'_>,
+    current: LiveWindow<'_>,
+    mut line: i32,
+    column: i32,
+    end: i32,
+    extra: i32,
+) {
+    let buffer = buf_ref.as_ptr();
+    notify::change_modified(buf_ref);
+    // The warning about a readonly file and the swap file run other code.
+    let current = current.or_current();
+    let is_current = current.read(win::BUFFER) == buffer;
+    let mut in_diff_mode = false;
+    buf_ref.for_each_window(|win| in_diff_mode |= win.read(win::DIFF) != 0);
+    if in_diff_mode && retired::diff_internal() != 0 {
+        for win in reovim_base::live_state::windows() {
+            if win.buffer() == Some(buf_ref) && win.read(win::DIFF) != 0 {
+                if let Some(tab) = reovim_base::live_state::current_tab() {
+                    tab.update_diff(|diff| diff.update = true);
+                }
                 retired::diff_update_line(line);
             }
-            win = *field::<*mut c_void>(win, window::WIN_NEXT);
         }
-        if *l.command_flags() & KEEP_JUMPS == 0 {
-            let mut view = View {
-                top_offset: i32::MAX,
-                skipcol: 0,
+    }
+    if reovim_base::live_state::command_modifiers() & KEEP_JUMPS == 0 {
+        let mut view = View::NONE;
+        let mut current = current.to_mut();
+        if is_current && line >= current.read(win::TOPLINE) && line <= current.read(win::BOTLINE) {
+            view = View {
+                top_offset: current.read(win::CURSOR).line - current.read(win::TOPLINE),
+                skipcol: current.read(win::SKIPCOL),
             };
-            let current = *w.current_win();
-            if *field::<*mut c_void>(current, window::WIN_BUFFER) == buffer
-                && line >= *field::<i32>(current, window::WIN_TOPLINE)
-                && line <= *field::<i32>(current, window::WIN_BOTLINE)
+        }
+        let last = Mark {
+            position: Position {
+                line,
+                col: column,
+                extra: 0,
+            },
+            number: buf_ref.read(buf::NUMBER),
+            timestamp: retired::undo_os_time(),
+            view,
+            additional: ptr::null_mut(),
+        };
+        let mut buf_mut = buf_ref.to_mut();
+        let newest = buf_mut.record_change(last, |newest| {
+            far_apart(newest, column, retired::comp_textwidth(false))
+        });
+        let index = newest.index as i32;
+        if newest.added {
+            buf_ref.for_each_window(|win| {
+                let mut at = win.read(win::CHANGELIST_INDEX);
+                if newest.shifted && at > 0 {
+                    at -= 1;
+                }
+                if at == index {
+                    at += 1;
+                }
+                win.write(win::CHANGELIST_INDEX, at);
+            });
+        }
+        if is_current {
+            current.write(win::CHANGELIST_INDEX, index + 1);
+        }
+    }
+    if is_current && reovim_base::editor_globals::visual_active() {
+        retired::check_visual_pos();
+    }
+    // The current window has a part below that asks for `line` as the windows before it left it.
+    let mut shown = buf_ref.windows();
+    let mut every = reovim_base::live_state::all_windows();
+    let windows = core::iter::from_fn(|| {
+        if is_current {
+            shown.next()
+        } else {
+            every.next()
+        }
+    });
+    for window in windows {
+        let mut win = window.to_mut();
+        if win.read(win::BUFFER) == buffer {
+            if !reovim_base::editor_globals::redraw_not_allowed()
+                && win.read(win::REDRAW_TYPE) < views::UPD_VALID
             {
-                view = View {
-                    top_offset: (*field::<Position>(current, w.win_cursor())).line
-                        - *field::<i32>(current, window::WIN_TOPLINE),
-                    skipcol: *field::<i32>(current, window::WIN_SKIPCOL),
-                };
+                win.write(win::REDRAW_TYPE, views::UPD_VALID);
             }
-            let last = field::<Mark>(buffer, 1544_usize);
-            allocation::reovim_xfree((*last).additional, c.allocation());
-            ptr::write(
-                last,
-                Mark {
-                    position: Position {
-                        line,
-                        col: column,
-                        extra: 0,
-                    },
-                    number: *field::<i32>(buffer, 0_usize),
-                    timestamp: crate::upcalls::reovim_upcall_l2_undo_os_time(),
-                    view,
-                    additional: ptr::null_mut(),
-                },
-            );
-            let length = field::<i32>(buffer, 5584_usize);
-            let changes = field::<Mark>(buffer, 1584_usize);
-            let new_change = field::<bool>(buffer, crate::undo::save::B_NEW_CHANGE);
-            if *new_change || *length == 0 {
-                let add = if *length == 0 {
-                    true
-                } else {
-                    let previous = (*changes.add(*length as usize - 1)).position;
-                    if previous.line != line {
-                        true
-                    } else {
-                        let mut columns = retired::comp_textwidth(false);
-                        if columns == 0 {
-                            columns = 79;
-                        }
-                        previous.col + columns < column || column + columns < previous.col
-                    }
-                };
-                if add {
-                    *new_change = false;
-                    if *length == JUMP_CAPACITY {
-                        *length = JUMP_CAPACITY - 1;
-                        ptr::copy(changes.add(1), changes, *length as usize);
-                        let mut tab = *w.first_tab();
-                        while !tab.is_null() {
-                            let mut win = if tab == *w.current_tab() {
-                                *w.first_win()
-                            } else {
-                                *field::<*mut c_void>(tab, window::TAB_FIRST)
-                            };
-                            while !win.is_null() {
-                                let index = field::<i32>(win, 8992_usize);
-                                if *field::<*mut c_void>(win, window::WIN_BUFFER) == buffer
-                                    && *index > 0
-                                {
-                                    *index -= 1;
-                                }
-                                win = *field::<*mut c_void>(win, window::WIN_NEXT);
-                            }
-                            tab = *field::<*mut c_void>(tab, window::TAB_NEXT);
-                        }
-                    }
-                    let mut tab = *w.first_tab();
-                    while !tab.is_null() {
-                        let mut win = if tab == *w.current_tab() {
-                            *w.first_win()
-                        } else {
-                            *field::<*mut c_void>(tab, window::TAB_FIRST)
-                        };
-                        while !win.is_null() {
-                            let index = field::<i32>(win, 8992_usize);
-                            if *field::<*mut c_void>(win, window::WIN_BUFFER) == buffer
-                                && *index == *length
-                            {
-                                *index += 1;
-                            }
-                            win = *field::<*mut c_void>(win, window::WIN_NEXT);
-                        }
-                        tab = *field::<*mut c_void>(tab, window::TAB_NEXT);
-                    }
-                    *length += 1;
-                }
+            if extra != 0 && win.read(win::REDRAW_TOP) != 0 {
+                retired::redraw_later(window, NOT_VALID);
             }
-            ptr::write(changes.add(*length as usize - 1), ptr::read(last));
-            if *field::<*mut c_void>(*w.current_win(), window::WIN_BUFFER) == buffer {
-                *field::<i32>(*w.current_win(), 8992_usize) = *length;
+            let mut last = end + extra - 1;
+            let top = win.read(win::TOPLINE);
+            let skip = win.read(win::SKIPCOL);
+            if skip > 0
+                && (last < top
+                    || (top >= line
+                        && top < end
+                        && retired::linetabsize_eol(window, top)
+                            <= skip + retired::sms_marker_overlap(window, -1)))
+            {
+                win.write(win::SKIPCOL, 0);
+            }
+            retired::foldUpdate(window, line, last);
+            let has_folding = retired::has_folding(window);
+            let folded = has_folding && retired::fold(window, line, Some(&mut line), None, false);
+            if win.read(win::CURSOR).line == line {
+                win.write(win::CLINE_FOLDED, folded);
+            }
+            let folded = has_folding && retired::fold(window, last, None, Some(&mut last), false);
+            if win.read(win::CURSOR).line == last {
+                win.write(win::CLINE_FOLDED, folded);
+            }
+            views::invalidate_window(window, line, column, end, extra);
+            if has_folding {
+                retired::set_topline(window, win.read(win::TOPLINE));
+            }
+            if win.read(win::RELATIVENUMBER) != 0 && extra != 0 {
+                win.write(win::LAST_CURSOR_LNUM_RNU, 0);
+            }
+            if win.read(win::CURSORLINE) != 0 {
+                win.update(win::LAST_CURSORLINE, |at| {
+                    *at = adjust_cursorline(*at, line, end, extra);
+                });
             }
         }
-        if *field::<*mut c_void>(*w.current_win(), window::WIN_BUFFER) == buffer
-            && *w.visual_active()
+        let search_cursor_line = reovim_base::editor_globals::search_hl_has_cursor_lnum();
+        if window.as_ptr() == reovim_base::live_state::current_window_ptr()
+            && extra != 0
+            && search_cursor_line >= line
         {
-            retired::check_visual_pos();
+            reovim_base::editor_globals::set_search_hl_has_cursor_lnum(search_cursor_line + extra);
         }
-        let mut tab = *w.first_tab();
-        while !tab.is_null() {
-            let mut win = if tab == *w.current_tab() {
-                *w.first_win()
-            } else {
-                *field::<*mut c_void>(tab, window::TAB_FIRST)
-            };
-            while !win.is_null() {
-                if *field::<*mut c_void>(win, window::WIN_BUFFER) == buffer {
-                    let redraw = field::<i32>(win, window::WIN_REDRAW_TYPE);
-                    if !*(super::retired::global_ptr::<u8>(37)).cast::<bool>()
-                        && *redraw < views::UPD_VALID
-                    {
-                        *redraw = views::UPD_VALID;
-                    }
-                    if extra != 0 && *field::<i32>(win, REDRAW_TOP) != 0 {
-                        crate::upcalls::reovim_upcall_l6s_redraw_later(win, NOT_VALID);
-                    }
-                    let mut last = end + extra - 1;
-                    let top = *field::<i32>(win, window::WIN_TOPLINE);
-                    let skip = field::<i32>(win, window::WIN_SKIPCOL);
-                    if *skip > 0
-                        && (last < top
-                            || (top >= line
-                                && top < end
-                                && retired::linetabsize_eol(win, top)
-                                    <= *skip + retired::sms_marker_overlap(win, -1)))
-                    {
-                        *skip = 0;
-                    }
-                    retired::foldUpdate(win, line, last);
-                    let folded = retired::fold(win, line, &mut line, ptr::null_mut());
-                    if (*field::<Position>(win, w.win_cursor())).line == line {
-                        *field::<bool>(win, CURSOR_FOLDED) = folded;
-                    }
-                    let folded = retired::fold(win, last, ptr::null_mut(), &mut last);
-                    if (*field::<Position>(win, w.win_cursor())).line == last {
-                        *field::<bool>(win, CURSOR_FOLDED) = folded;
-                    }
-                    views::reovim_change_invalidate_window(
-                        win,
-                        line,
-                        column,
-                        end,
-                        extra,
-                        c.views(),
-                    );
-                    if retired::has_folding(win) {
-                        retired::set_topline(win, *field::<i32>(win, window::WIN_TOPLINE));
-                    }
-                    if *field::<i32>(win, window::WIN_RELATIVENUMBER) != 0 && extra != 0 {
-                        *field::<i32>(win, LAST_RELATIVE_LINE) = 0;
-                    }
-                    let cursorline = field::<i32>(win, LAST_CURSORLINE);
-                    if *field::<i32>(win, window::WIN_CURSORLINE) != 0 && *cursorline >= line {
-                        if *cursorline < end {
-                            *cursorline = 0;
-                        } else {
-                            *cursorline += extra;
-                        }
-                    }
-                }
-                let search_cursor_line = (super::retired::global_ptr::<u8>(38)).cast::<i32>();
-                if win == *w.current_win() && extra != 0 && *search_cursor_line >= line {
-                    *search_cursor_line += extra;
-                }
-                win = *field::<*mut c_void>(win, window::WIN_NEXT);
-            }
-            tab = *field::<*mut c_void>(tab, window::TAB_NEXT);
-        }
-        retired::set_must_redraw(views::UPD_VALID);
-        let current = *w.current_win();
-        let cursor = (*field::<Position>(current, w.win_cursor())).line;
-        if *(super::retired::global_ptr::<u8>(33)).cast::<*mut c_void>() == current
-            && *field::<*mut c_void>(current, window::WIN_BUFFER) == buffer
-            && line <= cursor
-            && end + extra.abs() > cursor
-        {
-            (*(super::retired::global_ptr::<u8>(32)).cast::<Position>()).line = 0;
-        }
+    }
+    retired::set_must_redraw(views::UPD_VALID);
+    // The folds of a window can come from an expression.
+    let current = current.or_current();
+    let cursor = current.read(win::CURSOR).line;
+    if reovim_base::live_state::last_cursormoved_window_ptr() == current.as_ptr()
+        && current.read(win::BUFFER) == buffer
+        && line <= cursor
+        && end + extra.abs() > cursor
+    {
+        reovim_base::editor_globals::LAST_CURSORMOVED.update(|p| p.line = 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn changelist_entry_decision() {
+        let p = Position {
+            line: 10,
+            col: 5,
+            extra: 0,
+        };
+        assert!(!far_apart(p, 20, 0));
+        assert!(!far_apart(p, 84, 0));
+        assert!(far_apart(p, 85, 0));
+        assert!(far_apart(p, 20, 10));
+    }
+
+    #[test]
+    fn cursorline_adjustment() {
+        assert_eq!(adjust_cursorline(3, 5, 8, 2), 3);
+        assert_eq!(adjust_cursorline(6, 5, 8, 2), 0);
+        assert_eq!(adjust_cursorline(8, 5, 8, 2), 10);
+        assert_eq!(adjust_cursorline(10, 5, 8, -2), 8);
     }
 }

@@ -1,929 +1,1114 @@
 //! Ordered NFA thread execution, including recursive and postponed assertions.
 use super::*;
-use core::sync::atomic::{AtomicI32, AtomicPtr, Ordering};
+use core::cell::RefCell;
 
 #[inline]
-unsafe fn negative(state: *const State) -> bool {
-    unsafe {
-        matches!(
-            (*state).c,
-            NFA_START_INVISIBLE_NEG
-                | NFA_START_INVISIBLE_NEG_FIRST
-                | NFA_START_INVISIBLE_BEFORE_NEG
-                | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
-        )
+fn negative(state: &State) -> bool {
+    matches!(
+        state.c,
+        NFA_START_INVISIBLE_NEG
+            | NFA_START_INVISIBLE_NEG_FIRST
+            | NFA_START_INVISIBLE_BEFORE_NEG
+            | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
+    )
+}
+fn copy_offsets(rex: &Rex<'_>, to: &mut Subs, from: &Subs) {
+    copy_sub_off(&mut to.normal, &from.normal);
+    if rex.zgroups != 0 {
+        copy_sub_off(&mut to.syntax, &from.syntax);
     }
 }
-unsafe fn copy_offsets(h: &RegexHost, to: *mut Subs, from: *mut Subs) {
-    unsafe {
-        copy_sub_off(h, &raw mut (*to).normal, &raw mut (*from).normal);
-        if (*h.rex()).zgroups != 0 {
-            copy_sub_off(h, &raw mut (*to).syntax, &raw mut (*from).syntax);
-        }
-    }
-}
-unsafe fn composing(h: &RegexHost, mut state: *mut State, current: i32, cluster_len: i32) -> bool {
-    unsafe {
-        let mut len = if legacy_composing(h, (*state).c) {
-            char_bytes(current) as i32
-        } else {
-            0
-        };
-        if (*h.rex()).icombine && len == 0 {
-            return (*state).c == current;
-        }
-        if len == 0 {
-            if current != (*state).c {
-                return false;
-            }
-            len += char_bytes(current) as i32;
-            state = (*state).out;
-        }
-        let mut chars = [0i32; 6];
-        let mut count = 0;
-        while len < cluster_len {
-            let c = utf8::reovim_utf_ptr2char((*h.rex()).input.offset(len as isize));
-            chars[count] = c;
-            count += 1;
-            len += char_bytes(c) as i32;
-            if count == chars.len() {
-                break;
+/// Gives the captures of a thread to the look-around that starts at it. A group that is open there has
+/// no end, so a back-reference in the look-around takes it as unset: nvim keeps these captures apart
+/// from those of the threads, in memory that starts out empty.
+fn lend_captures(rex: &Rex<'_>, to: &mut Subs, from: &Subs) {
+    copy_offsets(rex, to, from);
+    if rex.open_ends_matter() {
+        for group in &mut to.normal.positions {
+            if group.end == Capture::NOT_ENDED {
+                group.end = Pos::UNSET;
             }
         }
-        while (*state).c != NFA_END_COMPOSING {
-            if !chars[..count].contains(&(*state).c) {
-                return false;
+    }
+}
+/// Whether the composing characters in `state` and behind it are those of `cluster`, the text of the
+/// character `current` with what is combined with it.
+fn composing(rex: &Rex<'_>, first: Option<StateRef<'_>>, current: i32, cluster: &[u8]) -> bool {
+    let Some(first) = first else {
+        return false;
+    };
+    let mut state = Some(first);
+    let mut len = if legacy_composing(first.c) {
+        char_bytes(current)
+    } else {
+        0
+    };
+    if rex.icombine && len == 0 {
+        return first.c == current;
+    }
+    if len == 0 {
+        if current != first.c {
+            return false;
+        }
+        len += char_bytes(current);
+        state = first.next();
+    }
+    let mut chars = [0i32; 6];
+    let mut count = 0;
+    while len < cluster.len() {
+        let c = utf8::decode_with_length_slice(&cluster[len..]).1;
+        chars[count] = c;
+        count += 1;
+        len += char_bytes(c);
+        if count == chars.len() {
+            break;
+        }
+    }
+    while let Some(st) = state {
+        if st.c == NFA_END_COMPOSING {
+            break;
+        }
+        if !chars[..count].contains(&st.c) {
+            return false;
+        }
+        state = st.next();
+    }
+    true
+}
+fn ri(c: i32, flag: i16) -> bool {
+    class_tab_has(c, flag)
+}
+/// Whether the class `state` matches: `c` is the character of the step, `at` the one at the input,
+/// which is another one once a back-reference in the same step has gone on to a later line.
+fn character_class(rex: &Rex<'_>, state: i32, c: i32, at: i32) -> bool {
+    let digit = (48..=57).contains(&c);
+    match state {
+        NFA_IDENT => is_ident(c),
+        NFA_SIDENT => !digit && is_ident(c),
+        NFA_KWORD => rex.is_keyword(at),
+        NFA_SKWORD => !digit && rex.is_keyword(at),
+        NFA_FNAME => crate::regex_engine::reovim_regex_is_file(c),
+        NFA_SFNAME => !digit && crate::regex_engine::reovim_regex_is_file(c),
+        NFA_PRINT => is_print(at),
+        NFA_SPRINT => !digit && is_print(at),
+        _ => atom_matches(state, c, rex.ic),
+    }
+}
+/// The character at the input with its length. It is `step`, that of the step, unless there is a
+/// back-reference that may have gone on to a later line.
+#[inline(always)]
+fn at_input(rex: &Rex<'_>, line: &[u8], step: (usize, i32)) -> (usize, i32) {
+    if rex.backref == 0 || !rex.multi {
+        step
+    } else {
+        utf8::decode_with_length_slice(text_at(line, rex.col))
+    }
+}
+/// Whether an atom like `\d` matches `c`.
+#[inline]
+fn atom_matches(atom: i32, c: i32, ignore_case: bool) -> bool {
+    atom_class(atom).is_some_and(|(class, negated)| {
+        let either_case = ignore_case && atom >= NFA_LOWER_IC;
+        let class = if either_case { 64 | 128 } else { class };
+        c != 0 && class_tab_has(c, class) != negated
+    })
+}
+/// Whether a thread in `state` is certain to end at the ASCII character `at`, 0 at the end of the
+/// line. Such a thread changes nothing, so it need not be added. False for `at` below 0, a
+/// character that is not known yet.
+#[inline(always)]
+pub(super) fn ends_at(state: &State, at: i32, ignore_case: bool) -> bool {
+    let c = state.c;
+    if at < 0 {
+        false
+    } else if c > 0 {
+        c != at && (!ignore_case || (c < 128 && !(c as u8).eq_ignore_ascii_case(&(at as u8))))
+    } else if c == NFA_ANY {
+        at == 0
+    } else {
+        (NFA_WHITE..=NFA_NUPPER_IC).contains(&c) && !atom_matches(c, at, ignore_case)
+    }
+}
+/// What [`ends_at`] is told about the character that starts with `byte`.
+#[inline(always)]
+fn ascii_or_unknown(byte: u8) -> i32 {
+    if byte < 128 { i32::from(byte) } else { -1 }
+}
+/// Whether the user interrupted the match or its time is over.
+#[inline(always)]
+fn given_up(rex: &mut Rex<'_>) -> bool {
+    if reovim_base::editor_globals::got_int() {
+        return true;
+    }
+    if rex.deadline.is_some() {
+        rex.time_count += 1;
+        if rex.time_count == 20 {
+            rex.time_count = 0;
+            return did_time_out(rex);
+        }
+    }
+    false
+}
+
+/// Larger buffers (roughly 690+ threads at one position) are freed rather than kept.
+const SPARE_MAX_BYTES: usize = 512 * 1024;
+const MAX_KEPT_THREAD_BUFS: usize = 6;
+const MAX_KEPT_IDS_BUFS: usize = 4;
+
+/// Thread-local scratch pool for NFA execution thread lists and recursive lookaround `ids`
+/// snapshots.
+struct NfaExecScratch {
+    threads: Vec<ThreadList>,
+    ids: Vec<Vec<i32>>,
+    /// Working copies of a thread's captures and postponed look-around: one list of one slot per
+    /// nesting level.
+    copies: Vec<ThreadList>,
+}
+
+impl NfaExecScratch {
+    const fn new() -> Self {
+        Self {
+            threads: Vec::new(),
+            ids: Vec::new(),
+            copies: Vec::new(),
+        }
+    }
+
+    #[inline(always)]
+    fn take_threads(&mut self) -> ThreadList {
+        let mut threads = self.threads.pop().unwrap_or_default();
+        threads.clear();
+        threads
+    }
+
+    #[inline(always)]
+    fn keep_threads(&mut self, mut threads: ThreadList) {
+        let cap_bytes = threads.capacity() * size_of::<Thread>();
+        threads.clear();
+        if cap_bytes <= SPARE_MAX_BYTES && self.threads.len() < MAX_KEPT_THREAD_BUFS {
+            self.threads.push(threads);
+        }
+    }
+
+    #[inline(always)]
+    fn take_ids(&mut self) -> Vec<i32> {
+        let mut ids = self.ids.pop().unwrap_or_default();
+        ids.clear();
+        ids
+    }
+
+    #[inline(always)]
+    fn keep_ids(&mut self, mut ids: Vec<i32>) {
+        let cap_bytes = ids.capacity() * size_of::<i32>();
+        ids.clear();
+        if cap_bytes <= SPARE_MAX_BYTES && self.ids.len() < MAX_KEPT_IDS_BUFS {
+            self.ids.push(ids);
+        }
+    }
+}
+
+std::thread_local! {
+    static NFA_EXEC_SCRATCH: RefCell<NfaExecScratch> = const { RefCell::new(NfaExecScratch::new()) };
+}
+
+/// The character that a step looks at, and the thread that it has come to.
+#[derive(Clone, Copy)]
+struct Step {
+    /// 0 at the end of the line.
+    current: i32,
+    /// Without what is combined with it.
+    char_len: usize,
+    /// With what is combined with it, unless a state looks at the character alone; 0 at the end of
+    /// the line.
+    clen: i32,
+    idx: i32,
+}
+/// Where a thread goes on.
+#[derive(Clone, Copy)]
+struct Follow {
+    add: StateId,
+    here: bool,
+    count: i32,
+    off: i32,
+}
+impl Follow {
+    const NOWHERE: Self = Self {
+        add: StateId::NONE,
+        here: false,
+        count: 0,
+        off: 0,
+    };
+}
+/// What is known already of the thread that a step has come to.
+#[derive(Clone, Copy, Default)]
+enum Seen {
+    #[default]
+    Nothing,
+    /// The look at what the user does is done.
+    Polled,
+    /// The answer to what the state of the thread asked for is there. `m` had this many groups.
+    Answered { used: i32 },
+    /// The result of the look-around that the thread had put off is there.
+    Postponed(Follow),
+}
+/// Where `run` goes on.
+#[derive(Clone, Copy)]
+enum Phase {
+    /// With the states that the pattern starts with.
+    Begin,
+    /// Behind a step, `polled` after the look at what the user does.
+    Between { polled: bool },
+    /// In a step.
+    Thread(Step, Seen),
+}
+/// What `run` can not do while the line is lent to it, because it can read another line, run code
+/// of the user or start another execution. The caller does it and runs on.
+#[derive(Default)]
+enum Need {
+    /// Nothing: the execution is over.
+    #[default]
+    Nothing,
+    /// A look at what the user does.
+    Poll,
+    /// The next line.
+    NextLine,
+    /// The result of the look-around at this state, which was put off at `from`.
+    Around { state: StateId, from: Option<Pos> },
+    /// The length of the text at the input that the back-reference at this state matches, or
+    /// `OTHER_TEXT`. Its group is not only in this line.
+    BackReference(StateId),
+    /// Whether the input is where the state wants it to a mark.
+    Mark(StateId),
+    /// Whether the input is in this block.
+    Block(VisualBlock),
+}
+/// An execution of the pattern from one state on.
+struct Frame {
+    start: StateId,
+    /// The threads at the input and those behind it, which change places in each step.
+    lists: [StateList; 2],
+    /// Whether the threads at the input are in the second list.
+    second: bool,
+    /// The captures and the postponed look-around of the thread that is looked at.
+    copy: ThreadList,
+    /// The marks of the states while a look-around uses them.
+    ids: Vec<i32>,
+    /// A thread takes the end of the line.
+    next_line: bool,
+    phase: Phase,
+    /// The answer to what `run` needed last.
+    answer: i32,
+}
+impl Frame {
+    fn new(rex: &Rex<'_>, prog: &NfaProgram, start: StateId) -> Self {
+        let len = prog.states.count() as i32 + 1;
+        let ends_matter = rex.open_ends_matter();
+        NFA_EXEC_SCRATCH.with(|cell| {
+            let mut pool = cell.borrow_mut();
+            let mut copy = pool.copies.pop().unwrap_or_default();
+            copy.clear();
+            copy.start(ends_matter);
+            copy.add(StateId::NONE);
+            let mut list = |id| {
+                let mut threads = pool.take_threads();
+                threads.start(ends_matter);
+                StateList {
+                    threads,
+                    len,
+                    id,
+                    has_pim: 0,
+                    at: -1,
+                    left_out: false,
+                    current: None,
+                }
+            };
+            Self {
+                start,
+                lists: [list(rex.listid + 1), list(0)],
+                second: false,
+                copy,
+                ids: pool.take_ids(),
+                next_line: false,
+                phase: Phase::Begin,
+                answer: 0,
             }
-            state = (*state).out;
-        }
-        true
+        })
     }
-}
-unsafe fn ri(h: &RegexHost, c: i32, flag: i16) -> bool {
-    unsafe { (0..256).contains(&c) && *h.class_tab().add(c as usize) & flag != 0 }
-}
-unsafe fn character_class(h: &RegexHost, state: i32, c: i32) -> bool {
-    unsafe {
-        let digit = (48..=57).contains(&c);
-        match state {
-            NFA_IDENT => h.is_ident(c),
-            NFA_SIDENT => !digit && h.is_ident(c),
-            NFA_KWORD => h.word_text((*h.rex()).input, (*h.rex()).buf),
-            NFA_SKWORD => !digit && h.word_text((*h.rex()).input, (*h.rex()).buf),
-            NFA_FNAME => crate::regex_engine::reovim_regex_is_file(c),
-            NFA_SFNAME => !digit && crate::regex_engine::reovim_regex_is_file(c),
-            NFA_PRINT => h.is_print(c),
-            NFA_SPRINT => !digit && h.is_print(c),
-            NFA_WHITE => matches!(c, 9 | 32),
-            NFA_NWHITE => c != 0 && !matches!(c, 9 | 32),
-            NFA_DIGIT => ri(h, c, 1),
-            NFA_NDIGIT => c != 0 && !ri(h, c, 1),
-            NFA_HEX => ri(h, c, 2),
-            NFA_NHEX => c != 0 && !ri(h, c, 2),
-            NFA_OCTAL => ri(h, c, 4),
-            NFA_NOCTAL => c != 0 && !ri(h, c, 4),
-            NFA_WORD => ri(h, c, 8),
-            NFA_NWORD => c != 0 && !ri(h, c, 8),
-            NFA_HEAD => ri(h, c, 16),
-            NFA_NHEAD => c != 0 && !ri(h, c, 16),
-            NFA_ALPHA => ri(h, c, 32),
-            NFA_NALPHA => c != 0 && !ri(h, c, 32),
-            NFA_LOWER => ri(h, c, 64),
-            NFA_NLOWER => c != 0 && !ri(h, c, 64),
-            NFA_UPPER => ri(h, c, 128),
-            NFA_NUPPER => c != 0 && !ri(h, c, 128),
-            NFA_LOWER_IC => ri(h, c, 64) || ((*h.rex()).ic && ri(h, c, 128)),
-            NFA_NLOWER_IC => c != 0 && !(ri(h, c, 64) || ((*h.rex()).ic && ri(h, c, 128))),
-            NFA_UPPER_IC => ri(h, c, 128) || ((*h.rex()).ic && ri(h, c, 64)),
-            NFA_NUPPER_IC => c != 0 && !(ri(h, c, 128) || ((*h.rex()).ic && ri(h, c, 64))),
-            _ => false,
+
+    /// The thread that the step has come to.
+    fn thread(&self) -> Option<&Thread> {
+        match self.phase {
+            Phase::Thread(step, _) => {
+                let list = &self.lists[usize::from(self.second)];
+                list.threads.get(step.idx as usize)
+            }
+            _ => None,
         }
     }
+
+    /// Hands the room of the lists back for the next execution.
+    fn keep(self) {
+        let [list0, list1] = self.lists;
+        NFA_EXEC_SCRATCH.with(|cell| {
+            let mut pool = cell.borrow_mut();
+            pool.keep_threads(list0.threads);
+            pool.keep_threads(list1.threads);
+            pool.keep_ids(self.ids);
+            if pool.copies.len() < MAX_KEPT_IDS_BUFS {
+                pool.copies.push(self.copy);
+            }
+        });
+    }
 }
-unsafe fn interrupted(h: &RegexHost) -> bool {
-    unsafe {
-        reg_breakcheck(h);
-        if *h.got_int() {
+
+/// Executes `prog` from the state `start` on at the input: 1 for a match, whose captures are in
+/// `submatch`, 0 for none, -1 when it was given up. `m` has the captures of a look-around.
+pub(super) fn nfa_regmatch(
+    rex: &mut Rex<'_>,
+    prog: &NfaProgram,
+    start: StateId,
+    submatch: &mut Subs,
+    m: &mut Subs,
+) -> i32 {
+    reg_breakcheck(rex);
+    if reovim_base::editor_globals::got_int() || did_time_out(rex) {
+        return 0;
+    }
+    matched_set(0);
+    let mut frame = Frame::new(rex, prog, start);
+    loop {
+        let need = with_line(rex, |rex, line| {
+            run(&mut frame, rex, line, prog, submatch, m)
+        });
+        match need {
+            Need::Nothing => break,
+            Need::Poll => poll_breakcheck(),
+            Need::NextLine => to_next_line(rex),
+            Need::Around { state, from } => {
+                frame.answer =
+                    recursive_regmatch(rex, state, from, prog, submatch, m, &mut frame.ids);
+            }
+            Need::BackReference(state) => {
+                let group = prog.states[state].c;
+                frame.answer = frame.thread().map_or(OTHER_TEXT, |thread| {
+                    captured(&thread.subs.normal, group)
+                        .and_then(|group| match_over_lines(rex, group.start, group.end))
+                        .unwrap_or(OTHER_TEXT)
+                });
+            }
+            Need::Mark(state) => frame.answer = i32::from(at_mark(rex, &prog.states[state])),
+            Need::Block(block) => {
+                let col = rex.col;
+                frame.answer = i32::from(in_visual_block(rex, col, &block));
+            }
+        }
+    }
+    frame.keep();
+    matched_get()
+}
+
+/// Whether the input is at, before or behind the mark, as the state wants it. Can read lines.
+fn at_mark(rex: &Rex<'_>, node: &State) -> bool {
+    let order = match node.c {
+        NFA_MARK_GT => core::cmp::Ordering::Less,
+        NFA_MARK_LT => core::cmp::Ordering::Greater,
+        _ => core::cmp::Ordering::Equal,
+    };
+    mark_order(rex, node.val) == Some(order)
+}
+
+/// Whether the input is at, before or behind the column of the screen that the state has.
+fn at_screen_column(rex: &Rex<'_>, node: &State, line: &[u8]) -> bool {
+    use reovim_base::typed_refs::buf;
+    let op = node.c - NFA_VCOL;
+    let col = rex.col;
+    if op != 1 && col > node.val.wrapping_mul(21) {
+        return false;
+    }
+    let Some((window, buffer)) = rex
+        .live_window()
+        .and_then(|window| Some((window, window.buffer()?)))
+    else {
+        return false;
+    };
+    if op == 1 && col - 1 > node.val && col > 100 {
+        let tabstop = buffer.read(buf::TABSTOP_VALUE).max(4);
+        if i64::from(col) > i64::from(node.val) * tabstop {
             return true;
         }
-        if !(*h.time_limit()).is_null() {
-            *h.time_count() += 1;
-            if *h.time_count() == 20 {
-                *h.time_count() = 0;
-                return nfa_did_time_out(h) != 0;
-            }
+    }
+    let cells = cells_before(rex, window, buffer, line);
+    nfa_re_num_cmp(node.val as u64, op, cells as u64 + 1)
+}
+
+/// Whether the character `current`, which `cluster` starts with, is in the collection at `node`.
+fn in_collection(
+    rex: &Rex<'_>,
+    states: &States,
+    node: &State,
+    current: i32,
+    cluster: &[u8],
+) -> bool {
+    let positive = node.c == NFA_START_COLL;
+    let mut item = node.out;
+    loop {
+        if states[item].c == NFA_COMPOSING {
+            return composing(rex, states.get(states[node.out].out), current, cluster);
         }
-        false
+        if states[item].c == NFA_END_COLL {
+            return !positive;
+        }
+        let found = if states[item].c == NFA_RANGE_MIN {
+            let low = states[item].val;
+            item = states[item].out;
+            let high = states[item].val;
+            (low..=high).contains(&current) || (rex.ic && range_contains_folded(low, high, current))
+        } else if states[item].c < 0 {
+            check_char_class(rex, states[item].c, current) != 0
+        } else {
+            current == states[item].c
+                || (rex.ic && literal_fold(current) == literal_fold(states[item].c))
+        };
+        if found {
+            return positive;
+        }
+        item = states[item].out;
     }
 }
 
-/// Thread buffers of the two state lists, kept between `nfa_regmatch` calls instead of
-/// allocating and freeing both on every call (upstream allocates them per call).
-///
-/// A nested call (recursive assertion) finds a slot already taken and allocates its own buffer.
-/// A spare buffer of another size is resized to the new list length (see `nfa_regmatch`).
-struct SpareList {
-    threads: AtomicPtr<Thread>,
-    len: AtomicI32,
-}
-/// Larger buffers (patterns of roughly 690+ states) are freed rather than kept.
-const SPARE_MAX_BYTES: usize = 512 * 1024;
-static SPARE_LISTS: [SpareList; 2] = [const {
-    SpareList {
-        threads: AtomicPtr::new(ptr::null_mut()),
-        len: AtomicI32::new(0),
-    }
-}; 2];
-impl SpareList {
-    /// Takes the kept buffer and its capacity (null when empty or in use by an outer call).
-    fn take(&self) -> (*mut Thread, i32) {
-        let threads = self.threads.swap(ptr::null_mut(), Ordering::Relaxed);
-        (threads, self.len.load(Ordering::Relaxed))
-    }
-    /// Keeps `threads` for the next call and returns the buffer to free instead (the previous
-    /// one when a nested call refilled the slot, or `threads` itself when it is too large).
-    fn keep(&self, threads: *mut Thread, len: i32) -> *mut Thread {
-        if len as usize * size_of::<Thread>() > SPARE_MAX_BYTES {
-            return threads;
+/// Steps through `line`, the one of the input, until the execution is over or needs what can not be
+/// had while the line is lent.
+fn run(
+    frame: &mut Frame,
+    rex: &mut Rex<'_>,
+    line: &[u8],
+    prog: &NfaProgram,
+    submatch: &mut Subs,
+    m: &mut Subs,
+) -> Need {
+    let states = &prog.states;
+    let ends_matter = rex.open_ends_matter();
+    let known_at = |byte: u8| {
+        if prog.independent {
+            ascii_or_unknown(byte)
+        } else {
+            -1
         }
-        let previous = self.threads.swap(threads, Ordering::Relaxed);
-        self.len.store(len, Ordering::Relaxed);
-        previous
-    }
-}
-
-pub(super) unsafe fn nfa_regmatch(
-    h: &RegexHost,
-    prog: *mut NfaProg,
-    start: *mut State,
-    submatch: *mut Subs,
-    m: *mut Subs,
-) -> i32 {
-    unsafe {
-        reg_breakcheck(h);
-        if *h.got_int() || nfa_did_time_out(h) != 0 {
-            return 0;
-        }
-        *h.matched() = 0;
-        let len = (*prog).states + 1;
-        let mut lists: [StateList; 2] = core::mem::zeroed();
-        let mut caps = [0i32; 2];
-        for ((list, spare), cap) in lists.iter_mut().zip(&SPARE_LISTS).zip(&mut caps) {
-            let (threads, capacity) = spare.take();
-            let bytes = len as usize * size_of::<Thread>();
-            // `list.len` stays upstream's `nstate + 1` so growth and 'maxmempattern' (E363)
-            // behave identically to C, while a larger spare buffer is reused without realloc.
-            if threads.is_null() {
-                list.threads = h.alloc(bytes).cast();
-                *cap = len;
-            } else if capacity >= len {
-                list.threads = threads;
-                *cap = capacity;
-            } else {
-                list.threads =
-                    crate::regex_engine::reovim_regex_realloc(threads.cast(), bytes).cast();
-                *cap = len;
-            }
-            list.len = len;
-        }
-        lists[0].id = (*h.rex()).listid + 1;
-        let top = (*start).c == NFA_MOPEN;
-        let mut ids = ptr::null_mut();
-        let mut ids_len = 0;
-        let mut flag = 0;
-        let mut next_line = false;
-        'execute: {
-            let r = if top {
-                if (*h.rex()).single.is_null() {
-                    (*m).normal.positions.multi[0].start_line = (*h.rex()).line_number;
-                    (*m).normal.positions.multi[0].start_col =
-                        (*h.rex()).input.offset_from((*h.rex()).line) as i32;
-                    (*m).normal.original_col = (*m).normal.positions.multi[0].start_col;
+    };
+    let Frame {
+        start,
+        answer,
+        lists: [list0, list1],
+        second,
+        copy,
+        next_line,
+        phase: frame_phase,
+        ..
+    } = frame;
+    let (start, answer) = (*start, *answer);
+    let top = states[start].c == NFA_MOPEN;
+    let first_bytes = Some(&prog.first_bytes).filter(|set| top && set.known() && !rex.icombine);
+    let Some(copy) = copy.first_mut() else {
+        return Need::Nothing;
+    };
+    let (mut this, mut next) = if *second {
+        (list1, list0)
+    } else {
+        (list0, list1)
+    };
+    let mut phase = *frame_phase;
+    loop {
+        let (step, mut seen) = match phase {
+            Phase::Thread(step, seen) => (step, seen),
+            Phase::Begin | Phase::Between { .. } => {
+                if let Phase::Between { polled } = phase {
+                    if !polled && poll_due(rex) {
+                        *frame_phase = Phase::Between { polled: true };
+                        return Need::Poll;
+                    }
+                    if given_up(rex) {
+                        return Need::Nothing;
+                    }
+                    core::mem::swap(&mut this, &mut next);
+                    *second = !*second;
                 } else {
-                    (*m).normal.positions.single[0].start = (*h.rex()).input;
+                    this.at = known_at(byte_at(line, rex.col));
+                    let first = if top {
+                        let here = rex.place();
+                        m.normal.positions[0].start = here;
+                        m.normal.original_col = here.col;
+                        m.normal.used = 1;
+                        states[start].out
+                    } else {
+                        start
+                    };
+                    if !addstate(rex, this, states.at(first), m, None, 0) {
+                        matched_set(-1);
+                        return Need::Nothing;
+                    }
                 }
-                (*m).normal.used = 1;
-                addstate(h, &mut lists[0], (*start).out, m, ptr::null_mut(), 0)
-            } else {
-                addstate(h, &mut lists[0], start, m, ptr::null_mut(), 0)
-            };
-            if r.is_null() {
-                *h.matched() = -1;
-                break 'execute;
-            }
-            loop {
-                let this = &raw mut lists[flag];
-                flag ^= 1;
-                let next = &raw mut lists[flag];
-                (*next).n = 0;
-                (*next).has_pim = 0;
-                (*h.rex()).listid += 1;
-                if (*prog).engine_number == 0 && (*h.rex()).listid >= 100000 {
-                    *h.matched() = -1;
-                    break 'execute;
+                next.threads.clear();
+                next.has_pim = 0;
+                next.left_out = false;
+                rex.listid += 1;
+                if prog.automatic && rex.listid - prog.used_lists.get() >= 100000 {
+                    matched_set(-1);
+                    return Need::Nothing;
                 }
-                (*this).id = (*h.rex()).listid;
-                (*next).id = (*h.rex()).listid + 1;
-                if (*this).n == 0 {
-                    break;
+                this.id = rex.listid;
+                next.id = rex.listid + 1;
+                if this.threads.is_empty() && !this.left_out {
+                    return Need::Nothing;
                 }
-                let (char_len, current) = utf8::decode_with_length((*h.rex()).input);
-                let mut clen = if current == 0 {
+                let text = text_at(line, rex.col);
+                let (char_len, current) = match text.first() {
+                    Some(&byte) if byte < 128 => (1, i32::from(byte)),
+                    _ => utf8::decode_with_length_slice(text),
+                };
+                let clen = if current == 0 {
                     0
-                } else if *(*h.rex()).input.add(char_len) < 128 {
-                    // No non-ASCII suffix means the decoded character ends this cluster.
-                    char_len as i32
                 } else {
-                    reovim_base::grapheme::decoded_cluster::<false>(
-                        (*h.rex()).input,
-                        usize::MAX,
-                        (char_len, current),
-                        crate::regex_engine::utf8proc_grapheme_break_stateful,
-                        arabic_enabled(h),
-                    ) as i32
+                    cluster_len(text, (char_len, current))
+                };
+                // Where a character with others combined with it ends depends on the state.
+                next.at = if clen > 0 && clen == char_len {
+                    known_at(text.get(char_len).copied().unwrap_or(0))
+                } else {
+                    -1
                 };
                 if current == 0 {
-                    clen = 0;
-                    next_line = false;
+                    *next_line = false;
                 }
-                let mut idx = 0;
-                let mut finished = false;
-                while idx < (*this).n {
-                    if interrupted(h) {
-                        break;
-                    }
-                    let thread = (*this).threads.add(idx as usize);
-                    let state = (*thread).state;
-                    let c = (*state).c;
-                    let mut add = ptr::null_mut();
-                    let mut here = false;
-                    let mut count = 0;
-                    let mut off = 0;
-                    match c {
-                        NFA_MATCH => {
-                            if !(*h.rex()).icombine
-                                && (*h.rex()).input != (*h.rex()).line
-                                && legacy_composing(h, current)
-                            {
-                                idx += 1;
-                                continue;
-                            }
-                            *h.matched() = 1;
-                            copy_sub(
-                                h,
-                                &raw mut (*submatch).normal,
-                                &raw mut (*thread).subs.normal,
-                            );
-                            if (*h.rex()).zgroups != 0 {
-                                copy_sub(
-                                    h,
-                                    &raw mut (*submatch).syntax,
-                                    &raw mut (*thread).subs.syntax,
-                                );
-                            }
-                            if (*next).n == 0 {
-                                clen = 0;
-                            }
-                            finished = true;
-                            break;
-                        }
-                        NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG | NFA_END_PATTERN => {
-                            let end = *h.end_position();
-                            if !end.is_null()
-                                && if (*h.rex()).single.is_null() {
-                                    (*h.rex()).line_number != (*end).location.pos.line
-                                        || (*h.rex()).input.offset_from((*h.rex()).line) as i32
-                                            != (*end).location.pos.col
-                                } else {
-                                    (*h.rex()).input != (*end).location.ptr
-                                }
-                            {
-                                idx += 1;
-                                continue;
-                            }
-                            if c != NFA_END_INVISIBLE_NEG {
-                                copy_sub(h, &raw mut (*m).normal, &raw mut (*thread).subs.normal);
-                                if (*h.rex()).zgroups != 0 {
-                                    copy_sub(
-                                        h,
-                                        &raw mut (*m).syntax,
-                                        &raw mut (*thread).subs.syntax,
-                                    );
-                                }
-                            }
-                            *h.matched() = 1;
-                            if (*next).n == 0 {
-                                clen = 0;
-                            }
-                            finished = true;
-                            break;
-                        }
-                        NFA_START_INVISIBLE..=NFA_START_INVISIBLE_BEFORE_NEG_FIRST => {
-                            if (*thread).pim.result != 0
-                                || matches!(
-                                    c,
-                                    NFA_START_INVISIBLE_FIRST
-                                        | NFA_START_INVISIBLE_NEG_FIRST
-                                        | NFA_START_INVISIBLE_BEFORE_FIRST
-                                        | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
-                                )
-                            {
-                                let used = (*m).normal.used;
-                                copy_offsets(h, m, &raw mut (*thread).subs);
-                                let result = recursive_regmatch(
-                                    h,
-                                    state,
-                                    ptr::null_mut(),
-                                    prog,
-                                    submatch,
-                                    m,
-                                    &mut ids,
-                                    &mut ids_len,
-                                );
-                                if result == -1 {
-                                    *h.matched() = -1;
-                                    break 'execute;
-                                }
-                                if result != i32::from(negative(state)) {
-                                    copy_offsets(h, &raw mut (*thread).subs, m);
-                                    copy_ze_off(
-                                        h,
-                                        &raw mut (*thread).subs.normal,
-                                        &raw mut (*m).normal,
-                                    );
-                                    here = true;
-                                    add = (*(*state).out1).out;
-                                }
-                                (*m).normal.used = used;
-                            } else {
-                                let mut pim: Pim = core::mem::zeroed();
-                                pim.state = state;
-                                pim.result = 1;
-                                pim.end = if (*h.rex()).single.is_null() {
-                                    Location {
-                                        pos: Pos {
-                                            line: (*h.rex()).line_number,
-                                            col: (*h.rex()).input.offset_from((*h.rex()).line)
-                                                as i32,
-                                        },
-                                    }
-                                } else {
-                                    Location {
-                                        ptr: (*h.rex()).input,
-                                    }
-                                };
-                                if addstate_here(
-                                    h,
-                                    this,
-                                    (*(*state).out1).out,
-                                    &raw mut (*thread).subs,
-                                    &mut pim,
-                                    &mut idx,
-                                )
-                                .is_null()
-                                {
-                                    *h.matched() = -1;
-                                    break 'execute;
-                                }
-                            }
-                        }
-                        NFA_START_PATTERN => {
-                            let skip = (*(*state).out1).out;
-                            if state_in_list(h, next, skip, &raw mut (*thread).subs)
-                                || state_in_list(h, next, (*skip).out, &raw mut (*thread).subs)
-                                || state_in_list(h, this, (*skip).out, &raw mut (*thread).subs)
-                            {
-                                idx += 1;
-                                continue;
-                            }
-                            copy_offsets(h, m, &raw mut (*thread).subs);
-                            let result = recursive_regmatch(
-                                h,
-                                state,
-                                ptr::null_mut(),
-                                prog,
-                                submatch,
-                                m,
-                                &mut ids,
-                                &mut ids_len,
-                            );
-                            if result == -1 {
-                                *h.matched() = -1;
-                                break 'execute;
-                            }
-                            if result != 0 {
-                                copy_offsets(h, &raw mut (*thread).subs, m);
-                                let n = if (*h.rex()).single.is_null() {
-                                    (*m).normal.positions.multi[0].end_col
-                                        - (*h.rex()).input.offset_from((*h.rex()).line) as i32
-                                } else {
-                                    (*m).normal.positions.single[0]
-                                        .end
-                                        .offset_from((*h.rex()).input)
-                                        as i32
-                                };
-                                if n == 0 {
-                                    here = true;
-                                    add = (*skip).out;
-                                } else if n <= clen {
-                                    add = (*skip).out;
-                                    off = clen;
-                                } else {
-                                    add = skip;
-                                    off = n;
-                                    count = n - clen;
-                                }
-                            }
-                        }
-                        NFA_BOL => {
-                            if (*h.rex()).input == (*h.rex()).line {
-                                here = true;
-                                add = (*state).out;
-                            }
-                        }
-                        NFA_EOL => {
-                            if current == 0 {
-                                here = true;
-                                add = (*state).out;
-                            }
-                        }
-                        NFA_BOW => {
-                            if current != 0 {
-                                let class = crate::regex_engine::reovim_regex_class(
-                                    (*h.rex()).input,
-                                    (*h.rex()).buf,
-                                );
-                                if class > 1 && reg_prev_class(h) != class {
-                                    here = true;
-                                    add = (*state).out;
-                                }
-                            }
-                        }
-                        NFA_EOW => {
-                            if (*h.rex()).input != (*h.rex()).line {
-                                let class = crate::regex_engine::reovim_regex_class(
-                                    (*h.rex()).input,
-                                    (*h.rex()).buf,
-                                );
-                                let prev = reg_prev_class(h);
-                                if class != prev && prev > 1 {
-                                    here = true;
-                                    add = (*state).out;
-                                }
-                            }
-                        }
-                        NFA_BOF => {
-                            if (*h.rex()).line_number == 0
-                                && (*h.rex()).input == (*h.rex()).line
-                                && (!(*h.rex()).single.is_null() || (*h.rex()).first == 1)
-                            {
-                                here = true;
-                                add = (*state).out;
-                            }
-                        }
-                        NFA_EOF => {
-                            if (*h.rex()).line_number == (*h.rex()).maxline && current == 0 {
-                                here = true;
-                                add = (*state).out;
-                            }
-                        }
-                        NFA_COMPOSING => {
-                            if composing(h, (*state).out, current, clen) {
-                                add = (*(*state).out1).out;
-                                off = clen;
-                            }
-                        }
-                        NFA_NEWL => {
-                            if current == 0
-                                && !(*h.rex()).linebreak
-                                && (*h.rex()).single.is_null()
-                                && (*h.rex()).line_number <= (*h.rex()).maxline
-                            {
-                                next_line = true;
-                                add = (*state).out;
-                                off = -1;
-                            } else if current == 10 && (*h.rex()).linebreak {
-                                add = (*state).out;
-                                off = 1;
-                            }
-                        }
-                        NFA_START_COLL | NFA_START_NEG_COLL => {
-                            if current == 0 {
-                                idx += 1;
-                                continue;
-                            }
-                            let mut item = (*state).out;
-                            let positive = c == NFA_START_COLL;
-                            let matched;
-                            loop {
-                                if (*item).c == NFA_COMPOSING {
-                                    matched = composing(h, (*(*state).out).out, current, clen);
-                                    break;
-                                }
-                                if (*item).c == NFA_END_COLL {
-                                    matched = !positive;
-                                    break;
-                                }
-                                let found = if (*item).c == NFA_RANGE_MIN {
-                                    let low = (*item).val;
-                                    item = (*item).out;
-                                    let high = (*item).val;
-                                    if (low..=high).contains(&current) {
-                                        true
-                                    } else if (*h.rex()).ic {
-                                        range_contains_folded(h, low, high, current)
-                                    } else {
-                                        false
-                                    }
-                                } else if (*item).c < 0 {
-                                    check_char_class(h, (*item).c, current) != 0
-                                } else {
-                                    current == (*item).c
-                                        || ((*h.rex()).ic
-                                            && literal_fold(h, current)
-                                                == literal_fold(h, (*item).c))
-                                };
-                                if found {
-                                    matched = positive;
-                                    break;
-                                }
-                                item = (*item).out;
-                            }
-                            if matched {
-                                add = (*(*state).out1).out;
-                                off = clen;
-                            }
-                        }
-                        NFA_ANY => {
-                            if current > 0 {
-                                add = (*state).out;
-                                off = clen;
-                            }
-                        }
-                        NFA_ANY_COMPOSING => {
-                            if legacy_composing(h, current) {
-                                off = clen;
-                            } else {
-                                here = true;
-                            }
-                            add = (*state).out;
-                        }
-                        NFA_IDENT..=NFA_NUPPER_IC => {
-                            if character_class(h, c, current) {
-                                add = (*state).out;
-                                off = clen;
-                            }
-                        }
-                        NFA_BACKREF1..=NFA_ZREF9 => {
-                            let mut n = 0;
-                            let result = if c <= NFA_BACKREF9 {
-                                match_backref(
-                                    h,
-                                    &raw mut (*thread).subs.normal,
-                                    c - NFA_BACKREF1 + 1,
-                                    &mut n,
-                                )
-                            } else {
-                                match_zref(h, c - NFA_ZREF1 + 1, &mut n)
-                            };
-                            if result != 0 {
-                                if n == 0 {
-                                    here = true;
-                                    add = (*(*state).out).out;
-                                } else if n <= clen {
-                                    add = (*(*state).out).out;
-                                    off = clen;
-                                } else {
-                                    add = (*state).out;
-                                    off = n;
-                                    count = n - clen;
-                                }
-                            }
-                        }
-                        NFA_SKIP => {
-                            if (*thread).count - clen <= 0 {
-                                add = (*state).out;
-                                off = clen;
-                            } else {
-                                add = state;
-                                count = (*thread).count - clen;
-                            }
-                        }
-                        NFA_LNUM..=NFA_LNUM_LT => {
-                            if (*h.rex()).single.is_null()
-                                && nfa_re_num_cmp(
-                                    h,
-                                    (*state).val as u64,
-                                    c - NFA_LNUM,
-                                    ((*h.rex()).line_number as u64)
-                                        .wrapping_add((*h.rex()).first as u64),
-                                )
-                            {
-                                here = true;
-                                add = (*state).out;
-                            }
-                        }
-                        NFA_COL..=NFA_COL_LT => {
-                            if nfa_re_num_cmp(
-                                h,
-                                (*state).val as u64,
-                                c - NFA_COL,
-                                (*h.rex()).input.offset_from((*h.rex()).line) as u64 + 1,
-                            ) {
-                                here = true;
-                                add = (*state).out;
-                            }
-                        }
-                        NFA_VCOL..=NFA_VCOL_LT => {
-                            let op = c - NFA_VCOL;
-                            let col = (*h.rex()).input.offset_from((*h.rex()).line) as i32;
-                            if op != 1 && col > (*state).val.wrapping_mul(21) {
-                                idx += 1;
-                                continue;
-                            }
-                            let win = if (*h.rex()).win.is_null() {
-                                *h.current_win()
-                            } else {
-                                (*h.rex()).win
-                            };
-                            let buffer = *win
-                                .cast::<u8>()
-                                .add(h.window_buffer())
-                                .cast::<*mut c_void>();
-                            let mut found = false;
-                            if op == 1 && col - 1 > (*state).val && col > 100 {
-                                let ts =
-                                    (*buffer.cast::<u8>().add(h.buffer_tabstop()).cast::<i64>())
-                                        .max(4);
-                                found = col as i64 > (*state).val as i64 * ts;
-                            }
-                            if !found {
-                                let mut line = if (*h.rex()).single.is_null() {
-                                    (*h.rex()).first + (*h.rex()).line_number
-                                } else {
-                                    1
-                                };
-                                if (*h.rex()).single.is_null()
-                                    && (line <= 0
-                                        || line
-                                            > *buffer
-                                                .cast::<u8>()
-                                                .add(h.buffer_line_count())
-                                                .cast::<i32>())
-                                {
-                                    line = 1;
-                                }
-                                let vcol = crate::regex_engine::reovim_regex_virtual_width(
-                                    win,
-                                    line,
-                                    (*h.rex()).line,
-                                    col,
-                                );
-                                found = nfa_re_num_cmp(h, (*state).val as u64, op, vcol as u64 + 1);
-                            }
-                            if found {
-                                here = true;
-                                add = (*state).out;
-                            }
-                        }
-                        NFA_MARK..=NFA_MARK_LT => {
-                            let col = if (*h.rex()).single.is_null() {
-                                (*h.rex()).input.offset_from((*h.rex()).line)
-                            } else {
-                                0
-                            };
-                            let mut pos = Pos { line: 0, col: 0 };
-                            let exists = h.mark_position((*h.rex()).buf, (*state).val, &mut pos);
-                            if (*h.rex()).single.is_null() {
-                                (*h.rex()).line = line(h, (*h.rex()).line_number);
-                                (*h.rex()).input = (*h.rex()).line.offset(col);
-                            }
-                            if exists && pos.line > 0 {
-                                let line = (*h.rex()).line_number + (*h.rex()).first;
-                                let col = if pos.line == line && pos.col == i32::MAX {
-                                    line_len(h, pos.line - (*h.rex()).first)
-                                } else {
-                                    pos.col
-                                };
-                                let expected = if pos.line == line {
-                                    let current =
-                                        (*h.rex()).input.offset_from((*h.rex()).line) as i32;
-                                    if col == current {
-                                        NFA_MARK
-                                    } else if col < current {
-                                        NFA_MARK_GT
-                                    } else {
-                                        NFA_MARK_LT
-                                    }
-                                } else if pos.line < line {
-                                    NFA_MARK_GT
-                                } else {
-                                    NFA_MARK_LT
-                                };
-                                if c == expected {
-                                    here = true;
-                                    add = (*state).out;
-                                }
-                            }
-                        }
-                        NFA_CURSOR => {
-                            if !(*h.rex()).win.is_null() {
-                                let cursor = (*h.rex())
-                                    .win
-                                    .cast::<u8>()
-                                    .add(h.window_cursor())
-                                    .cast::<Pos>();
-                                if (*h.rex()).line_number + (*h.rex()).first == (*cursor).line
-                                    && (*h.rex()).input.offset_from((*h.rex()).line) as i32
-                                        == (*cursor).col
-                                {
-                                    here = true;
-                                    add = (*state).out;
-                                }
-                            }
-                        }
-                        NFA_VISUAL => {
-                            if reg_match_visual(h) {
-                                here = true;
-                                add = (*state).out;
-                            }
-                        }
-                        NFA_MOPEN1..=NFA_MOPEN9
-                        | NFA_ZOPEN..=NFA_ZOPEN9
-                        | NFA_NOPEN
-                        | NFA_ZSTART => {}
-                        _ => {
-                            let found = c == current
-                                || ((*h.rex()).ic
-                                    && literal_fold(h, c) == literal_fold(h, current));
-                            if found {
-                                if !(*h.rex()).icombine {
-                                    clen = if *(*h.rex()).input == 0 {
-                                        0
-                                    } else {
-                                        char_len as i32
-                                    };
-                                }
-                                add = (*state).out;
-                                off = clen;
-                            }
-                        }
-                    }
-                    if !add.is_null() {
-                        let mut pim = if (*thread).pim.result == 0 {
-                            ptr::null_mut()
-                        } else {
-                            &raw mut (*thread).pim
-                        };
-                        if !pim.is_null() && (clen == 0 || match_follows(add, 0)) {
-                            let result = if (*pim).result == 1 {
-                                let result = recursive_regmatch(
-                                    h,
-                                    (*pim).state,
-                                    pim,
-                                    prog,
-                                    submatch,
-                                    m,
-                                    &mut ids,
-                                    &mut ids_len,
-                                );
-                                (*pim).result = if result != 0 { 2 } else { 3 };
-                                if result != i32::from(negative((*pim).state)) {
-                                    copy_offsets(h, &raw mut (*pim).subs, m);
-                                }
-                                result
-                            } else {
-                                i32::from((*pim).result == 2)
-                            };
-                            if result != i32::from(negative((*pim).state)) {
-                                copy_offsets(h, &raw mut (*thread).subs, &raw mut (*pim).subs);
-                            } else {
-                                idx += 1;
-                                continue;
-                            }
-                            pim = ptr::null_mut();
-                        }
-                        let mut saved_pim: Pim;
-                        if pim == &raw mut (*thread).pim {
-                            saved_pim = core::mem::zeroed();
-                            copy_pim(h, &mut saved_pim, pim);
-                            pim = &mut saved_pim;
-                        }
-                        let r = if here {
-                            addstate_here(h, this, add, &raw mut (*thread).subs, pim, &mut idx)
-                        } else {
-                            let r = addstate(h, next, add, &raw mut (*thread).subs, pim, off);
-                            if count > 0 {
-                                (*(*next).threads.add((*next).n as usize - 1)).count = count;
-                            }
-                            r
-                        };
-                        if r.is_null() {
-                            *h.matched() = -1;
-                            break 'execute;
-                        }
-                    }
-                    idx += 1;
+                let step = Step {
+                    current,
+                    char_len,
+                    clen: clen as i32,
+                    idx: 0,
+                };
+                (step, Seen::Nothing)
+            }
+        };
+        let Step {
+            current,
+            char_len,
+            mut clen,
+            mut idx,
+        } = step;
+        // Leaves the line for what is needed; the thread is looked at again after it.
+        macro_rules! ask {
+            ($seen:expr, $need:expr) => {{
+                let step = Step {
+                    current,
+                    char_len,
+                    clen,
+                    idx,
+                };
+                *frame_phase = Phase::Thread(step, $seen);
+                return $need;
+            }};
+        }
+        let mut finished = false;
+        while idx < this.threads.len() as i32 {
+            let seen = core::mem::take(&mut seen);
+            if matches!(seen, Seen::Nothing | Seen::Polled) {
+                if matches!(seen, Seen::Nothing) && poll_due(rex) {
+                    ask!(Seen::Polled, Need::Poll);
                 }
-                if !finished {
-                    let col = (*h.rex()).input.offset_from((*h.rex()).line) as i32;
-                    let end = *h.end_position();
-                    let before_end = !end.is_null()
-                        && if (*h.rex()).single.is_null() {
-                            (*h.rex()).line_number < (*end).location.pos.line
-                                || ((*h.rex()).line_number == (*end).location.pos.line
-                                    && col < (*end).location.pos.col)
-                        } else {
-                            (*h.rex()).input < (*end).location.ptr
-                        };
-                    if *h.matched() == 0
-                        && ((top
-                            && (*h.rex()).line_number == 0
-                            && clen != 0
-                            && ((*h.rex()).maxcol == 0 || col < (*h.rex()).maxcol))
-                            || before_end)
-                    {
-                        if top {
-                            let mut add = true;
-                            if (*prog).first != 0 && clen != 0 {
-                                if (*next).n == 0 {
-                                    let mut col = col + clen;
-                                    if skip_to_start(h, (*prog).first, &mut col) == 0 {
-                                        break;
-                                    }
-                                    (*h.rex()).input =
-                                        (*h.rex()).line.offset((col - clen) as isize);
-                                } else {
-                                    let c = utf8::reovim_utf_ptr2char(
-                                        (*h.rex()).input.offset(clen as isize),
-                                    );
-                                    if c != (*prog).first
-                                        && (!(*h.rex()).ic
-                                            || literal_fold(h, c) != literal_fold(h, (*prog).first))
-                                    {
-                                        add = false;
-                                    }
-                                }
-                            }
-                            if add {
-                                if (*h.rex()).single.is_null() {
-                                    (*m).normal.positions.multi[0].start_col =
-                                        (*h.rex()).input.offset_from((*h.rex()).line) as i32 + clen;
-                                    (*m).normal.original_col =
-                                        (*m).normal.positions.multi[0].start_col;
-                                } else {
-                                    (*m).normal.positions.single[0].start =
-                                        (*h.rex()).input.offset(clen as isize);
-                                }
-                                if addstate(h, next, (*start).out, m, ptr::null_mut(), clen)
-                                    .is_null()
-                                {
-                                    *h.matched() = -1;
-                                    break 'execute;
-                                }
-                            }
-                        } else if addstate(h, next, start, m, ptr::null_mut(), clen).is_null() {
-                            *h.matched() = -1;
-                            break 'execute;
-                        }
-                    }
-                }
-                if clen != 0 {
-                    (*h.rex()).input = (*h.rex()).input.offset(clen as isize);
-                } else if next_line
-                    || (!(*h.end_position()).is_null()
-                        && (*h.rex()).single.is_null()
-                        && (*h.rex()).line_number < (**h.end_position()).location.pos.line)
-                {
-                    reg_nextline(h);
-                } else {
-                    break;
-                }
-                if interrupted(h) {
+                if given_up(rex) {
                     break;
                 }
             }
+            let state = this.threads[idx as usize].state;
+            let node = &states[state];
+            let c = node.c;
+            let mut follow = match seen {
+                Seen::Postponed(known) => known,
+                _ => Follow::NOWHERE,
+            };
+            let Follow {
+                add,
+                here,
+                count,
+                off,
+            } = &mut follow;
+            match c {
+                _ if matches!(seen, Seen::Postponed(_)) => {}
+                NFA_MATCH => {
+                    if !rex.icombine && rex.col != 0 && legacy_composing(current) {
+                        idx += 1;
+                        continue;
+                    }
+                    matched_set(1);
+                    let subs = &this.threads[idx as usize].subs;
+                    copy_sub(&mut submatch.normal, &subs.normal);
+                    if rex.zgroups != 0 {
+                        copy_sub(&mut submatch.syntax, &subs.syntax);
+                    }
+                    if next.threads.is_empty() {
+                        clen = 0;
+                    }
+                    finished = true;
+                    break;
+                }
+                NFA_END_INVISIBLE | NFA_END_INVISIBLE_NEG | NFA_END_PATTERN => {
+                    if end_position_get().is_some_and(|end| rex.place() != end) {
+                        idx += 1;
+                        continue;
+                    }
+                    if c != NFA_END_INVISIBLE_NEG {
+                        let subs = &this.threads[idx as usize].subs;
+                        copy_sub(&mut m.normal, &subs.normal);
+                        if rex.zgroups != 0 {
+                            copy_sub(&mut m.syntax, &subs.syntax);
+                        }
+                    }
+                    matched_set(1);
+                    if next.threads.is_empty() {
+                        clen = 0;
+                    }
+                    finished = true;
+                    break;
+                }
+                NFA_START_INVISIBLE..=NFA_START_INVISIBLE_BEFORE_NEG_FIRST => {
+                    let thread = &mut this.threads[idx as usize];
+                    if thread.pim.result != 0
+                        || matches!(
+                            c,
+                            NFA_START_INVISIBLE_FIRST
+                                | NFA_START_INVISIBLE_NEG_FIRST
+                                | NFA_START_INVISIBLE_BEFORE_FIRST
+                                | NFA_START_INVISIBLE_BEFORE_NEG_FIRST
+                        )
+                    {
+                        let Seen::Answered { used } = seen else {
+                            let used = m.normal.used;
+                            lend_captures(rex, m, &thread.subs);
+                            ask!(Seen::Answered { used }, Need::Around { state, from: None });
+                        };
+                        if answer == -1 {
+                            matched_set(-1);
+                            return Need::Nothing;
+                        }
+                        if answer != i32::from(negative(node)) {
+                            copy_offsets(rex, &mut thread.subs, m);
+                            copy_ze_off(rex, &mut thread.subs.normal, &m.normal);
+                            *here = true;
+                            *add = states[node.out1].out;
+                        }
+                        m.normal.used = used;
+                    } else {
+                        copy.pim.state = state;
+                        copy.pim.result = 1;
+                        copy.pim.end = rex.place();
+                        copy.pim.subs.normal.reset();
+                        copy.pim.subs.syntax.reset();
+                        let local_subs = &mut copy.subs;
+                        local_subs.follow(&thread.subs, ends_matter, rex.zgroups != 0);
+                        if !addstate_here(
+                            rex,
+                            this,
+                            states.at(states[node.out1].out),
+                            local_subs,
+                            Some(&copy.pim),
+                            &mut idx,
+                        ) {
+                            matched_set(-1);
+                            return Need::Nothing;
+                        }
+                    }
+                }
+                NFA_START_PATTERN => {
+                    let skip = states[node.out1].out;
+                    if !matches!(seen, Seen::Answered { .. }) {
+                        let subs = &this.threads[idx as usize].subs;
+                        let behind = states.at(states[skip].out);
+                        if state_in_list(rex, next, states.at(skip), subs)
+                            || state_in_list(rex, next, behind, subs)
+                            || state_in_list(rex, this, behind, subs)
+                        {
+                            idx += 1;
+                            continue;
+                        }
+                        lend_captures(rex, m, subs);
+                        ask!(
+                            Seen::Answered { used: 0 },
+                            Need::Around { state, from: None }
+                        );
+                    }
+                    if answer == -1 {
+                        matched_set(-1);
+                        return Need::Nothing;
+                    }
+                    if answer != 0 {
+                        copy_offsets(rex, &mut this.threads[idx as usize].subs, m);
+                        let n = m.normal.positions[0].end.col - rex.col;
+                        if n == 0 {
+                            *here = true;
+                            *add = states[skip].out;
+                        } else if n <= clen {
+                            *add = states[skip].out;
+                            *off = clen;
+                        } else {
+                            *add = skip;
+                            *off = n;
+                            *count = n - clen;
+                        }
+                    }
+                }
+                NFA_BOL => {
+                    if rex.col == 0 {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_EOL => {
+                    if current == 0 {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_BOW => {
+                    if current != 0 {
+                        let class = rex.class(text_at(line, rex.col));
+                        if class > 1 && previous_class(rex, line) != class {
+                            *here = true;
+                            *add = node.out;
+                        }
+                    }
+                }
+                NFA_EOW => {
+                    if rex.col != 0 {
+                        let class = rex.class(text_at(line, rex.col));
+                        let prev = previous_class(rex, line);
+                        if class != prev && prev > 1 {
+                            *here = true;
+                            *add = node.out;
+                        }
+                    }
+                }
+                NFA_BOF => {
+                    if rex.line_number == 0 && rex.col == 0 && (!rex.multi || rex.first == 1) {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_EOF => {
+                    if rex.line_number == rex.maxline && current == 0 {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_COMPOSING => {
+                    let cluster = cluster_at(line, rex.col, clen);
+                    if composing(rex, states.get(node.out), current, cluster) {
+                        *add = states[node.out1].out;
+                        *off = clen;
+                    }
+                }
+                NFA_NEWL => {
+                    if current == 0 && !rex.linebreak && rex.multi && rex.line_number <= rex.maxline
+                    {
+                        *next_line = true;
+                        *add = node.out;
+                        *off = -1;
+                    } else if current == 10 && rex.linebreak {
+                        *add = node.out;
+                        *off = 1;
+                    }
+                }
+                NFA_START_COLL | NFA_START_NEG_COLL => {
+                    let cluster = cluster_at(line, rex.col, clen);
+                    if current != 0 && in_collection(rex, states, node, current, cluster) {
+                        *add = states[node.out1].out;
+                        *off = clen;
+                    }
+                }
+                NFA_ANY => {
+                    if current > 0 {
+                        *add = node.out;
+                        *off = clen;
+                    }
+                }
+                NFA_ANY_COMPOSING => {
+                    if legacy_composing(current) {
+                        *off = clen;
+                    } else {
+                        *here = true;
+                    }
+                    *add = node.out;
+                }
+                NFA_IDENT..=NFA_NUPPER_IC => {
+                    let (_, at) = at_input(rex, line, (char_len, current));
+                    if character_class(rex, c, current, at) {
+                        *add = node.out;
+                        *off = clen;
+                    }
+                }
+                NFA_BACKREF1..=NFA_ZREF9 => {
+                    let length = if matches!(seen, Seen::Answered { .. }) {
+                        answer
+                    } else {
+                        let subs = &this.threads[idx as usize].subs;
+                        match match_group(rex, c, &subs.normal, line) {
+                            Some(length) => length,
+                            None => {
+                                ask!(Seen::Answered { used: 0 }, Need::BackReference(state))
+                            }
+                        }
+                    };
+                    match length {
+                        OTHER_TEXT => {}
+                        0 => {
+                            *here = true;
+                            *add = states[node.out].out;
+                        }
+                        n if n <= clen => {
+                            *add = states[node.out].out;
+                            *off = clen;
+                        }
+                        n => {
+                            *add = node.out;
+                            *off = n;
+                            *count = n - clen;
+                        }
+                    }
+                }
+                NFA_SKIP => {
+                    let rem = this.threads[idx as usize].count - clen;
+                    if rem <= 0 {
+                        *add = node.out;
+                        *off = clen;
+                    } else {
+                        *add = state;
+                        *count = rem;
+                    }
+                }
+                NFA_LNUM..=NFA_LNUM_LT => {
+                    if rex.multi
+                        && nfa_re_num_cmp(
+                            node.val as u64,
+                            c - NFA_LNUM,
+                            (rex.line_number as u64).wrapping_add(rex.first as u64),
+                        )
+                    {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_COL..=NFA_COL_LT => {
+                    if nfa_re_num_cmp(node.val as u64, c - NFA_COL, rex.col as u64 + 1) {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_VCOL..=NFA_VCOL_LT => {
+                    if at_screen_column(rex, node, line) {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_MARK..=NFA_MARK_LT => {
+                    if !matches!(seen, Seen::Answered { .. }) {
+                        ask!(Seen::Answered { used: 0 }, Need::Mark(state));
+                    }
+                    if answer != 0 {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_CURSOR => {
+                    if let Some(win) = rex.win {
+                        let cursor = win.read(reovim_base::typed_refs::win::CURSOR);
+                        if rex.line_number + rex.first == cursor.line && rex.col == cursor.col {
+                            *here = true;
+                            *add = node.out;
+                        }
+                    }
+                }
+                NFA_VISUAL => {
+                    let inside = if matches!(seen, Seen::Answered { .. }) {
+                        answer != 0
+                    } else {
+                        match visual_place(rex, rex.col) {
+                            VisualPlace::Outside => false,
+                            VisualPlace::Inside => true,
+                            VisualPlace::Block(block) => {
+                                ask!(Seen::Answered { used: 0 }, Need::Block(block))
+                            }
+                        }
+                    };
+                    if inside {
+                        *here = true;
+                        *add = node.out;
+                    }
+                }
+                NFA_MOPEN1..=NFA_MOPEN9 | NFA_ZOPEN..=NFA_ZOPEN9 | NFA_NOPEN | NFA_ZSTART => {}
+                _ => {
+                    let found =
+                        c == current || (rex.ic && literal_fold(c) == literal_fold(current));
+                    if found {
+                        if !rex.icombine {
+                            let (len, at) = at_input(rex, line, (char_len, current));
+                            clen = if at == 0 { 0 } else { len as i32 };
+                        }
+                        *add = node.out;
+                        *off = clen;
+                    }
+                }
+            }
+            let Follow {
+                add,
+                here,
+                count,
+                off,
+            } = follow;
+            if add != StateId::NONE {
+                let thread = &mut this.threads[idx as usize];
+                let mut has_pim = thread.pim.result != 0;
+                if has_pim && (clen == 0 || match_follows(states.get(add), 0)) {
+                    let unwanted = i32::from(negative(&states[thread.pim.state]));
+                    let result = if thread.pim.result == 1 {
+                        if !matches!(seen, Seen::Postponed(_)) {
+                            ask!(
+                                Seen::Postponed(follow),
+                                Need::Around {
+                                    state: thread.pim.state,
+                                    from: Some(thread.pim.end)
+                                }
+                            );
+                        }
+                        thread.pim.result = if answer != 0 { 2 } else { 3 };
+                        if answer != unwanted {
+                            copy_offsets(rex, &mut thread.pim.subs, m);
+                        }
+                        answer
+                    } else {
+                        i32::from(thread.pim.result == 2)
+                    };
+                    if result == unwanted {
+                        idx += 1;
+                        continue;
+                    }
+                    let pim_subs = &mut copy.subs;
+                    pim_subs.follow(&thread.pim.subs, ends_matter, rex.zgroups != 0);
+                    copy_offsets(rex, &mut thread.subs, pim_subs);
+                    has_pim = false;
+                }
+                let pim = if has_pim {
+                    copy_pim(rex, &mut copy.pim, &thread.pim);
+                    Some(&copy.pim)
+                } else {
+                    None
+                };
+                let ok = if here {
+                    let local_subs = &mut copy.subs;
+                    local_subs.follow(&thread.subs, ends_matter, rex.zgroups != 0);
+                    addstate_here(rex, this, states.at(add), local_subs, pim, &mut idx)
+                } else {
+                    let ok = addstate(rex, next, states.at(add), &mut thread.subs, pim, off);
+                    if ok
+                        && count > 0
+                        && let Some(last) = next.threads.last_mut()
+                    {
+                        last.count = count;
+                    }
+                    ok
+                };
+                if !ok {
+                    matched_set(-1);
+                    return Need::Nothing;
+                }
+            }
+            idx += 1;
         }
-        for ((list, spare), cap) in lists.iter().zip(&SPARE_LISTS).zip(caps) {
-            // If `list.len != len`, `addstate` reallocated `list.threads` to `list.len`.
-            let actual_cap = if list.len != len { list.len } else { cap };
-            h.free(spare.keep(list.threads, actual_cap).cast());
+        if !finished {
+            let col = rex.col;
+            let before_end = end_position_get().is_some_and(|end| {
+                rex.line_number < end.line || (rex.line_number == end.line && col < end.col)
+            });
+            if matched_get() == 0
+                && ((top
+                    && rex.line_number == 0
+                    && clen != 0
+                    && (rex.maxcol == 0 || col < rex.maxcol))
+                    || before_end)
+            {
+                if top {
+                    let mut add = true;
+                    if prog.first != 0 && clen != 0 {
+                        if next.threads.is_empty() {
+                            let mut from = col + clen;
+                            let mut found = find_start(rex, line, prog.first, from);
+                            if next.left_out && found.is_some_and(|start| start > from) {
+                                // The thread that was left out ends at the character here, and only
+                                // behind that one is there no thread: a start that is combined with
+                                // it is not seen.
+                                let text = text_at(line, from);
+                                from +=
+                                    cluster_len(text, utf8::decode_with_length_slice(text)) as i32;
+                                if found.is_some_and(|start| start < from) {
+                                    found = find_start(rex, line, prog.first, from);
+                                }
+                            }
+                            let Some(start) = found else {
+                                return Need::Nothing;
+                            };
+                            rex.col = start - clen;
+                        } else {
+                            let text = text_at(line, col + clen);
+                            let c = utf8::decode_with_length_slice(text).1;
+                            if c != prog.first
+                                && (!rex.ic || literal_fold(c) != literal_fold(prog.first))
+                            {
+                                add = false;
+                            }
+                        }
+                    } else if let Some(set) = first_bytes
+                        && clen != 0
+                    {
+                        if next.threads.is_empty() {
+                            let Some(start) = next_start(rex, line, set, col + clen) else {
+                                return Need::Nothing;
+                            };
+                            rex.col = start - clen;
+                        } else if prog.independent {
+                            add = set.contains(byte_at(line, col + clen), rex.ic);
+                        }
+                    }
+                    if add {
+                        if next.left_out && next.threads.is_empty() {
+                            // The start may have moved on: what was marked in this list
+                            // was marked for another character.
+                            rex.listid += 1;
+                            next.id = rex.listid + 1;
+                        }
+                        if clen != 0 {
+                            next.at = known_at(byte_at(line, rex.col + clen));
+                        }
+                        let start_col = rex.col + clen;
+                        m.normal.positions[0].start.col = start_col;
+                        m.normal.original_col = start_col;
+                        if !addstate(rex, next, states.at(states[start].out), m, None, clen) {
+                            matched_set(-1);
+                            return Need::Nothing;
+                        }
+                    }
+                } else if !addstate(rex, next, states.at(start), m, None, clen) {
+                    matched_set(-1);
+                    return Need::Nothing;
+                }
+            }
         }
-        h.free(ids.cast());
-        *h.matched()
+        phase = Phase::Between { polled: false };
+        if clen != 0 {
+            rex.col += clen;
+        } else if *next_line || end_position_get().is_some_and(|end| rex.line_number < end.line) {
+            *frame_phase = phase;
+            return Need::NextLine;
+        } else {
+            return Need::Nothing;
+        }
     }
-}
-/// # Safety
-/// The borrowed executor state and graph satisfy the original NFA contracts.
-#[allow(dead_code)]
-pub unsafe extern "C" fn reovim_nfa_regmatch(
-    prog: *mut NfaProg,
-    start: *mut State,
-    submatch: *mut Subs,
-    m: *mut Subs,
-    host: *const RegexHost,
-) -> i32 {
-    unsafe { nfa_regmatch(&*host, prog, start, submatch, m) }
 }
 
 #[cfg(test)]
@@ -932,25 +1117,77 @@ mod spare_list_tests {
 
     #[test]
     fn take_keep_reuses_and_hands_back_buffers() {
-        let spare = SpareList {
-            threads: AtomicPtr::new(ptr::null_mut()),
-            len: AtomicI32::new(0),
-        };
-        let mut storage = [0u64; 4];
-        let outer = storage.as_mut_ptr().cast::<Thread>();
-        let nested = storage[2..].as_mut_ptr().cast::<Thread>();
-        assert!(spare.take().0.is_null());
-        // A nested call refills the empty slot; the outer call then replaces it.
-        assert!(spare.keep(nested, 10).is_null());
-        assert_eq!(spare.keep(outer, 20), nested);
-        assert_eq!(spare.take(), (outer, 20));
-        assert!(
-            spare.take().0.is_null(),
+        let mut pool = NfaExecScratch::new();
+        assert!(pool.take_threads().is_empty());
+
+        let mut outer = ThreadList::new();
+        outer.slots.reserve(20);
+        outer.add(StateId::NONE).count = 3;
+        let outer_cap = outer.capacity();
+        let mut nested = ThreadList::new();
+        nested.slots.reserve(10);
+        nested.add(StateId::NONE);
+        let nested_cap = nested.capacity();
+
+        // Both nested and outer buffers are kept in the TLS stack without freeing.
+        pool.keep_threads(nested);
+        pool.keep_threads(outer);
+        let reused_outer = pool.take_threads();
+        assert!(reused_outer.is_empty());
+        assert_eq!(reused_outer.capacity(), outer_cap);
+        let reused_nested = pool.take_threads();
+        assert!(reused_nested.is_empty());
+        assert_eq!(reused_nested.capacity(), nested_cap);
+        assert_eq!(
+            pool.take_threads().capacity(),
+            0,
             "a taken buffer is not handed out twice"
         );
-        // Buffers above the cap are returned to be freed, not kept.
-        let too_many = (SPARE_MAX_BYTES / size_of::<Thread>() + 1) as i32;
-        assert_eq!(spare.keep(outer, too_many), outer);
-        assert!(spare.take().0.is_null());
+
+        // Buffers above the cap are dropped rather than retained.
+        let too_many = SPARE_MAX_BYTES / size_of::<Thread>() + 1;
+        let mut oversized = ThreadList::new();
+        oversized.slots.reserve(too_many);
+        pool.keep_threads(oversized);
+        assert_eq!(pool.take_threads().capacity(), 0);
+
+        // `ids` pool reuses and evicts oversized buffers identically.
+        assert_eq!(pool.take_ids().capacity(), 0);
+        let mut ids_buf = Vec::with_capacity(16);
+        ids_buf.push(42);
+        let ids_cap = ids_buf.capacity();
+        pool.keep_ids(ids_buf);
+        let reused_ids = pool.take_ids();
+        assert!(reused_ids.is_empty());
+        assert_eq!(reused_ids.capacity(), ids_cap);
+        let too_many_ids = SPARE_MAX_BYTES / size_of::<i32>() + 1;
+        pool.keep_ids(Vec::with_capacity(too_many_ids));
+        assert_eq!(pool.take_ids().capacity(), 0);
+    }
+
+    #[test]
+    fn replaced_thread_makes_room_for_the_last_ones_in_order() {
+        let counts = |list: &ThreadList| list.iter().map(|t| t.count).collect::<Vec<_>>();
+        for (tail, expected) in [(1, vec![0, 5, 2, 3, 4]), (3, vec![0, 3, 4, 5, 2])] {
+            let mut list = ThreadList::new();
+            for count in 0..6 {
+                list.add(StateId::NONE).count = count;
+            }
+            list.replace_with_last(1, tail);
+            assert_eq!(counts(&list), expected);
+        }
+
+        // A reused slot starts without what the thread before it left there.
+        let mut list = ThreadList::new();
+        let thread = list.add(StateId::NONE);
+        thread.subs.normal.used = 3;
+        thread.pim.result = 1;
+        list.clear();
+        assert!(list.is_empty());
+        let thread = list.add(StateId::NONE);
+        assert_eq!(
+            (thread.count, thread.pim.result, thread.subs.normal.used),
+            (0, 0, 0)
+        );
     }
 }

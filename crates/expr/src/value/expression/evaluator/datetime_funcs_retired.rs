@@ -1,60 +1,9 @@
-//! Retired `eval/funcs.c` (REOVIM_RUST_CORE): `reovim_datetime_host`, its static callbacks,
-//! and the `strftime()`/`strptime()` table wrappers.
-#![allow(non_upper_case_globals, dead_code)]
-use super::funcs_retired::Data;
-pub(super) use super::*;
+//! The clock of `strftime()` without a time.
 
-pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
-
-/// `struct tm` stack storage: `sizeof(struct tm)` and `offsetof(struct tm, tm_isdst)`.
-pub(super) const TM_SIZE: usize = 56;
-pub(super) const TM_ISDST: usize = 32;
-type Tm = core::mem::MaybeUninit<[u64; TM_SIZE / 8]>;
-
-/// `time(NULL)`.
-pub unsafe extern "C" fn reovim_datetime_now() -> i64 {
-    unsafe { time(ptr::null_mut()) }
-}
-/// `os_localtime_r(&value, storage)`.
-pub unsafe extern "C" fn reovim_datetime_local(value: i64, storage: *mut c_void) -> *mut c_void {
-    unsafe { os_localtime_r(&value, storage) }
-}
-/// `strftime(buf, size, fmt, tm)`.
-pub unsafe extern "C" fn reovim_datetime_format(
-    buf: *mut u8,
-    size: usize,
-    fmt: *const u8,
-    tm: *const c_void,
-) -> usize {
-    unsafe { strftime(buf, size, fmt, tm) }
-}
-/// `os_strptime(text, fmt, tm)`.
-pub unsafe extern "C" fn reovim_datetime_parse(
-    text: *const u8,
-    fmt: *const u8,
-    tm: *mut c_void,
-) -> *mut u8 {
-    unsafe { os_strptime(text, fmt, tm) }
-}
-/// `mktime(tm)`.
-pub unsafe extern "C" fn reovim_datetime_epoch(tm: *mut c_void) -> i64 {
-    unsafe { mktime(tm) }
-}
-
-/// `"strftime({format}[, {time}])"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_strftime(args: *mut Value, ret: *mut Value, _: Data) {
-    let mut tm = Tm::uninit();
-    unsafe { super::reovim_f_strftime(args, ret, tm.as_mut_ptr().cast()) }
-}
-
-/// `"strptime({format}, {timestring})"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_strptime(args: *mut Value, ret: *mut Value, _: Data) {
-    let mut tm = Tm::uninit();
-    unsafe { super::reovim_f_strptime(args, ret, tm.as_mut_ptr().cast()) }
+/// `time(NULL)` via `std::time::SystemTime`.
+pub(super) fn datetime_now() -> i64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
+    }
 }

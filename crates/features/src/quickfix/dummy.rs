@@ -1,240 +1,192 @@
 //! Dummy buffers and Quickfix teardown retain live autocommand and directory state.
-use super::{Stack, jump, retired};
+use super::Stack;
 use crate::{
     autocmd::{context, dispatch},
-    garray::{self, string_len},
     options,
-    storage::memfile::MemFile,
+    storage::memline::with_buffer_file,
     value::abi_types::Exarg,
-    value::{
-        abi_types::{AutoCommandSave, BufferReference},
-        window,
-    },
+    value::{abi_types::AutoCommandSave, window},
 };
-use core::{ffi::c_void, mem, ptr};
+use core::ffi::CStr;
+use reovim_base::arena::WindowId;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::live_state;
+use reovim_base::typed_refs::{LiveBuffer, buf, win};
 pub(super) const FLAGS: [i32; 6] = [128, 16, 5, 17, 4, 2];
 pub(super) const IDS: [i32; 2] = [61, 225];
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
+
+/// Pure Safe Rust check: swap files not ending in `wp` (e.g. `.swo`, `.swn`) indicate
+/// an existing swap file collision and require unloading the dummy buffer.
+#[inline]
+fn swap_name_needs_unload(name: &[u8]) -> bool {
+    !name.ends_with(b"wp")
 }
-unsafe fn restore(start: *mut u8) {
-    unsafe {
-        let now = crate::allocation::xmalloc(4096usize).cast();
-        crate::filesystem::operations::reovim_os_dirname(now, 4096usize);
-        if !equal(start, now) {
-            let w = retired::window_host();
-            let mut e: Exarg = mem::zeroed();
-            e.arg = start;
-            e.cmdidx = IDS[usize::from(
-                !(*field::<*mut u8>(*w.current_win(), crate::value::window::WIN_LOCALDIR))
-                    .is_null(),
-            )];
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
-        }
-        crate::allocation::xfree(now.cast());
+
+/// Writes the current directory to `buf`, or why there is none: `:cd` then reports that text.
+pub(super) fn current_directory(buf: &mut [u8]) {
+    if let Err(why) = crate::runtime_rs::uv::os::current_dir(buf) {
+        reovim_base::text::strlcpy_bytes(buf, why.text().to_bytes());
     }
 }
-pub(super) unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
+
+/// Goes back to the directory `start`, when a load has left it.
+fn restore(start: &CStr) {
+    let mut now = vec![0u8; 4096];
+    current_directory(&mut now);
+    if Ok(start) != CStr::from_bytes_until_nul(&now) {
+        let of_window = live_state::current_window().is_some_and(|w| w.has_text(win::LOCALDIR));
+        change_directory(start, of_window);
     }
 }
-pub(super) unsafe fn wipe(b: *mut c_void, start: *mut u8) {
-    unsafe {
-        let w = retired::window_host();
-        let nw = jump::BUFFER_WINDOWS;
-        while *field::<i32>(b, nw) > 0 {
-            let mut did = false;
-            if !(*field::<*mut c_void>(*w.first_win(), crate::value::window::WIN_NEXT)).is_null() {
-                let mut p = *w.first_win();
-                while !p.is_null() {
-                    if *field::<*mut c_void>(p, crate::value::window::WIN_BUFFER) == b {
-                        did = window::reovim_win_close(p, false, false, w) == 1;
-                        break;
-                    }
-                    p = *field(p, crate::value::window::WIN_NEXT);
-                }
-            }
-            if !did {
-                *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &= !FLAGS[0];
-                return;
-            }
-        }
-        if *w.current_buf() != b && *field::<i32>(b, nw) == 0 {
-            let mut saved = mem::MaybeUninit::<crate::value::abi_types::ExCleanup>::uninit();
-            crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup(saved.as_mut_ptr().cast());
-            window::reovim_wipe_buffer(b, true, w);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup(saved.as_mut_ptr().cast());
-            if !start.is_null() {
-                restore(start);
-            }
+
+/// `:cd {directory}`, or `:lcd` when it is for the window alone.
+pub(super) fn change_directory(directory: &CStr, of_window: bool) {
+    let mut e = Exarg::new();
+    e.cmdidx = IDS[usize::from(of_window)];
+    let path = directory.to_bytes_with_nul().to_vec();
+    if let Some(mut command) = crate::ex_command::ExCommand::with_line(&mut e, path, 0) {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&mut command);
+    }
+}
+
+/// The buffer `b` counts no longer as a dummy.
+pub(super) fn keep(b: BufferNumber) {
+    if let Some(mut b) = b.get_mut() {
+        b.update(buf::FLAGS, |flags| *flags &= !FLAGS[0]);
+    }
+}
+
+/// Wipes out the dummy buffer `b` and goes back to the directory `start`. A buffer that cannot go
+/// stays as an ordinary one.
+pub(super) fn wipe(b: BufferNumber, start: Option<&CStr>) {
+    while let Some(buffer) = b.get().filter(|b| b.read(buf::WINDOWS) > 0) {
+        let shown = live_state::windows()
+            .nth(1)
+            .and_then(|_| live_state::windows().find(|w| w.buffer() == Some(buffer)));
+        if !shown.is_some_and(|w| window::win_close(Some(w), false, false) == 1) {
+            keep(b);
             return;
         }
-        *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &= !FLAGS[0];
     }
-}
-pub(super) unsafe fn unload(b: *mut c_void, start: *mut u8) {
-    unsafe {
-        let w = retired::window_host();
-        if *w.current_buf() == b {
-            return;
-        }
-        window::reovim_close_buffer(ptr::null_mut(), b, FLAGS[5], false, true, w);
+    if b.names(live_state::current_buffer()) {
+        keep(b);
+        return;
+    }
+    crate::ex_eval::cleanup::with_cleanup(|| window::wipe_buffer(b.get_mut(), true));
+    if let Some(start) = start {
         restore(start);
     }
 }
-pub unsafe fn load(name: *mut u8, start: *mut u8, result: *mut u8) -> *mut c_void {
-    unsafe {
-        let w = retired::window_host();
-        let ctx = &raw const retired::reovim_autocmd_context_host;
-        let mut b = window::reovim_buflist_new(
-            ptr::null_mut(),
-            ptr::null_mut(),
-            1,
-            crate::value::window::DUMMY_CREATION_FLAGS,
-            w,
-        );
-        if b.is_null() {
-            return ptr::null_mut();
-        }
-        let mut failed = true;
-        let mut original: BufferReference = mem::zeroed();
-        crate::storage::buffer_retired::set_bufref((&raw mut original).cast(), b);
-        options::reovim_buf_copy_options(b, FLAGS[2], retired::option_host() as *const _);
-        if crate::value::window::eval_retired::reovim_buffer_open_memline(b) == 1 {
-            *field::<i32>(b, crate::value::window::BUFFER_LOCKED) += 1;
-            let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
-            context::reovim_autocmd_prepare(saved.as_mut_ptr(), b, ctx);
-            window::reovim_setfname(*w.current_buf(), name, ptr::null_mut(), false, w);
-            crate::storage::memline::native::check_need_swap(true);
-            *field::<i32>(*w.current_buf(), crate::value::window::BUFFER_FLAGS) &= !FLAGS[0];
-            let mut to_wipe: BufferReference = mem::zeroed();
-            let read = crate::fileio::retired::c_readfile(
-                name,
-                ptr::null_mut(),
-                0,
-                0,
-                i32::MAX,
-                ptr::null_mut(),
-                FLAGS[3],
-                false,
-            );
-            *field::<i32>(b, crate::value::window::BUFFER_LOCKED) -= 1;
-            if read == 1
-                && !*retired::got_int_ptr()
-                && *field::<i32>(*w.current_buf(), crate::value::window::BUFFER_FLAGS) & FLAGS[1]
-                    == 0
-            {
-                failed = false;
-                if *w.current_buf() != b {
-                    crate::storage::buffer_retired::set_bufref((&raw mut to_wipe).cast(), b);
-                    b = *w.current_buf();
-                }
-            }
-            context::reovim_autocmd_restore(saved.as_mut_ptr(), ctx);
-            if !to_wipe.buffer.is_null()
-                && window::reovim_bufref_valid((&mut to_wipe as *mut BufferReference).cast(), w)
-            {
-                let au = &raw const retired::reovim_autocmd_dispatch_host;
-                dispatch::reovim_autocmd_block(au);
-                wipe(to_wipe.buffer, ptr::null_mut());
-                dispatch::reovim_autocmd_unblock(au);
-            }
-            *field::<i32>(b, crate::value::window::BUFFER_FLAGS) |= FLAGS[0];
-        }
-        crate::filesystem::operations::reovim_os_dirname(result, 4096usize);
-        restore(start);
-        if !window::reovim_bufref_valid((&mut original as *mut BufferReference).cast(), w) {
-            return ptr::null_mut();
-        }
-        if failed {
-            wipe(b, start);
-            return ptr::null_mut();
-        }
-        b
+pub(super) fn unload(b: BufferNumber, start: &CStr) {
+    if b.names(window::host::curbuf_live()) {
+        return;
     }
+    window::close_buffer(None, b.get_mut(), FLAGS[5], false, true);
+    restore(start);
 }
-pub(super) unsafe fn swap(b: *const c_void) -> bool {
-    unsafe {
-        let m = *field::<*mut MemFile>(b.cast_mut(), crate::value::window::BUFFER_MEMFILE);
-        if !m.is_null() && !(*m).name.is_null() {
-            let name = (*m).name;
-            let n = string_len(name);
-            return *name.add(n - 1) != b'p' || *name.add(n - 2) != b'w';
-        }
-        false
-    }
-}
-unsafe fn wipe_stack(s: *mut Stack) {
-    unsafe {
-        if (*s).buffer == 0 {
-            return;
-        }
-        let w = retired::window_host();
-        let b = window::reovim_buflist_findnr((*s).buffer, w);
-        if !b.is_null() && *field::<i32>(b, jump::BUFFER_WINDOWS) == 0 {
-            let null = (*field::<*mut c_void>(*w.current_win(), crate::value::window::WIN_BUFFER))
-                .is_null();
-            if null {
-                *field::<*mut c_void>(*w.current_win(), crate::value::window::WIN_BUFFER) =
-                    *w.current_buf();
+
+/// Loads the file `name` into a buffer of its own, which no list shows, and goes back to the
+/// directory `start` when an autocommand has left it. `now` gets the directory it went to.
+pub(crate) fn load(name: &CStr, start: &CStr, now: &mut [u8]) -> Option<BufferNumber> {
+    let mut new = window::buflist_new(None, None, 1, crate::value::window::DUMMY_CREATION_FLAGS)?;
+    let original = BufferNumber::of(new.as_ref());
+    let mut loaded = None;
+    options::reovim_buf_copy_options(&mut new, FLAGS[2]);
+    let opened = original
+        .get_mut()
+        .is_some_and(|mut new| window::eval_retired::reovim_buffer_open_memline(&mut new));
+    if opened && let Some(new) = original.get() {
+        let lock = |change: fn(&mut i32)| {
+            if let Some(mut new) = original.get_mut() {
+                new.update(buf::LOCKED, change);
             }
-            window::reovim_close_buffer(ptr::null_mut(), b, FLAGS[4], false, false, w);
-            (*s).buffer = 0;
-            if null {
-                *field::<*mut c_void>(*w.current_win(), crate::value::window::WIN_BUFFER) =
-                    ptr::null_mut();
-            }
+        };
+        lock(|locks| *locks += 1);
+        let mut saved = AutoCommandSave::default();
+        context::reovim_autocmd_prepare(&mut saved, new);
+        window::setfname(window::host::curbuf_live_mut(), Some(name), None, false);
+        crate::storage::memline::native::check_need_swap(true);
+        keep(BufferNumber::of_opt(window::host::curbuf_live()));
+        let read = window::host::read_comparison_file(Some(name), None, None);
+        lock(|locks| *locks -= 1);
+        // An autocommand can have gone to another buffer, that has the file then.
+        let current = window::host::curbuf_live();
+        if read == 1 && !reovim_base::editor_globals::got_int() {
+            loaded = current
+                .filter(|current| current.read(buf::FLAGS) & FLAGS[1] == 0)
+                .map(BufferNumber::of);
+        }
+        context::reovim_autocmd_restore(&mut saved);
+        if loaded.is_some_and(|loaded| loaded != original) && original.is_live() {
+            dispatch::reovim_autocmd_block();
+            wipe(original, None);
+            dispatch::reovim_autocmd_unblock();
+        }
+        if let Some(mut b) = loaded.unwrap_or(original).get_mut() {
+            b.update(buf::FLAGS, |flags| *flags |= FLAGS[0]);
         }
     }
+    current_directory(now);
+    restore(start);
+    if !original.is_live() {
+        return None;
+    }
+    if loaded.is_none() {
+        wipe(original, Some(start));
+    }
+    loaded
 }
-unsafe fn free_all() {
-    unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let w = retired::window_host();
-        super::reovim_qf_free_all(ptr::null_mut(), owner);
-        let mut tab = *w.first_tab();
-        while !tab.is_null() {
-            let mut p: *mut c_void = if tab == *w.current_tab() {
-                *w.first_win()
-            } else {
-                *field(tab, crate::value::window::TAB_FIRST)
-            };
-            while !p.is_null() {
-                super::reovim_qf_free_all(p, owner);
-                p = *field(p, crate::value::window::WIN_NEXT);
-            }
-            tab = *field(tab, crate::value::window::TAB_NEXT);
-        }
-        garray::reovim_ga_clear(
-            retired::reovim_value_host.array(),
-            (&raw mut retired::qfga).cast(),
-        );
+pub(super) fn swap(b: BufferNumber) -> bool {
+    let needs_unload = |file: &mut crate::storage::memfile::MemFile| {
+        file.name()
+            .is_some_and(|name| swap_name_needs_unload(name.to_bytes()))
+    };
+    b.get()
+        .and_then(|buffer| with_buffer_file(buffer, needs_unload))
+        .unwrap_or(false)
+}
+/// Wipes out the buffer that shows the stack, unless a window has it.
+pub(super) fn wipe_stack(s: &Stack) {
+    let Some(b) = BufferNumber::from(s.buffer.get()).get_mut() else {
+        return;
+    };
+    if b.read(reovim_state::typed_refs::buf::WINDOWS) != 0 {
+        return;
+    }
+    let bare = window::host::curwin_live_mut().filter(|win| win.as_ref().buffer().is_none());
+    let null = bare.is_some();
+    // `close_buffer()` needs a buffer in the current window.
+    if let Some(mut win) = bare {
+        win.set_buffer(window::host::curbuf_live().map(LiveBuffer::raw));
+    }
+    window::close_buffer(None, Some(b), FLAGS[4], false, false);
+    s.buffer.set(0);
+    if null && let Some(mut win) = window::host::curwin_live_mut() {
+        win.set_buffer(None);
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Borrowed buffers follow Native locking, reference and autocommand contracts.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_dummy_restore,restore,(start:*mut u8)->());
-export!(reovim_qf_dummy_load,load,(name:*mut u8,start:*mut u8,result:*mut u8)->*mut c_void);
-export!(reovim_qf_dummy_wipe,wipe,(b:*mut c_void,start:*mut u8)->());
-export!(reovim_qf_dummy_unload,unload,(b:*mut c_void,start:*mut u8)->());
-export!(reovim_qf_dummy_swap,swap,(b:*const c_void)->bool);
-export!(reovim_qf_dummy_wipe_stack,wipe_stack,(s:*mut Stack)->());
-export!(reovim_qf_dummy_free_all,free_all,()->());
 /// # Safety
-/// Native Quickfix supplies the live stack and canonical host.
-pub unsafe extern "C-unwind" fn reovim_qf_dummy_wipe_stack_native(s: *mut Stack) {
-    unsafe { wipe_stack(s) }
+/// Editor shutdown runs on the main thread with live tabpage/window/quickfix globals.
+pub unsafe extern "C-unwind" fn reovim_qf_dummy_free_all() {
+    super::reovim_qf_free_global();
+    for w in super::retired::all_tab_windows() {
+        if let Some(mut w) = w.id().and_then(WindowId::live_mut) {
+            super::free_window(&mut w);
+        }
+    }
+    super::render::scratch_release();
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swap_name_needs_unload_handles_short_and_standard_swap_names() {
+        assert!(!swap_name_needs_unload(b".foo.swp"));
+        assert!(!swap_name_needs_unload(b"wp"));
+        assert!(swap_name_needs_unload(b".foo.swo"));
+        assert!(swap_name_needs_unload(b".foo.swn"));
+        assert!(swap_name_needs_unload(b""));
+        assert!(swap_name_needs_unload(b"p"));
+    }
 }

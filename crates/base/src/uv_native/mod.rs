@@ -4,15 +4,9 @@
 //! in `runtime_rs::uv`, `lua::luv`, and `event` keep 100% identical Lua/editor semantics
 //! while monotonically eliminating `_uv_*` dynamic imports from `libuv.1.dylib`.
 
-pub mod callbacks;
 pub mod dl;
 pub mod error;
-pub mod handle;
 pub mod helpers;
 pub mod ip;
-pub mod loop_core;
 pub mod os;
-pub mod reactor;
-pub mod req;
 pub mod thread;
-pub mod timer;

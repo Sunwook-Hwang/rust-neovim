@@ -1,9 +1,31 @@
 local api, if_nil = vim.api, vim.F.if_nil
-local orig_exec_autocmds = api.nvim_exec_autocmds
-local orig_get_autocmds = api.nvim_get_autocmds
-local orig_set_extmark = api.nvim_buf_set_extmark
-local orig_get_lines = api.nvim_buf_get_lines
-local orig_hl_range = vim.hl.range
+--- The functions that the runtime itself made: a user can wrap one before this file is loaded.
+local original = vim.rvim and vim.rvim.original or {}
+local orig_exec_autocmds = original['vim.api.nvim_exec_autocmds']
+local orig_get_autocmds = original['vim.api.nvim_get_autocmds']
+local orig_set_extmark = original['vim.api.nvim_buf_set_extmark']
+local orig_get_lines = original['vim.api.nvim_buf_get_lines']
+local orig_clear_namespace = original['vim.api.nvim_buf_clear_namespace']
+--- Whether vim.hl.range() is nvim's own, and all that it calls: a user can see each of them. Does not load
+--- vim.hl: that creates a namespace, and in nvim the first diagnostic to be shown does it.
+local function is_orig_hl_range()
+  local hl = rawget(vim, 'hl')
+  if hl ~= nil and hl.range ~= original['vim.hl.range'] then
+    return false
+  end
+  for _, name in ipairs({ 'fn', 'call', '_with', '_resolve_bufnr' }) do
+    if vim[name] ~= original['vim.' .. name] then
+      return false
+    end
+  end
+  for _, name in ipairs({ 'col', 'getregionpos' }) do
+    local made = rawget(vim.fn, name)
+    if made ~= nil and made ~= original['vim.fn.' .. name] then
+      return false
+    end
+  end
+  return api.nvim_buf_line_count == original['vim.api.nvim_buf_line_count']
+end
 local rvim_diag = vim.rvim and vim.rvim.diag_set and vim.rvim or nil
 local ok_tnew, table_new = pcall(require, 'table.new')
 if not ok_tnew then
@@ -447,48 +469,272 @@ local bufnr_and_namespace_cacher_mt = {
 
 -- bufnr -> ns -> Diagnostic[]
 local diagnostic_cache = {} --- @type table<integer,table<integer,vim.Diagnostic[]?>>
-local diag_templates = {} --- @type table<integer,table<integer,table>>
-local diag_ns_keys = {} --- @type table<integer,table<integer,true>>
-local diag_wipeout_watched = {} --- @type table<integer,true>
+--- The keys of nvim's `diagnostic_cache`, wherever the lists are: bufnr -> ns -> changedtick of the
+--- buffer when the list was set. A buffer has an entry from the first look at its diagnostics on, also
+--- without any: what works on all buffers (hide, reset, ...) goes through these entries, in the order
+--- of `pairs()`. So this table is read and written exactly where nvim reads and writes its cache.
+local diag_ns_keys = {} --- @type table<integer,table<integer,integer>>
+--- @class vim.diagnostic.Source
+--- @field list vim.Diagnostic[] The tables that nvim itself keeps.
+--- @field n integer
+--- @field is_in_order boolean `pairs()` gave the items in the order of their indexes.
+--- @field vals any[] What underlines and signs show of them, `SOURCE_VALS` values for each.
+
+--- The lists of diagnostics, bufnr -> ns -> source: the tables that `M.set()` got, and those of the lists
+--- from language servers that something asked for (`get_source()`). Whoever has a table can change it at any
+--- time, and in nvim every later look at the diagnostics shows that. So they answer the queries themselves,
+--- and the copy in the native store only draws, as long as it has the same values (`is_drawn_native()`).
+local diag_sources = {} --- @type table<integer,table<integer,vim.diagnostic.Source>>
+local SOURCE_VALS = 6
+--- How often a list was set or removed. A `__gc` can do that whenever a table is made, so also between the
+--- native store and `diag_sources`, which have to be about the same list.
+local n_changes = 0
+--- @class vim.diagnostic.Shown
+--- @field bufnr integer
+--- @field namespace integer
+--- @field list? vim.Diagnostic[]
+
+--- The lists from language servers that `M.show()` is at work with: `DiagnosticChanged` gets them after it.
+--- When a handler sets another list, `keep_shown_list()` puts the tables of the old one into `list`.
+--- @type table<vim.diagnostic.Shown,true>
+local shown_lists = {}
+local keep_shown_list --- @type fun(bufnr:integer,namespace:integer?)
 local diag_wipeout_group = api.nvim_create_augroup('nvim.diagnostic.buf_wipeout', {})
-local function ensure_wipeout_watch(bufnr)
-  if not diag_wipeout_watched[bufnr] then
+--- What nvim does to read `diagnostic_cache[bufnr]`: creates the entry of the buffer if it has none.
+--- Creating the autocommand is what raises for a buffer that does not exist.
+--- @param bufnr integer
+--- @return table<integer,integer>
+local function visit_buffer(bufnr)
+  local keys = diag_ns_keys[bufnr]
+  if not keys then
     assert(bufnr > 0, 'Invalid buffer number')
-    diag_wipeout_watched[bufnr] = true
     api.nvim_create_autocmd('BufWipeout', {
       group = diag_wipeout_group,
       buf = bufnr,
       callback = function()
-        diag_wipeout_watched[bufnr] = nil
-        diag_templates[bufnr] = nil
+        keep_shown_list(bufnr, nil)
+        n_changes = n_changes + 1
+        diag_sources[bufnr] = nil
         diag_ns_keys[bufnr] = nil
         if rvim_diag then
           rvim_diag.diag_clear(bufnr, nil)
-        else
-          rawset(diagnostic_cache, bufnr, nil)
         end
+        rawset(diagnostic_cache, bufnr, nil)
       end,
     })
+    keys = {}
+    diag_ns_keys[bufnr] = keys
+  end
+  return keys
+end
+
+--- With the native store, `diagnostic_cache` holds the lists that the store declines because it
+--- could not give them back exactly (a position that is no integer, a buffer that is no handle).
+--- A list is in one of the two, never in both. The native store never raises: whatever it declines,
+--- the code of nvim below handles, with nvim's results and errors in nvim's order.
+
+--- Whether the native store may be asked about `bufnr`, a resolved buffer number.
+local function is_native_buf(bufnr)
+  return rvim_diag ~= nil
+    and bufnr % 1 == 0
+    and (
+      diag_ns_keys[bufnr] ~= nil or (bufnr > 0 and bufnr < 2 ^ 31 and api.nvim_buf_is_valid(bufnr))
+    )
+end
+
+--- @param tags any
+--- @return number : Which highlights an underline gets from them. Never equal if nvim raises for `tags`.
+local function tag_bits(tags)
+  if tags == nil then
+    return 0
+  elseif type(tags) ~= 'table' then
+    return 0 / 0
+  end
+  return (tags.unnecessary and 1 or 0) + (tags.deprecated and 2 or 0)
+end
+
+--- Remembers what the native store draws of `list`, which it has just copied.
+--- @param bufnr integer
+--- @param namespace integer
+--- @param list vim.Diagnostic[]
+--- @param change integer `n_changes` when the store had this list
+--- @return vim.diagnostic.Source? : nil: another list may be in the store now, so nothing is remembered
+local function add_source(bufnr, namespace, list, change)
+  local n = #list
+  local vals = table_new(n * SOURCE_VALS, 0)
+  local last = 0
+  for i in pairs(list) do
+    last = i == last + 1 and i or 0 / 0
+  end
+  for i = 1, n do
+    local d = list[i]
+    local at = (i - 1) * SOURCE_VALS
+    vals[at + 1] = d.severity
+    vals[at + 2] = d.lnum
+    vals[at + 3] = d.end_lnum
+    vals[at + 4] = d.col
+    vals[at + 5] = d.end_col
+    vals[at + 6] = tag_bits(d._tags)
+  end
+  local src = {
+    list = list,
+    n = n,
+    is_in_order = last == n and getmetatable(list) == nil,
+    vals = vals,
+  }
+  local sources = diag_sources[bufnr] or {}
+  if n_changes ~= change then
+    return nil
+  end
+  diag_sources[bufnr] = sources
+  sources[namespace] = src
+  return src
+end
+
+--- The number of items of a list, if indexes give all items in the order that nvim has from
+--- `pairs()`. An index without an item can be among them. Nil if only `pairs()` gives this order.
+--- @param src vim.diagnostic.Source
+--- @return integer?
+local function indexed_len(src)
+  local list, n = src.list, src.n
+  if not src.is_in_order or #list ~= n or list[0] ~= nil or next(list, n) ~= nil then
+    return nil
+  end
+  -- An item beyond a hole can come before the last items: they are not always in the array of the table.
+  for i = n, math.max(n - 3, 1), -1 do
+    if
+      list[i] ~= nil
+      and (i == 1 or list[i - 1] ~= nil)
+      and next(list, i > 1 and i - 1 or nil) ~= i
+    then
+      return nil
+    end
+  end
+  return n
+end
+
+--- Whether the native store may draw a list. Not if the owner changed what is drawn or gave the table to
+--- another buffer, and not if a position is outside of the buffer: nvim draws a copy then, and making it
+--- can raise.
+--- @param bufnr integer
+--- @param src vim.diagnostic.Source
+--- @param last integer the last line of the buffer
+--- @return boolean
+local function is_drawn_native(bufnr, src, last)
+  local list, vals = src.list, src.vals
+  if not indexed_len(src) then
+    return false
+  end
+  for i = 1, src.n do
+    local d = list[i]
+    local at = (i - 1) * SOURCE_VALS
+    if
+      type(d) ~= 'table'
+      or d.severity ~= vals[at + 1]
+      or d.lnum ~= vals[at + 2]
+      or d.end_lnum ~= vals[at + 3]
+      or d.col ~= vals[at + 4]
+      or d.end_col ~= vals[at + 5]
+      or tag_bits(d._tags) ~= vals[at + 6]
+      or d.bufnr ~= bufnr
+      or d.lnum > last
+      or d.end_lnum > last
+      or d.lnum < 0
+      or d.end_lnum < 0
+      or d.col < 0
+      or d.end_col < 0
+    then
+      return false
+    end
+  end
+  return true
+end
+
+--- Whether all lists that a query for `bufnr` (nil: all buffers) looks at are in the native store.
+local function is_native_query(bufnr, opts)
+  return rvim_diag ~= nil
+    and (opts == nil or type(opts) == 'table')
+    and next(diagnostic_cache) == nil
+    and (bufnr == nil or is_native_buf(vim._resolve_bufnr(bufnr)))
+end
+
+--- Removes the list of a namespace, or of all namespaces, from the Lua cache.
+local function drop_lua_list(bufnr, namespace)
+  local lists = rawget(diagnostic_cache, bufnr)
+  if lists then
+    if namespace then
+      lists[namespace] = nil
+    end
+    if namespace == nil or next(lists) == nil then
+      rawset(diagnostic_cache, bufnr, nil)
+    end
   end
 end
 
-local function mark_diag_ns(bufnr, namespace)
-  local bt = diag_ns_keys[bufnr]
-  if not bt then
-    bt = {}
-    diag_ns_keys[bufnr] = bt
+--- The list of a namespace that is in the native store. The first look at one from a language server
+--- makes its tables.
+--- @param bufnr integer
+--- @param namespace integer
+--- @return vim.diagnostic.Source?
+local function get_source(bufnr, namespace)
+  local sources = diag_sources[bufnr]
+  local src = sources and sources[namespace]
+  while not src and rvim_diag do
+    local change = n_changes
+    local list = rvim_diag.diag_list(bufnr, namespace)
+    if not list then
+      return nil
+    end
+    src = add_source(bufnr, namespace, list, change)
+    if not src then
+      sources = diag_sources[bufnr]
+      src = sources and sources[namespace]
+    end
   end
-  bt[namespace] = api.nvim_buf_is_valid(bufnr) and api.nvim_buf_get_changedtick(bufnr) or -1
+  return src
 end
 
-local function clear_diag_ns(bufnr, namespace)
-  if namespace == nil then
-    diag_ns_keys[bufnr] = nil
-    return
+--- Comes before a list changes in the native store, or all lists of the buffer.
+function keep_shown_list(bufnr, namespace)
+  local shown = next(shown_lists)
+  while shown do
+    if shown.bufnr == bufnr and (namespace == nil or shown.namespace == namespace) then
+      -- From the start again after this: a `__gc` that runs while tables are made can show a list too.
+      shown_lists[shown] = nil
+      local src = get_source(bufnr, shown.namespace)
+      shown.list = src and src.list or {}
+      shown = nil
+    end
+    shown = next(shown_lists, shown)
   end
-  local bt = diag_ns_keys[bufnr]
-  if bt then
-    bt[namespace] = nil
+end
+
+--- The list of a namespace in `bufnr`, which must exist.
+local function buf_diagnostics(bufnr, namespace)
+  local namespaces = visit_buffer(bufnr)
+  local lists = rawget(diagnostic_cache, bufnr)
+  if lists and lists[namespace] then
+    return lists[namespace]
+  end
+  local src = namespaces[namespace] and get_source(bufnr, namespace)
+  return src and src.list or nil
+end
+
+--- Everything that goes with a new list, once it is stored and before anything that may raise.
+local function mark_diag_ns(bufnr, namespace, is_empty)
+  local keys = visit_buffer(bufnr)
+  n_changes = n_changes + 1
+  if is_empty then
+    keys[namespace] = nil
+  else
+    keys[namespace] = api.nvim_buf_is_valid(bufnr) and api.nvim_buf_get_changedtick(bufnr) or -1
+  end
+  local sources = diag_sources[bufnr]
+  if sources then
+    sources[namespace] = nil
+    if next(sources) == nil then
+      diag_sources[bufnr] = nil
+    end
   end
 end
 do
@@ -497,24 +743,16 @@ do
     --- @param bufnr integer
     __index = function(t, bufnr)
       assert(bufnr > 0, 'Invalid buffer number')
-      ensure_wipeout_watch(bufnr)
+      visit_buffer(bufnr)
       t[bufnr] = {}
       return t[bufnr]
     end,
   })
 end
 
---- @class (private) vim.diagnostic._extmark : vim.api.keyset.get_extmark_item
---- @field [1] integer extmark_id
---- @field [2] integer row
---- @field [3] integer col
---- @field [4] vim.api.keyset.extmark_details
-
---- @type table<integer,table<integer,vim.diagnostic._extmark[]>>
-local diagnostic_cache_extmarks = setmetatable({}, bufnr_and_namespace_cacher_mt)
-
---- @type table<integer,true>
-local diagnostic_attached_buffers = {}
+-- Upstream saves the extmarks of a buffer here and puts back the ones that an edit moved away. That
+-- never works: `nvim_buf_set_extmark` refuses the saved details ("invalid key: ns_id") and a `pcall`
+-- hides it. So nothing is saved, and an edit does not read all extmarks of the buffer again.
 
 --- @type table<integer,true|table<integer,true>>
 local diagnostic_disabled = {}
@@ -591,13 +829,11 @@ end
 --- @param bufnr integer
 --- @return integer
 local function count_sources(bufnr)
-  if rvim_diag then
-    return rvim_diag.diag_count_sources(bufnr)
-  end
+  local namespaces = visit_buffer(bufnr)
   local seen = {} --- @type table<string,true>
   local count = 0
-  for _, namespace_diagnostics in pairs(diagnostic_cache[bufnr]) do
-    for _, diagnostic in ipairs(namespace_diagnostics) do
+  for namespace in pairs(namespaces) do
+    for _, diagnostic in ipairs(buf_diagnostics(bufnr, namespace) or {}) do
       local source = diagnostic.source
       if source and not seen[source] then
         seen[source] = true
@@ -815,49 +1051,6 @@ local function norm_diag(bufnr, namespace, d)
   d1.bufnr = bufnr
 end
 
---- @param bufnr integer
---- @param last integer
-local function restore_extmarks(bufnr, last)
-  for ns, extmarks in pairs(diagnostic_cache_extmarks[bufnr]) do
-    local extmarks_current = api.nvim_buf_get_extmarks(bufnr, ns, 0, -1, { details = true })
-    local found = {} --- @type table<integer,true>
-    for _, extmark in ipairs(extmarks_current) do
-      -- nvim_buf_set_lines will move any extmark to the line after the last
-      -- nvim_buf_set_text will move any extmark to the last line
-      if extmark[2] ~= last + 1 then
-        found[extmark[1]] = true
-      end
-    end
-    for _, extmark in ipairs(extmarks) do
-      if not found[extmark[1]] then
-        local opts = extmark[4]
-        --- @diagnostic disable-next-line: inject-field
-        opts.id = extmark[1]
-        pcall(api.nvim_buf_set_extmark, bufnr, ns, extmark[2], extmark[3], opts)
-      end
-    end
-  end
-end
-
---- @param namespace integer
---- @param bufnr? integer
-local function save_extmarks(namespace, bufnr)
-  bufnr = vim._resolve_bufnr(bufnr)
-  if not diagnostic_attached_buffers[bufnr] then
-    api.nvim_buf_attach(bufnr, false, {
-      on_lines = function(_, _, _, _, _, last)
-        restore_extmarks(bufnr, last - 1)
-      end,
-      on_detach = function()
-        diagnostic_cache_extmarks[bufnr] = nil
-      end,
-    })
-    diagnostic_attached_buffers[bufnr] = true
-  end
-  diagnostic_cache_extmarks[bufnr][namespace] =
-    api.nvim_buf_get_extmarks(bufnr, namespace, 0, -1, { details = true })
-end
-
 --- Create a function that converts a diagnostic severity to an extmark priority.
 --- @param priority integer Base priority
 --- @param opts vim.diagnostic.OptsResolved
@@ -941,33 +1134,260 @@ local function is_enabled_pair(b, ns_id)
   return M.is_enabled({ bufnr = b, ns_id = ns_id })
 end
 
-local function diag_get_ordered(resolved, opts, clamp, deep_copy)
-  if resolved ~= nil and (opts == nil or opts.namespace == nil) then
-    local bt = diag_ns_keys[resolved]
-    if bt then
-      local first_ns = next(bt)
-      if first_ns ~= nil and next(bt, first_ns) ~= nil then
-        local out = {}
-        local n = 0
-        local ns_opts = {}
-        if opts then
-          for k, v in pairs(opts) do
-            ns_opts[k] = v
-          end
+--- Visits the lists of a query as nvim looks at them: buffer 1, namespace 1, buffer 2, ... A `__gc` that
+--- runs meanwhile can change them, so what a visit finds is of that moment.
+--- @param resolved integer?
+--- @param opts vim.diagnostic.GetOpts?
+--- @param visit fun(out:table,n:integer,bufnr:integer,namespace:integer,opts:vim.diagnostic.GetOpts?,...:any):integer
+--- @param out table What the visits fill, `n` from 0 on is the result of the last one.
+local function each_list(resolved, opts, visit, out, match_severity, clamp, deep_copy)
+  local n = 0
+  local namespaces = opts and opts.namespace
+  if type(namespaces) == 'number' then
+    namespaces = { namespaces }
+  end
+  if resolved and namespaces then
+    ipairs(namespaces) -- Raises for what is no table, as nvim does for a buffer without diagnostics.
+  end
+  for bufnr, keys in pairs(resolved and { [resolved] = diag_ns_keys[resolved] } or diag_ns_keys) do
+    if namespaces then
+      for _, namespace in ipairs(namespaces) do
+        if keys[namespace] then
+          n = visit(out, n, bufnr, namespace, opts, match_severity, clamp, deep_copy)
         end
-        for ns in pairs(bt) do
-          ns_opts.namespace = ns
-          local part = rvim_diag.diag_get(resolved, ns_opts, clamp, deep_copy, is_enabled_pair)
-          for i = 1, #part do
-            n = n + 1
-            out[n] = part[i]
-          end
-        end
-        return out
+      end
+    else
+      for namespace in pairs(keys) do
+        n = visit(out, n, bufnr, namespace, opts, match_severity, clamp, deep_copy)
       end
     end
   end
-  return rvim_diag.diag_get(resolved, opts, clamp, deep_copy, is_enabled_pair)
+end
+
+--- @param value any
+--- @return any : As `vim.deepcopy(value, true)`
+local function copy_value(value)
+  local t = type(value)
+  if t == 'table' then
+    local copy = {}
+    for k, v in pairs(value) do
+      copy[copy_value(k)] = copy_value(v)
+    end
+    local mt = getmetatable(value)
+    return mt == nil and copy or setmetatable(copy, mt)
+  elseif (t == 'userdata' and value ~= vim.NIL) or t == 'thread' then
+    return vim.deepcopy(value) -- raises
+  end
+  return value
+end
+
+--- Copies as `vim.deepcopy(d, true)` does.
+--- @param d vim.Diagnostic
+--- @return vim.Diagnostic
+local function copy_diagnostic(d)
+  if type(d) ~= 'table' then
+    return copy_value(d)
+  end
+  local copy = table_new(0, 12)
+  for k, v in pairs(d) do
+    local vt = type(v)
+    if type(k) == 'string' and (vt == 'string' or vt == 'number') then
+      copy[k] = v
+    else
+      copy[copy_value(k)] = copy_value(v)
+    end
+  end
+  local mt = getmetatable(d)
+  return mt == nil and copy or setmetatable(copy, mt)
+end
+
+--- @param d vim.Diagnostic
+--- @param line_count integer
+--- @return vim.Diagnostic : `d`, or a copy of it with a position in the buffer
+local function clamp_diagnostic(d, line_count)
+  if
+    d.lnum > line_count
+    or d.end_lnum > line_count
+    or d.lnum < 0
+    or d.end_lnum < 0
+    or d.col < 0
+    or d.end_col < 0
+  then
+    d = vim.deepcopy(d, true)
+    d.lnum = math.max(math.min(d.lnum, line_count), 0)
+    d.end_lnum = math.max(math.min(d.end_lnum, line_count), 0)
+    d.col = math.max(d.col, 0)
+    d.end_col = math.max(d.end_col, 0)
+  end
+  return d
+end
+
+--- The items of a list in the order of `pairs()`, only those in `lnum` if there is one.
+--- @param src vim.diagnostic.Source
+--- @param lnum integer?
+--- @return vim.Diagnostic[] items
+--- @return integer len
+local function listed_items(src, lnum)
+  local list, len = src.list, indexed_len(src)
+  if len and not lnum then
+    return list, len
+  end
+  local items, n = {}, 0
+  if len then
+    for i = 1, len do
+      local d = list[i]
+      if d ~= nil and lnum >= d.lnum and lnum <= (d.end_lnum or d.lnum) then
+        n = n + 1
+        items[n] = d
+      end
+    end
+  else
+    for _, d in pairs(list) do
+      if not lnum or (lnum >= d.lnum and lnum <= (d.end_lnum or d.lnum)) then
+        n = n + 1
+        items[n] = d
+      end
+    end
+  end
+  return items, n
+end
+
+--- Adds the diagnostics of a list that match `opts` to `out`, which has `n` already.
+--- @return integer : The new number
+local function add_listed(out, n, src, bufnr, opts, match_severity, clamp, deep_copy)
+  local enabled --- @type boolean?
+  if opts then
+    enabled = opts.enabled
+  end
+  local line_count = clamp and api.nvim_buf_is_loaded(bufnr) and api.nvim_buf_line_count(bufnr) - 1
+  local lnum = opts and opts.lnum
+  -- The other filters come first, as in nvim: they can raise for a diagnostic in another line.
+  local only_lnum = not match_severity and enabled == nil
+  local items, len = listed_items(src, only_lnum and lnum or nil)
+  for i = 1, len do
+    local d = items[i]
+    if
+      d ~= nil
+      and (not match_severity or match_severity(d))
+      and (enabled == nil or not enabled == not is_enabled_pair(bufnr, d.namespace))
+      and (only_lnum or not lnum or (lnum >= d.lnum and lnum <= (d.end_lnum or d.lnum)))
+    then
+      n = n + 1
+      if line_count then
+        d = clamp_diagnostic(d, line_count)
+      end
+      out[n] = deep_copy and copy_diagnostic(d) or d
+    end
+  end
+  return n
+end
+
+--- Adds the numbers of diagnostics in a list to `count`, which gets its keys in the order of the list.
+--- @param count table<integer,integer>
+--- @param list vim.Diagnostic[]
+--- @param len integer? nil: `pairs()` gives the items
+local function count_listed(count, list, len)
+  if not len then
+    for _, d in pairs(list) do
+      count[d.severity] = (count[d.severity] or 0) + 1
+    end
+    return
+  end
+  local n1, n2, n3, n4 = 0, 0, 0, 0
+  for i = 1, len do
+    local d = list[i]
+    local severity = d ~= nil and d.severity
+    if severity == 1 and n1 > 0 then
+      n1 = n1 + 1
+    elseif severity == 2 and n2 > 0 then
+      n2 = n2 + 1
+    elseif severity == 3 and n3 > 0 then
+      n3 = n3 + 1
+    elseif severity == 4 and n4 > 0 then
+      n4 = n4 + 1
+    elseif d ~= nil then
+      count[severity] = (count[severity] or 0) + 1
+      n1 = severity == 1 and 1 or n1
+      n2 = severity == 2 and 1 or n2
+      n3 = severity == 3 and 1 or n3
+      n4 = severity == 4 and 1 or n4
+    end
+  end
+  if n1 > 1 then
+    count[1] = count[1] + n1 - 1
+  end
+  if n2 > 1 then
+    count[2] = count[2] + n2 - 1
+  end
+  if n3 > 1 then
+    count[3] = count[3] + n3 - 1
+  end
+  if n4 > 1 then
+    count[4] = count[4] + n4 - 1
+  end
+end
+
+local function get_visited(out, n, bufnr, namespace, opts, match_severity, clamp, deep_copy)
+  local src = get_source(bufnr, namespace)
+  return src and add_listed(out, n, src, bufnr, opts, match_severity, clamp, deep_copy) or n
+end
+
+--- @param resolved integer?
+--- @param opts vim.diagnostic.GetOpts?
+--- @param clamp boolean
+--- @param deep_copy boolean
+--- @return vim.Diagnostic[]
+local function get_native(resolved, opts, clamp, deep_copy)
+  local match_severity = opts and opts.severity and severity_predicate(opts.severity)
+  local out = {}
+  each_list(resolved, opts, get_visited, out, match_severity, clamp, deep_copy)
+  return out
+end
+
+local function count_visited(count, n, bufnr, namespace, opts, match_severity)
+  local sources = diag_sources[bufnr]
+  local src = sources and sources[namespace]
+  if src and match_severity then
+    local matching = {}
+    local len = add_listed(matching, 0, src, bufnr, opts, match_severity, false, false)
+    count_listed(count, matching, len)
+  elseif src then
+    count_listed(count, src.list, indexed_len(src))
+  else
+    local counts = rvim_diag.diag_count(bufnr, namespace)
+    for j = 1, #counts, 2 do
+      local severity = counts[j]
+      if not match_severity or match_severity({ severity = severity }) then
+        count[severity] = (count[severity] or 0) + counts[j + 1]
+      end
+    end
+  end
+  return n
+end
+
+--- @param resolved integer?
+--- @param opts vim.diagnostic.GetOpts?
+--- @return table<integer,integer>
+local function count_native(resolved, opts)
+  local count = {} --- @type table<integer,integer>
+  if opts and (opts.lnum or opts.enabled ~= nil) then
+    local matching = get_native(resolved, opts, false, false)
+    count_listed(count, matching, #matching)
+    return count
+  end
+  local match_severity = opts and opts.severity and severity_predicate(opts.severity)
+  each_list(resolved, opts, count_visited, count, match_severity)
+  return count
+end
+
+--- Creates the entry of the buffer of an answered query where nvim's loop over the namespaces does.
+--- @param resolved integer
+--- @param opts vim.diagnostic.GetOpts?
+local function visit_queried(resolved, opts)
+  local namespace = opts and opts.namespace
+  if type(namespace) ~= 'table' or namespace[1] ~= nil then
+    visit_buffer(resolved)
+  end
 end
 
 --- @param bufnr integer?
@@ -975,9 +1395,13 @@ end
 --- @param clamp boolean
 --- @return vim.Diagnostic[]
 local function get_diagnostics(bufnr, opts, clamp)
-  if rvim_diag then
-    local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
-    return diag_get_ordered(resolved, opts, clamp, false)
+  if is_native_query(bufnr, opts) then
+    local resolved = bufnr and vim._resolve_bufnr(bufnr)
+    local result = get_native(resolved, opts, clamp, false)
+    if resolved and not diag_ns_keys[resolved] then
+      visit_queried(resolved, opts)
+    end
+    return result
   end
   opts = opts or {}
 
@@ -1059,44 +1483,26 @@ local function get_diagnostics(bufnr, opts, clamp)
   end
 
   if not namespace and not bufnr then
-    for buf, ns_diags in pairs(diagnostic_cache) do
-      for _, diags in pairs(ns_diags) do
-        add_all_diags(buf, diags)
+    for buf, keys in pairs(diag_ns_keys) do
+      for iter_namespace in pairs(keys) do
+        add_all_diags(buf, buf_diagnostics(buf, iter_namespace) or {})
       end
     end
   elseif not namespace then
     bufnr = vim._resolve_bufnr(bufnr)
-    for iter_namespace in pairs(diagnostic_cache[bufnr]) do
-      add_all_diags(bufnr, diagnostic_cache[bufnr][iter_namespace])
+    for iter_namespace in pairs(visit_buffer(bufnr)) do
+      add_all_diags(bufnr, buf_diagnostics(bufnr, iter_namespace) or {})
     end
   elseif bufnr == nil then
-    for b, t in pairs(diagnostic_cache) do
+    for buf in pairs(diag_ns_keys) do
       for _, iter_namespace in ipairs(namespace) do
-        add_all_diags(b, t[iter_namespace] or {})
+        add_all_diags(buf, buf_diagnostics(buf, iter_namespace) or {})
       end
     end
   else
     bufnr = vim._resolve_bufnr(bufnr)
-    if
-      not opts.severity
-      and opts.enabled == nil
-      and not opts.lnum
-      and not clamp
-      and #namespace == 1
-    then
-      local src = diagnostic_cache[bufnr][namespace[1]]
-      if src then
-        local n = #src
-        local out = table_new(n, 0)
-        for i = 1, n do
-          out[i] = src[i]
-        end
-        return out
-      end
-      return diagnostics
-    end
     for _, iter_namespace in ipairs(namespace) do
-      add_all_diags(bufnr, diagnostic_cache[bufnr][iter_namespace] or {})
+      add_all_diags(bufnr, buf_diagnostics(bufnr, iter_namespace) or {})
     end
   end
 
@@ -1432,31 +1838,14 @@ function M.config(opts, namespace)
     t[k] = v
   end
 
-  if rvim_diag then
-    if namespace then
-      for _, bufnr in ipairs(rvim_diag.diag_buffers()) do
-        if rvim_diag.diag_has(bufnr, namespace) then
-          M.show(namespace, bufnr)
-        end
-      end
-    else
-      for _, bufnr in ipairs(rvim_diag.diag_buffers()) do
-        for _, ns in ipairs(rvim_diag.diag_namespaces(bufnr)) do
-          M.show(ns, bufnr)
-        end
-      end
-    end
-  elseif namespace then
-    for bufnr, v in pairs(diagnostic_cache) do
-      if v[namespace] then
-        M.show(namespace, bufnr)
-      end
-    end
-  else
-    for bufnr, v in pairs(diagnostic_cache) do
-      for ns in pairs(v) do
+  -- What is shown can change the table, and `pairs()` goes on in the changed one, as in nvim.
+  for bufnr, keys in pairs(diag_ns_keys) do
+    if not namespace then
+      for ns in pairs(keys) do
         M.show(ns, bufnr)
       end
+    elseif keys[namespace] then
+      M.show(namespace, bufnr)
     end
   end
 end
@@ -1483,25 +1872,45 @@ end
 --- @type integer?
 local status_autocmd_id
 
-local function needs_diag_changed_data()
-  if
-    api.nvim_exec_autocmds == orig_exec_autocmds
-    and api.nvim_get_autocmds == orig_get_autocmds
-  then
-    local aus = orig_get_autocmds({ event = 'DiagnosticChanged' })
-    if #aus == 0 or (#aus == 1 and aus[1].id == status_autocmd_id) then
-      return false
-    end
+--- How many autocommands may read the diagnostics of the event.
+local function count_diag_changed_listeners()
+  local count = 0
+  for _, autocmd in ipairs(orig_get_autocmds({ event = 'DiagnosticChanged' })) do
+    count = count + (autocmd.id == status_autocmd_id and 0 or 1)
   end
-  return true
+  return count
 end
 
-local function place_diag_extmarks_lua(bufnr, location_ns, diagnostics)
+--- The namespace metadata, with a namespace for the extmarks at the diagnostic positions.
+local function get_located_namespace(namespace)
+  local ns = M.get_namespace(namespace)
+  if not ns.user_data.location_ns then
+    ns.user_data.location_ns =
+      api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
+  end
+  return ns
+end
+
+--- What the native store needs to place the extmarks at the positions: their namespace, or a function that
+--- makes it once the store has accepted the list.
+--- @return integer|fun():integer
+local function location_ns_for_store(namespace)
+  local ns = all_namespaces[namespace]
+  return ns and ns.user_data.location_ns
+    or function()
+      return get_located_namespace(namespace).user_data.location_ns
+    end
+end
+
+--- Compute positions, set them as extmarks, and store in diagnostic._extmark_id
+--- (used by get_logical_pos to adjust positions).
+local function place_extmarks(bufnr, namespace, diagnostics)
+  local location_ns = get_located_namespace(namespace).user_data.location_ns
   api.nvim_buf_clear_namespace(bufnr, location_ns, 0, -1)
   local lines = api.nvim_buf_get_lines(bufnr, 0, -1, true)
   local extmark_opts = { end_row = 0, end_col = 0, invalidate = true }
-  local ids = rvim_diag and table_new(#diagnostics, 0) or nil
-  for i, diagnostic in ipairs(diagnostics) do
+  -- set extmarks at diagnostic locations to preserve logical positions despite text changes
+  for _, diagnostic in ipairs(diagnostics) do
     local last_row = #lines - 1
     local row = math.max(0, math.min(diagnostic.lnum, last_row))
     local row_len = #lines[row + 1]
@@ -1542,186 +1951,77 @@ local function place_diag_extmarks_lua(bufnr, location_ns, diagnostics)
 
     extmark_opts.end_row = end_row
     extmark_opts.end_col = end_col
-    local id = api.nvim_buf_set_extmark(bufnr, location_ns, row, col, extmark_opts)
-    diagnostic._extmark_id = id
-    if ids then
-      ids[i] = id
-    end
-  end
-  return ids
-end
-
-local lsp_sev_map = { Error = 1, Warning = 2, Information = 3, Hint = 4 }
-
-local function set_diag_template(bufnr, namespace, tmpl)
-  local bt = diag_templates[bufnr]
-  if tmpl then
-    if not bt then
-      bt = {}
-      diag_templates[bufnr] = bt
-    end
-    bt[namespace] = tmpl
-  elseif bt then
-    bt[namespace] = nil
+    diagnostic._extmark_id = api.nvim_buf_set_extmark(bufnr, location_ns, row, col, extmark_opts)
   end
 end
 
-local function clone_plain_template(tmpl)
-  local src = tmpl.src
-  local ids = tmpl.ids
-  local bufnr = tmpl.bufnr
-  local ns = tmpl.ns
-  local n = #src
-  local out = table_new(n, 0)
-  local NIL = vim.NIL
-  local sev_tbl = M.severity
-  for i = 1, n do
-    local d = src[i]
-    local c = table_new(0, 12)
-    local lnum = d.lnum
-    local col = d.col or 0
-    c.bufnr = bufnr
-    c.namespace = ns
-    c.lnum = lnum
-    c.col = col
-    c.end_lnum = d.end_lnum or lnum
-    c.end_col = d.end_col or col
-    local sev = d.severity
-    c.severity = type(sev) == 'string' and sev_tbl[sev:upper()] or sev or 1
-    c.message = d.message
-    c.source = d.source
-    c.code = d.code
-    local tags = d._tags
-    if tags ~= nil then
-      c._tags = { deprecated = tags.deprecated, unnecessary = tags.unnecessary }
-    end
-    local eid = ids[i]
-    if eid ~= 0 then
-      c._extmark_id = eid
-    end
-    local ud = d.user_data
-    if ud ~= nil then
-      local udt = type(ud)
-      if udt == 'table' then
-        c.user_data = vim.deepcopy(ud, true)
-      elseif udt == 'userdata' or udt == 'thread' then
-        if ud == NIL then
-          c.user_data = NIL
-        else
-          error('Cannot deepcopy object of type ' .. udt)
-        end
-      else
-        c.user_data = ud
-      end
-    end
-    out[i] = c
-  end
-  return out
-end
-
-local function clone_lsp_template(tmpl)
-  local src = tmpl.src
-  local meta = tmpl.meta
-  local bufnr = tmpl.bufnr
-  local ns = tmpl.ns
-  local n = #src
-  local out = table_new(n, 0)
-  for i = 1, n do
-    local ld = src[i]
-    local r = ld.range
-    local s, e = r.start, r['end']
-    local base = (i - 1) * 3
-    local c = table_new(0, 12)
-    c.bufnr = bufnr
-    c.namespace = ns
-    c.lnum = math.max(0, s.line)
-    c.col = meta[base + 1]
-    c.end_lnum = math.max(0, e.line)
-    c.end_col = meta[base + 2]
-    local sev = ld.severity
-    c.severity = type(sev) == 'string' and lsp_sev_map[sev] or sev or 1
-    c.message = ld.message
-    c.source = ld.source
-    c.code = ld.code
-    local tags = ld.tags
-    if tags ~= nil and #tags > 0 then
-      local t = {}
-      for ti = 1, #tags do
-        local tv = tags[ti]
-        if tv == 1 then
-          t.unnecessary = true
-        elseif tv == 2 then
-          t.deprecated = true
-        end
-      end
-      c._tags = t
-    end
-    local eid = meta[base + 3]
-    if eid ~= 0 then
-      c._extmark_id = eid
-    end
-    local ls_copy = table_new(0, 6)
-    ls_copy.range = {
-      start = { line = s.line, character = s.character },
-      ['end'] = { line = e.line, character = e.character },
-    }
-    ls_copy.severity = ld.severity
-    ls_copy.code = ld.code
-    ls_copy.source = ld.source
-    ls_copy.message = ld.message
-    if tags ~= nil then
-      local tc = table_new(#tags, 0)
-      for ti = 1, #tags do
-        tc[ti] = tags[ti]
-      end
-      ls_copy.tags = tc
-    end
-    c.user_data = { lsp = ls_copy }
-    out[i] = c
-  end
-  return out
-end
-
-local function clone_template(tmpl)
-  if tmpl.kind == 'lsp' then
-    return clone_lsp_template(tmpl)
-  end
-  return clone_plain_template(tmpl)
-end
-
-local function fire_diag_changed(bufnr, namespace, fallback_diagnostics, force_convert)
+--- Sends the event for a new list, which nvim converts to API objects before it looks who listens: it
+--- raises for a value that has none. `is_plain`: each value has one, and a copy is what comes back.
+--- @param list vim.Diagnostic[]? nil: the one that is stored
+local function fire_diag_changed(bufnr, namespace, is_plain, list)
   if
-    not force_convert
+    is_plain
     and api.nvim_exec_autocmds == orig_exec_autocmds
     and api.nvim_get_autocmds == orig_get_autocmds
   then
-    if not needs_diag_changed_data() then
+    local listeners = count_diag_changed_listeners()
+    if listeners == 0 then
       orig_exec_autocmds('DiagnosticChanged', {
         modeline = false,
         buf = bufnr,
       })
       return
     end
-    local bt = diag_templates[bufnr]
-    local tmpl = bt and bt[namespace] or nil
-    local mat_fn = tmpl and function()
-      return clone_template(tmpl)
-    end or nil
-    if
-      rvim_diag
-      and rvim_diag.exec_diag_changed
-      and rvim_diag.exec_diag_changed(bufnr, namespace, status_autocmd_id, mat_fn)
-    then
+    local sources = diag_sources[bufnr]
+    local fresh = not list
+      and not (sources and sources[namespace])
+      and rvim_diag.diag_list(bufnr, namespace, true)
+    -- A listener may change the list that the next one is to get.
+    list = list or not fresh and (buf_diagnostics(bufnr, namespace) or {}) or nil
+    if list and listeners > 1 then
+      list = vim.tbl_map(copy_diagnostic, list)
+    end
+    local function make_list()
+      if fresh then
+        local first = fresh
+        fresh = nil
+        list = listeners > 1 and vim.tbl_map(copy_diagnostic, first) or first
+        return first
+      end
+      return vim.tbl_map(copy_diagnostic, list)
+    end
+    if rvim_diag.exec_diag_changed(bufnr, status_autocmd_id, make_list) then
       return
     end
   end
-  local diags = fallback_diagnostics
-    or rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
   api.nvim_exec_autocmds('DiagnosticChanged', {
     modeline = false,
     buf = bufnr,
-    data = { diagnostics = diags },
+    -- TODO(lewis6991): should this be deepcopy()'d like they are in vim.diagnostic.get()
+    data = { diagnostics = list or buf_diagnostics(bufnr, namespace) or {} },
   })
+end
+
+--- Shows the diagnostics of a language server that the native store has got.
+local function show_lsp(namespace, bufnr, extmarks_placed, is_plain)
+  -- The tables are made at once if there is something in them that cannot be copied.
+  local list = not (extmarks_placed and is_plain) and buf_diagnostics(bufnr, namespace)
+  if not extmarks_placed then
+    place_extmarks(bufnr, namespace, list or {})
+  end
+  local shown = { bufnr = bufnr, namespace = namespace } --- @type vim.diagnostic.Shown
+  shown_lists[shown] = true
+  M.show(namespace, bufnr, nil, nil)
+  shown_lists[shown] = nil
+  list = shown.list
+  if not list then
+    local sources = diag_sources[bufnr]
+    local src = sources and sources[namespace]
+    list = src and src.list
+  end
+  -- A handler got the tables: it may have put anything into them.
+  is_plain = is_plain and (not list or rvim_diag.is_plain_data(list))
+  fire_diag_changed(bufnr, namespace, is_plain, list)
 end
 
 --- Fast-path LSP diagnostic setter (internal). Returns true if handled natively in Rust.
@@ -1732,80 +2032,56 @@ function M._set_lsp(namespace, bufnr, lsp_diagnostics, encoding)
     or not rvim_diag.lsp_diag_set
     or api.nvim_buf_set_extmark ~= orig_set_extmark
     or api.nvim_buf_get_lines ~= orig_get_lines
+    or api.nvim_buf_clear_namespace ~= orig_clear_namespace
     or not api.nvim_buf_is_loaded(bufnr)
   then
     return false
   end
   bufnr = vim._resolve_bufnr(bufnr)
-  ensure_wipeout_watch(bufnr)
-  local ns = M.get_namespace(namespace)
-  if not ns.user_data.location_ns then
-    ns.user_data.location_ns =
-      api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
-  end
-  api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-  local ok, extmarks_placed, is_simple_lsp, meta =
-    rvim_diag.lsp_diag_set(bufnr, namespace, ns.user_data.location_ns, lsp_diagnostics, encoding)
+  keep_shown_list(bufnr, namespace)
+  local location_ns = location_ns_for_store(namespace)
+  -- Declined diagnostics change nothing: the store replaces the extmarks once it accepts the list.
+  local ok, extmarks_placed, is_plain =
+    rvim_diag.lsp_diag_set(bufnr, namespace, location_ns, lsp_diagnostics, encoding)
   if not ok then
     return false
   end
-  mark_diag_ns(bufnr, namespace)
-  if not extmarks_placed then
-    set_diag_template(bufnr, namespace, nil)
-    local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
-    local ids = place_diag_extmarks_lua(bufnr, ns.user_data.location_ns, diags)
-    rvim_diag.diag_set_extmark_ids(bufnr, namespace, ids)
-  elseif is_simple_lsp and meta then
-    set_diag_template(bufnr, namespace, {
-      kind = 'lsp',
-      src = lsp_diagnostics,
-      meta = meta,
-      bufnr = bufnr,
-      ns = namespace,
-    })
-  else
-    set_diag_template(bufnr, namespace, nil)
-  end
-  M.show(namespace, bufnr, nil, nil)
-  fire_diag_changed(bufnr, namespace, nil)
+  drop_lua_list(bufnr, namespace)
+  mark_diag_ns(bufnr, namespace, next(lsp_diagnostics) == nil)
+  show_lsp(namespace, bufnr, extmarks_placed, is_plain)
   return true
 end
 
---- Fast-path commit for background-parsed `textDocument/publishDiagnostics` (internal).
---- @package
-function M._set_lsp_parsed(namespace, bufnr, job_id, encoding)
+--- Sets diagnostics in the native store. `is_stored` false: it declined them, and nothing has changed.
+--- @return boolean is_stored
+--- @return boolean? extmarks_placed
+local function set_native(namespace, bufnr, diagnostics)
+  if not is_native_buf(bufnr) then
+    return false
+  end
+  local location_ns --- @type (integer|fun():integer)?
   if
-    not rvim_diag
-    or not rvim_diag.diag_commit_parsed
-    or api.nvim_buf_set_extmark ~= orig_set_extmark
-    or api.nvim_buf_get_lines ~= orig_get_lines
-    or not api.nvim_buf_is_loaded(bufnr)
+    api.nvim_buf_is_loaded(bufnr)
+    and api.nvim_buf_set_extmark == orig_set_extmark
+    and api.nvim_buf_get_lines == orig_get_lines
+    and api.nvim_buf_clear_namespace == orig_clear_namespace
   then
-    return false
+    location_ns = location_ns_for_store(namespace)
   end
-  bufnr = vim._resolve_bufnr(bufnr)
-  ensure_wipeout_watch(bufnr)
-  local ns = M.get_namespace(namespace)
-  if not ns.user_data.location_ns then
-    ns.user_data.location_ns =
-      api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
+  local is_empty = next(diagnostics) == nil
+  while true do
+    local ok, extmarks_placed = rvim_diag.diag_set(bufnr, namespace, location_ns, diagnostics)
+    if not ok then
+      return false
+    end
+    local change = n_changes + 1
+    drop_lua_list(bufnr, namespace)
+    mark_diag_ns(bufnr, namespace, is_empty)
+    -- Again if a `__gc` has set another list meanwhile: this one is the last.
+    if is_empty or add_source(bufnr, namespace, diagnostics, change) then
+      return true, extmarks_placed
+    end
   end
-  api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-  local ok, extmarks_placed =
-    rvim_diag.diag_commit_parsed(job_id, bufnr, namespace, ns.user_data.location_ns, encoding)
-  if not ok then
-    return false
-  end
-  mark_diag_ns(bufnr, namespace)
-  set_diag_template(bufnr, namespace, nil)
-  if not extmarks_placed then
-    local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
-    local ids = place_diag_extmarks_lua(bufnr, ns.user_data.location_ns, diags)
-    rvim_diag.diag_set_extmark_ids(bufnr, namespace, ids)
-  end
-  M.show(namespace, bufnr, nil, nil)
-  fire_diag_changed(bufnr, namespace, nil)
-  return true
 end
 
 --- Set diagnostics for the given namespace and buffer.
@@ -1821,188 +2097,36 @@ function M.set(namespace, bufnr, diagnostics, opts)
   vim.validate('opts', opts, 'table', true)
 
   bufnr = vim._resolve_bufnr(bufnr)
+  keep_shown_list(bufnr, namespace)
 
-  if rvim_diag then
-    ensure_wipeout_watch(bufnr)
-    local needs_convert = false
-    local needs_data = needs_diag_changed_data()
-    local unpatched = api.nvim_buf_set_extmark == orig_set_extmark
-      and api.nvim_buf_get_lines == orig_get_lines
-    local loaded = api.nvim_buf_is_loaded(bufnr)
-
-    if loaded and unpatched then
-      local ns = M.get_namespace(namespace)
-      if not ns.user_data.location_ns then
-        ns.user_data.location_ns =
-          api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
-      end
-      api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-      local ok, extmarks_placed, err, is_simple, ids, convert =
-        rvim_diag.diag_set(bufnr, namespace, ns.user_data.location_ns, diagnostics, true)
-      if not ok then
-        error(err)
-      end
-      needs_convert = convert
-      mark_diag_ns(bufnr, namespace)
-      if not extmarks_placed then
-        set_diag_template(bufnr, namespace, nil)
-        local fallback_ids = place_diag_extmarks_lua(bufnr, ns.user_data.location_ns, diagnostics)
-        rvim_diag.diag_set_extmark_ids(bufnr, namespace, fallback_ids)
-      elseif is_simple and ids then
-        set_diag_template(bufnr, namespace, {
-          kind = 'plain',
-          src = diagnostics,
-          ids = ids,
-          bufnr = bufnr,
-          ns = namespace,
-        })
-      else
-        set_diag_template(bufnr, namespace, nil)
-      end
-    else
-      set_diag_template(bufnr, namespace, nil)
-      local ok, _, err, _, _, convert = rvim_diag.diag_set(bufnr, namespace, nil, diagnostics, true)
-      if not ok then
-        error(err)
-      end
-      needs_convert = convert
-      mark_diag_ns(bufnr, namespace)
-      once_buf_loaded(bufnr, function()
-        local ns = M.get_namespace(namespace)
-        if not ns.user_data.location_ns then
-          ns.user_data.location_ns =
-            api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
-        end
-        api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-        if
-          api.nvim_buf_set_extmark == orig_set_extmark
-          and api.nvim_buf_get_lines == orig_get_lines
-          and rvim_diag.diag_place_extmarks(bufnr, namespace, ns.user_data.location_ns)
-        then
-          return
-        end
-        local diags = rvim_diag.diag_get(bufnr, { namespace = namespace }, false, false)
-        local ids = place_diag_extmarks_lua(bufnr, ns.user_data.location_ns, diags)
-        rvim_diag.diag_set_extmark_ids(bufnr, namespace, ids)
-      end)
-    end
-
-    M.show(namespace, bufnr, nil, opts)
-
-    -- Lua-owned values may not convert to API objects; convert like upstream so the
-    -- same `Invalid 'data'` error surfaces.
-    fire_diag_changed(bufnr, namespace, diagnostics, needs_convert)
-    return
-  end
-
-  for _, diagnostic in ipairs(diagnostics) do
-    norm_diag(bufnr, namespace, diagnostic)
-  end
-
-  --- @cast diagnostics vim.Diagnostic[]
-
-  if vim.tbl_isempty(diagnostics) then
-    diagnostic_cache[bufnr][namespace] = nil
-  else
-    diagnostic_cache[bufnr][namespace] = diagnostics
-  end
-
-  -- Compute positions, set them as extmarks, and store in diagnostic._extmark_id
-  -- (used by get_logical_pos to adjust positions).
-  once_buf_loaded(bufnr, function()
-    local ns = M.get_namespace(namespace)
-
-    if not ns.user_data.location_ns then
-      ns.user_data.location_ns =
-        api.nvim_create_namespace(string.format('nvim.%s.diagnostic', ns.name))
-    end
-
-    api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-
-    local rvim = vim.rvim
-    if
-      api.nvim_buf_set_extmark == orig_set_extmark
-      and api.nvim_buf_get_lines == orig_get_lines
-      and rvim
-      and rvim.set_diag_extmarks
-      and rvim.set_diag_extmarks(bufnr, ns.user_data.location_ns, diagnostics)
-    then
-      return
-    end
-
-    api.nvim_buf_clear_namespace(bufnr, ns.user_data.location_ns, 0, -1)
-    local lines = api.nvim_buf_get_lines(bufnr, 0, -1, true)
-    local extmark_opts = { end_row = 0, end_col = 0, invalidate = true }
-    -- set extmarks at diagnostic locations to preserve logical positions despite text changes
+  local is_stored, extmarks_placed = set_native(namespace, bufnr, diagnostics)
+  if not is_stored then
     for _, diagnostic in ipairs(diagnostics) do
-      local last_row = #lines - 1
-      local row = math.max(0, math.min(diagnostic.lnum, last_row))
-      local row_len = #lines[row + 1]
-      local col = math.max(0, math.min(diagnostic.col, row_len - 1))
-
-      local end_row = math.max(0, math.min(diagnostic.end_lnum or row, last_row))
-      local end_row_len = #lines[end_row + 1]
-      local end_col = math.max(0, math.min(diagnostic.end_col or col, end_row_len))
-
-      if end_row == row then
-        -- avoid starting an extmark beyond end of the line
-        if end_col == col then
-          end_col = math.min(end_col + 1, end_row_len)
-        end
-      else
-        -- avoid ending an extmark before start of the line
-        if end_col == 0 then
-          end_row = end_row - 1
-
-          local end_line = lines[end_row + 1]
-
-          if not end_line then
-            error(
-              'Failed to adjust diagnostic position to the end of a previous line. #lines in a buffer: '
-                .. #lines
-                .. ', lnum: '
-                .. diagnostic.lnum
-                .. ', col: '
-                .. diagnostic.col
-                .. ', end_lnum: '
-                .. diagnostic.end_lnum
-                .. ', end_col: '
-                .. diagnostic.end_col
-            )
-          end
-
-          end_col = #end_line
-        end
-      end
-
-      extmark_opts.end_row = end_row
-      extmark_opts.end_col = end_col
-      diagnostic._extmark_id =
-        api.nvim_buf_set_extmark(bufnr, ns.user_data.location_ns, row, col, extmark_opts)
+      norm_diag(bufnr, namespace, diagnostic)
     end
-  end)
+
+    --- @cast diagnostics vim.Diagnostic[]
+
+    diagnostic_cache[bufnr][namespace] = diagnostics
+    if vim.tbl_isempty(diagnostics) then
+      drop_lua_list(bufnr, namespace)
+    end
+    if rvim_diag then
+      rvim_diag.diag_clear(bufnr, namespace)
+    end
+    mark_diag_ns(bufnr, namespace, next(diagnostics) == nil)
+  end
+
+  if not extmarks_placed then
+    once_buf_loaded(bufnr, function()
+      place_extmarks(bufnr, namespace, diagnostics)
+    end)
+  end
 
   M.show(namespace, bufnr, nil, opts)
 
-  if
-    api.nvim_exec_autocmds == orig_exec_autocmds
-    and api.nvim_get_autocmds == orig_get_autocmds
-  then
-    local aus = orig_get_autocmds({ event = 'DiagnosticChanged' })
-    if #aus == 0 or (#aus == 1 and aus[1].id == status_autocmd_id) then
-      orig_exec_autocmds('DiagnosticChanged', {
-        modeline = false,
-        buf = bufnr,
-      })
-      return
-    end
-  end
-  api.nvim_exec_autocmds('DiagnosticChanged', {
-    modeline = false,
-    buf = bufnr,
-    -- TODO(lewis6991): should this be deepcopy()'d like they are in vim.diagnostic.get()
-    data = { diagnostics = diagnostics },
-  })
+  local is_plain = is_stored and rvim_diag.is_plain_data(diagnostics)
+  fire_diag_changed(bufnr, namespace, is_plain, diagnostics)
 end
 
 --- Get namespace metadata.
@@ -2052,66 +2176,18 @@ function M.get(bufnr, opts)
   vim.validate('bufnr', bufnr, 'number', true)
   vim.validate('opts', opts, 'table', true)
 
-  if rvim_diag then
-    local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
-    if
-      resolved
-      and (
-        opts == nil
-        or (opts.lnum == nil and opts.severity == nil and opts.enabled == nil)
-      )
-    then
-      local ns_opt = opts and opts.namespace or nil
-      if type(ns_opt) == 'number' then
-        local bt = diag_templates[resolved]
-        local tmpl = bt and bt[ns_opt] or nil
-        if tmpl then
-          return clone_template(tmpl)
-        elseif not rvim_diag.diag_has(resolved, ns_opt) then
-          return {}
-        end
-      elseif ns_opt == nil then
-        local nss = rvim_diag.diag_namespaces(resolved)
-        if #nss == 0 then
-          return {}
-        elseif #nss == 1 then
-          local bt = diag_templates[resolved]
-          local tmpl = bt and bt[nss[1]] or nil
-          if tmpl then
-            return clone_template(tmpl)
-          end
-        end
-      end
+  if is_native_query(bufnr, opts) then
+    local resolved = bufnr and vim._resolve_bufnr(bufnr)
+    local result = get_native(resolved, opts, false, true)
+    if resolved and not diag_ns_keys[resolved] then
+      visit_queried(resolved, opts)
     end
-    return diag_get_ordered(resolved, opts, false, true)
+    return result
   end
 
   local diags = get_diagnostics(bufnr, opts, false)
-  local NIL = vim.NIL
   for i = 1, #diags do
-    local d = diags[i]
-    local copy = table_new(0, 12)
-    for k, v in pairs(d) do
-      local kt = type(k)
-      local nk = (kt == 'table' or kt == 'userdata' or kt == 'thread') and vim.deepcopy(k, true) or k
-      local vt = type(v)
-      if vt == 'table' then
-        copy[nk] = vim.deepcopy(v, true)
-      elseif vt == 'userdata' or vt == 'thread' then
-        if v == NIL then
-          copy[nk] = NIL
-        else
-          error('Cannot deepcopy object of type ' .. vt)
-        end
-      else
-        copy[nk] = v
-      end
-    end
-    local mt = getmetatable(d)
-    if mt ~= nil then
-      setmetatable(copy, mt)
-    end
-    diags[i] = copy
+    diags[i] = copy_diagnostic(diags[i])
   end
   return diags
 end
@@ -2127,9 +2203,13 @@ function M.count(bufnr, opts)
   vim.validate('bufnr', bufnr, 'number', true)
   vim.validate('opts', opts, 'table', true)
 
-  if rvim_diag then
-    local resolved = bufnr and vim._resolve_bufnr(bufnr) or nil
-    return rvim_diag.diag_count(resolved, opts, is_enabled_pair)
+  if is_native_query(bufnr, opts) then
+    local resolved = bufnr and vim._resolve_bufnr(bufnr)
+    local count = count_native(resolved, opts)
+    if resolved and not diag_ns_keys[resolved] then
+      visit_queried(resolved, opts)
+    end
+    return count
   end
 
   local diagnostics = get_diagnostics(bufnr, opts, false)
@@ -2441,144 +2521,40 @@ M.handlers.underline = {
 
       local underline_ns = ns.user_data.underline_ns
       local get_priority = severity_to_extmark_priority(vim.hl.priorities.diagnostics, opts)
-      local can_fast_range = vim.hl.range == orig_hl_range
-      local reuse_opts = api.nvim_buf_set_extmark == orig_set_extmark
-      local extmark_opts = reuse_opts
-          and { hl_group = '', end_row = 0, end_col = 0, priority = 0, strict = false }
-        or nil
 
-      local buf_line_count = api.nvim_buf_line_count(bufnr)
-      local batch_lines
-      local batch_min_lnum
-      local batch_max_lnum
-      if api.nvim_buf_get_lines == orig_get_lines and #diagnostics > 1 and buf_line_count > 0 then
-        local min_lnum = math.huge
-        local max_lnum = -1
-        for _, diagnostic in ipairs(diagnostics) do
-          if diagnostic.bufnr == bufnr then
-            local dlnum = diagnostic.lnum
-            if dlnum >= 0 and dlnum < buf_line_count then
-              if dlnum < min_lnum then
-                min_lnum = dlnum
-              end
-              if dlnum > max_lnum then
-                max_lnum = dlnum
-              end
-            end
+      for _, diagnostic in ipairs(diagnostics) do
+        local higroups = { underline_highlight_map[diagnostic.severity] }
+
+        if diagnostic._tags then
+          if diagnostic._tags.unnecessary then
+            table.insert(higroups, 'DiagnosticUnnecessary')
+          end
+          if diagnostic._tags.deprecated then
+            table.insert(higroups, 'DiagnosticDeprecated')
           end
         end
-        if max_lnum >= min_lnum and (max_lnum - min_lnum) <= 20000 then
-          batch_lines = api.nvim_buf_get_lines(bufnr, min_lnum, max_lnum + 1, true)
-          batch_min_lnum = min_lnum
-          batch_max_lnum = max_lnum
-        end
-      end
 
-      local function apply_underline(
-        higroup,
-        lnum,
-        start_col,
-        end_lnum,
-        end_col,
-        priority,
-        use_fast
-      )
-        if use_fast then
-          if extmark_opts then
-            extmark_opts.hl_group = higroup
-            extmark_opts.end_row = lnum
-            extmark_opts.end_col = end_col
-            extmark_opts.priority = priority
-            api.nvim_buf_set_extmark(bufnr, underline_ns, lnum, start_col, extmark_opts)
-          else
-            api.nvim_buf_set_extmark(bufnr, underline_ns, lnum, start_col, {
-              hl_group = higroup,
-              end_row = lnum,
-              end_col = end_col,
-              priority = priority,
-              strict = false,
-            })
-          end
-        else
+        local lines =
+          api.nvim_buf_get_lines(diagnostic.bufnr, diagnostic.lnum, diagnostic.lnum + 1, true)
+
+        for _, higroup in ipairs(higroups) do
           vim.hl.range(
             bufnr,
             underline_ns,
             higroup,
-            { lnum, start_col },
-            { end_lnum, end_col },
-            { priority = priority }
+            { diagnostic.lnum, math.min(diagnostic.col, #lines[1] - 1) },
+            { diagnostic.end_lnum, diagnostic.end_col },
+            { priority = get_priority(diagnostic.severity) }
           )
         end
       end
-
-      for _, diagnostic in ipairs(diagnostics) do
-        local lnum = diagnostic.lnum
-        local line
-        if
-          batch_lines
-          and diagnostic.bufnr == bufnr
-          and lnum >= batch_min_lnum
-          and lnum <= batch_max_lnum
-        then
-          line = batch_lines[lnum - batch_min_lnum + 1]
-        else
-          line = api.nvim_buf_get_lines(diagnostic.bufnr, lnum, lnum + 1, true)[1]
-        end
-
-        local line_len = #line
-        local start_col = math.min(diagnostic.col, line_len - 1)
-        local end_lnum = diagnostic.end_lnum
-        local end_col = diagnostic.end_col
-        local priority = get_priority(diagnostic.severity)
-        local use_fast = can_fast_range
-          and diagnostic.bufnr == bufnr
-          and lnum == end_lnum
-          and lnum >= 0
-          and lnum < buf_line_count
-          and line_len > 0
-          and start_col >= 0
-          and end_col > start_col
-          and end_col <= line_len
-          and string.byte(line, start_col + 1) < 128
-          and (end_col == line_len or string.byte(line, end_col + 1) < 128)
-
-        local hl = underline_highlight_map[diagnostic.severity]
-        if hl then
-          apply_underline(hl, lnum, start_col, end_lnum, end_col, priority, use_fast)
-        end
-        if diagnostic._tags then
-          if diagnostic._tags.unnecessary then
-            apply_underline(
-              'DiagnosticUnnecessary',
-              lnum,
-              start_col,
-              end_lnum,
-              end_col,
-              priority,
-              use_fast
-            )
-          end
-          if diagnostic._tags.deprecated then
-            apply_underline(
-              'DiagnosticDeprecated',
-              lnum,
-              start_col,
-              end_lnum,
-              end_col,
-              priority,
-              use_fast
-            )
-          end
-        end
-      end
-      save_extmarks(underline_ns, bufnr)
     end)
   end,
   hide = function(namespace, bufnr)
     local ns = M.get_namespace(namespace)
     cleanup_show_autocmd('underline_show_autocmd', ns)
     if ns.user_data.underline_ns then
-      diagnostic_cache_extmarks[bufnr][ns.user_data.underline_ns] = {}
+      assert(bufnr > 0, 'Invalid buffer number')
       if api.nvim_buf_is_valid(bufnr) then
         api.nvim_buf_clear_namespace(bufnr, ns.user_data.underline_ns, 0, -1)
       end
@@ -2590,14 +2566,10 @@ M.handlers.underline = {
 --- @param bufnr integer
 --- @param diagnostics table<integer, vim.Diagnostic[]>
 --- @param opts vim.diagnostic.Opts.VirtualText
-local chunk_keep_virt_text = false
-
 local function render_virtual_text(namespace, bufnr, diagnostics, opts)
   local lnum = api.nvim_win_get_cursor(0)[1] - 1
   local buf_len = api.nvim_buf_line_count(bufnr)
-  if not chunk_keep_virt_text then
-    api.nvim_buf_clear_namespace(bufnr, namespace, 0, -1)
-  end
+  api.nvim_buf_clear_namespace(bufnr, namespace, 0, -1)
 
   local function should_render(line)
     if
@@ -2681,15 +2653,13 @@ M.handlers.virtual_text = {
       end
 
       render_virtual_text(ns.user_data.virt_text_ns, bufnr, line_diagnostics, opts.virtual_text)
-
-      save_extmarks(ns.user_data.virt_text_ns, bufnr)
     end)
   end,
   hide = function(namespace, bufnr)
     local ns = M.get_namespace(namespace)
     cleanup_show_autocmd('virtual_text_show_autocmd', ns)
     if ns.user_data.virt_text_ns then
-      diagnostic_cache_extmarks[bufnr][ns.user_data.virt_text_ns] = {}
+      assert(bufnr > 0, 'Invalid buffer number')
       if api.nvim_buf_is_valid(bufnr) then
         api.nvim_buf_clear_namespace(bufnr, ns.user_data.virt_text_ns, 0, -1)
         api.nvim_clear_autocmds({ group = ns.user_data.virt_text_augroup, buf = bufnr })
@@ -2942,15 +2912,13 @@ M.handlers.virtual_lines = {
       else
         render_virtual_lines(ns.user_data.virt_lines_ns, bufnr, diagnostics)
       end
-
-      save_extmarks(ns.user_data.virt_lines_ns, bufnr)
     end)
   end,
   hide = function(namespace, bufnr)
     local ns = M.get_namespace(namespace)
     cleanup_show_autocmd('virtual_lines_show_autocmd', ns)
     if ns.user_data.virt_lines_ns then
-      diagnostic_cache_extmarks[bufnr][ns.user_data.virt_lines_ns] = {}
+      assert(bufnr > 0, 'Invalid buffer number')
       if api.nvim_buf_is_valid(bufnr) then
         api.nvim_buf_clear_namespace(bufnr, ns.user_data.virt_lines_ns, 0, -1)
         api.nvim_clear_autocmds({ group = ns.user_data.virt_lines_augroup, buf = bufnr })
@@ -3007,6 +2975,176 @@ function M._get_virt_text_chunks(line_diags, opts)
   end
 end
 
+local orig_ul_tbl = M.handlers.underline
+local orig_ul_show = orig_ul_tbl.show
+local orig_ul_hide = orig_ul_tbl.hide
+local orig_signs_tbl = M.handlers.signs
+local orig_signs_show = orig_signs_tbl.show
+local orig_signs_hide = orig_signs_tbl.hide
+
+local function is_orig_ul_handler(h)
+  return h == orig_ul_tbl and h.show == orig_ul_show and h.hide == orig_ul_hide
+end
+
+local function is_orig_signs_handler(h)
+  return h == orig_signs_tbl and h.show == orig_signs_show and h.hide == orig_signs_hide
+end
+
+--- What the native store needs to draw a built-in handler. It takes the values as they are, and declines
+--- those that the handler gets an error for. Raises what the handler may raise, or not: see `show_native()`.
+local function native_show_options(namespace, opts, is_signs, sort_mode)
+  local handler_opts = is_signs and opts.signs or opts.underline
+  assert(type(handler_opts) == 'table')
+  local ns = M.get_namespace(namespace)
+  local key = is_signs and 'sign_ns' or 'underline_ns'
+  if not ns.user_data[key] then
+    ns.user_data[key] = api.nvim_create_namespace(
+      string.format('nvim.%s.diagnostic.%s', ns.name, is_signs and 'signs' or 'underline')
+    )
+  end
+
+  local severities = 30 -- bits 1..4 (0b11110)
+  if handler_opts.severity then
+    local matches = severity_predicate(handler_opts.severity)
+    severities = 0
+    for severity = 1, 4 do
+      if matches({ severity = severity }) then
+        severities = severities + 2 ^ severity
+      end
+    end
+  end
+
+  -- `vim.hl` makes a namespace when it is loaded: not for signs, which do not need it.
+  local priority = is_signs and (handler_opts.priority or 10) or vim.hl.priorities.diagnostics
+  local get_priority = severity_to_extmark_priority(priority, opts)
+  local priorities = {}
+  for severity = 1, 4 do
+    priorities[severity] = get_priority(severity)
+  end
+  local cfg = {
+    ns = ns.user_data[key],
+    is_signs = is_signs and 1 or 0,
+    severity_sort = sort_mode,
+    severities = severities,
+    priority = priorities,
+    hl = is_signs and sign_highlight_map or underline_highlight_map,
+  }
+  if is_signs then
+    local text, numhl, linehl = handler_opts.text, handler_opts.numhl, handler_opts.linehl
+    cfg.text, cfg.numhl, cfg.linehl = {}, {}, {}
+    for severity = 1, 4 do
+      local name = M.severity[severity]
+      cfg.text[severity] = text and (text[severity] or text[name]) or name:sub(1, 1):upper()
+      cfg.numhl[severity] = numhl and numhl[severity]
+      cfg.linehl[severity] = linehl and linehl[severity]
+    end
+  end
+  return cfg
+end
+
+--- @return integer : 0: as they are, 1: the worst last, 2: the worst first
+local function get_sort_mode(severity_sort)
+  local is_reversed = type(severity_sort) == 'table' and severity_sort.reverse
+  return is_reversed and 2 or severity_sort and 1 or 0
+end
+
+local function sort_for_show(diagnostics, sort_mode)
+  if sort_mode ~= 0 then
+    table.sort(diagnostics, function(a, b)
+      return diagnostic_cmp(a, b, 'severity', sort_mode == 1)
+    end)
+  end
+  return diagnostics
+end
+
+--- Draws a built-in handler from the native store, all of it and at once: the extmarks get their ids in
+--- the order of the list, and nothing is left to do after an edit. Returns false, with nothing drawn,
+--- for what the handler itself has to draw, or to raise an error for.
+local function show_native(handler_name, handler, namespace, bufnr, opts_res, sort_mode)
+  local is_signs = handler_name == 'signs' and is_orig_signs_handler(handler)
+  if not is_signs and not (handler_name == 'underline' and is_orig_ul_handler(handler)) then
+    return false
+  end
+  local ok, cfg = pcall(native_show_options, namespace, opts_res, is_signs, sort_mode)
+  return ok and rvim_diag.diag_show_bulk(bufnr, namespace, cfg)
+end
+
+--- What `M.show()` draws from the native store. nvim takes the list of diagnostics once and gives it to
+--- each handler. The store draws the list that it has at that moment: the same one, until an option
+--- function or a handler in Lua runs. From then on the two are compared before the store draws.
+--- @class vim.diagnostic.Drawn
+--- @field last integer the last line of the buffer
+--- @field src vim.diagnostic.Source? nil: a list from a language server without tables
+--- @field items vim.Diagnostic[]? what was in the list for the handlers when it was noted
+
+--- Whether the native store may draw into a buffer.
+local function can_draw_native(bufnr)
+  return rvim_diag ~= nil
+    and api.nvim_buf_is_loaded(bufnr)
+    and api.nvim_buf_set_extmark == orig_set_extmark
+    and api.nvim_buf_get_lines == orig_get_lines
+    and is_orig_hl_range()
+end
+
+--- @return vim.diagnostic.Drawn? : nil if the handlers in Lua have to draw all of the list
+local function get_drawn(bufnr, namespace)
+  if not can_draw_native(bufnr) then
+    return nil
+  end
+  local last = api.nvim_buf_line_count(bufnr) - 1
+  local sources = diag_sources[bufnr]
+  local src = sources and sources[namespace]
+  local lists = rawget(diagnostic_cache, bufnr)
+  if src and not is_drawn_native(bufnr, src, last) or lists and lists[namespace] then
+    return nil
+  end
+  return { last = last, src = src }
+end
+
+--- Notes what is in `list`, before something gets it that may change it.
+--- @param drawn vim.diagnostic.Drawn
+local function note_list(drawn, bufnr, namespace, list)
+  -- The tables of a list from a language server were made for `list`.
+  drawn.src = drawn.src or get_source(bufnr, namespace)
+  drawn.items = vim.list_slice(list)
+end
+
+--- Whether the native store still has what is in `list`, and `list` what was noted.
+--- @param drawn vim.diagnostic.Drawn
+local function is_still_drawn(drawn, bufnr, namespace, list)
+  local src, items = drawn.src, drawn.items
+  local sources = diag_sources[bufnr]
+  if
+    not (src and items and sources and sources[namespace] == src and #list == #items)
+    or not can_draw_native(bufnr)
+    or api.nvim_buf_line_count(bufnr) - 1 ~= drawn.last
+  then
+    return false
+  end
+  for i = 1, #items do
+    if list[i] ~= items[i] then
+      return false
+    end
+  end
+  return is_drawn_native(bufnr, src, drawn.last)
+end
+
+--- Whether a function of the user decides about an option.
+local function has_option_function(opts, namespace)
+  for _, values in ipairs({
+    opts or {},
+    M.get_namespace(namespace).opts or {},
+    global_diagnostic_options,
+  }) do
+    for _, value in pairs(values) do
+      if type(value) == 'function' then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 --- Hide currently displayed diagnostics.
 ---
 --- This only clears the decorations displayed in the buffer. Diagnostics can
@@ -3020,541 +3158,14 @@ end
 ---                          diagnostics from all namespaces.
 ---@param bufnr integer? Buffer number, or 0 for current buffer. When
 ---                      omitted, hide diagnostics in all buffers.
-local CHUNK_SHOW_THRESHOLD = 500
-local CHUNK_VIEWPORT_MARGIN = 50
-local CHUNK_SLICE_BUDGET_NS = 3000000
-local CHUNK_BATCH_LINES = 64
-
-local orig_ul_tbl = M.handlers.underline
-local orig_ul_show = orig_ul_tbl.show
-local orig_ul_hide = orig_ul_tbl.hide
-local orig_signs_tbl = M.handlers.signs
-local orig_signs_show = orig_signs_tbl.show
-local orig_signs_hide = orig_signs_tbl.hide
-local orig_vtext_tbl = M.handlers.virtual_text
-local orig_vtext_show = orig_vtext_tbl.show
-local orig_vtext_hide = orig_vtext_tbl.hide
-local orig_vlines_tbl = M.handlers.virtual_lines
-local orig_vlines_show = orig_vlines_tbl.show
-local orig_vlines_hide = orig_vlines_tbl.hide
-local diag_sync_apply_depth = 0
-
-local function is_orig_ul_handler(h)
-  return h == orig_ul_tbl and h.show == orig_ul_show and h.hide == orig_ul_hide
-end
-
-local function is_orig_signs_handler(h)
-  return h == orig_signs_tbl and h.show == orig_signs_show and h.hide == orig_signs_hide
-end
-
-local function is_orig_vtext_handler(h)
-  return h == orig_vtext_tbl and h.show == orig_vtext_show and h.hide == orig_vtext_hide
-end
-
-local function is_orig_vlines_handler(h)
-  return h == orig_vlines_tbl and h.show == orig_vlines_show and h.hide == orig_vlines_hide
-end
-
-local function is_orig_builtin_handler(name, h)
-  if name == 'underline' then
-    return is_orig_ul_handler(h)
-  elseif name == 'signs' then
-    return is_orig_signs_handler(h)
-  elseif name == 'virtual_text' then
-    return is_orig_vtext_handler(h)
-  elseif name == 'virtual_lines' then
-    return is_orig_vlines_handler(h)
-  end
-  return false
-end
-local show_gen = {} ---@type table<integer, table<integer, integer>>
-local pending_chunk_show = {} ---@type table<integer, table<integer, table>>
-local pending_rust_show = {} ---@type table<integer, table<integer, table>>
-local chunk_scroll_au_installed = false
-
-local function cancel_chunk_show(bufnr, namespace)
-  local bg = show_gen[bufnr]
-  if not bg then
-    bg = {}
-    show_gen[bufnr] = bg
-  end
-  bg[namespace] = (bg[namespace] or 0) + 1
-  local bp = pending_chunk_show[bufnr]
-  if bp then
-    bp[namespace] = nil
-    if next(bp) == nil then
-      pending_chunk_show[bufnr] = nil
-    end
-  end
-  local br = pending_rust_show[bufnr]
-  if br then
-    br[namespace] = nil
-    if next(br) == nil then
-      pending_rust_show[bufnr] = nil
-    end
-  end
-  return bg[namespace]
-end
-
---- Depth of `live_reshow`: Rust bulk show reads live location extmarks only while > 0.
-local diag_live_reshow_depth = 0
-
---- Re-runs `M.show` for deferred work interrupted by a buffer edit. Upstream renders every
---- item at show time and the edit then moves the marks, so the re-show must place items at the
---- live location-extmark positions instead of the stored `lnum`.
-local function live_reshow(namespace, bufnr, opts_res)
-  diag_live_reshow_depth = diag_live_reshow_depth + 1
-  pcall(M.show, namespace, bufnr, nil, opts_res)
-  diag_live_reshow_depth = diag_live_reshow_depth - 1
-end
-
---- Restarts a pending Rust bulk job from row 0 at live positions after a buffer edit; rows
---- flushed before the edit no longer describe where their items are.
-local function resync_rust_job(job, tick)
-  job.tick = tick
-  job.cursor_idx = 0
-  job.flushed_ranges = {}
-  job.rust_cfg.sync_extmarks = true
-end
-
---- Re-buckets remaining unrendered off-screen diagnostics in a Lua chunk job using live
---- location-extmark rows without wiping already-rendered viewport extmarks.
-local function rekey_chunk_job(job, tick)
-  local new_by_line = {}
-  local new_lines = {}
-  local old_by_line = job.by_line
-  local old_lines = job.lines
-  for i = job.idx, #old_lines do
-    local bucket = old_by_line[old_lines[i]]
-    if bucket then
-      for j = 1, #bucket do
-        local d = bucket[j]
-        local lnum = get_logical_pos(d)
-        local nb = new_by_line[lnum]
-        if not nb then
-          nb = { d }
-          new_by_line[lnum] = nb
-          new_lines[#new_lines + 1] = lnum
-        else
-          nb[#nb + 1] = d
-        end
-      end
-    end
-  end
-  job.by_line = new_by_line
-  job.lines = new_lines
-  job.idx = 1
-  job.tick = tick
-end
-
-local function collect_buf_viewport_ranges(bufnr)
-  local ranges = {}
-  for _, win in ipairs(api.nvim_list_wins()) do
-    if api.nvim_win_is_valid(win) and api.nvim_win_get_buf(win) == bufnr then
-      local top = math.max(0, vim.fn.line('w0', win) - 1 - CHUNK_VIEWPORT_MARGIN)
-      local bot = vim.fn.line('w$', win) - 1 + CHUNK_VIEWPORT_MARGIN
-      ranges[#ranges + 1] = { top, bot }
-    end
-  end
-  return ranges
-end
-
-local function lnum_in_ranges(lnum, ranges)
-  for i = 1, #ranges do
-    local r = ranges[i]
-    if lnum >= r[1] and lnum <= r[2] then
-      return true
-    end
-  end
-  return false
-end
-
-local function apply_chunk_handlers(namespace, bufnr, chunk, active_handlers, opts_res)
-  if #chunk == 0 then
-    return
-  end
-  local prev_keep = chunk_keep_virt_text
-  chunk_keep_virt_text = true
-  local ok, err = pcall(function()
-    for i = 1, #active_handlers do
-      local entry = active_handlers[i]
-      local filtered = filter_by_severity(opts_res[entry.name].severity, chunk)
-      if #filtered > 0 then
-        entry.handler.show(namespace, bufnr, filtered, opts_res)
-      end
-    end
-  end)
-  chunk_keep_virt_text = prev_keep
-  if not ok then
-    error(err)
-  end
-end
-
-local function severity_mask_for_filter(sev_opt)
-  if not sev_opt then
-    return 30 -- bits 1..4 (0b11110)
-  end
-  local pred = severity_predicate(sev_opt)
-  local mask = 0
-  for sev = 1, 4 do
-    if pred({ severity = sev }) then
-      mask = bit.bor(mask, bit.lshift(1, sev))
-    end
-  end
-  return mask
-end
-
-local function build_rust_show_cfg(namespace, bufnr, opts_res, want_ul, want_signs)
-  local ns = M.get_namespace(namespace)
-  local cfg = {}
-  cfg.location_ns = ns.user_data.location_ns
-  cfg.sync_extmarks = diag_live_reshow_depth > 0
-  if opts_res.severity_sort then
-    if type(opts_res.severity_sort) == 'table' and opts_res.severity_sort.reverse then
-      cfg.severity_sort = 2
-    else
-      cfg.severity_sort = 1
-    end
-  else
-    cfg.severity_sort = 0
-  end
-  if want_ul then
-    if not ns.user_data.underline_ns then
-      ns.user_data.underline_ns =
-        api.nvim_create_namespace(string.format('nvim.%s.diagnostic.underline', ns.name))
-    end
-    local get_prio = severity_to_extmark_priority(vim.hl.priorities.diagnostics, opts_res)
-    local ul_hl = {}
-    local ul_prio = {}
-    for sev = 1, 4 do
-      ul_hl[sev] = underline_highlight_map[sev] or ''
-      ul_prio[sev] = get_prio(sev)
-    end
-    cfg.ul_ns = ns.user_data.underline_ns
-    cfg.ul_sev_mask = severity_mask_for_filter(
-      type(opts_res.underline) == 'table' and opts_res.underline.severity or nil
-    )
-    cfg.ul_hl = ul_hl
-    cfg.ul_prio = ul_prio
-  end
-  if want_signs then
-    if not ns.user_data.sign_ns then
-      ns.user_data.sign_ns =
-        api.nvim_create_namespace(string.format('nvim.%s.diagnostic.signs', ns.name))
-    end
-    local sign_opts = type(opts_res.signs) == 'table' and opts_res.signs or {}
-    local base_prio = sign_opts.priority or 10
-    local get_prio = severity_to_extmark_priority(base_prio, opts_res)
-    local text_map = {}
-    for k in pairs(M.severity) do
-      if sign_opts.text and sign_opts.text[k] then
-        text_map[k] = sign_opts.text[k]
-      elseif type(k) == 'string' and not text_map[k] then
-        text_map[k] = k:sub(1, 1):upper()
-      end
-    end
-    local numhl = sign_opts.numhl or {}
-    local linehl = sign_opts.linehl or {}
-    local sign_text = {}
-    local sign_hl = {}
-    local sign_numhl = {}
-    local sign_linehl = {}
-    local sign_prio = {}
-    for sev = 1, 4 do
-      sign_text[sev] = text_map[sev] or text_map[M.severity[sev]] or 'U'
-      sign_hl[sev] = sign_highlight_map[sev] or ''
-      sign_numhl[sev] = numhl[sev] or ''
-      sign_linehl[sev] = linehl[sev] or ''
-      sign_prio[sev] = get_prio(sev)
-    end
-    cfg.sign_ns = ns.user_data.sign_ns
-    cfg.sign_sev_mask = severity_mask_for_filter(sign_opts.severity)
-    cfg.sign_text = sign_text
-    cfg.sign_hl = sign_hl
-    cfg.sign_numhl = sign_numhl
-    cfg.sign_linehl = sign_linehl
-    cfg.sign_prio = sign_prio
-  end
-  return cfg
-end
-
-local function flush_rust_show_ranges(bufnr, ranges)
-  local br = pending_rust_show[bufnr]
-  if not br then
-    return
-  end
-  local cur_tick = api.nvim_buf_get_changedtick(bufnr)
-  for namespace, job in pairs(br) do
-    local bg = show_gen[bufnr]
-    if not bg or bg[namespace] ~= job.gen then
-      br[namespace] = nil
-    else
-      if job.tick and job.tick ~= cur_tick then
-        resync_rust_job(job, cur_tick)
-      end
-      local ok = rvim_diag.diag_show_bulk(
-        bufnr,
-        namespace,
-        job.rust_cfg,
-        3,
-        job.cursor_idx,
-        0,
-        ranges,
-        job.flushed_ranges
-      )
-      if ok then
-        for i = 1, #ranges do
-          job.flushed_ranges[#job.flushed_ranges + 1] = ranges[i]
-        end
-      else
-        local fallback_gen = cancel_chunk_show(bufnr, namespace)
-        vim.schedule(function()
-          local cur_bg = show_gen[bufnr]
-          if
-            not cur_bg
-            or cur_bg[namespace] ~= fallback_gen
-            or not api.nvim_buf_is_valid(bufnr)
-          then
-            return
-          end
-          diag_sync_apply_depth = diag_sync_apply_depth + 1
-          pcall(M.show, namespace, bufnr, nil, job.opts_res)
-          diag_sync_apply_depth = diag_sync_apply_depth - 1
-        end)
-      end
-    end
-  end
-  if next(br) == nil then
-    pending_rust_show[bufnr] = nil
-  end
-end
-
-local function flush_visible_pending_for_buf(bufnr)
-  local bp = pending_chunk_show[bufnr]
-  local br = pending_rust_show[bufnr]
-  if (not bp and not br) or not api.nvim_buf_is_valid(bufnr) then
-    return
-  end
-  local ranges = collect_buf_viewport_ranges(bufnr)
-  if #ranges == 0 then
-    return
-  end
-  if br then
-    flush_rust_show_ranges(bufnr, ranges)
-  end
-  if not bp then
-    return
-  end
-  local cur_tick = api.nvim_buf_get_changedtick(bufnr)
-  for namespace, job in pairs(bp) do
-    local bg = show_gen[bufnr]
-    if not bg or bg[namespace] ~= job.gen then
-      bp[namespace] = nil
-    else
-      if job.tick and job.tick ~= cur_tick then
-        rekey_chunk_job(job, cur_tick)
-      end
-      local by_line = job.by_line
-      local vis_chunk = {}
-      local lines = job.lines
-      local idx = job.idx
-      while idx <= #lines do
-        local lnum = lines[idx]
-        local bucket = by_line[lnum]
-        if bucket and lnum_in_ranges(lnum, ranges) then
-          by_line[lnum] = nil
-          for j = 1, #bucket do
-            vis_chunk[#vis_chunk + 1] = bucket[j]
-          end
-        end
-        idx = idx + 1
-      end
-      if #vis_chunk > 0 then
-        apply_chunk_handlers(namespace, bufnr, vis_chunk, job.active_handlers, job.opts_res)
-      end
-    end
-  end
-  if next(bp) == nil then
-    pending_chunk_show[bufnr] = nil
-  end
-end
-
-local function ensure_chunk_scroll_autocmd()
-  if chunk_scroll_au_installed then
-    return
-  end
-  chunk_scroll_au_installed = true
-  api.nvim_create_autocmd('WinScrolled', {
-    group = api.nvim_create_augroup('nvim.diagnostic.chunk_show', { clear = true }),
-    callback = function()
-      local bufnr = api.nvim_get_current_buf()
-      if pending_chunk_show[bufnr] or pending_rust_show[bufnr] then
-        flush_visible_pending_for_buf(bufnr)
-      end
-    end,
-  })
-  local chunk_decor_ns = api.nvim_create_namespace('nvim.diagnostic.chunk_show.decor')
-  api.nvim_set_decoration_provider(chunk_decor_ns, {
-    on_win = function(_, _, bufnr, topline, botline)
-      local bp = pending_chunk_show[bufnr]
-      local br = pending_rust_show[bufnr]
-      if not bp and not br then
-        return false
-      end
-      local ranges = { { math.max(0, topline - CHUNK_VIEWPORT_MARGIN), botline + CHUNK_VIEWPORT_MARGIN } }
-      if br then
-        flush_rust_show_ranges(bufnr, ranges)
-      end
-      if not bp then
-        return false
-      end
-      local cur_tick = api.nvim_buf_get_changedtick(bufnr)
-      for namespace, job in pairs(bp) do
-        local bg = show_gen[bufnr]
-        if not bg or bg[namespace] ~= job.gen then
-          bp[namespace] = nil
-        else
-          if job.tick and job.tick ~= cur_tick then
-            rekey_chunk_job(job, cur_tick)
-          end
-          local by_line = job.by_line
-          local vis_chunk = {}
-          local lines = job.lines
-          local idx = job.idx
-          while idx <= #lines do
-            local lnum = lines[idx]
-            local bucket = by_line[lnum]
-            if bucket and lnum_in_ranges(lnum, ranges) then
-              by_line[lnum] = nil
-              for j = 1, #bucket do
-                vis_chunk[#vis_chunk + 1] = bucket[j]
-              end
-            end
-            idx = idx + 1
-          end
-          if #vis_chunk > 0 then
-            apply_chunk_handlers(namespace, bufnr, vis_chunk, job.active_handlers, job.opts_res)
-          end
-        end
-      end
-      if next(bp) == nil then
-        pending_chunk_show[bufnr] = nil
-      end
-      return false
-    end,
-  })
-end
-
-local function schedule_chunk_slice(bufnr, namespace, job)
-  vim.schedule(function()
-    local bg = show_gen[bufnr]
-    if not bg or bg[namespace] ~= job.gen or not api.nvim_buf_is_valid(bufnr) then
-      local bp = pending_chunk_show[bufnr]
-      if bp and bp[namespace] == job then
-        bp[namespace] = nil
-        if next(bp) == nil then
-          pending_chunk_show[bufnr] = nil
-        end
-      end
-      return
-    end
-    if job.tick and api.nvim_buf_get_changedtick(bufnr) ~= job.tick then
-      local cur_tick = api.nvim_buf_get_changedtick(bufnr)
-      if job.rust_bulk then
-        resync_rust_job(job, cur_tick)
-      else
-        rekey_chunk_job(job, cur_tick)
-      end
-    end
-    if job.rust_bulk then
-      local ok, done, next_idx = rvim_diag.diag_show_bulk(
-        bufnr,
-        namespace,
-        job.rust_cfg,
-        2,
-        job.cursor_idx,
-        CHUNK_SLICE_BUDGET_NS,
-        job.flushed_ranges
-      )
-      if not ok then
-        local br = pending_rust_show[bufnr]
-        if br and br[namespace] == job then
-          br[namespace] = nil
-          if next(br) == nil then
-            pending_rust_show[bufnr] = nil
-          end
-        end
-        diag_sync_apply_depth = diag_sync_apply_depth + 1
-        pcall(M.show, namespace, bufnr, nil, job.opts_res)
-        diag_sync_apply_depth = diag_sync_apply_depth - 1
-        return
-      end
-      job.cursor_idx = next_idx
-      if not done then
-        schedule_chunk_slice(bufnr, namespace, job)
-      else
-        local br = pending_rust_show[bufnr]
-        if br and br[namespace] == job then
-          br[namespace] = nil
-          if next(br) == nil then
-            pending_rust_show[bufnr] = nil
-          end
-        end
-      end
-      return
-    end
-    local hrtime = vim.uv.hrtime
-    local t0 = hrtime()
-    local lines = job.lines
-    local by_line = job.by_line
-    local total = #lines
-    while job.idx <= total do
-      local batch = {}
-      local processed_lines = 0
-      while job.idx <= total and processed_lines < CHUNK_BATCH_LINES do
-        local lnum = lines[job.idx]
-        job.idx = job.idx + 1
-        local bucket = by_line[lnum]
-        if bucket then
-          by_line[lnum] = nil
-          for j = 1, #bucket do
-            batch[#batch + 1] = bucket[j]
-          end
-          processed_lines = processed_lines + 1
-        end
-      end
-      if #batch > 0 then
-        apply_chunk_handlers(namespace, bufnr, batch, job.active_handlers, job.opts_res)
-      end
-      if hrtime() - t0 >= CHUNK_SLICE_BUDGET_NS then
-        break
-      end
-    end
-    if job.idx <= total then
-      schedule_chunk_slice(bufnr, namespace, job)
-    else
-      local bp = pending_chunk_show[bufnr]
-      if bp and bp[namespace] == job then
-        bp[namespace] = nil
-        if next(bp) == nil then
-          pending_chunk_show[bufnr] = nil
-        end
-      end
-    end
-  end)
-end
-
 function M.hide(namespace, bufnr)
   vim.validate('namespace', namespace, 'number', true)
   vim.validate('bufnr', bufnr, 'number', true)
 
-  local buffers = bufnr and { vim._resolve_bufnr(bufnr) }
-    or (rvim_diag and rvim_diag.diag_buffers() or vim.tbl_keys(diagnostic_cache))
+  local buffers = bufnr and { vim._resolve_bufnr(bufnr) } or vim.tbl_keys(diag_ns_keys)
   for _, iter_bufnr in ipairs(buffers) do
-    local namespaces = namespace and { namespace }
-      or (rvim_diag and rvim_diag.diag_namespaces(iter_bufnr) or vim.tbl_keys(diagnostic_cache[iter_bufnr]))
+    local namespaces = namespace and { namespace } or vim.tbl_keys(visit_buffer(iter_bufnr))
     for _, iter_namespace in ipairs(namespaces) do
-      cancel_chunk_show(iter_bufnr, iter_namespace)
       for _, handler in pairs(M.handlers) do
         if handler.hide then
           handler.hide(iter_namespace, iter_bufnr)
@@ -3608,26 +3219,14 @@ function M.show(namespace, bufnr, diagnostics, opts)
   if not bufnr or not namespace then
     assert(not diagnostics, 'Cannot show diagnostics without a buffer and namespace')
     if not bufnr then
-      if rvim_diag then
-        for _, iter_bufnr in ipairs(rvim_diag.diag_buffers()) do
-          M.show(namespace, iter_bufnr, nil, opts)
-        end
-      else
-        for iter_bufnr in pairs(diagnostic_cache) do
-          M.show(namespace, iter_bufnr, nil, opts)
-        end
+      for iter_bufnr in pairs(diag_ns_keys) do
+        M.show(namespace, iter_bufnr, nil, opts)
       end
     else
       -- namespace is nil
       bufnr = vim._resolve_bufnr(bufnr)
-      if rvim_diag then
-        for _, iter_namespace in ipairs(rvim_diag.diag_namespaces(bufnr)) do
-          M.show(iter_namespace, bufnr, nil, opts)
-        end
-      else
-        for iter_namespace in pairs(diagnostic_cache[bufnr]) do
-          M.show(iter_namespace, bufnr, nil, opts)
-        end
+      for iter_namespace in pairs(visit_buffer(bufnr)) do
+        M.show(iter_namespace, bufnr, nil, opts)
       end
     end
     return
@@ -3637,263 +3236,63 @@ function M.show(namespace, bufnr, diagnostics, opts)
     return
   end
 
-  local resolved_bufnr = vim._resolve_bufnr(bufnr)
-  local has_diags
-  if diagnostics then
-    has_diags = not vim.tbl_isempty(diagnostics)
-  elseif rvim_diag then
-    has_diags = rvim_diag.diag_has(resolved_bufnr, namespace)
-  else
-    local cached = diagnostic_cache[resolved_bufnr][namespace]
-    has_diags = cached ~= nil and not vim.tbl_isempty(cached)
-  end
+  M.hide(namespace, bufnr)
 
-  if not has_diags then
-    M.hide(namespace, bufnr)
+  local resolved_bufnr = vim._resolve_bufnr(bufnr)
+  if not diagnostics and visit_buffer(resolved_bufnr)[namespace] == nil then
     return
   end
 
+  local drawn = not diagnostics and get_drawn(resolved_bufnr, namespace) or nil
+  local list = diagnostics
+  if not drawn or has_option_function(opts, namespace) then
+    list = list or get_diagnostics(bufnr, { namespace = namespace }, true)
+    if vim.tbl_isempty(list) then
+      return
+    end
+    if drawn then
+      note_list(drawn, resolved_bufnr, namespace, list)
+    end
+  end
+
   local opts_res = get_resolved_options(opts, namespace, bufnr)
-  local has_handler = false
-  for handler_name, handler in pairs(M.handlers) do
-    if handler.show and opts_res[handler_name] then
-      has_handler = true
-      break
-    end
-  end
-  if not has_handler then
-    M.hide(namespace, bufnr)
-    if opts_res.update_in_insert then
-      clear_scheduled_display(namespace, bufnr)
-      return
-    elseif api.nvim_get_mode().mode:sub(1, 1) ~= 'i' then
-      return
-    end
-  end
 
   if opts_res.update_in_insert then
     clear_scheduled_display(namespace, bufnr)
   else
     local mode = api.nvim_get_mode()
     if mode.mode:sub(1, 1) == 'i' then
-      M.hide(namespace, bufnr)
       schedule_display(namespace, bufnr, opts_res)
       return
     end
   end
 
-  local rust_handled = nil
-  local did_hide = false
-  if
-    diagnostics == nil
-    and rvim_diag
-    and rvim_diag.diag_show_bulk
-    and api.nvim_buf_is_loaded(resolved_bufnr)
-    and api.nvim_buf_set_extmark == orig_set_extmark
-    and api.nvim_buf_get_lines == orig_get_lines
-    and vim.hl.range == orig_hl_range
-  then
-    local want_ul = opts_res.underline and is_orig_ul_handler(M.handlers.underline)
-    local want_signs = opts_res.signs and is_orig_signs_handler(M.handlers.signs)
-    if want_ul or want_signs then
-      local has_other = false
-      for handler_name, handler in pairs(M.handlers) do
-        if handler.show and opts_res[handler_name] then
-          if
-            not (want_ul and handler_name == 'underline')
-            and not (want_signs and handler_name == 'signs')
-          then
-            has_other = true
-            break
-          end
-        end
-      end
-      -- Hide any non-Rust handlers (e.g. virtual_text or custom handlers) synchronously.
-      -- Rust `diag_show_bulk` itself clears `underline_ns` and `sign_ns` (viewport-first + sliced).
-      cancel_chunk_show(resolved_bufnr, namespace)
-      for handler_name, handler in pairs(M.handlers) do
-        if
-          handler.hide
-          and not (want_ul and handler_name == 'underline')
-          and not (want_signs and handler_name == 'signs')
-        then
-          handler.hide(namespace, resolved_bufnr)
-        end
-      end
-      local ns_obj = M.get_namespace(namespace)
-      if want_ul then
-        cleanup_show_autocmd('underline_show_autocmd', ns_obj)
-      end
-      if want_signs then
-        cleanup_show_autocmd('sign_show_autocmd', ns_obj)
-      end
-      did_hide = true
-
-      local rust_cfg = build_rust_show_cfg(namespace, resolved_bufnr, opts_res, want_ul, want_signs)
-      local ranges = (diag_sync_apply_depth == 0) and collect_buf_viewport_ranges(resolved_bufnr)
-        or {}
-      local use_vp = #ranges > 0
-      local mode = use_vp and 1 or 0
-      local ok, done, next_idx, has_offscreen = rvim_diag.diag_show_bulk(
-        resolved_bufnr,
-        namespace,
-        rust_cfg,
-        mode,
-        0,
-        CHUNK_SLICE_BUDGET_NS,
-        ranges
-      )
-      if ok then
-        local rust_gen = nil
-        if not done and has_offscreen then
-          rust_gen = cancel_chunk_show(resolved_bufnr, namespace)
-          local flushed = {}
-          for i = 1, #ranges do
-            flushed[i] = ranges[i]
-          end
-          local job = {
-            gen = rust_gen,
-            tick = api.nvim_buf_get_changedtick(resolved_bufnr),
-            rust_bulk = true,
-            rust_cfg = rust_cfg,
-            cursor_idx = next_idx,
-            flushed_ranges = flushed,
-            opts_res = opts_res,
-          }
-          local br = pending_rust_show[resolved_bufnr]
-          if not br then
-            br = {}
-            pending_rust_show[resolved_bufnr] = br
-          end
-          br[namespace] = job
-          ensure_chunk_scroll_autocmd()
-          schedule_chunk_slice(resolved_bufnr, namespace, job)
-        end
-        if not has_other then
-          return
-        end
-        rust_handled = { underline = want_ul, signs = want_signs, gen = rust_gen }
-      else
-        -- Fallback to full Lua path: clear underline/signs namespaces before falling through.
-        if want_ul and M.handlers.underline.hide then
-          M.handlers.underline.hide(namespace, resolved_bufnr)
-        end
-        if want_signs and M.handlers.signs.hide then
-          M.handlers.signs.hide(namespace, resolved_bufnr)
-        end
-      end
+  local sort_mode = get_sort_mode(opts_res.severity_sort)
+  local function sort_list()
+    sort_for_show(list, sort_mode)
+    if drawn then
+      note_list(drawn, resolved_bufnr, namespace, list)
     end
   end
-
-  if not did_hide then
-    M.hide(namespace, bufnr)
+  if list then
+    sort_list()
   end
-
-  diagnostics = diagnostics or get_diagnostics(bufnr, { namespace = namespace }, true)
-
-  if vim.tbl_isempty(diagnostics) then
-    return
-  end
-
-  if opts_res.severity_sort then
-    if type(opts_res.severity_sort) == 'table' and opts_res.severity_sort.reverse then
-      table.sort(diagnostics, function(a, b)
-        return diagnostic_cmp(a, b, 'severity', false)
-      end)
-    else
-      table.sort(diagnostics, function(a, b)
-        return diagnostic_cmp(a, b, 'severity', true)
-      end)
-    end
-  end
-
-  local can_chunk = #diagnostics > CHUNK_SHOW_THRESHOLD
-    and diag_sync_apply_depth == 0
-    and api.nvim_buf_is_loaded(resolved_bufnr)
-    and api.nvim_buf_set_extmark == orig_set_extmark
-
-  local active_builtin = {}
-  local active_custom = {}
   for handler_name, handler in pairs(M.handlers) do
-    if handler.show and opts_res[handler_name] and not (rust_handled and rust_handled[handler_name]) then
+    if handler.show and opts_res[handler_name] then
+      if drawn and list and not is_still_drawn(drawn, resolved_bufnr, namespace, list) then
+        drawn = nil
+      end
       if
-        can_chunk
-        and is_orig_builtin_handler(handler_name, handler)
-        and not (
-          handler_name == 'virtual_text'
-          and type(opts_res.virtual_text) == 'table'
-          and opts_res.virtual_text.current_line ~= nil
-        )
-        and not (
-          handler_name == 'virtual_lines'
-          and type(opts_res.virtual_lines) == 'table'
-          and opts_res.virtual_lines.current_line ~= nil
-        )
+        not drawn
+        or not show_native(handler_name, handler, namespace, resolved_bufnr, opts_res, sort_mode)
       then
-        active_builtin[#active_builtin + 1] = { name = handler_name, handler = handler }
-      else
-        active_custom[#active_custom + 1] = { name = handler_name, handler = handler }
-      end
-    end
-  end
-
-  -- Any custom or monkey-patched handlers always run synchronously.
-  for i = 1, #active_custom do
-    local entry = active_custom[i]
-    local filtered = filter_by_severity(opts_res[entry.name].severity, diagnostics)
-    entry.handler.show(namespace, bufnr, filtered, opts_res)
-  end
-
-  if #active_builtin > 0 then
-    local ranges = collect_buf_viewport_ranges(resolved_bufnr)
-    if #ranges > 0 then
-      local vis_chunk = {}
-      local by_line = {}
-      local off_lines = {}
-      local set_tick = diag_ns_keys[resolved_bufnr] and diag_ns_keys[resolved_bufnr][namespace]
-      local cur_tick = api.nvim_buf_get_changedtick(resolved_bufnr)
-      local use_live = set_tick ~= nil and cur_tick ~= set_tick
-      for i = 1, #diagnostics do
-        local d = diagnostics[i]
-        -- Live positions only decide scheduling; handlers place marks themselves, so items
-        -- on invalidated extmarks still render exactly as upstream.
-        local lnum = use_live and get_logical_pos(d) or d.lnum
-        if lnum_in_ranges(lnum, ranges) then
-          vis_chunk[#vis_chunk + 1] = d
-        else
-          local bucket = by_line[lnum]
-          if not bucket then
-            bucket = { d }
-            by_line[lnum] = bucket
-            off_lines[#off_lines + 1] = lnum
-          else
-            bucket[#bucket + 1] = d
-          end
+        if not list then
+          list = get_diagnostics(bufnr, { namespace = namespace }, true)
+          sort_list()
         end
+        local filtered = filter_by_severity(opts_res[handler_name].severity, list)
+        handler.show(namespace, bufnr, filtered, opts_res)
       end
-      apply_chunk_handlers(namespace, resolved_bufnr, vis_chunk, active_builtin, opts_res)
-      if #off_lines > 0 then
-        local gen = (rust_handled and rust_handled.gen) or cancel_chunk_show(resolved_bufnr, namespace)
-        local job = {
-          gen = gen,
-          tick = cur_tick,
-          lines = off_lines,
-          by_line = by_line,
-          idx = 1,
-          active_handlers = active_builtin,
-          opts_res = opts_res,
-        }
-        local bp = pending_chunk_show[resolved_bufnr]
-        if not bp then
-          bp = {}
-          pending_chunk_show[resolved_bufnr] = bp
-        end
-        bp[namespace] = job
-        ensure_chunk_scroll_autocmd()
-        schedule_chunk_slice(resolved_bufnr, namespace, job)
-      end
-    else
-      apply_chunk_handlers(namespace, bufnr, diagnostics, active_builtin, opts_res)
     end
   end
 end
@@ -4178,19 +3577,16 @@ function M.reset(namespace, bufnr)
   vim.validate('namespace', namespace, 'number', true)
   vim.validate('bufnr', bufnr, 'number', true)
 
-  local buffers = bufnr and { vim._resolve_bufnr(bufnr) }
-    or (rvim_diag and rvim_diag.diag_buffers() or vim.tbl_keys(diagnostic_cache))
+  local buffers = bufnr and { vim._resolve_bufnr(bufnr) } or vim.tbl_keys(diag_ns_keys)
   for _, iter_bufnr in ipairs(buffers) do
-    local namespaces = namespace and { namespace }
-      or (rvim_diag and rvim_diag.diag_namespaces(iter_bufnr) or vim.tbl_keys(diagnostic_cache[iter_bufnr]))
+    local namespaces = namespace and { namespace } or vim.tbl_keys(visit_buffer(iter_bufnr))
     for _, iter_namespace in ipairs(namespaces) do
-      set_diag_template(iter_bufnr, iter_namespace, nil)
-      clear_diag_ns(iter_bufnr, iter_namespace)
+      keep_shown_list(iter_bufnr, iter_namespace)
+      mark_diag_ns(iter_bufnr, iter_namespace, true)
       if rvim_diag then
         rvim_diag.diag_clear(iter_bufnr, iter_namespace)
-      else
-        diagnostic_cache[iter_bufnr][iter_namespace] = nil
       end
+      drop_lua_list(iter_bufnr, iter_namespace)
       M.hide(iter_namespace, iter_bufnr)
     end
 
@@ -4201,13 +3597,13 @@ function M.reset(namespace, bufnr)
         data = { diagnostics = {} },
       })
     else
-      diag_templates[iter_bufnr] = nil
-      clear_diag_ns(iter_bufnr, nil)
+      n_changes = n_changes + 1
+      diag_sources[iter_bufnr] = nil
+      diag_ns_keys[iter_bufnr] = nil
       if rvim_diag then
         rvim_diag.diag_clear(iter_bufnr, nil)
-      else
-        diagnostic_cache[iter_bufnr] = nil
       end
+      drop_lua_list(iter_bufnr, nil)
     end
   end
 end
@@ -4551,5 +3947,7 @@ status_autocmd_id = api.nvim_create_autocmd('DiagnosticChanged', {
   end,
   desc = 'diagnostics component for the statusline',
 })
+
+original['vim.diagnostic.set'] = M.set
 
 return M

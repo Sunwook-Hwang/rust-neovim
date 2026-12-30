@@ -1,9 +1,25 @@
 //! Vimscript values and containers borrow the host's layouts and allocation services.
-use crate::garray::{self, ArrayHost, GArray};
-use crate::hashtab::{HashItem, HashTable};
+use self::chain::Chained;
+use self::function::FunctionName;
+use self::held::Held;
+use self::kept::Kept;
+use self::list_items::{ListItems, Values};
+use self::rare::{Rare, RareRef};
+use self::shared::{OwnedBlob, OwnedDict, OwnedList, OwnedPartial};
+use crate::script::bridge_value;
+use crate::script::bridge_value::LentText;
+pub use crate::script::bridge_value::{TypedPayload, duplicate_bytes};
+use core::cell::{Cell, OnceCell, Ref, RefCell};
 use core::ffi::c_void;
-use core::mem::{offset_of, size_of};
+use core::mem::{ManuallyDrop, size_of};
 use core::ptr;
+pub use dict_item::DictItem;
+use dict_item::OwnedItem;
+use reovim_base::arena::TabpageId;
+use reovim_base::hash::hash_bytes;
+use reovim_base::heap_text::HeapText;
+use reovim_base::table::Table;
+use std::rc::Rc;
 
 pub const UNKNOWN: i32 = 0;
 pub const NUMBER: i32 = 1;
@@ -17,1743 +33,1638 @@ pub const SPECIAL: i32 = 8;
 pub const PARTIAL: i32 = 9;
 pub const BLOB: i32 = 10;
 
-#[repr(C)]
+/// `typval_T` of nvim: the kind, the lock level and what the value has. The numbers of the kinds are
+/// [`UNKNOWN`] to [`BLOB`].
+///
+/// The four variants with something to release hold it in [`Held`], and the numbers of their kinds are
+/// neighbours.
+#[repr(i32)]
+pub enum Value {
+    Unknown(i32) = UNKNOWN,
+    Number(i32, i64) = NUMBER,
+    Text(i32, Held<HeapText>) = STRING,
+    /// A Funcref, a Partial or a Blob that is not null.
+    Rare(i32, Held<RareRef>) = FUNC,
+    List(i32, Held<OwnedList>) = LIST,
+    Dict(i32, Held<OwnedDict>) = DICT,
+    Float(i32, f64) = FLOAT,
+    Bool(i32, i32) = BOOL,
+    Special(i32, i32) = SPECIAL,
+    /// A null value of the kind [`FUNC`], [`PARTIAL`] or [`BLOB`].
+    Null(i32, i32) = PARTIAL,
+    /// A text that `crates/lua` lends to a call, which begins with [`bridge_value::own_texts`].
+    Lent(i32, LentText) = bridge_value::LENT,
+}
+
+const _: () = assert!(size_of::<Value>() == 16 && align_of::<Value>() == 8);
+
+/// Safe tagged snapshot of scalar and null-container `Value` payloads.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ScalarSnapshot {
+    Unknown,
+    Number(i64),
+    Float(f64),
+    Bool(i32),
+    Special(i32),
+    NullContainer(i32),
+}
+
+/// Borrowed, lifetime-tied projection of a [`Value`]'s payload.
+pub enum ValueView<'a> {
+    Unknown,
+    Number(i64),
+    Float(f64),
+    Bool(i32),
+    Special(i32),
+    Text(Option<&'a HeapText>),
+    Func(Option<&'a FunctionName>),
+    List(Option<&'a OwnedList>),
+    Dict(Option<&'a OwnedDict>),
+    Blob(Option<&'a OwnedBlob>),
+    Partial(Option<&'a OwnedPartial>),
+}
+
+impl Value {
+    /// Returns an initialized `VAR_UNKNOWN` value with zero lock and zero payload.
+    #[inline]
+    pub const fn unknown() -> Self {
+        Self::Unknown(0)
+    }
+
+    /// Constructs a `Value` from a safe `ScalarSnapshot` and lock level.
+    #[inline]
+    pub const fn from_scalar(snapshot: ScalarSnapshot, lock: i32) -> Self {
+        match snapshot {
+            ScalarSnapshot::Unknown => Self::Unknown(lock),
+            ScalarSnapshot::Number(number) => Self::Number(lock, number),
+            ScalarSnapshot::Float(float) => Self::Float(lock, float),
+            ScalarSnapshot::Bool(small) => Self::Bool(lock, small),
+            ScalarSnapshot::Special(small) => Self::Special(lock, small),
+            ScalarSnapshot::NullContainer(kind) => Self::empty(kind).locked(lock),
+        }
+    }
+
+    /// A value of this kind that holds nothing: zero, or no text or container.
+    #[inline]
+    pub const fn empty(kind: i32) -> Self {
+        match kind {
+            NUMBER => Self::Number(0, 0),
+            STRING => Self::Text(0, Held::NONE),
+            LIST => Self::List(0, Held::NONE),
+            DICT => Self::Dict(0, Held::NONE),
+            FLOAT => Self::Float(0, 0.0),
+            BOOL => Self::Bool(0, 0),
+            SPECIAL => Self::Special(0, 0),
+            FUNC | PARTIAL | BLOB => Self::Null(0, kind),
+            _ => Self::Unknown(0),
+        }
+    }
+
+    /// A Number that is not locked.
+    #[inline]
+    pub const fn number(number: i64) -> Self {
+        Self::Number(0, number)
+    }
+
+    /// A Float that is not locked.
+    #[inline]
+    pub const fn float(float: f64) -> Self {
+        Self::Float(0, float)
+    }
+
+    /// `v:true` or `v:false`, not locked.
+    #[inline]
+    pub const fn boolean(on: bool) -> Self {
+        Self::Bool(0, on as i32)
+    }
+
+    /// `v:null`, not locked.
+    #[inline]
+    pub const fn null() -> Self {
+        Self::Special(0, 0)
+    }
+
+    /// A String with a copy of `text`: an empty one without a text.
+    #[inline]
+    pub fn string(text: Option<&[u8]>) -> Self {
+        text.map(HeapText::copy_of).into()
+    }
+
+    /// One of [`UNKNOWN`] to [`BLOB`].
+    #[inline(always)]
+    pub fn kind(&self) -> i32 {
+        match self {
+            Self::Unknown(_) => UNKNOWN,
+            Self::Number(..) => NUMBER,
+            Self::Text(..) => STRING,
+            Self::Rare(_, rare) => rare.get().map_or(UNKNOWN, RareRef::kind),
+            Self::Null(_, kind) => *kind,
+            Self::List(..) => LIST,
+            Self::Dict(..) => DICT,
+            Self::Float(..) => FLOAT,
+            Self::Bool(..) => BOOL,
+            Self::Special(..) => SPECIAL,
+            Self::Lent(..) => bridge_value::LENT,
+        }
+    }
+
+    /// 0, 1 after `:lockvar`, or 2 for a value that no script can change.
+    #[inline(always)]
+    pub const fn lock(&self) -> i32 {
+        match self {
+            Self::Unknown(lock)
+            | Self::Number(lock, _)
+            | Self::Text(lock, _)
+            | Self::Rare(lock, _)
+            | Self::List(lock, _)
+            | Self::Dict(lock, _)
+            | Self::Float(lock, _)
+            | Self::Bool(lock, _)
+            | Self::Special(lock, _)
+            | Self::Null(lock, _)
+            | Self::Lent(lock, _) => *lock,
+        }
+    }
+
+    #[inline(always)]
+    pub const fn set_lock(&mut self, level: i32) {
+        match self {
+            Self::Unknown(lock)
+            | Self::Number(lock, _)
+            | Self::Text(lock, _)
+            | Self::Rare(lock, _)
+            | Self::List(lock, _)
+            | Self::Dict(lock, _)
+            | Self::Float(lock, _)
+            | Self::Bool(lock, _)
+            | Self::Special(lock, _)
+            | Self::Null(lock, _)
+            | Self::Lent(lock, _) => *lock = level,
+        }
+    }
+
+    /// The same value with a lock level.
+    #[inline]
+    #[must_use]
+    pub const fn locked(mut self, lock: i32) -> Self {
+        self.set_lock(lock);
+        self
+    }
+
+    /// Takes over what `value` holds and leaves the lock level as it is.
+    #[inline]
+    pub fn put(&mut self, value: Self) {
+        *self = value.locked(self.lock());
+    }
+
+    /// Puts `value` here, with the lock of the one that was here, and gives that one.
+    #[inline]
+    pub(crate) const fn exchange(&mut self, value: Self) -> Self {
+        let lock = self.lock();
+        core::mem::replace(self, value.locked(lock))
+    }
+
+    /// Takes this value when it is a Number, a Float or a String; an empty one with the same lock stays.
+    #[inline]
+    pub(crate) fn take_scalar(&mut self) -> Option<Self> {
+        match self {
+            Self::Number(..) | Self::Float(..) | Self::Text(..) => {
+                Some(self.exchange(Self::empty(self.kind())))
+            }
+            _ => None,
+        }
+    }
+
+    /// See [`Dict::set_text_at`].
+    pub(crate) fn set_text(&mut self, text: Option<&[u8]>) -> Option<Self> {
+        if let (Self::Text(lock, own), Some(text)) = (&mut *self, text)
+            && own.get().map(HeapText::to_bytes) == Some(text)
+        {
+            *lock = 0;
+            return None;
+        }
+        Some(core::mem::replace(self, Self::string(text)))
+    }
+
+    /// Takes the value and leaves an empty one of the same kind behind, not locked.
+    #[inline]
+    pub fn take_payload(&mut self) -> Self {
+        core::mem::replace(self, Self::empty(self.kind()))
+    }
+
+    /// Takes the text out of a String, which is empty after that. `None` for other kinds too.
+    #[inline]
+    pub const fn take_text(&mut self) -> Option<HeapText> {
+        match self {
+            Self::Text(_, text) => text.take(),
+            _ => None,
+        }
+    }
+
+    /// Adds `tail` to the text of a String, in place when nobody else has it. False when there is no text.
+    pub fn append_text(&mut self, tail: &[u8]) -> bool {
+        let Self::Text(_, own) = self else {
+            return false;
+        };
+        let Some(mut text) = own.take() else {
+            return false;
+        };
+        text.append(tail);
+        *own = Held::new(text);
+        true
+    }
+
+    /// Reads a scalar or null-container payload safely according to its kind.
+    #[inline]
+    pub fn scalar_snapshot(&self) -> Option<ScalarSnapshot> {
+        match self.view() {
+            ValueView::Number(number) => Some(ScalarSnapshot::Number(number)),
+            ValueView::Float(float) => Some(ScalarSnapshot::Float(float)),
+            ValueView::Bool(small) => Some(ScalarSnapshot::Bool(small)),
+            ValueView::Special(small) => Some(ScalarSnapshot::Special(small)),
+            ValueView::Unknown => Some(ScalarSnapshot::Unknown),
+            ValueView::Text(None)
+            | ValueView::List(None)
+            | ValueView::Dict(None)
+            | ValueView::Blob(None) => Some(ScalarSnapshot::NullContainer(self.kind())),
+            _ => None,
+        }
+    }
+
+    /// What `%p` and `id()` show: the address of the text or container, or a scalar as a word.
+    #[inline]
+    pub fn identity(&self) -> usize {
+        match self.view() {
+            ValueView::Unknown => 0,
+            ValueView::Number(number) => number as usize,
+            ValueView::Float(float) => float.to_bits() as usize,
+            ValueView::Bool(small) | ValueView::Special(small) => small as usize,
+            ValueView::Text(text) => text.map_or(0, HeapText::address),
+            ValueView::Func(name) => name.map_or(0, FunctionName::address),
+            ValueView::List(list) => list.map_or(0, OwnedList::address),
+            ValueView::Dict(dict) => dict.map_or(0, OwnedDict::address),
+            ValueView::Blob(blob) => blob.map_or(0, OwnedBlob::address),
+            ValueView::Partial(partial) => partial.map_or(0, OwnedPartial::address),
+        }
+    }
+
+    /// What the value holds, without the lock level.
+    ///
+    /// Part of its callers: they ask for one kind, and the rest of the match goes away there.
+    #[inline(always)]
+    pub fn view(&self) -> ValueView<'_> {
+        match self {
+            Self::Rare(_, rare) => match rare.get().map(|rare| &**rare) {
+                Some(Rare::Func(name)) => ValueView::Func(Some(name)),
+                Some(Rare::Partial(partial)) => ValueView::Partial(Some(partial)),
+                Some(Rare::Blob(blob)) => ValueView::Blob(Some(blob)),
+                None => ValueView::Unknown,
+            },
+            Self::Null(_, FUNC) => ValueView::Func(None),
+            Self::Null(_, PARTIAL) => ValueView::Partial(None),
+            Self::Null(_, _) => ValueView::Blob(None),
+            Self::Unknown(_) | Self::Lent(..) => ValueView::Unknown,
+            Self::Number(_, number) => ValueView::Number(*number),
+            Self::Float(_, float) => ValueView::Float(*float),
+            Self::Bool(_, small) => ValueView::Bool(*small),
+            Self::Special(_, small) => ValueView::Special(*small),
+            Self::Text(_, text) => ValueView::Text(text.get()),
+            Self::List(_, list) => ValueView::List(list.get()),
+            Self::Dict(_, dict) => ValueView::Dict(dict.get()),
+        }
+    }
+
+    /// The text of a String or the name of a Funcref; `None` for a null one and for other kinds.
+    #[inline]
+    pub fn as_text(&self) -> Option<&core::ffi::CStr> {
+        self.as_heap_text().map(|text| &**text)
+    }
+
+    /// As [`Self::as_text`], with the length.
+    #[inline]
+    pub fn as_heap_text(&self) -> Option<&HeapText> {
+        match self {
+            Self::Text(_, text) => text.get(),
+            _ => match self.view() {
+                ValueView::Func(name) => name.map(FunctionName::text),
+                _ => None,
+            },
+        }
+    }
+
+    /// The bytes of [`Self::as_text`].
+    #[inline]
+    pub fn as_bytes(&self) -> Option<&[u8]> {
+        self.as_heap_text().map(HeapText::to_bytes)
+    }
+
+    /// The Partial, unless it is null or this is of another kind.
+    #[inline]
+    pub fn as_partial(&self) -> Option<&OwnedPartial> {
+        match self.view() {
+            ValueView::Partial(partial) => partial,
+            _ => None,
+        }
+    }
+
+    /// Takes the name out of a Funcref, which has none after that. `None` for other kinds.
+    pub fn take_function_name(&mut self) -> Option<FunctionName> {
+        let ValueView::Func(Some(name)) = self.view() else {
+            return None;
+        };
+        let name = name.clone();
+        self.put(Self::empty(FUNC));
+        Some(name)
+    }
+
+    /// How many references to its Blob there are.
+    #[inline]
+    pub(in crate::value) fn blob_references(&self) -> usize {
+        match self {
+            Self::Rare(_, rare) => {
+                let own = self.as_blob().map_or(0, OwnedBlob::references);
+                own + rare.get().map_or(0, RareRef::others)
+            }
+            _ => 0,
+        }
+    }
+
+    /// The number of a Number.
+    #[inline]
+    pub fn as_number(&self) -> Option<i64> {
+        match self.view() {
+            ValueView::Number(number) => Some(number),
+            _ => None,
+        }
+    }
+
+    /// Releases what this holds. The value keeps its kind and is empty and not locked.
+    #[inline]
+    pub fn clear(&mut self) {
+        drop(self.take_payload());
+    }
+
+    /// The List, unless it is null (`v:_null_list`) or this is of another kind. A clone of it is a
+    /// reference of its own.
+    #[inline]
+    pub fn as_list(&self) -> Option<&OwnedList> {
+        match self.view() {
+            ValueView::List(list) => list,
+            _ => None,
+        }
+    }
+
+    /// The values of the List as they are now, for a reader that may run anything: none for a null one and
+    /// for other kinds.
+    #[inline]
+    pub fn list_values(&self) -> Rc<Values> {
+        self.as_list().map_or_else(Rc::default, |list| list.read())
+    }
+
+    /// The Dictionary, unless it is null or this is of another kind. A clone of it is a reference of its
+    /// own.
+    #[inline]
+    pub fn as_dict(&self) -> Option<&OwnedDict> {
+        match self.view() {
+            ValueView::Dict(dict) => dict,
+            _ => None,
+        }
+    }
+
+    /// Sets this `Value` to a Vimscript `Number` (leaving `lock` unchanged).
+    #[inline]
+    pub fn set_number(&mut self, n: i64) {
+        self.put(Self::number(n));
+    }
+
+    /// Sets this `Value` to an empty (null-pointer) Vimscript `String` (leaving `lock` unchanged).
+    #[inline]
+    pub fn set_empty_string(&mut self) {
+        self.put(Self::empty(STRING));
+    }
+
+    /// Makes this the String `text`, or an empty one, and leaves `lock` as it is.
+    #[inline]
+    pub fn set_owned_string(&mut self, text: Option<HeapText>) {
+        self.put(text.into());
+    }
+
+    /// Sets this `Value` to a freshly allocated Vimscript `String` copied from `bytes`.
+    #[inline]
+    pub fn set_bytes(&mut self, bytes: &[u8]) {
+        self.put(Self::string(Some(bytes)));
+    }
+
+    /// Makes this a new List with room for `len` values.
+    #[inline]
+    pub fn alloc_list(&mut self, len: isize) -> Option<&OwnedList> {
+        *self = OwnedList::with_capacity(len).into();
+        self.as_list()
+    }
+
+    /// Makes this a new Dictionary. The lock stays.
+    #[inline]
+    pub fn alloc_dict(&mut self) -> Option<&OwnedDict> {
+        self.put(OwnedDict::new().into());
+        self.as_dict()
+    }
+
+    /// Converts this value to `i64` using Neovim's `tv_get_number_chk` semantics.
+    #[inline]
+    pub fn get_number(&self, error: Option<&mut bool>) -> i64 {
+        match self {
+            Self::Number(_, number) => *number,
+            _ => self.other_number(error),
+        }
+    }
+
+    /// [`Self::get_number`] of a value that is no Number.
+    #[inline(never)]
+    fn other_number(&self, error: Option<&mut bool>) -> i64 {
+        match self.view() {
+            ValueView::Number(number) => return number,
+            ValueView::Text(text) => {
+                let Some(text) = text else {
+                    return 0;
+                };
+                let Some((_, _, value, negative, _)) =
+                    reovim_base::text::str2nr_bytes(text.to_bytes(), 15, false)
+                else {
+                    return 0;
+                };
+                return if value > i64::MAX as u64 {
+                    if negative { i64::MIN } else { i64::MAX }
+                } else if negative {
+                    -(value as i64)
+                } else {
+                    value as i64
+                };
+            }
+            ValueView::Bool(small) => return i64::from(small == 1),
+            ValueView::Special(_) => return 0,
+            ValueView::Unknown => {
+                crate::message::semsg_fmt(
+                    c"E685: Internal error: %s",
+                    &[crate::message::FormatArg::Str(c"tv_get_number(UNKNOWN)")],
+                );
+            }
+            _ => {
+                if let Some(msg) = number_conversion_error(self.kind()) {
+                    crate::message::emsg_cstr(msg);
+                }
+            }
+        }
+        match error {
+            None => -1,
+            Some(err) => {
+                *err = true;
+                0
+            }
+        }
+    }
+
+    /// The number, 0 after the error message for a value that has none.
+    #[inline]
+    pub fn number_or_zero(&self) -> i64 {
+        self.get_number(Some(&mut false))
+    }
+
+    /// The number, none after the error message for a value that has none.
+    #[inline]
+    pub fn number_checked(&self) -> Option<i64> {
+        let mut error = false;
+        let number = self.get_number(Some(&mut error));
+        (!error).then_some(number)
+    }
+
+    /// The number, -1 after the error message for a value that has none.
+    #[inline]
+    pub fn number_or_minus_one(&self) -> i64 {
+        self.get_number(None)
+    }
+
+    /// The bytes of [`Self::text`], for a caller that needs the length.
+    #[inline]
+    pub fn str_bytes<'a>(&'a self, buffer: &'a mut NumberBuffer) -> Option<&'a [u8]> {
+        if let ValueView::Text(text) = self.view() {
+            return Some(text.map_or(&[], HeapText::to_bytes));
+        }
+        self.text_in(buffer).map(core::ffi::CStr::to_bytes)
+    }
+
+    /// Converts this value to `f64`: 0.0 after the error message for a value that is no number.
+    pub fn get_float(&self) -> f64 {
+        match self.view() {
+            ValueView::Number(number) => return number as f64,
+            ValueView::Float(float) => return float,
+            ValueView::Unknown => internal_error(c"tv_get_float(UNKNOWN)"),
+            _ => {
+                if let Some(error) = float_conversion_error(self.kind()) {
+                    crate::message::emsg_cstr(error);
+                }
+            }
+        }
+        0.0
+    }
+
+    /// Whether [`Self::text`] gives a text, without an error message.
+    pub fn has_text(&self) -> bool {
+        string_conversion_error(self.kind()).is_none()
+    }
+
+    /// The text of this value, a number or a name like `v:true` written into `buffer`. `None` after the
+    /// error message for a value that has no text.
+    ///
+    /// Part of its callers, so that one that needs no length does not look for the end of a String.
+    #[inline(always)]
+    pub fn text<'a>(&'a self, buffer: &'a mut NumberBuffer) -> Option<&'a core::ffi::CStr> {
+        if let ValueView::Text(_) = self.view() {
+            return Some(self.as_text().unwrap_or_default());
+        }
+        self.text_in(buffer)
+    }
+
+    /// [`Self::text`] of a value that is no String.
+    #[inline(never)]
+    fn text_in<'a>(&self, buffer: &'a mut NumberBuffer) -> Option<&'a core::ffi::CStr> {
+        if let ValueView::Number(number) = self.view() {
+            let length = format_i64_into(buffer, number);
+            return core::ffi::CStr::from_bytes_with_nul(&buffer[..=length]).ok();
+        }
+        match self.view() {
+            ValueView::Float(float) => {
+                let float = crate::message::FormatArg::Float(float);
+                crate::message::format_to_buf(buffer, c"%g", &[float]);
+            }
+            ValueView::Bool(small) | ValueView::Special(small) => {
+                let name = bool_or_special_name(self.kind(), small).unwrap_or(b"\0");
+                buffer[..name.len()].copy_from_slice(name);
+            }
+            _ => {
+                if let Some(error) = string_conversion_error(self.kind()) {
+                    crate::message::emsg_cstr(error);
+                }
+                return None;
+            }
+        }
+        core::ffi::CStr::from_bytes_until_nul(buffer).ok()
+    }
+
+    /// `tv2bool()`: whether the value is neither zero nor empty.
+    pub fn is_true(&self) -> bool {
+        match self.view() {
+            ValueView::Number(number) => number != 0,
+            ValueView::Float(float) => float != 0.0,
+            ValueView::Partial(partial) => partial.is_some(),
+            ValueView::Func(_) | ValueView::Text(_) => {
+                self.as_heap_text().is_some_and(|text| !text.is_empty())
+            }
+            ValueView::List(list) => list.is_some_and(|list| !list.is_empty()),
+            ValueView::Dict(dict) => dict.is_some_and(|dict| !dict.is_empty()),
+            ValueView::Bool(small) => small == 1,
+            ValueView::Special(small) => small != 0,
+            ValueView::Blob(blob) => blob.is_some_and(|blob| !blob.is_empty()),
+            ValueView::Unknown => false,
+        }
+    }
+
+    /// Puts a copy into `to`.
+    #[inline]
+    pub fn clone_into(&self, to: &mut Value) {
+        *to = self.duplicate();
+    }
+
+    /// A copy that is not locked: one more reference to the text, the container or the function. Shows a
+    /// message for a value of unknown kind.
+    #[inline]
+    pub fn duplicate(&self) -> Self {
+        self.counted().known()
+    }
+
+    /// [`Self::duplicate`] without the message: for a look at the value, for the arguments of a call, which
+    /// nvim passes on as they are, and while a container is borrowed. What reads a container gives such a copy;
+    /// [`Self::known`] follows where nvim has a `tv_copy()`.
+    #[inline]
+    pub fn counted(&self) -> Self {
+        self.counted_common()
+            .unwrap_or_else(|| self.counted_other())
+    }
+
+    /// [`Self::counted`] for one of many values that are copied while a container is borrowed. One of unknown
+    /// kind is noted for the message that follows.
+    #[inline]
+    pub(in crate::value) fn counted_noting(&self, unknown: &mut Unreported) -> Self {
+        self.counted_common().unwrap_or_else(|| {
+            if let Self::Unknown(_) = self {
+                unknown.0 += 1;
+            }
+            self.counted_other()
+        })
+    }
+
+    /// The copy of a value of a kind that most values have.
+    #[inline(always)]
+    fn counted_common(&self) -> Option<Self> {
+        Some(match self.view() {
+            ValueView::Number(number) => Self::number(number),
+            ValueView::Text(text) => text.cloned().into(),
+            ValueView::List(Some(list)) => list.clone().into(),
+            ValueView::Dict(Some(dict)) => dict.clone().into(),
+            _ => return None,
+        })
+    }
+
+    fn counted_other(&self) -> Self {
+        if let Self::Rare(_, rare) = self
+            && let Some(rare) = rare.get()
+        {
+            return Self::Rare(0, Held::new(rare.clone()));
+        }
+        match self.view() {
+            ValueView::Float(float) => Self::float(float),
+            ValueView::Bool(small) => Self::from_scalar(ScalarSnapshot::Bool(small), 0),
+            ValueView::Special(small) => Self::from_scalar(ScalarSnapshot::Special(small), 0),
+            _ => Self::empty(self.kind()),
+        }
+    }
+
+    /// This value, after a message when it is of unknown kind.
+    #[inline]
+    pub fn known(self) -> Self {
+        self.tell_unknown();
+        self
+    }
+
+    /// Shows the message for a copy of this value when it is of unknown kind.
+    #[inline]
+    pub(in crate::value) fn tell_unknown(&self) {
+        if let Self::Unknown(_) = self {
+            Unreported(1).report();
+        }
+    }
+}
+
+/// How many values of unknown kind were copied while a container was borrowed. A message can run script
+/// code, so it is shown when the borrow is over.
+#[must_use]
+#[derive(Default)]
+pub(in crate::value) struct Unreported(usize);
+
+impl Unreported {
+    #[inline]
+    pub(in crate::value) fn report(self) {
+        for _ in 0..self.0 {
+            internal_error(c"tv_copy(UNKNOWN)");
+        }
+    }
+}
+
+impl From<OwnedList> for Value {
+    /// The value has the reference from then on and gives it back when it is cleared.
+    #[inline]
+    fn from(list: OwnedList) -> Self {
+        Self::List(0, Held::new(list))
+    }
+}
+
+impl From<OwnedDict> for Value {
+    /// As a List.
+    #[inline]
+    fn from(dict: OwnedDict) -> Self {
+        Self::Dict(0, Held::new(dict))
+    }
+}
+
+impl From<HeapText> for Value {
+    #[inline]
+    fn from(text: HeapText) -> Self {
+        Self::Text(0, Held::new(text))
+    }
+}
+
+impl From<Option<HeapText>> for Value {
+    /// A String, which is empty without a text.
+    #[inline]
+    fn from(text: Option<HeapText>) -> Self {
+        match text {
+            Some(text) => text.into(),
+            None => Self::Text(0, Held::NONE),
+        }
+    }
+}
+
+impl From<&core::ffi::CStr> for Value {
+    /// A String with a copy of `text`.
+    #[inline]
+    fn from(text: &core::ffi::CStr) -> Self {
+        HeapText::from(text).into()
+    }
+}
+
+impl From<i64> for Value {
+    #[inline]
+    fn from(number: i64) -> Self {
+        Self::number(number)
+    }
+}
+
+impl Default for Value {
+    #[inline]
+    fn default() -> Self {
+        Self::unknown()
+    }
+}
+
+/// Borrowed read-only view of a live Vimscript `Value`.
 #[derive(Clone, Copy)]
-pub union Payload {
-    pub number: i64,
-    pub float: f64,
-    pub small: i32,
-    pub string: *mut u8,
-    pub list: *mut List,
-    pub dict: *mut Dict,
-    pub blob: *mut Blob,
-    pub pointer: *mut c_void,
+pub struct ValueRef<'a>(&'a Value);
+
+impl<'a> ValueRef<'a> {
+    /// Wraps a borrowed `Value` without `unsafe`.
+    #[inline]
+    pub const fn from_value(value: &'a Value) -> Self {
+        Self(value)
+    }
+
+    /// Returns the raw pointer for legacy interop.
+    #[inline]
+    pub const fn as_ptr(self) -> *mut Value {
+        (self.0 as *const Value).cast_mut()
+    }
+
+    #[inline]
+    pub const fn value(self) -> &'a Value {
+        self.0
+    }
+
+    /// Returns the raw Vimscript type tag (`UNKNOWN`, `NUMBER`, `STRING`, ...).
+    #[inline]
+    pub fn kind(self) -> i32 {
+        self.0.kind()
+    }
+
+    /// Returns `true` when this argument slot is the `VAR_UNKNOWN` sentinel.
+    #[inline]
+    pub fn is_unknown(self) -> bool {
+        self.0.kind() == UNKNOWN
+    }
+
+    /// Reads a scalar or null-container snapshot safely.
+    #[inline]
+    pub fn scalar_snapshot(self) -> Option<ScalarSnapshot> {
+        self.0.scalar_snapshot()
+    }
+
+    /// See [`Value::as_dict`].
+    #[inline]
+    pub fn as_dict(self) -> Option<&'a OwnedDict> {
+        self.0.as_dict()
+    }
+
+    /// A copy of the value that owns its text or holds a reference of its own.
+    #[inline]
+    pub fn duplicate(self) -> Value {
+        self.0.duplicate()
+    }
+
+    /// Borrowed list for a non-null `List` value (`None` for other kinds and a NULL list).
+    #[inline]
+    pub fn as_list(self) -> Option<&'a OwnedList> {
+        self.0.as_list()
+    }
+
+    /// See [`Value::number_or_zero`].
+    #[inline]
+    pub fn number_or_zero(self) -> i64 {
+        self.0.number_or_zero()
+    }
+
+    /// See [`Value::number_checked`].
+    #[inline]
+    pub fn number_checked(self) -> Option<i64> {
+        self.0.number_checked()
+    }
+
+    /// See [`Value::number_or_minus_one`].
+    #[inline]
+    pub fn number_or_minus_one(self) -> i64 {
+        self.0.number_or_minus_one()
+    }
+
+    /// See [`Value::str_bytes`].
+    #[inline]
+    pub fn str_bytes<'b>(self, numbuf: &'b mut NumberBuffer) -> Option<&'b [u8]>
+    where
+        'a: 'b,
+    {
+        self.0.str_bytes(numbuf)
+    }
 }
-#[repr(C)]
+
+/// Borrowed slice of Vimscript builtin arguments (`argvars`), stopped at the first `UNKNOWN` sentinel.
 #[derive(Clone, Copy)]
-pub struct Value {
-    pub kind: i32,
-    pub lock: i32,
-    pub data: Payload,
+pub struct EvalArgs<'a> {
+    args: &'a [Value],
 }
-#[repr(C)]
-pub struct ListItem {
-    pub next: *mut ListItem,
-    pub prev: *mut ListItem,
-    pub value: Value,
+
+impl<'a> EvalArgs<'a> {
+    /// The arguments of a call: all of `args`.
+    #[inline]
+    pub const fn new(args: &'a [Value]) -> Self {
+        Self { args }
+    }
+
+    /// Creates `EvalArgs` from a safe Rust slice of `Value`s, truncating at the first `UNKNOWN`.
+    #[inline]
+    pub fn from_slice(values: &'a [Value]) -> Self {
+        let len = values
+            .iter()
+            .position(|v| v.kind() == UNKNOWN)
+            .unwrap_or(values.len());
+        Self {
+            args: &values[..len],
+        }
+    }
+
+    /// Number of present arguments before the `UNKNOWN` sentinel.
+    #[inline]
+    pub const fn len(self) -> usize {
+        self.args.len()
+    }
+
+    /// Returns `true` when no arguments were passed.
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.args.is_empty()
+    }
+
+    /// Returns the `idx`-th argument if present.
+    #[inline]
+    pub fn get(self, idx: usize) -> Option<ValueRef<'a>> {
+        self.args.get(idx).map(ValueRef)
+    }
+
+    /// Whether argument `idx` has type `ty`; a mismatch is reported to the user.
+    #[inline]
+    pub fn check(self, idx: usize, ty: arg_check::ArgType) -> bool {
+        ty.check_slot(self.args, idx)
+    }
+
+    /// Returns the `idx`-th argument converted via [`ValueRef::number_or_zero`], or `0` if absent.
+    #[inline]
+    pub fn number_or_zero(self, idx: usize) -> i64 {
+        self.get(idx).map_or(0, ValueRef::number_or_zero)
+    }
+
+    /// Returns the raw `argvars` pointer for legacy interop when non-empty.
+    #[inline]
+    pub fn as_ptr(self) -> *mut Value {
+        self.args.as_ptr().cast_mut()
+    }
+
+    /// The Vimscript `Dict` in argument `idx`, or `None`: with the type error of
+    /// `tv_check_for_dict_arg()` for another type, silently for a null `Dict`.
+    #[inline]
+    pub fn dict(self, idx: usize) -> Option<&'a OwnedDict> {
+        let slot = self.args.get(idx)?;
+        if slot.kind() == DICT {
+            return slot.as_dict();
+        }
+        self.check_dict(idx)
+    }
+
+    /// Validates that argument `idx` is a non-null Vimscript `Dict` (emitting the standard
+    /// Neovim type error if not) and returns it when valid.
+    #[inline]
+    pub fn check_dict(self, idx: usize) -> Option<&'a OwnedDict> {
+        let slot = self.args.get(idx)?;
+        if !arg_check::ArgType::NonNullDict.check(slot, idx) {
+            return None;
+        }
+        slot.as_dict()
+    }
+
+    /// Returns the `idx`-th argument converted via [`ValueRef::number_or_minus_one`], or `0` if absent.
+    #[inline]
+    pub fn number_or_minus_one(self, idx: usize) -> i64 {
+        self.get(idx).map_or(0, ValueRef::number_or_minus_one)
+    }
 }
-#[repr(C)]
-pub struct Watch {
-    pub item: *mut ListItem,
-    pub next: *mut Watch,
+
+/// A live editor object that owns a scope: `b:`, `w:` or `t:`.
+pub trait LiveVarsOwner {
+    /// The dictionary of the scope, none when the object is freed.
+    fn variables(self) -> Option<OwnedDict>;
 }
-#[repr(C)]
+
+impl LiveVarsOwner for reovim_base::typed_refs::LiveBuffer<'_> {
+    #[inline]
+    fn variables(self) -> Option<OwnedDict> {
+        window::scope_vars::of_buffer(self)
+    }
+}
+
+impl LiveVarsOwner for reovim_base::typed_refs::LiveWindow<'_> {
+    #[inline]
+    fn variables(self) -> Option<OwnedDict> {
+        window::scope_vars::of_window(self)
+    }
+}
+
+impl LiveVarsOwner for TabpageId {
+    #[inline]
+    fn variables(self) -> Option<OwnedDict> {
+        window::scope_vars::of_tab(self)
+    }
+}
+
+/// Borrowed mutable view of a Vimscript builtin return slot (`rettv`).
+pub struct ValueMut<'a>(&'a mut Value);
+
+impl<'a> ValueMut<'a> {
+    /// Wraps a borrowed mutable `Value` without `unsafe`.
+    #[inline]
+    pub fn from_value(value: &'a mut Value) -> Self {
+        Self(value)
+    }
+
+    /// Returns the raw `*mut Value` pointer for legacy interop.
+    #[inline]
+    pub fn as_ptr(&mut self) -> *mut Value {
+        self.0 as *mut Value
+    }
+
+    /// Sets the return value to a Vimscript `Number`.
+    #[inline]
+    pub fn set_number(&mut self, n: i64) {
+        self.0.set_number(n);
+    }
+
+    /// Sets the return value to an empty (null-pointer) Vimscript `String`.
+    #[inline]
+    pub fn set_empty_string(&mut self) {
+        self.0.set_empty_string();
+    }
+
+    /// Makes the return value the String `text`, or an empty one.
+    #[inline]
+    pub fn set_owned_string(&mut self, text: Option<HeapText>) {
+        self.0.set_owned_string(text);
+    }
+
+    /// Sets the return value to a freshly allocated Vimscript `String` copied from `bytes`.
+    #[inline]
+    pub fn set_bytes(&mut self, bytes: &[u8]) {
+        self.0.set_bytes(bytes);
+    }
+
+    /// Allocates a Vimscript `List` into this return slot and returns a mutable handle.
+    #[inline]
+    pub fn alloc_list(&mut self, len: isize) -> Option<&OwnedList> {
+        self.0.alloc_list(len)
+    }
+
+    /// Allocates a Vimscript `Dict` into this return slot and returns a mutable handle.
+    #[inline]
+    pub fn alloc_dict(&mut self) -> Option<&OwnedDict> {
+        self.0.alloc_dict()
+    }
+}
+/// The Lua table that a container was made from, for `crates/lua`.
+pub struct LuaTable {
+    /// Its reference, or [`typval_retired::LUA_NOREF`].
+    pub lua_ref: i32,
+}
+
+/// A reference to a Lua table that is set at most once.
+#[derive(Default)]
+struct LuaTableCell(OnceCell<LuaTable>);
+
+impl LuaTableCell {
+    #[inline]
+    fn get(&self) -> &LuaTable {
+        const NONE: &LuaTable = &LuaTable {
+            lua_ref: typval_retired::LUA_NOREF,
+        };
+        self.0.get().unwrap_or(NONE)
+    }
+}
+
+impl Drop for LuaTableCell {
+    #[inline]
+    fn drop(&mut self) {
+        if let Some(table) = self.0.get() {
+            typval_retired::clear_lua(table.lua_ref);
+        }
+    }
+}
+
 pub struct List {
-    pub first: *mut ListItem,
-    pub last: *mut ListItem,
-    pub watch: *mut Watch,
-    pub idx_item: *mut ListItem,
-    pub copy_list: *mut List,
-    pub used_next: *mut List,
-    pub used_prev: *mut List,
-    pub refs: i32,
-    pub len: i32,
-    pub idx: i32,
-    pub copy_id: i32,
-    pub lock: i32,
-    pub lua_ref: i32,
+    pub items: ListItems,
+    /// Which copy is its own, while `copy_id` is the one of a copy under way.
+    copy_at: Cell<u32>,
+    slot: chain::Slot,
+    pub copy_id: Cell<i32>,
+    pub lock: Cell<i32>,
+    table: LuaTableCell,
 }
-#[repr(C)]
-pub struct StaticList10 {
-    pub list: List,
-    pub items: [ListItem; 10],
-}
-#[repr(C)]
-pub struct Queue {
-    pub next: *mut Queue,
-    pub prev: *mut Queue,
-}
-#[repr(C)]
+
+/// The items of a dictionary, by their names.
+#[derive(Default)]
+pub struct DictItems(Table<OwnedItem>);
+
 pub struct Dict {
-    pub lock: i32,
-    pub scope: i32,
-    pub refs: i32,
-    pub copy_id: i32,
-    pub table: HashTable,
-    pub copy_dict: *mut Dict,
-    pub used_next: *mut Dict,
-    pub used_prev: *mut Dict,
-    pub watchers: Queue,
-    pub lua_ref: i32,
-}
-#[repr(C)]
-pub struct DictItem {
-    pub value: Value,
-    pub flags: u8,
-    pub key: [u8; 0],
-}
-#[repr(C)]
-pub struct Blob {
-    pub array: GArray,
-    pub refs: i32,
-    pub lock: i32,
+    items: Kept<DictItems>,
+    pub lock: Cell<i32>,
+    /// `VAR_NO_SCOPE`, `VAR_SCOPE` or `VAR_DEF_SCOPE` of nvim.
+    pub scope: Cell<u8>,
+    /// Whether `:lockvar` locked the variable that a scope is itself, as `g:`. Its value is fixed for good.
+    pub variable_locked: Cell<bool>,
+    pub copy_id: Cell<i32>,
+    /// Which copy is its own, while `copy_id` is the one of a copy under way.
+    copy_at: Cell<u32>,
+    slot: chain::Slot,
+    watchers: RefCell<dict_watch::Watchers>,
+    table: LuaTableCell,
 }
 
-/// Head of list of all dictionaries (retires `eval/gc.c`).
-#[unsafe(export_name = "gc_first_dict")]
-pub static mut GC_FIRST_DICT: *mut Dict = ptr::null_mut();
+/// With its two counts a dictionary takes 384 bytes of the allocator; the next step is 448.
+const _: () = assert!(size_of::<Dict>() + 2 * size_of::<usize>() <= 384);
 
-/// Head of list of all lists (retires `eval/gc.c`).
-#[unsafe(export_name = "gc_first_list")]
-pub static mut GC_FIRST_LIST: *mut List = ptr::null_mut();
-/// `TV_CSTRING` / `TV_TRANSLATE` name-length sentinels (formerly `ValueHost` fields).
-pub const TV_CSTRING: usize = (-2isize) as usize;
-pub const TV_TRANSLATE: usize = (-1isize) as usize;
-/// Host services operate on C allocations; kernels retain no Rust references across callbacks.
-#[repr(C)]
-pub struct ValueHost(pub u8);
-impl ValueHost {
+/// `lua_ref` of the table that a container was made from.
+impl core::ops::Deref for List {
+    type Target = LuaTable;
+
     #[inline]
-    pub unsafe fn deep_copy(
-        &self,
-        conv: *const c_void,
-        from: *mut Value,
-        to: *mut Value,
-        deep: bool,
-        copy_id: i32,
-    ) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_var_item_copy(
-                conv,
-                from.cast_const(),
-                to,
-                deep,
-                copy_id,
-            )
+    fn deref(&self) -> &LuaTable {
+        self.table.get()
+    }
+}
+
+impl core::ops::Deref for Dict {
+    type Target = LuaTable;
+
+    #[inline]
+    fn deref(&self) -> &LuaTable {
+        self.table.get()
+    }
+}
+
+impl List {
+    /// Notes the Lua table that this list stands for, whose reference it gives back at its end. A list
+    /// that has one keeps that.
+    pub(crate) fn set_lua_table(&self, lua_ref: i32) {
+        let _ = self.table.0.set(LuaTable { lua_ref });
+    }
+
+    /// The values for a short look: see [`kept::Kept::look`].
+    #[inline(always)]
+    pub(in crate::value) fn look(&self) -> Ref<'_, Values> {
+        self.items.look()
+    }
+
+    /// The values as they are now, whatever becomes of the list: see [`kept::Kept::read`].
+    #[inline]
+    pub fn read(&self) -> Rc<Values> {
+        self.items.read()
+    }
+
+    /// The number of values.
+    #[inline]
+    pub fn len(&self) -> i32 {
+        self.items.len() as i32
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// A copy of the value at `index`, where a negative index counts from the end.
+    #[inline]
+    pub fn find(&self, index: i32) -> Option<Value> {
+        self.look().find(index).map(Value::counted)
+    }
+
+    /// Where a range of values starts. A start before the first value means the first one. The
+    /// error is the index to name in E684.
+    pub fn range_start(&self, index: i32) -> Result<usize, i32> {
+        match self.items.position(index.into()) {
+            Some(at) => Ok(at),
+            None if index < 0 => self.items.position(0).ok_or(0),
+            None => Err(index),
         }
     }
-    #[inline]
-    pub(crate) unsafe fn func_equal(&self, tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool {
-        // SAFETY: caller upholds non-null `Value` pointers for `func_equal`.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_equal(tv1, tv2, ic) }
+
+    /// The last index of a range that starts at `start`. It may lie behind the end of the list.
+    /// The error is the index to name in E684.
+    pub fn range_end(&self, start: usize, index: i32) -> Result<usize, i32> {
+        let end = if index < 0 {
+            self.items.position(index.into()).ok_or(index)?
+        } else {
+            index as usize
+        };
+        if end < start {
+            return Err(end as i32);
+        }
+        Ok(end)
     }
+
+    /// Moves `value` to the end of this list.
     #[inline]
-    pub(crate) unsafe fn free_watcher(&self, w: *mut c_void) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_free(w.cast()) }
+    pub fn append_owned(&self, value: Value) {
+        self.items.push(value);
     }
+
+    /// Clones `value` and appends it to this list.
     #[inline]
-    pub(crate) unsafe fn get_callback(&self, tv: *mut Value, result: *mut c_void) -> bool {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(result.cast(), tv.cast_const())
+    pub fn append_clone(&self, value: &Value) {
+        self.append_owned(value.duplicate());
+    }
+
+    /// Appends the String `text`, or an empty one.
+    #[inline]
+    pub fn append_owned_text(&self, text: Option<HeapText>) {
+        self.append_owned(text.into());
+    }
+
+    /// Appends an `i64` number to this list.
+    #[inline]
+    pub fn append_number(&self, number: i64) {
+        self.append_owned(Value::number(number));
+    }
+
+    /// Appends a copied byte string to this list.
+    #[inline]
+    pub fn append_bytes(&self, bytes: &[u8]) {
+        self.append_owned(Value::string(Some(bytes)));
+    }
+
+    /// Appends a copy of `text`: an empty string without one.
+    #[inline]
+    pub fn append_text(&self, text: Option<&core::ffi::CStr>) {
+        self.append_owned(text.map(HeapText::from).into());
+    }
+
+    /// Appends a list to this one.
+    #[inline]
+    pub fn append_list(&self, inner: OwnedList) {
+        self.append_owned(inner.into());
+    }
+
+    /// Appends a new list with room for `len` values, and gives it.
+    #[inline]
+    pub fn append_new_list(&self, len: isize) -> OwnedList {
+        let inner = OwnedList::with_capacity(len);
+        self.append_list(inner.clone());
+        inner
+    }
+
+    /// Appends a dictionary to this list.
+    #[inline]
+    pub fn append_dict(&self, dict: OwnedDict) {
+        self.append_owned(dict.into());
+    }
+}
+
+impl Dict {
+    /// A dictionary for a scope of the kind `scope` that is there for good. The garbage collector does
+    /// not visit it.
+    pub fn permanent_scope(scope: u8) -> OwnedDict {
+        let dict = <Self as Chained>::empty();
+        dict.scope.set(scope);
+        OwnedDict::of(dict)
+    }
+
+    /// See [`List::set_lua_table`].
+    pub(crate) fn set_lua_table(&self, lua_ref: i32) {
+        let _ = self.table.0.set(LuaTable { lua_ref });
+    }
+
+    /// Makes this the dictionary of a scope of the kind `scope`.
+    #[inline]
+    pub fn begin_scope(&self, scope: u8) {
+        self.lock.set(0);
+        self.variable_locked.set(false);
+        self.scope.set(scope);
+        self.watchers.take();
+    }
+
+    /// Takes all items out, one after the other, and releases their values. A walk that is under way
+    /// notices it.
+    pub fn clear_variables(&self) {
+        let mut at = 0;
+        loop {
+            let item = self.change().table_mut().drain_next(&mut at);
+            let Some(item) = item else {
+                return;
+            };
+            item.into_value().clear();
         }
     }
+
+    /// Moves `value` under `key`, with the reference that a list or dictionary value holds. Returns
+    /// whether the key was free; if not, `value` is released, after the error message.
+    ///
+    /// The inserters by name are always inlined, down to [`hash_bytes`]: see [`Self::find_item`].
+    #[inline(always)]
+    pub fn insert(&self, key: &[u8], value: Value) -> bool {
+        self.insert_named(key, hash_bytes(key), value)
+    }
+
+    /// Adds a numeric entry (`key -> n`) to this dictionary.
+    #[inline(always)]
+    pub fn add_number(&self, key: &[u8], number: i64) -> bool {
+        self.insert(key, Value::number(number))
+    }
+
+    /// Adds a float entry (`key -> float`) to this dictionary.
+    #[inline(always)]
+    pub fn add_float(&self, key: &[u8], float: f64) -> bool {
+        self.insert(key, Value::float(float))
+    }
+
+    /// Adds `v:true` or `v:false` under `key`.
+    #[inline(always)]
+    pub fn add_bool(&self, key: &[u8], on: bool) -> bool {
+        self.insert(key, Value::boolean(on))
+    }
+
+    /// Adds a copy of `text` under `key`: an empty string without one.
+    #[inline(always)]
+    pub fn add_text(&self, key: &[u8], text: Option<&core::ffi::CStr>) -> bool {
+        self.insert(key, text.map(HeapText::from).into())
+    }
+
+    /// Adds a copy of `bytes` up to the first NUL under `key`.
+    #[inline(always)]
+    pub fn add_bytes(&self, key: &[u8], bytes: &[u8]) -> bool {
+        self.insert(key, Value::string(Some(bytes)))
+    }
+
+    /// Adds a copy of `value` under `key`; a list or dictionary counts one more reference.
+    #[inline(always)]
+    pub fn add_copy(&self, key: &[u8], value: &Value) -> bool {
+        self.insert(key, value.duplicate())
+    }
+
+    /// Adds the String `text`, or an empty one, under `key`.
+    #[inline(always)]
+    pub fn add_owned_text(&self, key: &[u8], text: Option<HeapText>) -> bool {
+        self.insert(key, text.into())
+    }
+
+    /// Adds a list entry (`key -> list`) to this dictionary, which counts a reference to it.
+    #[inline(always)]
+    pub fn add_list(&self, key: &[u8], list: OwnedList) -> bool {
+        self.insert(key, list.into())
+    }
+
+    /// Adds the variables of a live buffer, window or tab page under `key`.
     #[inline]
-    pub(crate) unsafe fn wrong_func(
-        &self,
-        dict: *mut Dict,
-        tv: *mut Value,
-        name: *const u8,
-    ) -> i32 {
-        unsafe {
-            crate::value::control::reovim_value_dict_wrong_name(
-                crate::host_tables::value_control(),
-                dict,
-                tv,
-                name,
-            )
+    pub fn add_vars(&self, key: &[u8], owner: impl LiveVarsOwner) -> bool {
+        owner
+            .variables()
+            .is_some_and(|vars| self.insert(key, vars.into()))
+    }
+
+    /// Adds a new list under `key` that has room for `len` values, after `fill` has filled it.
+    #[inline]
+    pub fn add_new_list(&self, key: &[u8], len: isize, fill: impl FnOnce(&OwnedList)) -> bool {
+        let list = OwnedList::with_capacity(len);
+        fill(&list);
+        self.add_list(key, list)
+    }
+
+    /// Adds a dictionary entry (`key -> dict`) to this dictionary, which counts a reference to it.
+    #[inline(always)]
+    pub fn add_dict(&self, key: &[u8], dict: OwnedDict) -> bool {
+        self.insert(key, dict.into())
+    }
+}
+
+impl OwnedDict {
+    /// The callback under `key`, with a reference of its own: no callback without such a key, `None`
+    /// after the error message for a value that is no function. A function that takes the dictionary
+    /// as `self` counts a reference on it.
+    pub fn callback(&self, key: &[u8]) -> Option<Callback> {
+        let Some(mut value) = self.find_value(key) else {
+            return Some(Callback::None);
+        };
+        if !matches!(value.kind(), FUNC | PARTIAL | STRING) {
+            crate::message::emsg_cstr(c"E6000: Argument is not a function or function name");
+            return None;
         }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict(&mut value, self);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_from_tv(&value)
     }
-    #[inline]
-    pub(crate) unsafe fn valid_name(&self, key: *const u8) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_valid_varname(key) }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_selfdict(&self, tv: *mut Value, dict: *mut Dict) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_set_selfdict(tv, dict) }
-    }
+}
+
+pub mod host {
+    pub use super::typval_retired::host_fns::*;
 }
 
 // Separate Rust kernels let adjacent operations inline without crossing an ABI boundary.
-macro_rules! kernel {
-    ($name:ident, $export:ident, ($host:ident: *const ValueHost $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        // Preserve the existing C operation's argument contract.
-        #[allow(clippy::too_many_arguments, unused_variables)]
-        pub unsafe fn $name($host: &ValueHost, $($arg: $ty),*) -> $ret $body
-        /// # Safety
-        /// host is non-NULL and immutable during the call. Other arguments follow the pinned C contract.
-        pub unsafe extern "C" fn $export($host: *const ValueHost, $($arg: $ty),*) -> $ret {
-            // SAFETY: C's static const service table is separate from all mutable container storage.
-            unsafe { $name(&*$host, $($arg),*) }
-        }
-    };
-}
-macro_rules! kernel_abi {
-    ($name:ident, $export:ident, ($host:ident: *const ValueHost $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        // Preserve the existing C operation's argument contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe fn $name($host: &ValueHost, $($arg: $ty),*) -> $ret $body
-        /// # Safety
-        /// host is non-NULL and immutable during the call. Other arguments follow the pinned C contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $export($host: *const ValueHost, $($arg: $ty),*) -> $ret {
-            // SAFETY: C's static const service table is separate from all mutable container storage.
-            unsafe { $name(&*$host, $($arg),*) }
-        }
-    };
+
+/// Room for the text of a value that is a number.
+pub type NumberBuffer = [u8; 65];
+
+fn internal_error(place: &core::ffi::CStr) {
+    let place = crate::message::FormatArg::Str(place);
+    crate::message::semsg_fmt(c"E685: Internal error: %s", &[place]);
 }
 
-#[inline(always)]
-pub unsafe fn first(l: *const List) -> *mut ListItem {
-    // SAFETY: nullable live host list.
-    unsafe {
-        if l.is_null() {
-            ptr::null_mut()
-        } else {
-            (*l).first
-        }
-    }
-}
-#[inline(always)]
-pub unsafe fn list_len(l: *const List) -> i32 {
-    // SAFETY: nullable live host list.
-    unsafe { if l.is_null() { 0 } else { (*l).len } }
-}
+/// The name of the entry that `key`, a text with a length, finds in a dictionary: in nvim one of NULs
+/// only has the hash of the empty name and is equal to it.
 #[inline]
-unsafe fn item_alloc(_host: &ValueHost) -> *mut ListItem {
-    // SAFETY: C allocator aborts on failure; callers initialize the returned item.
-    unsafe { crate::allocation::xmalloc(size_of::<ListItem>()).cast() }
-}
-#[inline]
-pub unsafe fn duplicate(_host: &ValueHost, s: *const u8, n: usize) -> *mut u8 {
-    // SAFETY: readable source of n bytes, disjoint new allocation with a terminator.
-    unsafe {
-        let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(s, p, n);
-        *p.add(n) = 0;
-        p
+pub fn name_found_by(key: &[u8]) -> &[u8] {
+    if key.first() == Some(&0) && key.iter().all(|&byte| byte == 0) {
+        b""
+    } else {
+        key
     }
 }
 
-#[inline(always)]
-unsafe fn clear_scalar(tv: *mut Value) -> bool {
-    // SAFETY: only the initialized active member is written, matching the pinned encoder macros.
-    unsafe {
-        if tv.is_null() {
-            return true;
-        }
-        match (*tv).kind {
-            UNKNOWN => return true,
-            NUMBER => (*tv).data.number = 0,
-            FLOAT => (*tv).data.float = 0.0,
-            BOOL | SPECIAL => (*tv).data.small = 0,
-            STRING | LIST | DICT | BLOB if (*tv).data.pointer.is_null() => {}
-            _ => return false,
-        }
-        (*tv).lock = 0;
-        true
-    }
-}
-/// # Safety
-/// tv is NULL or a live exclusively accessible C typval_T.
-pub unsafe extern "C" fn reovim_value_clear_scalar(tv: *mut Value) -> bool {
-    // SAFETY: false requests the unchanged C traversal for containers and function references.
-    unsafe { clear_scalar(tv) }
-}
-#[inline(always)]
-pub unsafe fn clear_value(_host: &ValueHost, tv: *mut Value) {
-    // SAFETY: primitive values clear without C reentry; all owning values use the original host traversal.
-    unsafe {
-        if !clear_scalar(tv) {
-            crate::value::typval_retired::entry_tv_clear(tv);
+impl List {
+    /// A list with these values that is on no chain yet.
+    #[inline]
+    const fn of(items: ListItems) -> Self {
+        Self {
+            items,
+            copy_at: Cell::new(0),
+            slot: chain::Slot::none(),
+            copy_id: Cell::new(0),
+            lock: Cell::new(0),
+            table: LuaTableCell(OnceCell::new()),
         }
     }
 }
-#[inline(always)]
-unsafe fn clone_new(host: &ValueHost, from: *const Value, to: &mut core::mem::MaybeUninit<Value>) {
-    // SAFETY: destination is a new unlinked node, disjoint from source and all callbacks.
-    unsafe {
-        if matches!((*from).kind, NUMBER | FLOAT | BOOL | SPECIAL) {
-            let dest = to.as_mut_ptr();
-            ptr::copy_nonoverlapping(from, dest, 1);
-            (*dest).lock = 0;
-        } else {
-            value_copy(host, from, to.as_mut_ptr());
-        }
-    }
-}
-kernel_abi!(watch_add, reovim_tv_list_watch_add, (host: *const ValueHost, l: *mut List, w: *mut Watch) -> (), {
-    let _ = host;
-    // SAFETY: the caller supplies a detached watcher and live list.
-    unsafe { (*w).next = (*l).watch; (*l).watch = w; }
-});
-kernel_abi!(watch_remove, reovim_tv_list_watch_remove, (host: *const ValueHost, l: *mut List, target: *mut Watch) -> (), {
-    let _ = host;
-    // SAFETY: raw links preserve the original loop's removal and not-found behavior.
-    unsafe {
-        let mut link = ptr::addr_of_mut!((*l).watch);
-        while !(*link).is_null() {
-            let w = *link;
-            if w == target { *link = (*w).next; break; }
-            link = ptr::addr_of_mut!((*w).next);
-        }
-    }
-});
-kernel_abi!(watch_fix, reovim_tv_list_watch_fix, (host: *const ValueHost, l: *mut List, item: *const ListItem) -> (), {
-    let _ = host;
-    // SAFETY: watchers refer to live list items; only matching cursors advance.
-    unsafe {
-        let mut w = (*l).watch;
-        while !w.is_null() {
-            if (*w).item.cast_const() == item { (*w).item = (*item).next; }
-            w = (*w).next;
-        }
-    }
-});
-kernel!(list_alloc, reovim_tv_list_alloc, (host: *const ValueHost, len: isize) -> *mut List, {
-    let _ = len;
-    // SAFETY: allocation initializes every field; GC list links are host-owned.
-    unsafe {
-        let l = crate::allocation::xcalloc(1, size_of::<List>()).cast::<List>();
-        let head = *host.gc_list();
-        if !head.is_null() { (*head).used_prev = l; }
-        (*l).used_prev = ptr::null_mut();
-        (*l).used_next = head;
-        *host.gc_list() = l;
-        (*l).lua_ref = crate::value::typval_retired::LUA_NOREF;
-        l
-    }
-});
-kernel!(list_static, reovim_tv_list_init_static, (host: *const ValueHost, l: *mut List) -> (), {
-    // SAFETY: static list storage is exclusively initialized without freeing it.
-    unsafe { ptr::write_bytes(l, 0, 1); (*l).refs = host.no_free_count(); }
-});
-kernel!(list_static10, reovim_tv_list_init_static10, (host: *const ValueHost, s: *mut StaticList10) -> (), {
-    // SAFETY: all links point inside the fixed ten-item host object.
-    unsafe {
-        ptr::write_bytes(s, 0, 1);
-        let l = ptr::addr_of_mut!((*s).list);
-        let items = ptr::addr_of_mut!((*s).items).cast::<ListItem>();
-        (*l).first = items; (*l).last = items.add(9); (*l).len = 10;
-        (*l).refs = host.no_free_count(); (*l).lock = 2;
-        for i in 0..10 {
-            (*items.add(i)).prev = if i == 0 { ptr::null_mut() } else { items.add(i - 1) };
-            (*items.add(i)).next = if i == 9 { ptr::null_mut() } else { items.add(i + 1) };
-        }
-    }
-});
-kernel!(list_free_contents, reovim_tv_list_free_contents, (host: *const ValueHost, l: *mut List) -> (), {
-    // SAFETY: detach each node before callbacks; callbacks may recursively inspect l.
-    unsafe {
-        while !(*l).first.is_null() {
-            let item = (*l).first;
-            (*l).first = (*item).next;
-            clear_value(host, ptr::addr_of_mut!((*item).value));
-            crate::allocation::xfree(item.cast());
-        }
-        (*l).len = 0; (*l).idx_item = ptr::null_mut(); (*l).last = ptr::null_mut();
-        assert!((*l).watch.is_null());
-    }
-});
-kernel!(list_free_list, reovim_tv_list_free_list, (host: *const ValueHost, l: *mut List) -> (), {
-    // SAFETY: unlink the list before releasing its Lua reference and allocation.
-    unsafe {
-        if (*l).used_prev.is_null() { *host.gc_list() = (*l).used_next; }
-        else { (*(*l).used_prev).used_next = (*l).used_next; }
-        if !(*l).used_next.is_null() { (*(*l).used_next).used_prev = (*l).used_prev; }
-        (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*l).lua_ref));
-        crate::allocation::xfree(l.cast());
-    }
-});
-kernel!(list_free, reovim_tv_list_free, (host: *const ValueHost, l: *mut List) -> (), {
-    // SAFETY: GC's free-unreferenced-items guard prevents premature recursive freeing.
-    unsafe {
-        if *host.in_free() { return; }
-        list_free_contents(host, l); list_free_list(host, l);
-    }
-});
-kernel_abi!(list_unref, reovim_tv_list_unref, (host: *const ValueHost, l: *mut List) -> (), {
-    // SAFETY: nullable list, C-equivalent refcount transition before freeing.
-    unsafe {
-        if !l.is_null() {
-            (*l).refs -= 1;
-            if (*l).refs <= 0 { list_free(host, l); }
-        }
-    }
-});
-#[inline]
-unsafe fn unlink_list_range(l: *mut List, start: *mut ListItem, end: *mut ListItem) {
-    unsafe {
-        let prev = (*start).prev;
-        let next = (*end).next;
-        if next.is_null() {
-            (*l).last = prev;
-        } else {
-            (*next).prev = prev;
-        }
-        if prev.is_null() {
-            (*l).first = next;
-        } else {
-            (*prev).next = next;
-        }
-        (*l).idx_item = ptr::null_mut();
-    }
-}
-kernel_abi!(list_drop, reovim_tv_list_drop_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem) -> (), {
-    // SAFETY: inclusive contiguous range belongs to l; watcher updates precede unlinking.
-    unsafe {
-        let mut item = start;
-        while item != (*end).next {
-            (*l).len -= 1;
-            watch_fix(host, l, item);
-            item = (*item).next;
-        }
-        unlink_list_range(l, start, end);
-    }
-});
-kernel!(list_item_remove, reovim_tv_list_item_remove, (host: *const ValueHost, l: *mut List, item: *mut ListItem) -> *mut ListItem, {
-    // SAFETY: save next before freeing; removed value is cleared exactly once.
-    unsafe {
-        let next = (*item).next;
-        list_drop(host, l, item, item);
-        clear_value(host, ptr::addr_of_mut!((*item).value));
-        crate::allocation::xfree(item.cast());
-        next
-    }
-});
-kernel!(list_remove_items, reovim_tv_list_remove_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem) -> (), {
-    // SAFETY: unlink once then clear and free each owned node exactly once.
-    unsafe {
-        list_drop(host, l, start, end);
-        let mut item = start;
-        loop {
-            clear_value(host, ptr::addr_of_mut!((*item).value));
-            let next = (*item).next;
-            crate::allocation::xfree(item.cast());
-            if item == end { break; }
-            item = next;
-        }
-    }
-});
-kernel_abi!(list_move, reovim_tv_list_move_items, (host: *const ValueHost, l: *mut List, start: *mut ListItem, end: *mut ListItem, target: *mut List, count: i32) -> (), {
-    // SAFETY: range ownership transfers after watcher notification, preserving node identities.
-    unsafe {
-        if (*l).watch.is_null() {
-            (*l).len -= count;
-            unlink_list_range(l, start, end);
-        } else {
-            list_drop(host, l, start, end);
-        }
-        (*start).prev = (*target).last; (*end).next = ptr::null_mut();
-        if (*target).last.is_null() { (*target).first = start; }
-        else { (*(*target).last).next = start; }
-        (*target).last = end; (*target).len += count;
-    }
-});
-kernel_abi!(list_append, reovim_tv_list_append, (host: *const ValueHost, l: *mut List, item: *mut ListItem) -> (), {
-    let _ = host;
-    // SAFETY: detached node becomes the new tail; the cached index remains valid.
-    unsafe {
-        if (*l).last.is_null() { (*l).first = item; (*item).prev = ptr::null_mut(); }
-        else { (*(*l).last).next = item; (*item).prev = (*l).last; }
-        (*l).last = item; (*l).len += 1; (*item).next = ptr::null_mut();
-    }
-});
-kernel_abi!(list_insert, reovim_tv_list_insert, (host: *const ValueHost, l: *mut List, ni: *mut ListItem, item: *mut ListItem) -> (), {
-    // SAFETY: inserts a detached node before item, or appends for NULL.
-    unsafe {
-        if item.is_null() { list_append(host, l, ni); }
-        else {
-            (*ni).prev = (*item).prev; (*ni).next = item;
-            if (*item).prev.is_null() { (*l).first = ni; (*l).idx += 1; }
-            else { (*(*item).prev).next = ni; (*l).idx_item = ptr::null_mut(); }
-            (*item).prev = ni; (*l).len += 1;
-        }
-    }
-});
-kernel_abi!(list_find, reovim_tv_list_find, (host: *const ValueHost, l: *mut List, n: i32) -> *mut ListItem, {
-    let _ = host;
-    let mut n = n;
-    // SAFETY: valid linked-list metadata; no access through NULL or an out-of-range index.
-    unsafe {
-        if l.is_null() { return ptr::null_mut(); }
-        if n < 0 { n += (*l).len; }
-        if n < 0 || n >= (*l).len { return ptr::null_mut(); }
-        let (mut item, mut idx) = if !(*l).idx_item.is_null() {
-            if n < (*l).idx / 2 { ((*l).first, 0) }
-            else if n > ((*l).idx + (*l).len) / 2 { ((*l).last, (*l).len - 1) }
-            else { ((*l).idx_item, (*l).idx) }
-        } else if n < (*l).len / 2 { ((*l).first, 0) }
-        else { ((*l).last, (*l).len - 1) };
-        while n > idx { item = (*item).next; idx += 1; }
-        while n < idx { item = (*item).prev; idx -= 1; }
-        (*l).idx = idx; (*l).idx_item = item;
-        item
-    }
-});
-kernel_abi!(list_find_index, reovim_tv_list_find_index, (host: *const ValueHost, l: *mut List, idx: *mut i32) -> *mut ListItem, {
-    // SAFETY: idx is writable; too-negative lower bounds normalize to the first item.
-    unsafe {
-        let item = list_find(host, l, *idx);
-        if !item.is_null() { return item; }
-        if *idx < 0 { *idx = 0; return list_find(host, l, 0); }
-        item
-    }
-});
-kernel_abi!(list_idx, reovim_tv_list_idx_of_item, (host: *const ValueHost, l: *const List, target: *const ListItem) -> i32, {
-    let _ = host;
-    // SAFETY: identity search visits live nodes without mutating the list cache.
-    unsafe {
-        let mut item = first(l); let mut idx = 0;
-        while !item.is_null() {
-            if item.cast_const() == target { return idx; }
-            idx += 1; item = (*item).next;
-        }
-        -1
-    }
-});
-kernel_abi!(list_reverse, reovim_tv_list_reverse, (host: *const ValueHost, l: *mut List) -> (), {
-    let _ = host;
-    // SAFETY: only list links and the cached index change; watcher node identities survive.
-    unsafe {
-        if list_len(l) <= 1 { return; }
-        ptr::swap(ptr::addr_of_mut!((*l).first), ptr::addr_of_mut!((*l).last));
-        let mut item = (*l).first;
-        while !item.is_null() {
-            ptr::swap(ptr::addr_of_mut!((*item).next), ptr::addr_of_mut!((*item).prev));
-            item = (*item).next;
-        }
-        (*l).idx = (*l).len - (*l).idx - 1;
-    }
-});
 
-kernel!(value_copy, reovim_tv_copy, (host: *const ValueHost, from: *const Value, to: *mut Value) -> (), {
-    // SAFETY: raw union copying preserves padding/uninitialized inactive bytes and permits self-copy.
-    unsafe {
-        (*to).kind = (*from).kind; (*to).lock = 0;
-        ptr::copy(ptr::addr_of!((*from).data), ptr::addr_of_mut!((*to).data), 1);
-        match (*from).kind {
-            NUMBER | FLOAT | BOOL | SPECIAL => {}
-            STRING | FUNC => {
-                let s = (*from).data.string;
-                if !s.is_null() {
-                    (*to).data.string = duplicate(host, s, garray::string_len(s));
-                    if (*from).kind == FUNC { (crate::value::typval_retired::reovim_value_func_ref)((*to).data.string); }
-                }
-            }
-            PARTIAL => {
-                let p = (*to).data.pointer.cast::<i32>();
-                if !p.is_null() { *p += 1; }
-            }
-            BLOB => { let b = (*to).data.blob; if !b.is_null() { (*b).refs += 1; } }
-            LIST => { let l = (*to).data.list; if !l.is_null() { (*l).refs += 1; } }
-            DICT => { let d = (*to).data.dict; if !d.is_null() { (*d).refs += 1; } }
-            UNKNOWN => { (crate::value::typval_retired::reovim_value_string_error)(host.intern_error(), c"tv_copy(UNKNOWN)".as_ptr().cast()); }
-            _ => {}
-        }
+impl Chained for List {
+    #[inline]
+    fn empty() -> Self {
+        Self::of(ListItems::default())
     }
-});
-kernel!(list_insert_tv, reovim_tv_list_insert_tv, (host: *const ValueHost, l: *mut List, value: *const Value, before: *mut ListItem) -> (), {
-    // SAFETY: copied value gains ownership before its node is linked.
-    unsafe { let ni = item_alloc(host); clone_new(host, value, &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>()); list_insert(host, l, ni, before); }
-});
-kernel!(list_append_tv, reovim_tv_list_append_tv, (host: *const ValueHost, l: *mut List, value: *const Value) -> (), {
-    // SAFETY: copied value gains ownership before its node is linked.
-    unsafe { let ni = item_alloc(host); clone_new(host, value, &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>()); list_append(host, l, ni); }
-});
-kernel!(list_append_owned, reovim_tv_list_append_owned_tv, (host: *const ValueHost, l: *mut List, value: Value) -> *mut Value, {
-    // SAFETY: ownership moves into a newly allocated node; no second reference is created.
-    unsafe { let ni = item_alloc(host); ptr::addr_of_mut!((*ni).value).write(value); list_append(host, l, ni); ptr::addr_of_mut!((*ni).value) }
-});
-kernel!(list_append_list, reovim_tv_list_append_list, (host: *const ValueHost, l: *mut List, inner: *mut List) -> (), {
-    // SAFETY: nullable nested list, reference increment follows insertion as in C.
-    unsafe {
-        list_append_owned(host, l, Value { kind: LIST, lock: 0, data: Payload { list: inner } });
-        if !inner.is_null() { (*inner).refs += 1; }
-    }
-});
-kernel!(list_append_dict, reovim_tv_list_append_dict, (host: *const ValueHost, l: *mut List, dict: *mut Dict) -> (), {
-    // SAFETY: nullable nested dictionary, exactly one additional reference.
-    unsafe {
-        list_append_owned(host, l, Value { kind: DICT, lock: 0, data: Payload { dict } });
-        if !dict.is_null() { (*dict).refs += 1; }
-    }
-});
-kernel!(list_append_string, reovim_tv_list_append_string, (host: *const ValueHost, l: *mut List, s: *const u8, len: isize) -> (), {
-    // SAFETY: explicit lengths may include NUL; -1 uses terminated length; NULL remains NULL.
-    unsafe {
-        let string = if s.is_null() { ptr::null_mut() }
-        else { duplicate(host, s, if len >= 0 { len as usize } else { garray::string_len(s) }) };
-        list_append_owned(host, l, Value { kind: STRING, lock: 0, data: Payload { string } });
-    }
-});
-kernel!(list_append_allocated, reovim_tv_list_append_allocated_string, (host: *const ValueHost, l: *mut List, string: *mut u8) -> (), {
-    // SAFETY: nullable string ownership transfers without allocation/copying.
-    unsafe { list_append_owned(host, l, Value { kind: STRING, lock: 0, data: Payload { string } }); }
-});
-kernel!(list_append_number, reovim_tv_list_append_number, (host: *const ValueHost, l: *mut List, number: i64) -> (), {
-    // SAFETY: numeric union and type are initialized before node insertion.
-    unsafe { list_append_owned(host, l, Value { kind: NUMBER, lock: 0, data: Payload { number } }); }
-});
-kernel!(list_alloc_ret, reovim_tv_list_alloc_ret, (host: *const ValueHost, tv: *mut Value, len: isize) -> *mut List, {
-    // SAFETY: newly allocated list acquires its return-value reference.
-    unsafe {
-        let l = list_alloc(host, len); (*l).refs += 1;
-        (*tv).kind = LIST; (*tv).lock = 0; (*tv).data.list = l; l
-    }
-});
-kernel!(value_number, reovim_tv_get_number_chk, (host: *const ValueHost, tv: *const Value, error: *mut bool) -> i64, {
-    // SAFETY: only the active union member is read; successful reads leave error untouched.
-    unsafe {
-        match (*tv).kind {
-            FUNC | PARTIAL | LIST | DICT | BLOB | FLOAT => { (crate::value::typval_retired::reovim_value_message)(*host.num_errors().add((*tv).kind as usize)); }
-            NUMBER => return (*tv).data.number,
-            STRING => {
-                let mut n = 0;
-                if !(*tv).data.string.is_null() {
-                    crate::text::reovim_text_str2nr((*tv).data.string, ptr::null_mut(), ptr::null_mut(), 15, &mut n, ptr::null_mut(), 0, false, ptr::null_mut());
-                }
-                return n;
-            }
-            BOOL => return i64::from((*tv).data.small == 1),
-            SPECIAL => return 0,
-            UNKNOWN => { (crate::value::typval_retired::reovim_value_string_error)(host.intern_error(), c"tv_get_number(UNKNOWN)".as_ptr().cast()); }
-            _ => {}
-        }
-        if error.is_null() { -1 } else { *error = true; 0 }
-    }
-});
-kernel!(value_float, reovim_tv_get_float, (host: *const ValueHost, tv: *const Value) -> f64, {
-    // SAFETY: tag selects one initialized union member; diagnostic strings follow pinned C.
-    unsafe {
-        let error = match (*tv).kind {
-            NUMBER => return (*tv).data.number as f64,
-            FLOAT => return (*tv).data.float,
-            PARTIAL | FUNC => c"E891: Using a Funcref as a Float",
-            STRING => c"E892: Using a String as a Float",
-            LIST => c"E893: Using a List as a Float",
-            DICT => c"E894: Using a Dictionary as a Float",
-            BOOL => c"E362: Using a boolean value as a Float",
-            SPECIAL => c"E907: Using a special value as a Float",
-            BLOB => c"E975: Using a Blob as a Float",
-            UNKNOWN => {
-                (crate::value::typval_retired::reovim_value_string_error)(host.intern_error(), c"tv_get_float(UNKNOWN)".as_ptr().cast());
-                return 0.0;
-            }
-            _ => return 0.0,
-        };
-        (crate::value::typval_retired::reovim_value_message)(error.as_ptr().cast()); 0.0
-    }
-});
-#[inline]
-pub unsafe fn write_number(buf: *mut u8, number: i64) {
-    // SAFETY: the C NUMBUFLEN output holds every i64 decimal representation plus NUL.
-    unsafe {
-        let mut digits = [0u8; 20];
-        let mut n = number.unsigned_abs();
-        let mut i = 20;
-        loop {
-            i -= 1;
-            digits[i] = b'0' + (n % 10) as u8;
-            n /= 10;
-            if n == 0 {
-                break;
-            }
-        }
-        let mut out = buf;
-        if number < 0 {
-            *out = b'-';
-            out = out.add(1);
-        }
-        ptr::copy_nonoverlapping(digits.as_ptr().add(i), out, 20 - i);
-        *out.add(20 - i) = 0;
-    }
-}
-kernel!(value_string, reovim_tv_get_string_buf_chk, (host: *const ValueHost, tv: *const Value, buf: *mut u8) -> *const u8, {
-    // SAFETY: output has NUMBUFLEN bytes; tables and tagged values are borrowed from C.
-    unsafe {
-        match (*tv).kind {
-            NUMBER => { write_number(buf, (*tv).data.number); buf }
-            FLOAT => { (crate::value::typval_retired::reovim_value_format_float)(buf, (*tv).data.float); buf }
-            STRING => { if (*tv).data.string.is_null() { host.empty() } else { (*tv).data.string } }
-            BOOL | SPECIAL => {
-                let table = if (*tv).kind == BOOL { host.bool_names() } else { host.special_names() };
-                let s = *table.add((*tv).data.small as usize);
-                ptr::copy_nonoverlapping(s, buf, garray::string_len(s) + 1); buf
-            }
-            PARTIAL | FUNC | LIST | DICT | BLOB | UNKNOWN => {
-                (crate::value::typval_retired::reovim_value_message)(*host.str_errors().add((*tv).kind as usize)); ptr::null()
-            }
-            _ => ptr::null(),
-        }
-    }
-});
-kernel!(list_find_nr, reovim_tv_list_find_nr, (host: *const ValueHost, l: *mut List, n: i32, error: *mut bool) -> i64, {
-    // SAFETY: lookup checks range before reading the item's active value.
-    unsafe {
-        let item = list_find(host, l, n);
-        if item.is_null() { if !error.is_null() { *error = true; } return -1; }
-        value_number(host, ptr::addr_of!((*item).value), error)
-    }
-});
-kernel!(list_find_str, reovim_tv_list_find_str, (host: *const ValueHost, l: *mut List, n: i32) -> *const u8, {
-    // SAFETY: static host string buffer semantics are retained for non-string values.
-    unsafe {
-        let item = list_find(host, l, n);
-        if item.is_null() {
-            (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), i64::from(n));
-            return ptr::null();
-        }
-        crate::value::typval_retired::reovim_value_string(ptr::addr_of!((*item).value), ptr::null_mut(), false)
-    }
-});
 
-#[inline]
-unsafe fn list_copy_mode<const DEEP: bool>(
-    host: &ValueHost,
-    conv: *const c_void,
-    orig: *mut List,
-    copy_id: i32,
-) -> *mut List {
-    // SAFETY: GC/copy identity is published before recursive callbacks; failed node ownership is cleaned up.
-    unsafe {
-        if orig.is_null() {
-            return ptr::null_mut();
-        }
-        let copy = list_alloc(host, (*orig).len as isize);
-        (*copy).refs += 1;
-        if copy_id != 0 {
-            (*orig).copy_id = copy_id;
-            (*orig).copy_list = copy;
-        }
-        let mut item = (*orig).first;
-        while !item.is_null() {
-            if *host.got_int() {
-                break;
-            }
-            let ni = item_alloc(host);
-            if DEEP {
-                if host.deep_copy(
-                    conv,
-                    ptr::addr_of_mut!((*item).value),
-                    ptr::addr_of_mut!((*ni).value),
-                    DEEP,
-                    copy_id,
-                ) == 0
-                {
-                    crate::allocation::xfree(ni.cast());
-                    list_unref(host, copy);
-                    return ptr::null_mut();
-                }
-            } else {
-                clone_new(
-                    host,
-                    ptr::addr_of!((*item).value),
-                    &mut *ptr::addr_of_mut!((*ni).value).cast::<core::mem::MaybeUninit<Value>>(),
-                );
-            }
-            list_append(host, copy, ni);
-            item = (*item).next;
-        }
-        copy
+    fn release_items(&self) {
+        self.items.release();
     }
-}
-kernel!(list_copy, reovim_tv_list_copy, (host: *const ValueHost, conv: *const c_void, orig: *mut List, deep: bool, copy_id: i32) -> *mut List, {
-    // SAFETY: select the copy mode once; allocation, recursion and cleanup retain the Native order.
-    unsafe {
-        if deep { list_copy_mode::<true>(host, conv, orig, copy_id) }
-        else { list_copy_mode::<false>(host, conv, orig, copy_id) }
-    }
-});
-kernel!(list_extend, reovim_tv_list_extend, (host: *const ValueHost, dest: *mut List, source: *const List, before: *mut ListItem) -> (), {
-    // SAFETY: original source count and predecessor's next link bound self-extension.
-    unsafe {
-        let mut todo = list_len(source);
-        let prev = if before.is_null() { ptr::null_mut() } else { (*before).prev };
-        let saved_next = if prev.is_null() { ptr::null_mut() } else { (*prev).next };
-        let mut item = first(source);
-        while !item.is_null() && todo != 0 {
-            todo -= 1;
-            list_insert_tv(host, dest, ptr::addr_of!((*item).value), before);
-            item = if item == prev { saved_next } else { (*item).next };
-        }
-    }
-});
-kernel!(list_concat, reovim_tv_list_concat, (host: *const ValueHost, l1: *mut List, l2: *mut List, tv: *mut Value) -> i32, {
-    // SAFETY: copies acquire references; destination payload is not overwritten on non-empty-copy failure.
-    unsafe {
-        (*tv).kind = LIST; (*tv).lock = 0;
-        let l = if l1.is_null() && l2.is_null() { ptr::null_mut() }
-        else if l1.is_null() { list_copy(host, ptr::null(), l2, false, 0) }
-        else {
-            let l = list_copy(host, ptr::null(), l1, false, 0);
-            if !l.is_null() && !l2.is_null() { list_extend(host, l, l2, ptr::null_mut()); }
-            l
-        };
-        if l.is_null() && !(l1.is_null() && l2.is_null()) { return 0; }
-        (*tv).data.list = l; 1
-    }
-});
-kernel!(list_slice, reovim_tv_list_slice, (host: *const ValueHost, orig: *mut List, mut_n1: i64, n2: i64) -> *mut List, {
-    // SAFETY: caller normalizes the range; empty ranges never dereference the lookup result.
-    unsafe {
-        let mut n1 = mut_n1;
-        let l = list_alloc(host, (n2 - n1 + 1) as isize);
-        let mut item = list_find(host, orig, n1 as i32);
-        while n1 <= n2 {
-            list_append_tv(host, l, ptr::addr_of!((*item).value));
-            item = (*item).next; n1 += 1;
-        }
-        l
-    }
-});
-kernel!(list_slice_index, reovim_tv_list_slice_or_index, (host: *const ValueHost, list: *mut List, range: bool, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value, verbose: bool) -> i32, {
-    let _ = list;
-    // SAFETY: copy or slice before clearing the old container, allowing its final reference to disappear.
-    unsafe {
-        let len = i64::from(list_len((*tv).data.list)); let mut n1 = n1_arg; let mut n2 = n2_arg;
-        if n1 < 0 { n1 = len.wrapping_add(n1); }
-        if n1 < 0 || n1 >= len {
-            if !range {
-                if verbose { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), n1_arg); }
-                return 0;
-            }
-            n1 = len;
-        }
-        if range {
-            if n2 < 0 { n2 = len.wrapping_add(n2); }
-            else if n2 >= len { n2 = len - i64::from(!exclusive); }
-            if exclusive { n2 = n2.wrapping_sub(1); }
-            if n2 < 0 || n2.wrapping_add(1) < n1 { n2 = -1; }
-            let l = list_slice(host, (*tv).data.list, n1, n2);
-            clear_value(host, tv); (*tv).kind = LIST; (*tv).data.list = l; (*l).refs += 1;
-        } else {
-            let item = list_find(host, (*tv).data.list, n1 as i32);
-            let mut value = core::mem::MaybeUninit::<Value>::uninit();
-            value_copy(host, ptr::addr_of!((*item).value), value.as_mut_ptr());
-            clear_value(host, tv); ptr::copy_nonoverlapping(value.as_ptr(), tv, 1);
-        }
-        1
-    }
-});
-kernel!(list_range_one, reovim_tv_list_check_range_index_one, (host: *const ValueHost, l: *mut List, n1: *mut i32, quiet: bool) -> *mut ListItem, {
-    // SAFETY: normalizes writable lower index and emits no diagnostic for quiet calls.
-    unsafe {
-        let item = list_find_index(host, l, n1);
-        if item.is_null() && !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), i64::from(*n1)); }
-        item
-    }
-});
-kernel!(list_range_two, reovim_tv_list_check_range_index_two, (host: *const ValueHost, l: *mut List, n1: *mut i32, li1: *const ListItem, n2: *mut i32, quiet: bool) -> i32, {
-    // SAFETY: only valid indexed nodes are searched for identity; failed upper bounds preserve lower index.
-    unsafe {
-        if *n2 < 0 {
-            let ni = list_find(host, l, *n2);
-            if ni.is_null() {
-                if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), i64::from(*n2)); }
-                return 0;
-            }
-            *n2 = list_idx(host, l, ni);
-        }
-        if *n1 < 0 { *n1 = list_idx(host, l, li1); }
-        if *n2 < *n1 {
-            if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.list_index_error(), i64::from(*n2)); }
-            return 0;
-        }
-        1
-    }
-});
-kernel!(list_assign, reovim_tv_list_assign_range, (host: *const ValueHost, dest: *mut List, src: *mut List, idx1_arg: i32, idx2: i32, empty_idx2: bool, op: *const u8, varname: *const u8) -> i32, {
-    // SAFETY: preflight all touched locks before mutations; reread links after callbacks/append.
-    unsafe {
-        let mut idx1 = idx1_arg;
-        let first_li = list_find_index(host, dest, &mut idx1);
-        let mut idx = idx1; let mut dest_li = first_li; let mut src_li = first(src);
-        while !src_li.is_null() && !dest_li.is_null() {
-            if (crate::value::typval_retired::reovim_value_lock)((*dest_li).value.lock, varname, TV_CSTRING) { return 0; }
-            src_li = (*src_li).next;
-            if src_li.is_null() || (!empty_idx2 && idx2 == idx) { break; }
-            dest_li = (*dest_li).next; idx += 1;
-        }
-        idx = idx1; dest_li = first_li; src_li = first(src);
-        while !src_li.is_null() {
-            assert!(!dest_li.is_null());
-            if !op.is_null() && *op != b'=' {
-                (crate::upcalls_l4_eval::reovim_upcall_l4e_e_eexe_mod_op)(ptr::addr_of_mut!((*dest_li).value), ptr::addr_of_mut!((*src_li).value), op);
-            } else {
-                clear_value(host, ptr::addr_of_mut!((*dest_li).value));
-                value_copy(host, ptr::addr_of!((*src_li).value), ptr::addr_of_mut!((*dest_li).value));
-            }
-            src_li = (*src_li).next;
-            if src_li.is_null() || (!empty_idx2 && idx2 == idx) { break; }
-            if (*dest_li).next.is_null() { list_append_number(host, dest, 0); dest_li = (*dest).last; }
-            else { dest_li = (*dest_li).next; }
-            idx += 1;
-        }
-        if !src_li.is_null() {
-            (crate::value::typval_retired::reovim_value_message)(c"E710: List value has more items than target".as_ptr().cast()); return 0;
-        }
-        if if empty_idx2 { !dest_li.is_null() && !(*dest_li).next.is_null() } else { idx != idx2 } {
-            (crate::value::typval_retired::reovim_value_message)(c"E711: List value has not enough items".as_ptr().cast()); return 0;
-        }
-        1
-    }
-});
-kernel!(list_flatten, reovim_tv_list_flatten, (host: *const ValueHost, l: *mut List, first_item: *mut ListItem, maxitems: i64, maxdepth: i64) -> (), {
-    // SAFETY: cache next before removal; recursive flatten completes before freeing the original value.
-    unsafe {
-        if maxdepth == 0 { return; }
-        let mut item = if first_item.is_null() { (*l).first } else { first_item }; let mut done = 0i32;
-        while !item.is_null() && i64::from(done) < maxitems {
-            let next = (*item).next;
-            (crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck)(); if *host.got_int() { return; }
-            if (*item).value.kind == LIST {
-                let inner = (*item).value.data.list;
-                list_drop(host, l, item, item); list_extend(host, l, inner, next);
-                if maxdepth > 0 {
-                    let start = if (*item).prev.is_null() { (*l).first } else { (*(*item).prev).next };
-                    // C reads inner->lv_len here (non-NULL is its positive-depth input contract).
-                    list_flatten(host, l, start, i64::from((*inner).len), maxdepth - 1);
-                }
-                clear_value(host, ptr::addr_of_mut!((*item).value)); crate::allocation::xfree(item.cast());
-            }
-            done += 1; item = next;
-        }
-    }
-});
 
-#[inline]
-pub unsafe fn dict_key(di: *const DictItem) -> *const u8 {
-    // SAFETY: the variable-sized key lives at the pinned C flexible-array offset.
-    unsafe { ptr::addr_of!((*di).key).cast() }
-}
-#[inline]
-pub unsafe fn dict_slot_item(slot: *const HashItem) -> *mut DictItem {
-    // SAFETY: live slot keys are embedded in separately allocated dictionary items.
-    unsafe { (*slot).key.sub(offset_of!(DictItem, key)).cast_mut().cast() }
-}
-#[inline]
-pub unsafe fn dict_len(d: *const Dict) -> usize {
-    // SAFETY: nullable live dictionary.
-    unsafe { if d.is_null() { 0 } else { (*d).table.used } }
-}
-#[inline]
-pub unsafe fn each_dict(
-    host: &ValueHost,
-    d: *const Dict,
-    mut f: impl FnMut(*mut HashItem, *mut DictItem) -> bool,
-) {
-    // SAFETY: mirrors HASHTAB_ITER's initial live count and raw slot progression.
-    unsafe {
-        if d.is_null() {
-            return;
-        }
-        let mut todo = (*d).table.used;
-        let mut slot = (*d).table.array;
-        while todo > 0 {
-            if !(*slot).key.is_null() && (*slot).key != host.removed() {
-                todo -= 1;
-                if !f(slot, dict_slot_item(slot)) {
-                    break;
-                }
-            }
-            slot = slot.add(1);
-        }
+    #[inline]
+    fn slot(&self) -> &chain::Slot {
+        &self.slot
     }
-}
-kernel!(dict_item_alloc, reovim_tv_dict_item_alloc_len, (host: *const ValueHost, key: *const u8, len: usize) -> *mut DictItem, {
-    // SAFETY: allocate at least sizeof(C dictitem_T), including short flexible-array keys.
-    unsafe {
-        let size = size_of::<DictItem>().max(offset_of!(DictItem, key) + len + 1);
-        let di = crate::allocation::xmalloc(size).cast::<DictItem>();
-        let dst = ptr::addr_of_mut!((*di).key).cast::<u8>();
-        ptr::copy_nonoverlapping(key, dst, len); *dst.add(len) = 0;
-        (*di).flags = 16; (*di).value.lock = 0; (*di).value.kind = UNKNOWN;
-        di
-    }
-});
-kernel!(dict_item_free, reovim_tv_dict_item_free, (host: *const ValueHost, di: *mut DictItem) -> (), {
-    // SAFETY: value always clears; only DI_FLAGS_ALLOC storage is released.
-    unsafe { clear_value(host, ptr::addr_of_mut!((*di).value)); if (*di).flags & 16 != 0 { crate::allocation::xfree(di.cast()); } }
-});
-kernel!(dict_item_copy, reovim_tv_dict_item_copy, (host: *const ValueHost, di: *const DictItem) -> *mut DictItem, {
-    // SAFETY: original key is terminated; copied value acquires references independently.
-    unsafe {
-        let key = dict_key(di); let copy = dict_item_alloc(host, key, garray::string_len(key));
-        clone_new(host, ptr::addr_of!((*di).value), &mut *ptr::addr_of_mut!((*copy).value).cast::<core::mem::MaybeUninit<Value>>()); copy
-    }
-});
-kernel!(dict_alloc, reovim_tv_dict_alloc, (host: *const ValueHost) -> *mut Dict, {
-    // SAFETY: zeroed C-owned allocation, published to GC before caller can create cycles.
-    unsafe {
-        let d = crate::allocation::xcalloc(1, size_of::<Dict>()).cast::<Dict>();
-        let head = *host.gc_dict();
-        if !head.is_null() { (*head).used_prev = d; }
-        (*d).used_next = head; (*d).used_prev = ptr::null_mut(); *host.gc_dict() = d;
-        crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*d).table));
-        let q = ptr::addr_of_mut!((*d).watchers); (*q).next = q; (*q).prev = q;
-        (*d).lua_ref = crate::value::typval_retired::LUA_NOREF; d
-    }
-});
-kernel!(dict_free_dict, reovim_tv_dict_free_dict, (host: *const ValueHost, d: *mut Dict) -> (), {
-    // SAFETY: unlink GC links before invoking Lua cleanup and releasing allocation.
-    unsafe {
-        if (*d).used_prev.is_null() { *host.gc_dict() = (*d).used_next; }
-        else { (*(*d).used_prev).used_next = (*d).used_next; }
-        if !(*d).used_next.is_null() { (*(*d).used_next).used_prev = (*d).used_prev; }
-        (crate::value::typval_retired::reovim_value_clear_lua)(ptr::addr_of_mut!((*d).lua_ref)); crate::allocation::xfree(d.cast());
-    }
-});
-kernel!(dict_free_contents, reovim_tv_dict_free_contents, (host: *const ValueHost, d: *mut Dict) -> (), {
-    // SAFETY: hash lock prevents resizing; unlink items/watchers before recursive cleanup.
-    unsafe {
-        let table = ptr::addr_of_mut!((*d).table);
-        crate::hashtab::reovim_hash_lock(table); assert!((*table).locked > 0);
-        each_dict(host, d, |slot, di| {
-            crate::foundations::hashtab_retired::entry_hash_remove(table, slot); dict_item_free(host, di); true
-        });
-        let q = ptr::addr_of_mut!((*d).watchers);
-        loop {
-            let w = (*q).next; if w == q { break; }
-            let next = (*w).next; let prev = (*w).prev;
-            (*next).prev = prev; (*prev).next = next;
-            host.free_watcher(w.cast::<u8>().sub(host.watcher_offset()).cast());
-        }
-        (crate::foundations::hashtab_retired::entry_hash_clear)(table); (*table).locked -= 1;
-        crate::hashtab::reovim_hash_init(table);
-    }
-});
-kernel!(dict_free, reovim_tv_dict_free, (host: *const ValueHost, d: *mut Dict) -> (), {
-    // SAFETY: preserves GC's free-unreferenced-items guard.
-    unsafe { if *host.in_free() { return; } dict_free_contents(host, d); dict_free_dict(host, d); }
-});
-kernel_abi!(dict_unref, reovim_tv_dict_unref, (host: *const ValueHost, d: *mut Dict) -> (), {
-    // SAFETY: nullable dictionary; decrement occurs before the free guard is evaluated.
-    unsafe { if !d.is_null() { (*d).refs -= 1; if (*d).refs <= 0 { dict_free(host, d); } } }
-});
-kernel!(dict_find, reovim_tv_dict_find, (host: *const ValueHost, d: *const Dict, key: *const u8, len: isize) -> *mut DictItem, {
-    // SAFETY: hash lookup shares the existing Rust kernel; no C bridge per nested lookup.
-    unsafe {
-        if d.is_null() { return ptr::null_mut(); }
-        let slot = if len < 0 {
-            crate::hashtab::reovim_hash_find((*d).table.array, (*d).table.mask, key, host.removed())
-        } else {
-            crate::hashtab::reovim_hash_find_len((*d).table.array, (*d).table.mask, key, len as usize, host.removed())
-        };
-        if (*slot).key.is_null() || (*slot).key == host.removed() { ptr::null_mut() }
-        else { dict_slot_item(slot) }
-    }
-});
-kernel!(dict_item_remove, reovim_tv_dict_item_remove, (host: *const ValueHost, d: *mut Dict, item: *mut DictItem) -> (), {
-    // SAFETY: slot removal does not free item; value/storage cleanup occurs exactly once afterward.
-    unsafe {
-        let key = dict_key(item); let table = ptr::addr_of_mut!((*d).table);
-        let hi = crate::hashtab::reovim_hash_find((*table).array, (*table).mask, key, host.removed());
-        if (*hi).key.is_null() || (*hi).key == host.removed() {
-            (crate::value::typval_retired::reovim_value_string_error)(host.intern_error(), c"tv_dict_item_remove()".as_ptr().cast());
-        } else { crate::foundations::hashtab_retired::entry_hash_remove(table, hi); }
-        dict_item_free(host, item);
-    }
-});
-kernel!(dict_get_tv, reovim_tv_dict_get_tv, (host: *const ValueHost, d: *mut Dict, key: *const u8, tv: *mut Value) -> i32, {
-    // SAFETY: no destination writes on a missing key; found value gains copied ownership.
-    unsafe {
-        let di = dict_find(host, d, key, -1); if di.is_null() { return 0; }
-        value_copy(host, ptr::addr_of!((*di).value), tv); 1
-    }
-});
-pub unsafe fn dict_find_known(
-    host: *const ValueHost,
-    d: *const Dict,
-    key: *const u8,
-    len: usize,
-    hash: usize,
-) -> *mut DictItem {
-    unsafe {
-        if d.is_null() {
-            return ptr::null_mut();
-        }
-        let host = &*host;
-        let slot = crate::hashtab::reovim_hash_lookup(
-            (*d).table.array,
-            (*d).table.mask,
-            key,
-            len,
-            hash,
-            host.removed(),
-        );
-        if (*slot).key.is_null() || (*slot).key == host.removed() {
-            ptr::null_mut()
-        } else {
-            dict_slot_item(slot)
-        }
-    }
-}
-// Fixed tag-stack keys reuse canonical conversion and ownership services.
-pub unsafe fn dict_number_known(
-    host: *const ValueHost,
-    d: *const Dict,
-    key: *const u8,
-    len: usize,
-    hash: usize,
-) -> i64 {
-    unsafe {
-        let host = &*host;
-        let di = dict_find_known(host, d, key, len, hash);
-        if di.is_null() {
-            return 0;
-        }
-        let mut error = false;
-        value_number(host, ptr::addr_of!((*di).value), &mut error)
-    }
-}
-pub unsafe fn dict_owned_string_known(
-    host: *const ValueHost,
-    d: *const Dict,
-    key: *const u8,
-    len: usize,
-    hash: usize,
-    buf: *mut u8,
-) -> *mut u8 {
-    unsafe {
-        let host = &*host;
-        let di = dict_find_known(host, d, key, len, hash);
-        if di.is_null() {
-            return ptr::null_mut();
-        }
-        let s = value_string(host, ptr::addr_of!((*di).value), buf);
-        let s = if s.is_null() { host.empty() } else { s };
-        duplicate(host, s, garray::string_len(s))
-    }
-}
-kernel!(dict_get_number, reovim_tv_dict_get_number_def, (host: *const ValueHost, d: *const Dict, key: *const u8, default: i32) -> i64, {
-    // SAFETY: tv_get_number uses an initialized error output, affecting type-error return value.
-    unsafe {
-        let di = dict_find(host, d, key, -1); if di.is_null() { return i64::from(default); }
-        let mut error = false; value_number(host, ptr::addr_of!((*di).value), &mut error)
-    }
-});
-kernel!(dict_get_bool, reovim_tv_dict_get_bool, (host: *const ValueHost, d: *const Dict, key: *const u8, default: i32) -> i64, {
-    // SAFETY: tv_get_bool differs from tv_get_number on invalid types (NULL error output).
-    unsafe {
-        let di = dict_find(host, d, key, -1); if di.is_null() { return i64::from(default); }
-        value_number(host, ptr::addr_of!((*di).value), ptr::null_mut())
-    }
-});
-kernel!(dict_get_string_buf, reovim_tv_dict_get_string_buf, (host: *const ValueHost, d: *const Dict, key: *const u8, buf: *mut u8) -> *const u8, {
-    // SAFETY: typed conversion runs in Rust; uncheckable types become borrowed empty strings.
-    unsafe {
-        let di = dict_find(host, d, key, -1); if di.is_null() { return ptr::null(); }
-        let s = value_string(host, ptr::addr_of!((*di).value), buf);
-        if s.is_null() { host.empty() } else { s }
-    }
-});
-kernel!(dict_get_string_checked, reovim_tv_dict_get_string_buf_chk, (host: *const ValueHost, d: *const Dict, key: *const u8, len: isize, buf: *mut u8, default: *const u8) -> *const u8, {
-    // SAFETY: checked conversion preserves NULL on type error and supplied default on missing key.
-    unsafe {
-        let di = dict_find(host, d, key, len); if di.is_null() { return default; }
-        value_string(host, ptr::addr_of!((*di).value), buf)
-    }
-});
-kernel!(dict_get_string, reovim_tv_dict_get_string, (host: *const ValueHost, d: *const Dict, key: *const u8, save: bool, buf: *mut u8) -> *mut u8, {
-    // SAFETY: wrapper supplies C's persistent number buffer; optional duplication is C-owned.
-    unsafe {
-        let s = dict_get_string_buf(host, d, key, buf);
-        if save && !s.is_null() { duplicate(host, s, garray::string_len(s)) } else { s.cast_mut() }
-    }
-});
-kernel!(dict_add, reovim_tv_dict_add, (host: *const ValueHost, d: *mut Dict, item: *mut DictItem) -> i32, {
-    // SAFETY: scope/function-name validation remains a host service before hash mutation.
-    unsafe {
-        if host.wrong_func(d, ptr::addr_of_mut!((*item).value), dict_key(item)) != 0 { return 0; }
-        (crate::value::typval_retired::reovim_value_hash_add)(ptr::addr_of_mut!((*d).table), dict_key(item))
-    }
-});
-#[inline]
-unsafe fn dict_add_owned(
-    host: &ValueHost,
-    d: *mut Dict,
-    key: *const u8,
-    len: usize,
-    value: Value,
-) -> i32 {
-    // SAFETY: ownership of value transfers even when duplicate insertion fails.
-    unsafe {
-        let item = dict_item_alloc(host, key, len);
-        (*item).value.kind = value.kind;
-        ptr::copy_nonoverlapping(
-            ptr::addr_of!(value.data),
-            ptr::addr_of_mut!((*item).value.data),
-            1,
-        );
-        match value.kind {
-            LIST => {
-                let l = value.data.list;
-                if !l.is_null() {
-                    (*l).refs += 1;
-                }
-            }
-            DICT => {
-                (*value.data.dict).refs += 1;
-            }
-            _ => {}
-        }
-        if dict_add(host, d, item) == 0 {
-            dict_item_free(host, item);
-            return 0;
-        }
-        1
-    }
-}
-kernel!(dict_add_list, reovim_tv_dict_add_list, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: usize, list: *mut List) -> i32, {
-    // SAFETY: nullable list gains one reference after allocation, balanced on failed insertion.
-    unsafe { dict_add_owned(host, d, key, len, Value { kind: LIST, lock: 0, data: Payload { list } }) }
-});
-kernel!(dict_add_dict, reovim_tv_dict_add_dict, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: usize, dict: *mut Dict) -> i32, {
-    // SAFETY: dictionary argument is non-NULL; failure cleanup balances the added reference.
-    unsafe { dict_add_owned(host, d, key, len, Value { kind: DICT, lock: 0, data: Payload { dict } }) }
-});
-kernel!(dict_add_tv, reovim_tv_dict_add_tv, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: usize, tv: *const Value) -> i32, {
-    // SAFETY: copied value ownership belongs to item, including on duplicate-key failure.
-    unsafe {
-        let item = dict_item_alloc(host, key, len); clone_new(host, tv, &mut *ptr::addr_of_mut!((*item).value).cast::<core::mem::MaybeUninit<Value>>());
-        if dict_add(host, d, item) == 0 { dict_item_free(host, item); return 0; } 1
-    }
-});
-kernel!(dict_add_nr, reovim_tv_dict_add_nr, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32, {
-    // SAFETY: tagged numeric value has no additional allocation/refcount.
-    unsafe { dict_add_owned(host, d, key, len, Value { kind: NUMBER, lock: 0, data: Payload { number } }) }
-});
-kernel!(dict_add_float, reovim_tv_dict_add_float, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: usize, float: f64) -> i32, {
-    // SAFETY: tagged float value has no additional allocation/refcount.
-    unsafe { dict_add_owned(host, d, key, len, Value { kind: FLOAT, lock: 0, data: Payload { float } }) }
-});
-kernel!(dict_add_bool, reovim_tv_dict_add_bool, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: usize, small: i32) -> i32, {
-    // SAFETY: bool enum initializes only its active four-byte payload, as C does.
-    unsafe { dict_add_owned(host, d, key, len, Value { kind: BOOL, lock: 0, data: Payload { small } }) }
-});
-kernel!(dict_add_string, reovim_tv_dict_add_allocated_str, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: usize, string: *mut u8) -> i32, {
-    // SAFETY: string ownership always transfers, including when duplicate insertion fails.
-    unsafe { dict_add_owned(host, d, key, len, Value { kind: STRING, lock: 0, data: Payload { string } }) }
-});
-kernel!(dict_add_str_len, reovim_tv_dict_add_str_len, (host: *const ValueHost, d: *mut Dict, key: *const u8, key_len: usize, s: *const u8, len: i32) -> i32, {
-    // SAFETY: xstrndup clamps to the first NUL; NULL value remains NULL.
-    unsafe {
-        let string = if s.is_null() { ptr::null_mut() } else {
-            let n = if len < 0 { garray::string_len(s) } else {
-                let mut n = 0; while n < len as usize && *s.add(n) != 0 { n += 1; } n
-            };
-            duplicate(host, s, n)
-        };
-        dict_add_string(host, d, key, key_len, string)
-    }
-});
-kernel!(dict_add_func, reovim_tv_dict_add_func, (host: *const ValueHost, d: *mut Dict, key: *const u8, key_len: usize, name: *const u8, name_len: usize) -> i32, {
-    // SAFETY: host marshals ufunc's name span; function reference is added only after successful insertion.
-    unsafe {
-        let string = duplicate(host, name, name_len);
-        let item = dict_item_alloc(host, key, key_len); (*item).value.kind = FUNC; (*item).value.data.string = string;
-        if dict_add(host, d, item) == 0 { dict_item_free(host, item); return 0; }
-        (crate::value::typval_retired::reovim_value_func_ref)(string); 1
-    }
-});
-kernel!(dict_clear, reovim_tv_dict_clear, (host: *const ValueHost, d: *mut Dict) -> (), {
-    // SAFETY: lock blocks rehash; preserve C's clear-before-hash-remove ordering.
-    unsafe {
-        let table = ptr::addr_of_mut!((*d).table); crate::hashtab::reovim_hash_lock(table); assert!((*table).locked > 0);
-        each_dict(host, d, |slot, di| { dict_item_free(host, di); crate::foundations::hashtab_retired::entry_hash_remove(table, slot); true });
-        (crate::foundations::hashtab_retired::entry_hash_unlock)(table);
-    }
-});
-kernel!(dict_readonly, reovim_tv_dict_set_keys_readonly, (host: *const ValueHost, d: *mut Dict) -> (), {
-    // SAFETY: changing item flags cannot resize the table.
-    unsafe { each_dict(host, d, |_, di| { (*di).flags |= 5; true }); }
-});
-kernel!(dict_alloc_lock, reovim_tv_dict_alloc_lock, (host: *const ValueHost, lock: i32) -> *mut Dict, {
-    // SAFETY: fresh dictionary's lock is set before it escapes.
-    unsafe { let d = dict_alloc(host); (*d).lock = lock; d }
-});
-kernel!(dict_alloc_ret, reovim_tv_dict_alloc_ret, (host: *const ValueHost, tv: *mut Value) -> (), {
-    // SAFETY: preserve existing tv lock; only the dictionary return setter is used by C.
-    unsafe { let d = dict_alloc_lock(host, 0); (*tv).kind = DICT; (*tv).data.dict = d; (*d).refs += 1; }
-});
 
-#[inline(always)]
-pub unsafe fn blob_len(b: *const Blob) -> i32 {
-    // SAFETY: nullable live blob, matching the host accessor.
-    unsafe { if b.is_null() { 0 } else { (*b).array.len } }
-}
-#[inline]
-pub unsafe fn blob_set_ret(tv: *mut Value, b: *mut Blob) {
-    // SAFETY: borrowed output; the host setter deliberately retains the existing lock.
-    unsafe {
-        (*tv).kind = BLOB;
-        (*tv).data.blob = b;
-        if !b.is_null() {
-            (*b).refs += 1;
-        }
+    #[inline]
+    fn chain() -> &'static std::thread::LocalKey<chain::Registry<Self>> {
+        &chain::LISTS
     }
 }
-kernel!(blob_alloc, reovim_tv_blob_alloc, (host: *const ValueHost) -> *mut Blob, {
-    // SAFETY: zeroed host allocation, byte-sized growarray initialized before return.
-    unsafe {
-        let b = crate::allocation::xcalloc(1, size_of::<Blob>()).cast::<Blob>();
-        garray::reovim_ga_init(host.array(), ptr::addr_of_mut!((*b).array), 1, 100); b
-    }
-});
-kernel!(blob_free, reovim_tv_blob_free, (host: *const ValueHost, b: *mut Blob) -> (), {
-    // SAFETY: owned byte buffer is released before the blob object.
-    unsafe { garray::clear(host.array(), ptr::addr_of_mut!((*b).array)); crate::allocation::xfree(b.cast()); }
-});
-kernel_abi!(blob_unref, reovim_tv_blob_unref, (host: *const ValueHost, b: *mut Blob) -> (), {
-    // SAFETY: nullable blob; unlike list/dict this does not use the GC free guard.
-    unsafe { if !b.is_null() { (*b).refs -= 1; if (*b).refs <= 0 { blob_free(host, b); } } }
-});
-kernel_abi!(blob_equal, reovim_tv_blob_equal, (host: *const ValueHost, b1: *const Blob, b2: *const Blob) -> bool, {
-    let _ = host;
-    // SAFETY: empty/null equality is checked before either data pointer is dereferenced.
-    unsafe {
-        let len1 = blob_len(b1); let len2 = blob_len(b2);
-        if (len1 == 0 && len2 == 0) || b1 == b2 { return true; }
-        if len1 != len2 { return false; }
-        if len1 >= 32 {
-            let a = (*b1).array.data;
-            let b = (*b2).array.data;
-            // Preserve the cheap first-byte mismatch; immutable slices expose
-            // bulk comparison without allocating or retaining host pointers.
-            if *a != *b { return false; }
-            return core::slice::from_raw_parts(a, len1 as usize)
-                == core::slice::from_raw_parts(b, len1 as usize);
-        }
-        for i in 0..len1 as usize { if *(*b1).array.data.add(i) != *(*b2).array.data.add(i) { return false; } }
-        true
-    }
-});
-kernel!(blob_alloc_ret, reovim_tv_blob_alloc_ret, (host: *const ValueHost, tv: *mut Value) -> *mut Blob, {
-    // SAFETY: fresh allocation acquires its return-value reference.
-    unsafe { let b = blob_alloc(host); blob_set_ret(tv, b); b }
-});
-kernel!(blob_copy, reovim_tv_blob_copy, (host: *const ValueHost, from: *const Blob, tv: *mut Value) -> (), {
-    // SAFETY: destination is a fresh return value, with exact C buffer capacity metadata.
-    unsafe {
-        (*tv).kind = BLOB; (*tv).lock = 0;
-        if from.is_null() { (*tv).data.blob = ptr::null_mut(); }
-        else {
-            let b = blob_alloc_ret(host, tv); let len = (*from).array.len;
-            if len > 0 {
-                (*b).array.data = crate::allocation::xmalloc(len as usize).cast();
-                ptr::copy_nonoverlapping((*from).array.data, (*b).array.data, len as usize);
-            }
-            (*b).array.len = len; (*b).array.maxlen = len;
-        }
-    }
-});
-kernel!(blob_slice, reovim_tv_blob_slice, (host: *const ValueHost, blob: *const Blob, len: i32, n1_arg: i64, n2_arg: i64, exclusive: bool, tv: *mut Value) -> i32, {
-    let _ = blob;
-    // SAFETY: pinned C reads the source from rettv, including when blob differs; copies precede clear.
-    unsafe {
-        let len = i64::from(len); let mut n1 = n1_arg; let mut n2 = n2_arg;
-        if n1 < 0 { n1 = len.wrapping_add(n1); if n1 < 0 { n1 = 0; } }
-        if n2 < 0 { n2 = len.wrapping_add(n2); }
-        else if n2 >= len { n2 = len - i64::from(!exclusive); }
-        if exclusive { n2 = n2.wrapping_sub(1); }
-        if n1 >= len || n2 < 0 || n1 > n2 {
-            clear_value(host, tv); (*tv).kind = BLOB; (*tv).data.blob = ptr::null_mut();
-        } else {
-            let new_blob = blob_alloc(host); let count = (n2 - n1 + 1) as i32;
-            garray::grow(host.array(), ptr::addr_of_mut!((*new_blob).array), count);
-            (*new_blob).array.len = count;
-            let source = (*(*tv).data.blob).array.data;
-            ptr::copy_nonoverlapping(source.add(n1 as usize), (*new_blob).array.data, count as usize);
-            clear_value(host, tv); blob_set_ret(tv, new_blob);
-        }
-        1
-    }
-});
-kernel!(blob_index, reovim_tv_blob_index, (host: *const ValueHost, blob: *const Blob, len: i32, idx_arg: i64, tv: *mut Value) -> i32, {
-    let _ = blob;
-    // SAFETY: normalized index is checked before reading the old blob and clearing its reference.
-    unsafe {
-        let mut idx = idx_arg; if idx < 0 { idx = i64::from(len).wrapping_add(idx); }
-        if idx < i64::from(len) && idx >= 0 {
-            let value = *(*(*tv).data.blob).array.data.add(idx as usize);
-            clear_value(host, tv); (*tv).kind = NUMBER; (*tv).data.number = i64::from(value); 1
-        } else { (crate::value::typval_retired::reovim_value_number_error)(host.blob_index_error(), idx); 0 }
-    }
-});
-kernel!(blob_slice_index, reovim_tv_blob_slice_or_index, (host: *const ValueHost, blob: *const Blob, range: bool, n1: i64, n2: i64, exclusive: bool, tv: *mut Value) -> i32, {
-    // SAFETY: length comes from rettv as in C; the explicit blob argument is passed through unchanged.
-    unsafe { let len = blob_len((*tv).data.blob); if range { blob_slice(host, blob, len, n1, n2, exclusive, tv) } else { blob_index(host, blob, len, n1, tv) } }
-});
-kernel!(blob_check_index, reovim_tv_blob_check_index, (host: *const ValueHost, len: i32, n1: i64, quiet: bool) -> i32, {
-    // SAFETY: diagnostics borrow the original translated host error string.
-    unsafe { if n1 < 0 || n1 > i64::from(len) { if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.blob_index_error(), n1); } 0 } else { 1 } }
-});
-kernel!(blob_check_range, reovim_tv_blob_check_range, (host: *const ValueHost, len: i32, n1: i64, n2: i64, quiet: bool) -> i32, {
-    // SAFETY: preserves upper-range validation and intentionally does not validate n1 separately.
-    unsafe { if n2 < 0 || n2 >= i64::from(len) || n2 < n1 { if !quiet { (crate::value::typval_retired::reovim_value_number_error)(host.blob_index_error(), n2); } 0 } else { 1 } }
-});
-kernel!(blob_set_range, reovim_tv_blob_set_range, (host: *const ValueHost, dest: *mut Blob, n1: i64, n2: i64, src: *const Value) -> i32, {
-    // SAFETY: valid destination range; self-assignment covers the entire Blob and leaves every byte unchanged.
-    unsafe {
-        let source = (*src).data.blob;
-        if n2.wrapping_sub(n1).wrapping_add(1) != i64::from(blob_len(source)) {
-            (crate::value::typval_retired::reovim_value_message)(c"E972: Blob value does not have the right number of bytes".as_ptr().cast()); return 0;
-        }
-        let count = blob_len(source) as usize;
-        if count == 1 {
-            *(*dest).array.data.add(n1 as usize) = *(*source).array.data;
-        } else if count != 0 && !ptr::eq(dest, source) {
-            ptr::copy_nonoverlapping((*source).array.data, (*dest).array.data.add(n1 as usize), count);
-        }
-        1
-    }
-});
-kernel!(blob_set_append, reovim_tv_blob_set_append, (host: *const ValueHost, b: *mut Blob, idx: i32, byte: u8) -> (), {
-    // SAFETY: caller supplies nonnegative index; exactly-at-end reserves one new byte.
-    unsafe {
-        let gap = ptr::addr_of_mut!((*b).array);
-        if idx <= (*gap).len {
-            if idx == (*gap).len { garray::grow(host.array(), gap, 1); (*gap).len += 1; }
-            *(*gap).data.offset(idx as isize) = byte;
-        }
-    }
-});
-kernel!(blob_remove, reovim_tv_blob_remove, (host: *const ValueHost, args: *mut Value, tv: *mut Value, arg_error: *const u8) -> (), {
-    // SAFETY: argument validation precedes byte access; copied removed range owns an independent buffer.
-    unsafe {
-        let b = (*args).data.blob;
-        if !b.is_null() && (crate::value::typval_retired::reovim_value_lock)((*b).lock, arg_error, TV_TRANSLATE) { return; }
-        let mut error = false; let mut idx = value_number(host, args.add(1), &mut error);
-        if error { return; }
-        let len = blob_len(b); if idx < 0 { idx = i64::from(len).wrapping_add(idx); }
-        if idx < 0 || idx >= i64::from(len) { (crate::value::typval_retired::reovim_value_number_error)(host.blob_index_error(), idx); return; }
-        let p = (*b).array.data;
-        if (*args.add(2)).kind == UNKNOWN {
-            (*tv).data.number = i64::from(*p.add(idx as usize));
-            ptr::copy(p.add(idx as usize + 1), p.add(idx as usize), (i64::from(len) - idx - 1) as usize);
-            (*b).array.len -= 1;
-        } else {
-            let mut end = value_number(host, args.add(2), &mut error); if error { return; }
-            if end < 0 { end = i64::from(len).wrapping_add(end); }
-            if end >= i64::from(len) || idx > end { (crate::value::typval_retired::reovim_value_number_error)(host.blob_index_error(), end); return; }
-            let copy = blob_alloc(host); let count = (end - idx + 1) as i32;
-            (*copy).array.len = count;
-            garray::grow(host.array(), ptr::addr_of_mut!((*copy).array), count);
-            ptr::copy_nonoverlapping(p.add(idx as usize), (*copy).array.data, count as usize);
-            blob_set_ret(tv, copy);
-            if i64::from(len) - end - 1 > 0 { ptr::copy(p.add(end as usize + 1), p.add(idx as usize), (i64::from(len) - end - 1) as usize); }
-            (*b).array.len -= count;
-        }
-    }
-});
-kernel!(blob_to_list, reovim_f_blob2list, (host: *const ValueHost, args: *mut Value, tv: *mut Value) -> (), {
-    // SAFETY: allocates the return list before validation, matching C's error-result behavior.
-    unsafe {
-        let l = list_alloc_ret(host, tv, -3);
-        if (crate::value::typval_retired::reovim_value_check_arg)(args, 0, BLOB) == 0 { return; }
-        let b = (*args).data.blob;
-        for i in 0..blob_len(b) as usize { list_append_number(host, l, i64::from(*(*b).array.data.add(i))); }
-    }
-});
-kernel!(list_to_blob, reovim_f_list2blob, (host: *const ValueHost, args: *mut Value, tv: *mut Value) -> (), {
-    // SAFETY: each input value is checked before appending; failures clear the allocated byte buffer.
-    unsafe {
-        let b = blob_alloc_ret(host, tv);
-        if (crate::value::typval_retired::reovim_value_check_arg)(args, 0, LIST) == 0 { return; }
-        let l = (*args).data.list; if l.is_null() { return; }
-        let mut item = (*l).first;
-        while !item.is_null() {
-            let mut error = false; let n = value_number(host, ptr::addr_of!((*item).value), &mut error);
-            if error || !(0..=255).contains(&n) {
-                if !error { (host.invalid_blob())(n as i32); }
-                garray::clear(host.array(), ptr::addr_of_mut!((*b).array)); return;
-            }
-            garray::reovim_ga_append(host.array(), ptr::addr_of_mut!((*b).array), n as u8);
-            item = (*item).next;
-        }
-    }
-});
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union CallbackPayload {
-    pub pointer: *mut c_void,
-    pub lua_ref: i32,
+/// The values go with [`Values`], then the reference to the Lua table.
+impl Drop for List {
+    #[inline]
+    fn drop(&mut self) {
+        chain::leave(self);
+    }
 }
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Callback {
-    pub data: CallbackPayload,
-    pub kind: i32,
-}
-kernel!(dict_get_callback, reovim_tv_dict_get_callback, (host: *const ValueHost, d: *mut Dict, key: *const u8, len: isize, result: *mut Callback) -> bool, {
-    // SAFETY: temporary copied value is cleared after callback conversion, including failure.
-    unsafe {
-        (*result).kind = 0;
-        let di = dict_find(host, d, key, len); if di.is_null() { return true; }
-        if !matches!((*di).value.kind, FUNC | PARTIAL | STRING) {
-            (crate::value::typval_retired::reovim_value_message)(c"E6000: Argument is not a function or function name".as_ptr().cast()); return false;
-        }
-        let mut value = core::mem::MaybeUninit::<Value>::uninit();
-        value_copy(host, ptr::addr_of!((*di).value), value.as_mut_ptr());
-        host.set_selfdict(value.as_mut_ptr(), d);
-        let ok = host.get_callback(value.as_mut_ptr(), result.cast());
-        clear_value(host, value.as_mut_ptr()); ok
-    }
-});
-kernel!(dict_to_env, reovim_tv_dict_to_env, (host: *const ValueHost, d: *mut Dict) -> *mut *mut u8, {
-    // SAFETY: each key=value gets an independent terminated C allocation; final slot is NULL.
-    unsafe {
-        let count = dict_len(d);
-        let env = crate::allocation::xmalloc((count + 1) * size_of::<*mut u8>()).cast::<*mut u8>();
-        let mut i = 0;
-        each_dict(host, d, |_, di| {
-            let s = crate::value::typval_retired::reovim_value_string(ptr::addr_of!((*di).value), ptr::null_mut(), false);
-            assert!(!s.is_null());
-            let key = dict_key(di); let klen = garray::string_len(key); let vlen = garray::string_len(s);
-            let out = crate::allocation::xmalloc(klen + vlen + 2).cast::<u8>();
-            ptr::copy_nonoverlapping(key, out, klen); *out.add(klen) = b'=';
-            ptr::copy_nonoverlapping(s, out.add(klen + 1), vlen); *out.add(klen + vlen + 1) = 0;
-            *env.add(i) = out; i += 1; true
-        });
-        *env.add(count) = ptr::null_mut(); env
-    }
-});
-kernel!(dict_extend, reovim_tv_dict_extend, (host: *const ValueHost, d1: *mut Dict, d2: *mut Dict, action: *const u8) -> (), {
-    // SAFETY: move locks source resizing; watcher callbacks receive owned old-value snapshots.
-    unsafe {
-        let watched = (*d1).watchers.next != ptr::addr_of_mut!((*d1).watchers);
-        let errmsg = crate::value::typval_retired::reovim_value_translate(c"extend() argument".as_ptr().cast());
-        let errmsg_len = garray::string_len(errmsg);
-        if *action == b'm' { crate::hashtab::reovim_hash_lock(ptr::addr_of_mut!((*d2).table)); }
-        each_dict(host, d2, |slot, di2| {
-            let key = dict_key(di2); let di1 = dict_find(host, d1, key, -1);
-            if (*d1).scope != 0 && !host.valid_name(key) { return false; }
-            if di1.is_null() {
-                if *action == b'm' {
-                    if dict_add(host, d1, di2) == 1 {
-                        crate::foundations::hashtab_retired::entry_hash_remove(ptr::addr_of_mut!((*d2).table), slot);
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, key, ptr::addr_of_mut!((*di2).value), ptr::null_mut());
-                    }
-                } else {
-                    let new_di = dict_item_copy(host, di2);
-                    if dict_add(host, d1, new_di) == 0 { dict_item_free(host, new_di); }
-                    else if watched { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, dict_key(new_di), ptr::addr_of_mut!((*new_di).value), ptr::null_mut()); }
-                }
-            } else if *action == b'e' {
-                (crate::value::typval_retired::reovim_value_string_error)(c"E737: Key already exists: %s".as_ptr().cast(), key); return false;
-            } else if *action == b'f' && di2 != di1 {
-                if (crate::value::typval_retired::reovim_value_lock)((*di1).value.lock, errmsg, errmsg_len)
-                    || (crate::value::typval_retired::reovim_value_readonly)((*di1).flags, errmsg, errmsg_len) { return false; }
-                if host.wrong_func(d1, ptr::addr_of_mut!((*di2).value), key) != 0 { return false; }
-                let mut old = core::mem::MaybeUninit::<Value>::uninit();
-                if watched { value_copy(host, ptr::addr_of!((*di1).value), old.as_mut_ptr()); }
-                clear_value(host, ptr::addr_of_mut!((*di1).value));
-                value_copy(host, ptr::addr_of!((*di2).value), ptr::addr_of_mut!((*di1).value));
-                if watched {
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_dict_watcher_notify(d1, dict_key(di1), ptr::addr_of_mut!((*di1).value), old.as_mut_ptr());
-                    clear_value(host, old.as_mut_ptr());
-                }
-            }
-            true
-        });
-        if *action == b'm' { (crate::foundations::hashtab_retired::entry_hash_unlock)(ptr::addr_of_mut!((*d2).table)); }
-    }
-});
+
+/// Pure Safe Rust diagnostic message for converting a non-numeric `Value` kind to Number.
 #[inline]
-unsafe fn dict_copy_mode<const DEEP: bool>(
-    host: &ValueHost,
-    conv: *const c_void,
-    orig: *mut Dict,
-    copy_id: i32,
-) -> *mut Dict {
-    // SAFETY: copy identity is published before deep recursion; partial-copy and interrupt semantics match C.
-    unsafe {
-        if orig.is_null() {
-            return ptr::null_mut();
+fn number_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        UNKNOWN => Some(c"E685: using an invalid value as a Number"),
+        FUNC | PARTIAL => Some(c"E703: Using a Funcref as a Number"),
+        LIST => Some(c"E745: Using a List as a Number"),
+        DICT => Some(c"E728: Using a Dictionary as a Number"),
+        FLOAT => Some(c"E805: Using a Float as a Number"),
+        BLOB => Some(c"E974: Using a Blob as a Number"),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust diagnostic message for converting a non-string `Value` kind to String.
+#[inline]
+fn string_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        UNKNOWN => Some(c"E908: Using an invalid value as a String"),
+        FUNC | PARTIAL => Some(c"E729: Using a Funcref as a String"),
+        LIST => Some(c"E730: Using a List as a String"),
+        DICT => Some(c"E731: Using a Dictionary as a String"),
+        BLOB => Some(c"E976: Using a Blob as a String"),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust diagnostic message for converting a non-numeric `Value` kind to Float.
+#[inline]
+pub fn float_conversion_error(kind: i32) -> Option<&'static core::ffi::CStr> {
+    match kind {
+        PARTIAL | FUNC => Some(c"E891: Using a Funcref as a Float"),
+        STRING => Some(c"E892: Using a String as a Float"),
+        LIST => Some(c"E893: Using a List as a Float"),
+        DICT => Some(c"E894: Using a Dictionary as a Float"),
+        BOOL => Some(c"E362: Using a boolean value as a Float"),
+        SPECIAL => Some(c"E907: Using a special value as a Float"),
+        BLOB => Some(c"E975: Using a Blob as a Float"),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust decimal `i64` formatter into a NUL-terminated byte slice.
+/// Returns the number of non-NUL bytes written (0 if `dst` is empty).
+#[inline]
+pub fn format_i64_into(dst: &mut [u8], number: i64) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let mut digits = [0u8; 21];
+    let mut n = number.unsigned_abs();
+    let mut i = digits.len();
+    loop {
+        i -= 1;
+        digits[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+        if n == 0 {
+            break;
         }
-        let copy = dict_alloc(host);
-        if copy_id != 0 {
-            (*orig).copy_id = copy_id;
-            (*orig).copy_dict = copy;
+    }
+    if number < 0 {
+        i -= 1;
+        digits[i] = b'-';
+    }
+    let text = &digits[i..];
+    let len = text.len().min(dst.len() - 1);
+    dst[..len].copy_from_slice(&text[..len]);
+    dst[len] = 0;
+    len
+}
+
+/// Pure Safe Rust name lookup for Vimscript `BOOL` (`v:false`/`v:true`) and `SPECIAL` (`v:null`),
+/// returning the NUL-terminated static byte slice.
+#[inline]
+pub fn bool_or_special_name(kind: i32, val: i32) -> Option<&'static [u8]> {
+    match (kind, val) {
+        (BOOL, 0) => Some(b"v:false\0"),
+        (BOOL, 1) => Some(b"v:true\0"),
+        (SPECIAL, 0) => Some(b"v:null\0"),
+        _ => None,
+    }
+}
+
+impl Chained for Dict {
+    #[inline]
+    fn empty() -> Self {
+        Self {
+            items: Kept::new(DictItems::EMPTY),
+            lock: Cell::new(0),
+            scope: Cell::new(0),
+            variable_locked: Cell::new(false),
+            copy_id: Cell::new(0),
+            copy_at: Cell::new(0),
+            slot: chain::Slot::none(),
+            watchers: RefCell::default(),
+            table: LuaTableCell::default(),
         }
-        each_dict(host, orig, |_, di| {
-            if *host.got_int() {
-                return false;
-            }
-            let key = dict_key(di);
-            let mut len = garray::string_len(key);
-            let new_di = if conv.is_null() || *conv.cast::<i32>() == 0 {
-                dict_item_alloc(host, key, len)
-            } else {
-                let converted = (host.convert())(conv, key, &mut len);
-                if converted.is_null() {
-                    dict_item_alloc(host, key, len)
-                } else {
-                    let item = dict_item_alloc(host, converted, len);
-                    crate::allocation::xfree(converted.cast());
-                    item
-                }
-            };
-            if DEEP {
-                if host.deep_copy(
-                    conv,
-                    ptr::addr_of_mut!((*di).value),
-                    ptr::addr_of_mut!((*new_di).value),
-                    DEEP,
-                    copy_id,
-                ) == 0
-                {
-                    crate::allocation::xfree(new_di.cast());
-                    return false;
-                }
-            } else {
-                clone_new(
-                    host,
-                    ptr::addr_of!((*di).value),
-                    &mut *ptr::addr_of_mut!((*new_di).value)
-                        .cast::<core::mem::MaybeUninit<Value>>(),
-                );
-            }
-            if dict_add(host, copy, new_di) == 0 {
-                dict_item_free(host, new_di);
-                return false;
-            }
-            true
-        });
-        (*copy).refs += 1;
-        if *host.got_int() {
-            dict_unref(host, copy);
-            ptr::null_mut()
-        } else {
-            copy
+    }
+
+    fn release_items(&self) {
+        self.clear_variables();
+        drop(self.watchers.take());
+    }
+
+    #[inline]
+    fn slot(&self) -> &chain::Slot {
+        &self.slot
+    }
+
+    #[inline]
+    fn chain() -> &'static std::thread::LocalKey<chain::Registry<Self>> {
+        &chain::DICTS
+    }
+}
+
+/// The items go with [`DictItems`], then the watchers and the reference to the Lua table.
+impl Drop for Dict {
+    #[inline]
+    fn drop(&mut self) {
+        chain::leave(self);
+    }
+}
+
+/// A function name held by a [`Callback`]. Copies share the name and its one reference on a numbered
+/// function; `release` of the last copy gives both back. Dropping a copy releases nothing.
+#[repr(transparent)]
+#[derive(Debug)]
+pub struct FuncName(ManuallyDrop<std::rc::Rc<std::ffi::CString>>);
+
+impl FuncName {
+    /// Holds `name` without taking a reference on the function.
+    pub fn new(name: &core::ffi::CStr) -> Self {
+        Self(ManuallyDrop::new(std::rc::Rc::new(name.to_owned())))
+    }
+
+    pub fn as_cstr(&self) -> &core::ffi::CStr {
+        &self.0
+    }
+
+    /// Takes the reference on the function that `release` gives back.
+    pub fn referenced(self) -> Self {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_ref(self.as_cstr());
+        self
+    }
+
+    pub fn retained(&self) -> Self {
+        Self(ManuallyDrop::new(std::rc::Rc::clone(&self.0)))
+    }
+
+    pub fn release(self) {
+        let name = ManuallyDrop::into_inner(self.0);
+        if let Some(name) = std::rc::Rc::into_inner(name) {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_func_unref(&name);
         }
     }
 }
-kernel!(dict_copy, reovim_tv_dict_copy, (host: *const ValueHost, conv: *const c_void, orig: *mut Dict, deep: bool, copy_id: i32) -> *mut Dict, {
-    // SAFETY: select the copy mode once; allocation, recursion and cleanup retain the Native order.
-    unsafe {
-        if deep { dict_copy_mode::<true>(host, conv, orig, copy_id) }
-        else { dict_copy_mode::<false>(host, conv, orig, copy_id) }
+
+/// What an option, timer, autocommand, channel or watcher calls, with the reference it holds.
+/// The numbers are Neovim's `CallbackType`: zeroed memory is `None`. Dropping one does not give
+/// the reference back; the owner releases it (`callback_release`).
+#[repr(C, i32)]
+#[derive(Debug, Default)]
+pub enum Callback {
+    #[default]
+    None = 0,
+    Func(FuncName) = 1,
+    Partial(ManuallyDrop<OwnedPartial>) = 2,
+    Lua(i32) = crate::script::CALLBACK_LUA,
+    Native(i32) = crate::script::CALLBACK_NATIVE,
+}
+
+// Buffers keep callbacks at fixed offsets.
+const _: () = assert!(size_of::<Callback>() == 16 && align_of::<Callback>() == 8);
+
+impl Callback {
+    pub const fn is_none(&self) -> bool {
+        matches!(self, Self::None)
     }
-});
-kernel!(list_equal, reovim_tv_list_equal, (host: *const ValueHost, l1: *mut List, l2: *mut List, ic: bool) -> bool, {
-    // SAFETY: equal lengths and non-empty checks precede node traversal; recursive values use the shared limit.
-    unsafe {
-        if l1 == l2 { return true; }
-        if list_len(l1) != list_len(l2) { return false; }
-        if list_len(l1) == 0 { return true; }
-        if l1.is_null() || l2.is_null() { return false; }
-        let mut a = first(l1); let mut b = first(l2);
-        while !a.is_null() && !b.is_null() {
-            if !value_equal(host, ptr::addr_of_mut!((*a).value), ptr::addr_of_mut!((*b).value), ic) { return false; }
-            a = (*a).next; b = (*b).next;
+
+    pub const fn from_script(engine: crate::script::ScriptEngine, id: i32) -> Self {
+        match engine {
+            crate::script::ScriptEngine::Lua => Self::Lua(id),
+            crate::script::ScriptEngine::Native => Self::Native(id),
         }
-        assert!(a.is_null() && b.is_null()); true
     }
-});
-kernel!(dict_equal, reovim_tv_dict_equal, (host: *const ValueHost, d1: *mut Dict, d2: *mut Dict, ic: bool) -> bool, {
-    // SAFETY: empty/null equivalence is decided before iteration; comparisons do not resize dictionaries.
-    unsafe {
-        if d1 == d2 { return true; }
-        if dict_len(d1) != dict_len(d2) { return false; }
-        if dict_len(d1) == 0 { return true; }
-        if d1.is_null() || d2.is_null() { return false; }
-        let mut equal = true;
-        each_dict(host, d1, |_, di1| {
-            let di2 = dict_find(host, d2, dict_key(di1), -1);
-            if di2.is_null() || !value_equal(host, ptr::addr_of_mut!((*di1).value), ptr::addr_of_mut!((*di2).value), ic) {
-                equal = false; return false;
-            }
-            true
-        }); equal
+
+    /// The engine and the reference of a script callback.
+    pub const fn script(&self) -> Option<(crate::script::ScriptEngine, i32)> {
+        match self {
+            Self::Lua(id) => Some((crate::script::ScriptEngine::Lua, *id)),
+            Self::Native(id) => Some((crate::script::ScriptEngine::Native, *id)),
+            Self::None | Self::Func(_) | Self::Partial(_) => None,
+        }
     }
-});
-kernel!(value_equal, reovim_tv_equal, (host: *const ValueHost, tv1: *mut Value, tv2: *mut Value, ic: bool) -> bool, {
-    // SAFETY: host-owned recursion counters retain the original limit across C/R reentry and cyclic values.
-    unsafe {
-        let kind1 = (*tv1).kind; let kind2 = (*tv2).kind;
-        if !(matches!(kind1, FUNC | PARTIAL) && matches!(kind2, FUNC | PARTIAL)) && kind1 != kind2 { return false; }
-        if *host.equal_count() == 0 { *host.equal_limit() = 1000; }
-        if *host.equal_count() >= *host.equal_limit() { *host.equal_limit() -= 1; return true; }
-        match kind1 {
-            LIST | DICT => {
-                *host.equal_count() += 1;
-                let result = if kind1 == LIST { list_equal(host, (*tv1).data.list, (*tv2).data.list, ic) }
-                else { dict_equal(host, (*tv1).data.dict, (*tv2).data.dict, ic) };
-                *host.equal_count() -= 1; result
-            }
-            PARTIAL | FUNC => {
-                if (kind1 == PARTIAL && (*tv1).data.pointer.is_null()) || (kind2 == PARTIAL && (*tv2).data.pointer.is_null()) { return false; }
-                *host.equal_count() += 1;
-                let result = host.func_equal(tv1, tv2, ic);
-                *host.equal_count() -= 1; result
-            }
-            BLOB => blob_equal(host, (*tv1).data.blob, (*tv2).data.blob),
-            NUMBER => (*tv1).data.number == (*tv2).data.number,
-            FLOAT => (*tv1).data.float == (*tv2).data.float,
-            STRING => {
-                let s1 = if (*tv1).data.string.is_null() { host.empty() } else { (*tv1).data.string };
-                let s2 = if (*tv2).data.string.is_null() { host.empty() } else { (*tv2).data.string };
-                (host.compare_string())(ic, s1, s2) == 0
-            }
-            BOOL | SPECIAL => (*tv1).data.small == (*tv2).data.small,
-            UNKNOWN => false,
+
+    /// Whether both call the same: a partial is the same only as itself.
+    pub fn is_same(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::None, Self::None) => true,
+            (Self::Func(a), Self::Func(b)) => a.as_cstr() == b.as_cstr(),
+            (Self::Partial(a), Self::Partial(b)) => a.same(b),
+            (Self::Lua(a), Self::Lua(b)) | (Self::Native(a), Self::Native(b)) => a == b,
             _ => false,
         }
     }
-});
-kernel!(value_free, reovim_tv_free, (host: *const ValueHost, tv: *mut Value) -> (), {
-    // SAFETY: container references are released before the separately allocated value itself.
-    unsafe {
-        if tv.is_null() { return; }
-        match (*tv).kind {
-            PARTIAL => { (crate::value::typval_retired::reovim_value_partial_unref)((*tv).data.pointer); }
-            FUNC => { (crate::value::typval_retired::reovim_value_func_unref)((*tv).data.string); crate::allocation::xfree((*tv).data.string.cast()); }
-            STRING => { crate::allocation::xfree((*tv).data.string.cast()); }
-            BLOB => blob_unref(host, (*tv).data.blob),
-            LIST => list_unref(host, (*tv).data.list),
-            DICT => dict_unref(host, (*tv).data.dict),
-            BOOL | SPECIAL | NUMBER | FLOAT | UNKNOWN => {}
-            _ => {}
-        }
-        crate::allocation::xfree(tv.cast());
-    }
-});
-kernel!(value_locked, reovim_tv_islocked, (host: *const ValueHost, tv: *const Value) -> bool, {
-    let _ = host;
-    // SAFETY: only list/dict containers participate in this predicate, preserving C's blob exception.
-    unsafe {
-        (*tv).lock == 1 || match (*tv).kind {
-            LIST => { let l = (*tv).data.list; !l.is_null() && (*l).lock == 1 }
-            DICT => { let d = (*tv).data.dict; !d.is_null() && (*d).lock == 1 }
-            _ => false,
+
+    /// Drops the reference that this holds and leaves it empty.
+    pub fn release(&mut self) {
+        match core::mem::take(self) {
+            Self::Func(name) => name.release(),
+            Self::Partial(partial) => Value::from(ManuallyDrop::into_inner(partial)).clear(),
+            old => {
+                if let Some((engine, id)) = old.script() {
+                    crate::script::free_ref(engine, id);
+                }
+            }
         }
     }
-});
-kernel!(value_bool, reovim_tv2bool, (host: *const ValueHost, tv: *const Value) -> bool, {
-    let _ = host;
-    // SAFETY: active union member follows the tag; NULL and empty containers remain false.
-    unsafe {
-        match (*tv).kind {
-            NUMBER => (*tv).data.number != 0,
-            FLOAT => (*tv).data.float != 0.0,
-            PARTIAL => !(*tv).data.pointer.is_null(),
-            FUNC | STRING => !(*tv).data.string.is_null() && *(*tv).data.string != 0,
-            LIST => !(*tv).data.list.is_null() && (*(*tv).data.list).len > 0,
-            DICT => !(*tv).data.dict.is_null() && (*(*tv).data.dict).table.used > 0,
-            BOOL => (*tv).data.small == 1,
-            SPECIAL => (*tv).data.small != 0,
-            BLOB => !(*tv).data.blob.is_null() && (*(*tv).data.blob).array.len > 0,
-            UNKNOWN => false,
-            _ => false,
-        }
-    }
-});
+}
 
 pub mod abi_types;
 
+pub mod arg_check;
+pub mod blob;
+pub use blob::{
+    Blob, blob_equal, resolve_blob_index, resolve_blob_remove_end, validate_blob_index,
+    validate_blob_range,
+};
+
+pub mod conditionals;
+pub mod ex_command;
+pub mod exception;
+
 pub mod expr_types;
+
+pub mod function;
 
 pub mod mbyte;
 
@@ -1761,41 +1672,35 @@ pub mod window;
 
 pub mod control;
 
-pub mod headers;
+pub mod held;
+pub mod kept;
+pub mod list;
+
+pub mod chain;
+pub mod copy;
+pub mod dict_item;
+pub mod dict_items;
+pub mod dict_walk;
+pub mod dict_watch;
+pub mod equal;
+pub mod event;
+pub mod execution_stack;
+pub mod links;
+pub mod list_change;
+pub mod list_items;
+pub mod list_walk;
+pub mod rare;
+pub mod refusal;
+pub mod shared;
+/// What `crates/lua` calls the owners of containers. Everyone else has [`shared`].
+pub mod owned {
+    pub use crate::script::bridge_value::{OwnedDict, OwnedList};
+}
+pub mod script_table;
+pub mod sort;
+pub use reovim_base::c_sort as sorting;
 
 pub mod typval_retired;
-
-pub unsafe fn tv_copy(from: *const Value, to: *mut Value) {
-    unsafe { reovim_tv_copy(crate::host_tables::value(), from, to) }
-}
-
-pub unsafe fn tv_dict_add_nr(d: *mut Dict, key: *const u8, len: usize, number: i64) -> i32 {
-    unsafe { reovim_tv_dict_add_nr(crate::host_tables::value(), d, key, len, number) }
-}
-
-pub unsafe fn tv_dict_find(d: *const Dict, key: *const u8, len: isize) -> *mut DictItem {
-    unsafe { reovim_tv_dict_find(crate::host_tables::value(), d, key, len) }
-}
-
-pub unsafe fn tv_dict_set_keys_readonly(d: *mut Dict) {
-    unsafe { reovim_tv_dict_set_keys_readonly(crate::host_tables::value(), d) }
-}
-
-pub unsafe fn tv_list_alloc(len: isize) -> *mut List {
-    unsafe { reovim_tv_list_alloc(crate::host_tables::value(), len) }
-}
-
-pub unsafe fn tv_list_append_allocated_string(l: *mut List, string: *mut u8) {
-    unsafe { reovim_tv_list_append_allocated_string(crate::host_tables::value(), l, string) }
-}
-
-pub unsafe fn tv_list_append_list(l: *mut List, inner: *mut List) {
-    unsafe { reovim_tv_list_append_list(crate::host_tables::value(), l, inner) }
-}
-
-pub unsafe fn tv_list_append_string(l: *mut List, s: *const u8, len: isize) {
-    unsafe { reovim_tv_list_append_string(crate::host_tables::value(), l, s, len) }
-}
 
 #[cfg(test)]
 mod layout_tests {
@@ -1804,64 +1709,341 @@ mod layout_tests {
 
     #[test]
     fn value_struct_invariants() {
-        assert_eq!(offset_of!(Value, kind), 0);
-        assert!(offset_of!(Value, data) >= size_of::<i32>());
-        assert!(size_of::<Value>() >= size_of::<Payload>());
-        assert_eq!(offset_of!(ListItem, next), 0);
+        assert_eq!(size_of::<Value>(), 16);
         assert_eq!(offset_of!(DictItem, value), 0);
-        assert_eq!(offset_of!(Blob, array), 0);
-        assert_eq!(offset_of!(Callback, data), 0);
     }
 
     #[test]
-    fn scalar_clearing_preserves_locks_and_fallback_values() {
-        assert!(unsafe { reovim_value_clear_scalar(ptr::null_mut()) });
-        for kind in UNKNOWN..=BLOB {
-            for lock in 0i32..3i32 {
-                for fill in [0x00u8, 0x5au8, 0xffu8] {
-                    let mut v = core::mem::MaybeUninit::<Value>::uninit();
-                    unsafe {
-                        ptr::write_bytes(v.as_mut_ptr().cast::<u8>(), fill, size_of::<Value>());
-                        let mut tv = v.assume_init();
-                        tv.kind = kind;
-                        tv.lock = lock;
-                        if matches!(kind, STRING | LIST | DICT | BLOB) {
-                            tv.data.string = ptr::null_mut();
-                        }
-                        let supported = !matches!(kind, FUNC | PARTIAL);
-                        assert_eq!(reovim_value_clear_scalar(&raw mut tv), supported);
-                        if supported {
-                            match kind {
-                                UNKNOWN => {}
-                                NUMBER => {
-                                    assert_eq!(tv.kind, NUMBER);
-                                    assert_eq!(tv.lock, 0);
-                                    assert_eq!(tv.data.number, 0);
-                                }
-                                FLOAT => {
-                                    assert_eq!(tv.kind, FLOAT);
-                                    assert_eq!(tv.lock, 0);
-                                    assert_eq!(tv.data.float, 0.0);
-                                }
-                                BOOL => {
-                                    assert_eq!(tv.kind, BOOL);
-                                    assert_eq!(tv.lock, 0);
-                                    assert_eq!(tv.data.small, 0);
-                                }
-                                SPECIAL => {
-                                    assert_eq!(tv.kind, SPECIAL);
-                                    assert_eq!(tv.lock, 0);
-                                    assert_eq!(tv.data.small, 0);
-                                }
-                                STRING | LIST | DICT | BLOB => {
-                                    assert_eq!(tv.lock, 0);
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                }
+    fn a_cleared_value_keeps_its_kind_and_has_no_lock() {
+        use ScalarSnapshot::{Bool, Float, NullContainer, Number, Special, Unknown};
+        let cleared = [
+            (Unknown, Unknown),
+            (Number(42), Number(0)),
+            (Float(3.5), Float(0.0)),
+            (Bool(1), Bool(0)),
+            (Special(2), Special(0)),
+        ];
+        let null = [STRING, LIST, DICT, BLOB].map(NullContainer);
+        for (from, to) in cleared.into_iter().chain(null.map(|kind| (kind, kind))) {
+            for lock in 0..3 {
+                let mut value = Value::from_scalar(from, lock);
+                assert_eq!(value.lock(), lock);
+                value.clear();
+                assert_eq!((value.lock(), value.scalar_snapshot()), (0, Some(to)));
             }
         }
+    }
+
+    #[test]
+    fn a_value_in_its_place_keeps_the_lock_of_that() {
+        let mut place = Value::string(Some(b"text")).locked(1);
+        let old = place.exchange(Value::number(3).locked(2));
+        assert_eq!((old.as_text(), old.lock()), (Some(c"text"), 1));
+        assert_eq!((place.as_number(), place.lock()), (Some(3), 1));
+        assert_eq!(place.take_scalar().and_then(|own| own.as_number()), Some(3));
+        assert_eq!((place.as_number(), place.lock()), (Some(0), 1));
+        assert!(Value::from(OwnedList::new()).take_scalar().is_none());
+
+        let mut text = Value::string(Some(b"a")).locked(1);
+        assert!(text.set_text(Some(b"a")).is_none());
+        assert_eq!(text.lock(), 0);
+        let old = text.set_text(Some(b"b"));
+        assert_eq!(old.as_ref().and_then(Value::as_text), Some(c"a"));
+        assert_eq!(text.as_text(), Some(c"b"));
+    }
+
+    #[test]
+    fn a_range_of_a_list_names_the_index_that_is_out_of_range() {
+        let list = OwnedList::new();
+        assert_eq!(list.range_start(0), Err(0));
+        assert_eq!(list.range_start(-1), Err(0));
+        for n in 0..4 {
+            list.append_number(n);
+        }
+        let starts = [-9, -4, -1, 0, 3, 4].map(|n| list.range_start(n));
+        assert_eq!(starts, [Ok(0), Ok(0), Ok(3), Ok(0), Ok(3), Err(4)]);
+        let ends = [-9, -4, -1, 0, 2, 9].map(|n| list.range_end(2, n));
+        assert_eq!(ends, [Err(-9), Err(0), Ok(3), Err(0), Ok(2), Ok(9)]);
+        let found = [-5, -4, 3, 4].map(|n| list.find(n).map(|value| value.get_number(None)));
+        assert_eq!(found, [None, Some(0), Some(3), None]);
+    }
+
+    #[test]
+    fn format_i64_into_covers_extremes_and_truncation() {
+        let mut buf = [0u8; 32];
+        for (val, expected) in [
+            (0i64, &b"0"[..]),
+            (42, b"42"),
+            (-1, b"-1"),
+            (i64::MAX, b"9223372036854775807"),
+            (i64::MIN, b"-9223372036854775808"),
+        ] {
+            let n = format_i64_into(&mut buf, val);
+            assert_eq!(n, expected.len());
+            assert_eq!(&buf[..n], expected);
+            assert_eq!(buf[n], 0);
+        }
+        let mut tiny = [0xAAu8; 4];
+        assert_eq!(format_i64_into(&mut tiny, -12345), 3);
+        assert_eq!(&tiny, b"-12\0");
+        assert_eq!(format_i64_into(&mut [], 7), 0);
+    }
+
+    #[test]
+    fn float_conversion_error_covers_all_non_numeric_kinds() {
+        assert_eq!(float_conversion_error(NUMBER), None);
+        assert_eq!(float_conversion_error(FLOAT), None);
+        assert_eq!(float_conversion_error(UNKNOWN), None);
+        assert_eq!(
+            float_conversion_error(FUNC),
+            Some(c"E891: Using a Funcref as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(PARTIAL),
+            Some(c"E891: Using a Funcref as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(STRING),
+            Some(c"E892: Using a String as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(LIST),
+            Some(c"E893: Using a List as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(DICT),
+            Some(c"E894: Using a Dictionary as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(BOOL),
+            Some(c"E362: Using a boolean value as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(SPECIAL),
+            Some(c"E907: Using a special value as a Float")
+        );
+        assert_eq!(
+            float_conversion_error(BLOB),
+            Some(c"E975: Using a Blob as a Float")
+        );
+    }
+
+    #[test]
+    fn eval_args_and_value_mut_safe_roundtrip() {
+        let storage = [
+            Value::from_scalar(ScalarSnapshot::Number(17), 0),
+            Value::from_scalar(ScalarSnapshot::Bool(1), 0),
+            Value::from_scalar(ScalarSnapshot::Unknown, 0),
+            Value::from_scalar(ScalarSnapshot::Number(99), 0),
+        ];
+        let args = EvalArgs::from_slice(&storage);
+        assert_eq!(args.len(), 2);
+        assert!(!args.is_empty());
+        assert_eq!(
+            args.get(0).and_then(ValueRef::scalar_snapshot),
+            Some(ScalarSnapshot::Number(17))
+        );
+        assert_eq!(
+            args.get(1).and_then(ValueRef::scalar_snapshot),
+            Some(ScalarSnapshot::Bool(1))
+        );
+        assert!(args.get(2).is_none());
+
+        let empty_raw = [Value::from_scalar(ScalarSnapshot::Unknown, 0)];
+        let empty = EvalArgs::from_slice(&empty_raw);
+        assert!(empty.is_empty());
+        assert!(empty.get(0).is_none());
+
+        let mut ret_val = Value::from_scalar(ScalarSnapshot::Unknown, 0);
+        let mut ret = ValueMut::from_value(&mut ret_val);
+        ret.set_number(-42);
+        assert_eq!(
+            ValueRef::from_value(&ret_val).scalar_snapshot(),
+            Some(ScalarSnapshot::Number(-42))
+        );
+
+        let mut ret = ValueMut::from_value(&mut ret_val);
+        ret.set_empty_string();
+        assert_eq!(
+            ValueRef::from_value(&ret_val).scalar_snapshot(),
+            Some(ScalarSnapshot::NullContainer(STRING))
+        );
+    }
+
+    #[test]
+    fn value_default_and_unknown_match() {
+        let d = Value::default();
+        let u = Value::unknown();
+        assert_eq!(d.kind(), UNKNOWN);
+        assert_eq!(d.lock(), 0);
+        assert_eq!(d.scalar_snapshot(), Some(ScalarSnapshot::Unknown));
+        assert_eq!(u.scalar_snapshot(), Some(ScalarSnapshot::Unknown));
+    }
+
+    #[test]
+    fn resolve_blob_remove_bounds() {
+        assert_eq!(resolve_blob_index(5, 0), Ok(0));
+        assert_eq!(resolve_blob_index(5, -1), Ok(4));
+        assert_eq!(resolve_blob_index(5, 5), Err(5));
+        assert_eq!(resolve_blob_index(5, -6), Err(-1));
+        assert_eq!(resolve_blob_index(0, 0), Err(0));
+
+        assert_eq!(resolve_blob_remove_end(5, 1, 3), Ok(3));
+        assert_eq!(resolve_blob_remove_end(5, 2, -1), Ok(4));
+        assert_eq!(resolve_blob_remove_end(5, 3, 1), Err(1));
+        assert_eq!(resolve_blob_remove_end(5, 1, 5), Err(5));
+        assert_eq!(resolve_blob_remove_end(5, 1, -6), Err(-1));
+    }
+
+    #[test]
+    fn bool_or_special_name_and_list_defaults_match_abi() {
+        assert_eq!(bool_or_special_name(BOOL, 0), Some(&b"v:false\0"[..]));
+        assert_eq!(bool_or_special_name(BOOL, 1), Some(&b"v:true\0"[..]));
+        assert_eq!(bool_or_special_name(SPECIAL, 0), Some(&b"v:null\0"[..]));
+        assert_eq!(bool_or_special_name(BOOL, 2), None);
+        assert_eq!(bool_or_special_name(NUMBER, 0), None);
+    }
+
+    #[test]
+    fn value_scalar_methods_preserve_invariants() {
+        let mut src = Value::from_scalar(ScalarSnapshot::Number(77), 1);
+        let mut dst = Value::unknown();
+        src.clone_into(&mut dst);
+        assert_eq!(dst.lock(), 0);
+        assert_eq!(dst.scalar_snapshot(), Some(ScalarSnapshot::Number(77)));
+
+        src.set_empty_string();
+        assert_eq!(
+            src.scalar_snapshot(),
+            Some(ScalarSnapshot::NullContainer(STRING))
+        );
+        src.set_number(-9);
+        assert_eq!(src.scalar_snapshot(), Some(ScalarSnapshot::Number(-9)));
+    }
+
+    #[test]
+    fn number_conversion_error_and_scalar_get_number() {
+        assert_eq!(
+            number_conversion_error(LIST),
+            Some(c"E745: Using a List as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(DICT),
+            Some(c"E728: Using a Dictionary as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(FLOAT),
+            Some(c"E805: Using a Float as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(BLOB),
+            Some(c"E974: Using a Blob as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(FUNC),
+            Some(c"E703: Using a Funcref as a Number")
+        );
+        assert_eq!(
+            number_conversion_error(PARTIAL),
+            Some(c"E703: Using a Funcref as a Number")
+        );
+        assert_eq!(number_conversion_error(NUMBER), None);
+        assert_eq!(number_conversion_error(STRING), None);
+        assert_eq!(number_conversion_error(99), None);
+
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::Number(-42), 0).get_number(None),
+            -42
+        );
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::Bool(1), 0).get_number(None),
+            1
+        );
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::Bool(0), 0).get_number(None),
+            0
+        );
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::Special(0), 0).get_number(None),
+            0
+        );
+        assert_eq!(
+            Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0).get_number(None),
+            0
+        );
+    }
+
+    #[test]
+    fn a_scope_that_begins_again_has_no_lock() {
+        let dict = Dict::permanent_scope(1);
+        dict.lock.set(1);
+        dict.variable_locked.set(true);
+        dict.begin_scope(2);
+        assert_eq!((dict.lock.get(), dict.scope.get()), (0, 2));
+        assert!(!dict.variable_locked.get());
+    }
+
+    #[test]
+    fn a_known_variable_with_a_new_value_is_not_locked() {
+        let dict = OwnedDict::new();
+        assert!(
+            dict.add_item(b"000", Value::number(1), DictItem::FIXED)
+                .is_ok()
+        );
+        let at = dict.place_of(b"000").expect("it was added");
+        dict.set_flag_at(at, DictItem::LOCKED, true);
+        let old = dict.replace_known(b"000", Value::number(2));
+        assert_eq!(old.and_then(|value| value.as_number()), Some(1));
+        let state = dict.state_at(at).unwrap_or_default();
+        assert_eq!(state.flags, DictItem::FIXED);
+    }
+
+    #[test]
+    fn string_conversion_error_and_safe_str_bytes() {
+        assert_eq!(
+            string_conversion_error(UNKNOWN),
+            Some(c"E908: Using an invalid value as a String")
+        );
+        assert_eq!(
+            string_conversion_error(LIST),
+            Some(c"E730: Using a List as a String")
+        );
+        assert_eq!(
+            string_conversion_error(DICT),
+            Some(c"E731: Using a Dictionary as a String")
+        );
+        assert_eq!(
+            string_conversion_error(BLOB),
+            Some(c"E976: Using a Blob as a String")
+        );
+        assert_eq!(string_conversion_error(STRING), None);
+        assert_eq!(string_conversion_error(NUMBER), None);
+
+        let mut buf = [0u8; 65];
+        let num = Value::from_scalar(ScalarSnapshot::Number(-12345), 0);
+        assert_eq!(
+            ValueRef::from_value(&num).str_bytes(&mut buf),
+            Some(&b"-12345"[..])
+        );
+        let b_true = Value::from_scalar(ScalarSnapshot::Bool(1), 0);
+        assert_eq!(
+            ValueRef::from_value(&b_true).str_bytes(&mut buf),
+            Some(&b"v:true"[..])
+        );
+        let b_false = Value::from_scalar(ScalarSnapshot::Bool(0), 0);
+        assert_eq!(
+            ValueRef::from_value(&b_false).str_bytes(&mut buf),
+            Some(&b"v:false"[..])
+        );
+        let null_val = Value::from_scalar(ScalarSnapshot::Special(0), 0);
+        assert_eq!(
+            ValueRef::from_value(&null_val).str_bytes(&mut buf),
+            Some(&b"v:null"[..])
+        );
+        let empty_str = Value::from_scalar(ScalarSnapshot::NullContainer(STRING), 0);
+        assert_eq!(
+            ValueRef::from_value(&empty_str).str_bytes(&mut buf),
+            Some(&b""[..])
+        );
     }
 }

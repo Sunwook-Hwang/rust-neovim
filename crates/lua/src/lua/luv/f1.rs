@@ -3,15 +3,12 @@
 //! D's `crates/core/src/lua/luv/mod.rs` calls `f1::register(l)` once with the
 //! `luv` module table on top of the Lua stack.
 
-use crate::ffi::luajit;
-use crate::lua::converter::State;
-
 use super::{
-    Method, async_handle, check, constants, dns, idle, loop_api, misc, poll, prepare,
-    register_functions, tcp, thread, timer, udp, work, wtf8,
+    LuvStack, SafeMethod, async_handle, check, constants, dns, idle, loop_api, misc, poll, prepare,
+    tcp, thread, timer, udp, work, wtf8,
 };
 
-const STATELESS_FUNCTIONS: &[Method] = &[
+const STATELESS_SAFE_FUNCTIONS: &[SafeMethod] = &[
     (c"translate_sys_error", constants::luv_translate_sys_error),
     (c"version", misc::luv_version),
     (c"version_string", misc::luv_version_string),
@@ -74,29 +71,54 @@ const STATELESS_FUNCTIONS: &[Method] = &[
 ];
 
 /// Register all `f1`-owned `luv` tables, metatables, and module functions.
-///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        constants::push_constants_table(l);
-        luajit::lua_setfield(l, -2, c"constants".as_ptr().cast());
-        constants::push_errno_table(l);
-        luajit::lua_setfield(l, -2, c"errno".as_ptr().cast());
+const F1_SAFE_HANDLE_MODULES: &[(
+    super::HandleKind,
+    &[super::SafeMethod],
+    &[super::SafeMethod],
+)] = &[
+    (super::HandleKind::Timer, timer::METHODS, timer::FUNCTIONS),
+    (super::HandleKind::Idle, idle::METHODS, idle::FUNCTIONS),
+    (super::HandleKind::Check, check::METHODS, check::FUNCTIONS),
+    (
+        super::HandleKind::Prepare,
+        prepare::METHODS,
+        prepare::FUNCTIONS,
+    ),
+    (
+        super::HandleKind::Async,
+        async_handle::METHODS,
+        async_handle::FUNCTIONS,
+    ),
+    (super::HandleKind::Poll, poll::METHODS, poll::FUNCTIONS),
+    (super::HandleKind::Udp, udp::METHODS, udp::FUNCTIONS),
+];
 
-        register_functions(l, STATELESS_FUNCTIONS);
-        timer::register(l);
-        idle::register(l);
-        check::register(l);
-        prepare::register(l);
-        async_handle::register(l);
-        poll::register(l);
-        loop_api::register(l);
-        tcp::register(l);
-        udp::register(l);
-        dns::register(l);
-        work::register(l);
-        thread::register(l);
+pub(super) fn register(s: LuvStack) {
+    constants::push_constants_table(s);
+    s.set_field(-2, c"constants");
+    constants::push_errno_table(s);
+    s.set_field(-2, c"errno");
+
+    s.register_safe_functions(STATELESS_SAFE_FUNCTIONS);
+    s.register_safe_functions(loop_api::FUNCTIONS);
+    work::register(s);
+    for &(kind, methods, functions) in F1_SAFE_HANDLE_MODULES {
+        super::handle::register_metatable(s, kind, methods);
+        s.register_safe_functions(functions);
+    }
+    super::stream::register_metatable(s, super::HandleKind::Tcp, tcp::METHODS);
+    s.register_safe_functions(tcp::FUNCTIONS);
+    s.register_safe_functions(dns::FUNCTIONS);
+    thread::register(s);
+}
+
+#[cfg(test)]
+mod f1_module_spec_tests {
+    use super::{F1_SAFE_HANDLE_MODULES, loop_api};
+
+    #[test]
+    fn f1_module_specs_match_kind_invariants() {
+        assert!(!loop_api::FUNCTIONS.is_empty());
+        assert_eq!(F1_SAFE_HANDLE_MODULES.len(), 7);
     }
 }

@@ -1,85 +1,75 @@
 //! Rust `luv` libuv thread-pool work queue (`uv.new_work`, `uv.queue_work`).
 
 use super::posix as libc;
+use core::cell::RefCell;
 use core::ffi::c_void;
-use core::ptr;
-use std::sync::{Arc, Mutex};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
-use crate::ffi::{libc_ext, libuv, luajit};
-use crate::lua::converter::State;
-
+use super::native::{self as uv, Done, Req};
+use super::request::Request;
 use super::thread_arg::{
     ThreadArg, capture_args, clear_pushed_userdata, push_args, raise_arg_error, release_parent_refs,
 };
 use super::{
-    FUNCTION, LuaRef, Method, NOREF, REGISTRY, ReqKind, context, error,
+    FUNCTION, LuaRef, LuvStack, NOREF, REGISTRY, ReqKind, SafeMethod, context,
     hooks::{NO_EXIT, WorkerVm},
 };
+use crate::lua::stack::{LuaStack, print_error};
 
 static WORK_POOL_KEY: u8 = 0;
 
 const WORK_CTX_MT: &core::ffi::CStr = c"luv_work_ctx";
+const WORK_POOL_MT: &core::ffi::CStr = c"luv_work_pool";
 
-pub(super) const FUNCTIONS: &[Method] =
+pub(super) const FUNCTIONS: &[SafeMethod] =
     &[(c"new_work", luv_new_work), (c"queue_work", luv_queue_work)];
 
 /// Register `luv_work_ctx` metatable and module functions.
-///
-/// # Safety
-/// `l` must be a valid Lua state with the `luv` module table at the top of the stack.
-pub(super) unsafe fn register(l: *mut State) {
-    // SAFETY: Caller guarantees `l` is valid with module table at stack top.
-    unsafe {
-        register_pool(l);
-        super::new_metatable(l, WORK_CTX_MT);
-        luajit::lua_pushcclosure(l, luv_work_ctx_gc, 0);
-        luajit::lua_setfield(l, -2, c"__gc".as_ptr().cast());
-        luajit::lua_pushcclosure(l, luv_work_ctx_tostring, 0);
-        luajit::lua_setfield(l, -2, c"__tostring".as_ptr().cast());
-        luajit::lua_createtable(l, 0, 1);
-        luajit::lua_pushcclosure(l, luv_queue_work, 0);
-        luajit::lua_setfield(l, -2, c"queue".as_ptr().cast());
-        luajit::lua_setfield(l, -2, c"__index".as_ptr().cast());
-        luajit::lua_settop(l, -2);
-        super::register_functions(l, FUNCTIONS);
-    }
+pub(super) fn register(s: LuvStack) {
+    register_pool(s);
+    s.new_metatable(WORK_CTX_MT);
+    s.register_safe_functions(&[
+        (c"__gc", luv_work_ctx_gc),
+        (c"__tostring", luv_work_ctx_tostring),
+    ]);
+    s.create_table(0, 1);
+    s.register_safe_functions(&[(c"queue", luv_queue_work)]);
+    s.set_field(-2, c"__index");
+    s.pop(1);
+    s.register_safe_functions(FUNCTIONS);
 }
 
 #[derive(Default)]
-struct WorkerPool(Mutex<Vec<(usize, WorkerVm)>>);
+struct WorkerPool(Mutex<Vec<(usize, Arc<Mutex<WorkerVm>>)>>);
 
 impl WorkerPool {
-    fn state(&self) -> Option<*mut State> {
+    fn vm(&self) -> Option<Arc<Mutex<WorkerVm>>> {
         let thread = crate::runtime_rs::uv::native::thread::uv_thread_self();
-        let cached = self
+        if let Some(vm) = self
             .0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(PoisonError::into_inner)
             .iter()
             .find(|(owner, _)| *owner == thread)
-            .map(|(_, vm)| vm.state());
-        if cached.is_some() {
-            return cached;
+            .map(|(_, vm)| Arc::clone(vm))
+        {
+            return Some(vm);
         }
 
-        let vm = WorkerVm::acquire()?;
-        let state = vm.state();
+        let vm = Arc::new(Mutex::new(WorkerVm::acquire()?));
         self.0
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((thread, vm));
-        Some(state)
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((thread, Arc::clone(&vm)));
+        Some(vm)
     }
 }
 
-type PoolOwner = Option<Arc<WorkerPool>>;
+type PoolOwner = Arc<WorkerPool>;
 
-unsafe extern "C-unwind" fn pool_gc(l: *mut State) -> i32 {
-    // SAFETY: The module-installed finalizer receives its registry userdata.
-    unsafe {
-        let pool = luajit::lua_touserdata(l, 1).cast::<PoolOwner>();
-        drop((*pool).take());
-    }
+fn pool_gc(s: LuvStack) -> i32 {
+    drop(s.inner().take_boxed::<PoolOwner>(1, WORK_POOL_MT));
     0
 }
 
@@ -87,29 +77,28 @@ fn pool_key() -> *mut c_void {
     (&raw const WORK_POOL_KEY).cast_mut().cast()
 }
 
-unsafe fn register_pool(l: *mut State) {
-    // SAFETY: The live Lua registry provides aligned storage and owns the Arc.
-    unsafe {
-        luajit::lua_pushlightuserdata(l, pool_key());
-        let pool = luajit::lua_newuserdata(l, size_of::<PoolOwner>()).cast::<PoolOwner>();
-        pool.write(Some(Arc::new(WorkerPool::default())));
-        luajit::lua_createtable(l, 0, 1);
-        super::register_functions(l, &[(c"__gc", pool_gc)]);
-        luajit::lua_setmetatable(l, -2);
-        luajit::lua_rawset(l, REGISTRY);
+fn register_pool(s: LuvStack) {
+    let lua = s.inner();
+    if lua.new_metatable(WORK_POOL_MT) {
+        s.register_safe_functions(&[(c"__gc", pool_gc)]);
     }
+    lua.pop(1);
+    lua.push_lightuserdata(pool_key());
+    lua.push_boxed(Arc::new(WorkerPool::default()), WORK_POOL_MT);
+    lua.raw_set(REGISTRY);
 }
 
-unsafe fn pool_for(l: *mut State) -> Option<Arc<WorkerPool>> {
-    // SAFETY: This module initialized and rooted the owner at the private registry key.
-    unsafe {
-        luajit::lua_pushlightuserdata(l, pool_key());
-        luajit::lua_rawget(l, REGISTRY);
-        let pool = luajit::lua_touserdata(l, -1).cast::<PoolOwner>();
-        let owned = pool.as_ref().and_then(|owner| owner.clone());
-        luajit::lua_settop(l, -2);
-        owned
-    }
+fn pool_for(s: LuvStack) -> Option<Arc<WorkerPool>> {
+    let lua = s.inner();
+    lua.push_lightuserdata(pool_key());
+    lua.raw_get(REGISTRY);
+    let owned = if lua.type_at(-1) == 7 {
+        lua.with_boxed_mut::<PoolOwner, _>(-1, WORK_POOL_MT, |pool| Arc::clone(pool))
+    } else {
+        None
+    };
+    lua.pop(1);
+    owned
 }
 
 struct WorkCtx {
@@ -124,235 +113,245 @@ struct WorkPayload {
     args: Vec<ThreadArg>,
     arg_refs: Vec<LuaRef>,
     rets: Vec<ThreadArg>,
-    owner_ctx: *mut super::LuvCtx,
+    owner_ctx: super::Ctx,
     work_ctx_ref: LuaRef,
 }
 
-// SAFETY: `owner_ctx` is only dereferenced on the owning event-loop thread in `after_work_cb`.
-unsafe impl Send for WorkPayload {}
+/// Process-wide table of in-flight work payloads shared between the owning loop thread
+/// and the libuv worker thread pool, keyed by `uv_work_t` address.
+static LIVE_WORK_PAYLOADS: OnceLock<Mutex<BTreeMap<usize, Arc<Mutex<WorkPayload>>>>> =
+    OnceLock::new();
 
-unsafe extern "C" fn dump_writer(
-    _l: *mut State,
-    p: *const c_void,
-    sz: usize,
-    ud: *mut c_void,
-) -> i32 {
-    // SAFETY: `ud` is `&mut Vec<u8>` owned by `dump_lua_function`; `p` is valid for `sz` bytes.
-    unsafe {
-        let buf = &mut *ud.cast::<Vec<u8>>();
-        if sz > 0 && !p.is_null() {
-            buf.extend_from_slice(core::slice::from_raw_parts(p.cast::<u8>(), sz));
-        }
-    }
-    0
+fn live_work_payloads() -> &'static Mutex<BTreeMap<usize, Arc<Mutex<WorkPayload>>>> {
+    LIVE_WORK_PAYLOADS.get_or_init(|| Mutex::new(BTreeMap::new()))
+}
+
+thread_local! {
+    /// Owns the libuv `Request` storage for each in-flight `uv_queue_work` on its owning loop thread.
+    static LIVE_WORK_REQS: RefCell<BTreeMap<usize, Request>> = const { RefCell::new(BTreeMap::new()) };
 }
 
 /// Dump the Lua function at `index` into bytecode bytes.
-///
-/// # Safety
-/// `l` must be a valid Lua state with a Lua function at `index`.
-pub(super) unsafe fn dump_lua_function(l: *mut State, index: i32) -> Result<Vec<u8>, ()> {
-    // SAFETY: `l` is a valid Lua state; `lua_pushvalue` puts the function on top for `lua_dump`.
-    unsafe {
-        if luajit::lua_isstring(l, index) != 0 {
-            let mut size = 0;
-            let data = luajit::lua_tolstring(l, index, &mut size);
-            return Ok(core::slice::from_raw_parts(data, size).to_vec());
-        }
-        luajit::luaL_checktype(l, index, 6);
-        luajit::lua_pushvalue(l, index);
-        let mut bytes = Vec::new();
-        let ret = luajit::lua_dump(l, dump_writer, (&raw mut bytes).cast());
-        luajit::lua_settop(l, -2);
-        if ret != 0 {
-            return Err(());
-        }
-        Ok(bytes)
+pub(super) fn dump_lua_function(s: LuvStack, index: i32) -> Vec<u8> {
+    if s.is_string(index) {
+        return s.bytes_at(index).to_vec();
     }
+    if s.type_at(index) < 0 && s.get_top() + 1 == index {
+        s.push_nil(); // luv names a missing function nil
+    }
+    s.check_type(index, 6);
+    s.inner()
+        .dump_function(index)
+        .unwrap_or_else(|()| s.raise_error("Error: unable to dump given function"))
 }
 
-unsafe extern "C-unwind" fn luv_work_ctx_tostring(l: *mut State) -> i32 {
-    // SAFETY: Lua checks the userdata whose address is formatted as an opaque pointer.
-    unsafe {
-        let ud = luajit::luaL_checkudata(l, 1, WORK_CTX_MT.as_ptr().cast());
-        luajit::lua_pushfstring(l, c"luv_work_ctx_t: %p".as_ptr().cast(), ud);
-    }
+fn luv_work_ctx_tostring(s: LuvStack) -> i32 {
+    let ud = s.inner().check_udata(1, WORK_CTX_MT);
+    let formatted = format!("luv_work_ctx_t: {ud:p}");
+    s.push_bytes(formatted.as_bytes());
     1
 }
 
-unsafe extern "C-unwind" fn luv_work_ctx_gc(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state with a `luv_work_ctx` userdata at index 1.
-    unsafe {
-        let ud = luajit::luaL_checkudata(l, 1, WORK_CTX_MT.as_ptr().cast()).cast::<*mut WorkCtx>();
-        if !(*ud).is_null() {
-            let boxed = Box::from_raw(*ud);
-            *ud = ptr::null_mut();
-            if boxed.after_cb != NOREF {
-                luajit::luaL_unref(l, REGISTRY, boxed.after_cb);
-            }
-        }
-        0
-    }
-}
-
-unsafe extern "C-unwind" fn luv_new_work(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state; arg 1 is worker fn, arg 2 is after-work fn.
-    unsafe {
-        let Ok(code) = dump_lua_function(l, 1) else {
-            luajit::luaL_argerror(l, 1, c"failed to dump work function".as_ptr().cast());
-            return 0;
-        };
-        luajit::luaL_checktype(l, 2, FUNCTION);
-        luajit::lua_pushvalue(l, 2);
-        let after_cb = luajit::luaL_ref(l, REGISTRY);
-
-        let ud =
-            luajit::lua_newuserdata(l, core::mem::size_of::<*mut WorkCtx>()).cast::<*mut WorkCtx>();
-        let ctx = Box::into_raw(Box::new(WorkCtx {
-            code: Arc::new(code),
-            after_cb,
-        }));
-        ud.write(ctx);
-        luajit::lua_getfield(l, REGISTRY, WORK_CTX_MT.as_ptr().cast());
-        luajit::lua_setmetatable(l, -2);
-        1
-    }
-}
-
-unsafe extern "C-unwind" fn work_call(l: *mut State) -> i32 {
-    // SAFETY: The protected wrapper supplies the still-owned request, and Lua
-    // executes in the VM assigned exclusively to this libuv worker thread.
-    unsafe {
-        let request = luajit::lua_touserdata(l, 1);
-        let payload = &mut *libuv::uv_req_get_data(request).cast::<WorkPayload>();
-        luajit::lua_settop(l, 0);
-
-        let code = &payload.code;
-        luajit::lua_pushlstring(l, code.as_ptr(), code.len());
-        luajit::lua_rawget(l, REGISTRY);
-        if luajit::lua_type(l, -1) != FUNCTION {
-            luajit::lua_settop(l, -2);
-            if luajit::luaL_loadbuffer(l, code.as_ptr(), code.len(), c"=pool".as_ptr().cast()) != 0
-            {
-                let message = luajit::lua_tolstring(l, -1, ptr::null_mut());
-                libc_ext::fprintf(
-                    libc_ext::stderr,
-                    c"Uncaught Error in work callback: %s\n".as_ptr().cast(),
-                    message,
-                );
-                return luajit::lua_error(l);
-            }
-            luajit::lua_pushlstring(l, code.as_ptr(), code.len());
-            luajit::lua_pushvalue(l, -2);
-            luajit::lua_rawset(l, REGISTRY);
-        }
-
-        let (nargs, cloned) = push_args(l, &payload.args);
-        let vm_ctx = context(l);
-        let completed = (*vm_ctx)
-            .thread_pcall
-            .is_some_and(|pcall| pcall(l, nargs, -1, NO_EXIT) >= 0);
-        let captured = completed.then(|| capture_args(l, 1, luajit::lua_gettop(l), false));
-        clear_pushed_userdata(l, &cloned);
-        drop(cloned);
-        match captured {
-            Some(Ok(values)) => payload.rets = values.args,
-            Some(Err((kind, position))) => return raise_arg_error(l, kind, position),
-            None => {}
-        }
+fn luv_work_ctx_gc(s: LuvStack) -> i32 {
+    if let Some(boxed) = s.inner().take_boxed::<WorkCtx>(1, WORK_CTX_MT)
+        && boxed.after_cb != NOREF
+    {
+        s.inner().unref_registry(REGISTRY, boxed.after_cb);
     }
     0
 }
 
-unsafe extern "C" fn work_worker_cb(raw_req: *mut c_void) {
-    // SAFETY: The queued request roots the pool and its payload until completion.
-    // Lua errors are handled by the worker VM's protected C-call hook.
-    unsafe {
-        let payload = libuv::uv_req_get_data(raw_req).cast::<WorkPayload>();
-        if payload.is_null() {
-            return;
+fn luv_new_work(s: LuvStack) -> i32 {
+    let code = dump_lua_function(s, 1);
+    s.check_type(2, FUNCTION);
+    s.push_value(2);
+    let after_cb = s.ref_registry();
+    s.inner().push_boxed(
+        WorkCtx {
+            code: Arc::new(code),
+            after_cb,
+        },
+        WORK_CTX_MT,
+    );
+    1
+}
+
+extern "C-unwind" fn work_call(lua: LuaStack) -> i32 {
+    let s = LuvStack::from_lua(lua);
+    let req_addr = s.inner().to_userdata(1).addr();
+    let Some(entry) = live_work_payloads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&req_addr)
+        .cloned()
+    else {
+        return 0;
+    };
+    let (code, args) = {
+        let mut payload = entry.lock().unwrap_or_else(PoisonError::into_inner);
+        (
+            Arc::clone(&payload.code),
+            core::mem::take(&mut payload.args),
+        )
+    };
+    s.set_top(0);
+
+    s.push_bytes(&code);
+    s.raw_get(REGISTRY);
+    if s.type_at(-1) != FUNCTION {
+        s.pop(1);
+        if s.inner().load_buffer(&code, c"=pool") != 0 {
+            print_error(&[b"Uncaught Error in work callback: ", s.bytes_at(-1)]);
+            s.inner().rethrow_error();
         }
-        if let Some(l) = (*payload).pool.state() {
-            let ctx = context(l);
-            if let Some(pcall) = (*ctx).thread_cpcall {
-                pcall(l, work_call, raw_req, NO_EXIT);
+        s.push_bytes(&code);
+        s.push_value(-2);
+        s.raw_set(REGISTRY);
+    }
+
+    let (nargs, cloned) = push_args(s, &args);
+    let completed = super::with_ctx(s, |ctx| ctx.thread_pcall)
+        .is_some_and(|pcall| pcall(lua, nargs, -1, NO_EXIT) >= 0);
+    let captured = completed.then(|| capture_args(s, 1, s.get_top(), false));
+    clear_pushed_userdata(s, &cloned);
+    drop(cloned);
+    match captured {
+        Some(Ok(values)) => {
+            entry.lock().unwrap_or_else(PoisonError::into_inner).rets = values.args;
+        }
+        Some(Err((kind, position))) => raise_arg_error(s, kind, position),
+        None => {}
+    }
+    0
+}
+
+extern "C-unwind" fn work_worker_cb(req: Req<'_>) {
+    let Some(entry) = live_work_payloads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&req.as_ptr().addr())
+        .cloned()
+    else {
+        return;
+    };
+    let pool = Arc::clone(&entry.lock().unwrap_or_else(PoisonError::into_inner).pool);
+    if let Some(vm_lock) = pool.vm() {
+        let vm = vm_lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let lua = vm.stack();
+        let ctx = context(LuvStack::from_lua(lua));
+        struct UnbindCtx(super::Ctx);
+        impl Drop for UnbindCtx {
+            fn drop(&mut self) {
+                super::forget_ctx(self.0);
             }
+        }
+        let _unbind = UnbindCtx(ctx);
+        if let Some(pcall) = ctx.get().thread_cpcall {
+            pcall(lua, work_call, req.as_ptr(), NO_EXIT);
         }
     }
 }
 
-unsafe extern "C" fn after_work_cb(raw_req: *mut c_void, _status: i32) {
-    // SAFETY: Called on the owning event-loop thread; `Box<WorkPayload>` and `raw_req` are freed here.
-    unsafe {
-        let payload_ptr = libuv::uv_req_get_data(raw_req).cast::<WorkPayload>();
-        libc_ext::free(raw_req);
-        if payload_ptr.is_null() {
-            return;
+extern "C-unwind" fn after_work_cb(done: Done<'_>, _status: i32) {
+    let addr = done.address();
+    let _ = LIVE_WORK_REQS.try_with(|reqs| {
+        if let Ok(mut reqs) = reqs.try_borrow_mut()
+            && let Some(req) = reqs.remove(&addr)
+        {
+            req.finish(&done);
         }
-        let payload = Box::from_raw(payload_ptr);
-        let l = (*payload.owner_ctx).state;
-        if payload.after_cb != NOREF {
-            luajit::lua_rawgeti(l, REGISTRY, payload.after_cb);
-            let (nrets, cloned) = push_args(l, &payload.rets);
-            if let Some(pcall) = (*payload.owner_ctx).event_pcall {
-                pcall(l, nrets, 0, 0);
-            }
-            clear_pushed_userdata(l, &cloned);
-        }
-        release_parent_refs(l, &payload.arg_refs);
-        if payload.work_ctx_ref != NOREF {
-            luajit::luaL_unref(l, REGISTRY, payload.work_ctx_ref);
-        }
+    });
+    let Some(entry) = live_work_payloads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&addr)
+    else {
+        return;
+    };
+    let (owner_ctx, after_cb, rets, arg_refs, work_ctx_ref) = {
+        let mut payload = entry.lock().unwrap_or_else(PoisonError::into_inner);
+        (
+            payload.owner_ctx,
+            payload.after_cb,
+            core::mem::take(&mut payload.rets),
+            core::mem::take(&mut payload.arg_refs),
+            payload.work_ctx_ref,
+        )
+    };
+    let ctx = owner_ctx.get();
+    let s = ctx.state;
+    if after_cb != NOREF {
+        s.raw_geti(REGISTRY, after_cb);
+        let (nrets, cloned) = push_args(s, &rets);
+        ctx.call_event(nrets);
+        clear_pushed_userdata(s, &cloned);
+    }
+    release_parent_refs(s, &arg_refs);
+    if work_ctx_ref != NOREF {
+        s.inner().unref_registry(REGISTRY, work_ctx_ref);
     }
 }
 
-unsafe extern "C-unwind" fn luv_queue_work(l: *mut State) -> i32 {
-    // SAFETY: `l` is a valid Lua state with `luv_work_ctx` at index 1.
-    unsafe {
-        let ctx = context(l);
-        let ud = luajit::luaL_checkudata(l, 1, WORK_CTX_MT.as_ptr().cast()).cast::<*mut WorkCtx>();
-        if (*ud).is_null() {
-            return error(l, -libc::EINVAL);
-        }
-        let work_ctx = &**ud;
-        let top = luajit::lua_gettop(l);
-        let captured = match capture_args(l, 2, top, true) {
-            Ok(values) => values,
-            Err((kind, position)) => return raise_arg_error(l, kind, position),
-        };
-        let Some(pool) = pool_for(l) else {
-            release_parent_refs(l, &captured.parent_refs);
-            return error(l, -libc::EINVAL);
-        };
-        let raw_req = libc_ext::malloc(libuv::uv_req_size(ReqKind::Work as i32));
-        if raw_req.is_null() {
-            release_parent_refs(l, &captured.parent_refs);
-            return error(l, -libc::ENOMEM);
-        }
-        luajit::lua_pushvalue(l, 1);
-        let work_ctx_ref = luajit::luaL_ref(l, REGISTRY);
-        let payload = Box::into_raw(Box::new(WorkPayload {
-            pool,
-            code: Arc::clone(&work_ctx.code),
-            after_cb: work_ctx.after_cb,
-            args: captured.args,
-            arg_refs: captured.parent_refs,
-            rets: Vec::new(),
-            owner_ctx: ctx,
-            work_ctx_ref,
-        }));
-        libuv::uv_req_set_data(raw_req, payload.cast());
-        let ret = libuv::uv_queue_work((*ctx).loop_, raw_req, work_worker_cb, after_work_cb);
-        if ret < 0 {
-            let reclaimed = Box::from_raw(payload);
-            release_parent_refs(l, &reclaimed.arg_refs);
-            if reclaimed.work_ctx_ref != NOREF {
-                luajit::luaL_unref(l, REGISTRY, reclaimed.work_ctx_ref);
+fn luv_queue_work(s: LuvStack) -> i32 {
+    let Some((code, after_cb)) = s
+        .inner()
+        .with_boxed_mut::<WorkCtx, _>(1, WORK_CTX_MT, |wc| (Arc::clone(&wc.code), wc.after_cb))
+    else {
+        return s.push_error(-libc::EINVAL);
+    };
+    let top = s.get_top();
+    let captured = match capture_args(s, 2, top, true) {
+        Ok(values) => values,
+        Err((kind, position)) => raise_arg_error(s, kind, position),
+    };
+    let Some(pool) = pool_for(s) else {
+        release_parent_refs(s, &captured.parent_refs);
+        return s.push_error(-libc::EINVAL);
+    };
+    let ctx = context(s);
+    let loop_ = ctx.get().open_loop(s);
+    s.push_value(1);
+    let work_ctx_ref = s.ref_registry();
+
+    let request = Request::new(ReqKind::Work);
+    let req_addr = request.native().as_ptr().addr();
+    live_work_payloads()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(
+            req_addr,
+            Arc::new(Mutex::new(WorkPayload {
+                pool,
+                code,
+                after_cb,
+                args: captured.args,
+                arg_refs: captured.parent_refs,
+                rets: Vec::new(),
+                owner_ctx: ctx,
+                work_ctx_ref,
+            })),
+        );
+
+    let ret = request.submit(|r| uv::uv_queue_work(loop_, r, work_worker_cb, after_work_cb));
+    if ret < 0 {
+        if let Some(entry) = live_work_payloads()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&req_addr)
+        {
+            let payload = entry.lock().unwrap_or_else(PoisonError::into_inner);
+            release_parent_refs(s, &payload.arg_refs);
+            if payload.work_ctx_ref != NOREF {
+                s.inner().unref_registry(REGISTRY, payload.work_ctx_ref);
             }
-            libc_ext::free(raw_req);
-            return error(l, ret);
         }
-        luajit::lua_pushboolean(l, 1);
-        1
+        return s.push_error(ret);
     }
+    let _ = LIVE_WORK_REQS.try_with(|reqs| {
+        if let Ok(mut reqs) = reqs.try_borrow_mut() {
+            reqs.insert(req_addr, request);
+        }
+    });
+    s.push_bool(true);
+    1
 }

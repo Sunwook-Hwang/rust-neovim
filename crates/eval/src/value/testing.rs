@@ -1,982 +1,893 @@
 //! Vimscript assertions retain Native diagnostics and reentrant command state.
 use super::*;
+use crate::value::arg_check::ArgType;
+use crate::value::execution_stack::{self, SourceName};
+use crate::value::expression::evaluator::{encode, pattern_match};
+use crate::value::shared::OwnedDict;
+use core::ffi::CStr;
+use reovim_base::heap_text::HeapText;
+use std::ffi::CString;
 mod retired;
-unsafe fn fail(
-    args: *mut Value,
-    message: *const u8,
-    expected: *mut Value,
-    actual: *mut Value,
-    kind: i32,
-) -> i32 {
-    unsafe {
-        let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-        reovim_testing_prepare(array.as_mut_ptr());
-        reovim_testing_fill(array.as_mut_ptr(), args, message, expected, actual, kind);
-        retired::assert_error(array.as_mut_ptr());
-        garray::reovim_ga_clear((&raw const retired::reovim_array_host), array.as_mut_ptr());
-        1
+
+const EQUALFILE_ERROR_MAX_BYTES: usize = 1024;
+
+fn matches_expected_bool(arg: ValueRef<'_>, truth: bool) -> bool {
+    match arg.scalar_snapshot() {
+        Some(ScalarSnapshot::Number(n)) => (n != 0) == truth,
+        Some(ScalarSnapshot::Bool(b)) => b == i32::from(truth),
+        _ => false,
     }
 }
-/// # Safety
-/// Assertion arguments and the shared Native value host are live on this thread.
-pub(super) unsafe fn reovim_testing_equal(args: *mut Value, kind: i32) -> i32 {
-    unsafe {
-        if reovim_tv_equal(
-            (&raw const retired::reovim_value_host),
-            args,
-            args.add(1),
-            false,
-        ) != (kind == 0)
-        {
-            fail(args.add(2), ptr::null(), args, args.add(1), kind)
-        } else {
-            0
-        }
-    }
+
+fn format_int_out_of_range(lower: i64, upper: i64, actual: i64) -> Option<String> {
+    (actual < lower || actual > upper).then(|| format!("range {lower} - {upper},"))
 }
-/// # Safety
-/// Argument values and diagnostic callbacks follow the Native assertion contract.
-pub(super) unsafe fn reovim_testing_match(args: *mut Value, kind: i32) -> i32 {
-    unsafe {
-        let mut first = [0; 65];
-        let mut second = [0; 65];
-        let pattern = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args,
-            first.as_mut_ptr(),
-        );
-        let text = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args.add(1),
-            second.as_mut_ptr(),
-        );
-        if !pattern.is_null()
-            && !text.is_null()
-            && expression::evaluator::reovim_pattern_match(
-                (&raw const retired::reovim_evaluator_host),
-                pattern,
-                text,
-                false,
-            ) != i32::from(kind == 2)
-        {
-            fail(args.add(2), ptr::null(), args, args.add(1), kind)
-        } else {
-            0
-        }
-    }
+
+/// What an assertion says about its two values.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Claim {
+    Equal,
+    NotEqual,
+    Match,
+    NotMatch,
+    /// `assert_fails()`: the wanted text stands in quotes.
+    Fails,
+    Other,
 }
-/// # Safety
-/// Values select initialized union fields; optional message is the next argument.
-pub(super) unsafe fn reovim_testing_bool(args: *mut Value, truth: bool) -> i32 {
-    unsafe {
-        let mut error = false;
-        if ((*args).kind != NUMBER
-            || (reovim_tv_get_number_chk(
-                (&raw const retired::reovim_value_host),
-                args,
-                &mut error,
-            ) == 0)
-                == truth
-            || error)
-            && ((*args).kind != BOOL || (*args).data.small != i32::from(truth))
-        {
-            fail(
-                args.add(1),
-                if truth { c"True" } else { c"False" }.as_ptr().cast(),
-                ptr::null_mut(),
-                args,
-                5,
-            )
-        } else {
-            0
-        }
-    }
+
+/// What an assertion wanted.
+#[derive(Clone, Copy)]
+enum Wanted<'a> {
+    Value(&'a Value),
+    Text(&'a [u8]),
 }
-/// # Safety
-/// Command execution may reenter; only raw Native state is retained across it.
-pub(super) unsafe fn reovim_testing_beeps(args: *mut Value, no_beep: bool) -> i32 {
-    unsafe {
-        let mut number = [0; 65];
-        let command = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args,
-            number.as_mut_ptr(),
-        );
-        let mut result = 0;
-        (*retired::called_vim_beep()) = false;
-        (*retired::suppress_errthrow()) = true;
-        (*retired::emsg_silent()) = 0;
-        retired::do_cmdline_cmd(command);
-        if if no_beep {
-            *retired::called_vim_beep()
-        } else {
-            !(*retired::called_vim_beep())
-        } {
-            let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-            reovim_testing_prepare(array.as_mut_ptr());
-            garray::reovim_ga_concat(
-                (&raw const retired::reovim_array_host),
-                array.as_mut_ptr(),
-                if no_beep {
-                    c"command did beep: "
-                } else {
-                    c"command did not beep: "
-                }
-                .as_ptr()
-                .cast(),
-            );
-            garray::reovim_ga_concat(
-                (&raw const retired::reovim_array_host),
-                array.as_mut_ptr(),
-                command,
-            );
-            retired::assert_error(array.as_mut_ptr());
-            garray::reovim_ga_clear((&raw const retired::reovim_array_host), array.as_mut_ptr());
-            result = 1;
-        }
-        (*retired::suppress_errthrow()) = false;
-        (*retired::emsg_on_display()) = false;
-        result
-    }
+
+/// Adds the message of a failed assertion to `v:errors`. `message` is the last argument, if there is one.
+fn fail(message: Option<&Value>, wanted: Wanted<'_>, actual: &Value, claim: Claim) -> i64 {
+    let mut msg = Vec::with_capacity(100);
+    reovim_testing_prepare(&mut msg);
+    reovim_testing_fill(&mut msg, message, wanted, actual, claim);
+    retired::assert_error(&msg);
+    1
 }
-/// # Safety
-/// Grow array is initialized and argument echo allocation uses the Native value allocator.
-pub(super) unsafe fn reovim_testing_append(
-    array: *mut GArray,
-    args: *mut Value,
-    command: *const u8,
-) {
-    unsafe {
-        if (*args.add(1)).kind != UNKNOWN && (*args.add(2)).kind != UNKNOWN {
-            let text = retired::reovim_testing_echo(args.add(2));
-            garray::reovim_ga_concat((&raw const retired::reovim_array_host), array, text);
-            crate::allocation::xfree(text.cast());
-        } else {
-            garray::reovim_ga_concat((&raw const retired::reovim_array_host), array, command);
-        }
+
+fn reovim_testing_equal(args: &[Value], claim: Claim) -> i64 {
+    if args[0].equals(&args[1], false) == (claim == Claim::Equal) {
+        return 0;
     }
+    fail(args.get(2), Wanted::Value(&args[0]), &args[1], claim)
 }
-/// # Safety
-/// Numeric values and diagnostic formats follow the Native assert_inrange contract.
-pub(super) unsafe fn reovim_testing_inrange(args: *mut Value) -> i32 {
-    unsafe {
-        let mut expected = [0u8; 200];
-        let mut error = false;
-        let outside;
-        if (*args).kind == FLOAT || (*args.add(1)).kind == FLOAT || (*args.add(2)).kind == FLOAT {
-            let lower = reovim_tv_get_float((&raw const retired::reovim_value_host), args);
-            let upper = reovim_tv_get_float((&raw const retired::reovim_value_host), args.add(1));
-            let actual = reovim_tv_get_float((&raw const retired::reovim_value_host), args.add(2));
-            outside = actual < lower || actual > upper;
-            if outside {
-                retired::reovim_testing_float_range(
-                    expected.as_mut_ptr(),
-                    expected.len(),
-                    lower,
-                    upper,
-                );
-            }
-        } else {
-            let lower =
-                reovim_tv_get_number_chk((&raw const retired::reovim_value_host), args, &mut error);
-            let upper = reovim_tv_get_number_chk(
-                (&raw const retired::reovim_value_host),
-                args.add(1),
-                &mut error,
-            );
-            let actual = reovim_tv_get_number_chk(
-                (&raw const retired::reovim_value_host),
-                args.add(2),
-                &mut error,
-            );
-            if error {
-                return 0;
-            }
-            outside = actual < lower || actual > upper;
-            if outside {
-                retired::reovim_testing_integer_range(
-                    expected.as_mut_ptr(),
-                    expected.len(),
-                    lower,
-                    upper,
-                );
-            }
-        }
-        if outside {
-            fail(
-                args.add(3),
-                expected.as_ptr(),
-                ptr::null_mut(),
-                args.add(2),
-                5,
-            )
-        } else {
-            0
-        }
-    }
-}
-macro_rules! builtin {
-    ($name:ident,($_h:ident,$args:ident,$ret:ident),$body:block) => {
-        /// # Safety
-        /// Native argument slots and result value remain live for the builtin call.
-        pub(super) unsafe fn $name($args: *mut Value, $ret: *mut Value) {
-            unsafe { $body }
-        }
+
+fn reovim_testing_match(args: &[Value], claim: Claim) -> i64 {
+    let (mut first, mut second) = ([0; 65], [0; 65]);
+    let pattern = args[0].text(&mut first);
+    let text = args[1].text(&mut second);
+    let (Some(pattern), Some(text)) = (pattern, text) else {
+        return 0;
     };
-}
-builtin!(reovim_testing_assert_equal, (h, args, ret), {
-    (*ret).data.number = reovim_testing_equal(args, 0) as i64;
-});
-builtin!(reovim_testing_assert_notequal, (h, args, ret), {
-    (*ret).data.number = reovim_testing_equal(args, 1) as i64;
-});
-builtin!(reovim_testing_assert_match, (h, args, ret), {
-    (*ret).data.number = reovim_testing_match(args, 2) as i64;
-});
-builtin!(reovim_testing_assert_notmatch, (h, args, ret), {
-    (*ret).data.number = reovim_testing_match(args, 3) as i64;
-});
-builtin!(reovim_testing_assert_true, (h, args, ret), {
-    (*ret).data.number = reovim_testing_bool(args, true) as i64;
-});
-builtin!(reovim_testing_assert_false, (h, args, ret), {
-    (*ret).data.number = reovim_testing_bool(args, false) as i64;
-});
-builtin!(reovim_testing_assert_beeps, (h, args, ret), {
-    (*ret).data.number = reovim_testing_beeps(args, false) as i64;
-});
-builtin!(reovim_testing_assert_nobeep, (h, args, ret), {
-    (*ret).data.number = reovim_testing_beeps(args, true) as i64;
-});
-builtin!(reovim_testing_assert_inrange, (h, args, ret), {
-    if retired::tv_check_for_float_or_nr_arg(args, 0) == 0
-        || retired::tv_check_for_float_or_nr_arg(args, 1) == 0
-        || retired::tv_check_for_float_or_nr_arg(args, 2) == 0
-        || retired::tv_check_for_opt_string_arg(args, 3) == 0
-    {
-        return;
+    if pattern_match(pattern, text, false) == (claim == Claim::Match) {
+        return 0;
     }
-    (*ret).data.number = reovim_testing_inrange(args) as i64;
-});
-builtin!(reovim_testing_assert_report, (h, args, ret), {
-    let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-    reovim_testing_prepare(array.as_mut_ptr());
+    fail(args.get(2), Wanted::Value(&args[0]), &args[1], claim)
+}
+
+fn reovim_testing_beeps(args: &[Value], no_beep: bool) -> i64 {
+    let mut number = [0; 65];
+    let command = args[0].text(&mut number);
+    let mut result = 0;
+    reovim_base::editor_globals::set_called_vim_beep(false);
+    reovim_base::editor_globals::set_suppress_errthrow(true);
+    reovim_base::editor_globals::set_emsg_silent(0);
+    // Without a text the command is empty: it still clears the error of the wrong type.
+    retired::do_cmdline_cmd(command.unwrap_or_default());
+    if reovim_base::editor_globals::called_vim_beep() == no_beep {
+        let mut msg = Vec::with_capacity(100);
+        reovim_testing_prepare(&mut msg);
+        msg.extend_from_slice(if no_beep {
+            b"command did beep: "
+        } else {
+            b"command did not beep: "
+        });
+        msg.extend_from_slice(command.unwrap_or_default().to_bytes());
+        retired::assert_error(&msg);
+        result = 1;
+    }
+    reovim_base::editor_globals::set_suppress_errthrow(false);
+    reovim_base::editor_globals::set_emsg_on_display(false);
+    result
+}
+
+/// Ends a message of `assert_fails()` with its third argument, or with the command.
+fn reovim_testing_append(out: &mut Vec<u8>, args: &[Value], command: Option<&CStr>) {
+    if let Some(message) = args.get(2) {
+        encode::append_echo(message, out);
+    } else if let Some(command) = command {
+        out.extend_from_slice(command.to_bytes());
+    }
+}
+
+fn reovim_testing_inrange(args: &[Value]) -> i64 {
+    let mut expected = [0u8; 200];
+    let text = if args[..3].iter().any(|arg| arg.kind() == FLOAT) {
+        let [lower, upper, actual] = [0, 1, 2].map(|at: usize| args[at].get_float());
+        if !(actual < lower || actual > upper) {
+            return 0;
+        }
+        crate::message::format_to_buf(
+            &mut expected,
+            c"range %g - %g,",
+            &[
+                crate::message::FormatArg::Float(lower),
+                crate::message::FormatArg::Float(upper),
+            ],
+        );
+        c_str_bytes(&expected).to_vec()
+    } else {
+        let [lower, upper, actual] =
+            [0, 1, 2].map(|at: usize| ValueRef::from_value(&args[at]).number_checked());
+        let (Some(lower), Some(upper), Some(actual)) = (lower, upper, actual) else {
+            return 0;
+        };
+        let Some(text) = format_int_out_of_range(lower, upper, actual) else {
+            return 0;
+        };
+        text.into_bytes()
+    };
+    fail(args.get(3), Wanted::Text(&text), &args[2], Claim::Other)
+}
+
+pub fn f_assert_equal(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(reovim_testing_equal(args, Claim::Equal));
+}
+pub fn f_assert_notequal(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(reovim_testing_equal(args, Claim::NotEqual));
+}
+pub fn f_assert_match(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(reovim_testing_match(args, Claim::Match));
+}
+pub fn f_assert_notmatch(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(reovim_testing_match(args, Claim::NotMatch));
+}
+fn reovim_testing_bool(args: &[Value], truth: bool, name: &[u8]) -> i64 {
+    if matches_expected_bool(ValueRef::from_value(&args[0]), truth) {
+        return 0;
+    }
+    fail(args.get(1), Wanted::Text(name), &args[0], Claim::Other)
+}
+pub fn f_assert_true(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(reovim_testing_bool(args, true, b"True"));
+}
+pub fn f_assert_false(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(reovim_testing_bool(args, false, b"False"));
+}
+pub fn f_assert_beeps(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(reovim_testing_beeps(args, false));
+}
+pub fn f_assert_nobeep(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(reovim_testing_beeps(args, true));
+}
+pub fn f_assert_inrange(args: &mut [Value], ret: &mut Value) {
+    if (0..3).all(|at| ArgType::FloatOrNumber.check(&args[at], at))
+        && args
+            .get(3)
+            .is_none_or(|message| ArgType::String.check(message, 3))
+    {
+        ret.set_number(reovim_testing_inrange(args));
+    }
+}
+pub fn f_assert_report(args: &mut [Value], ret: &mut Value) {
+    let mut msg = Vec::with_capacity(100);
+    reovim_testing_prepare(&mut msg);
     let mut buffer = [0; 65];
-    let text = crate::value::typval_retired::reovim_value_string(args, buffer.as_mut_ptr(), false);
-    garray::reovim_ga_concat(
-        (&raw const retired::reovim_array_host),
-        array.as_mut_ptr(),
-        text,
-    );
-    retired::assert_error(array.as_mut_ptr());
-    garray::reovim_ga_clear((&raw const retired::reovim_array_host), array.as_mut_ptr());
-    (*ret).data.number = 1;
-});
-builtin!(reovim_testing_garbagecollect, (h, _args, _ret), {
-    if retired::reovim_testing_flag() == 0 {
-        retired::reovim_testing_collect_error();
+    msg.extend_from_slice(args[0].text(&mut buffer).unwrap_or_default().to_bytes());
+    retired::assert_error(&msg);
+    ret.set_number(1);
+}
+/// `test_garbagecollect_now()`: takes no argument and gives no result.
+pub fn f_test_garbagecollect_now(_ret: &mut Value) {
+    if retired::get_vim_var_nr(retired::VV_TESTING) == 0 {
+        retired::emsg_cstr(c"E1142: Calling test_garbagecollect_now() while v:testing is not set");
     } else {
         retired::garbage_collect(true);
     }
-});
-builtin!(reovim_testing_write_list_log, (h, args, _ret), {
-    let mut buffer = [0; 65];
-    let text = reovim_tv_get_string_buf_chk(
-        (&raw const retired::reovim_value_host),
-        args,
-        buffer.as_mut_ptr(),
-    );
-    if text.is_null() {
+}
+/// `test_write_list_log()`: only looks at the type of its argument, as there is no list log.
+pub fn f_test_write_list_log(args: &mut [Value], _ret: &mut Value) {
+    let _ = args[0].text(&mut [0; 65]);
+}
+
+fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    needle.is_empty() || haystack.windows(needle.len()).any(|part| part == needle)
+}
+
+fn c_str_bytes(buf: &[u8]) -> &[u8] {
+    buf.split(|&b| b == 0).next().unwrap_or(buf)
+}
+
+const fn wrong_argument_msg(argument: i32) -> &'static core::ffi::CStr {
+    match argument {
+        2 => c"E856: \"assert_fails()\" second argument must be a string or a list with one or two strings",
+        4 => c"E1115: \"assert_fails()\" fourth argument must be a number",
+        _ => c"E1116: \"assert_fails()\" fifth argument must be a string",
+    }
+}
+
+/// Begins the message of a failed assertion with the place of the script.
+fn reovim_testing_prepare(out: &mut Vec<u8>) {
+    let source = retired::estack_sfile(SourceName::Here);
+    let line = execution_stack::line();
+    if let Some(source) = &source {
+        out.extend_from_slice(source.to_bytes());
+        if line > 0 {
+            out.push(b' ');
+        }
+    }
+    if line > 0 {
+        out.extend_from_slice(format!("line {line}").as_bytes());
+    }
+    if source.is_some() || line > 0 {
+        out.extend_from_slice(b": ");
+    }
+}
+/// Appends a single character (1-byte ASCII or multi-byte UTF-8 sequence) to `out`,
+/// escaping control characters and backslashes in Vim's `assert_*` diagnostic format.
+fn push_escaped_char(out: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.len() > 1 {
+        out.extend_from_slice(bytes);
         return;
     }
-});
-
-unsafe fn concat(array: *mut GArray, text: *const u8) {
-    unsafe {
-        garray::reovim_ga_concat((&raw const retired::reovim_array_host), array, text);
-    }
-}
-/// # Safety
-/// Native stack source string is allocated and source-line service is valid.
-pub(super) unsafe fn reovim_testing_prepare(array: *mut GArray) {
-    unsafe {
-        let source = retired::reovim_testing_source();
-        garray::reovim_ga_init((&raw const retired::reovim_array_host), array, 1, 100);
-        if !source.is_null() {
-            concat(array, source);
-            if retired::reovim_testing_line() > 0 {
-                concat(array, c" ".as_ptr().cast());
-            }
-        }
-        if retired::reovim_testing_line() > 0 {
-            let mut buffer = [0u8; 65];
-            let length = retired::reovim_testing_format_line(
-                buffer.as_mut_ptr(),
-                buffer.len(),
-                retired::reovim_testing_line() as i64,
-            );
-            garray::reovim_ga_concat_len(
-                (&raw const retired::reovim_array_host),
-                array,
-                buffer.as_ptr(),
-                length,
-            );
-        }
-        if !source.is_null() || retired::reovim_testing_line() > 0 {
-            concat(array, c": ".as_ptr().cast());
-        }
-        crate::allocation::xfree(source.cast());
-    }
-}
-/// # Safety
-/// Text has at least length readable bytes; multi-byte characters fit the Native buffer.
-pub(super) unsafe fn reovim_testing_escape(array: *mut GArray, text: *const u8, length: i32) {
-    unsafe {
-        if length > 1 {
-            let mut buffer = [0u8; 65];
-            ptr::copy(text, buffer.as_mut_ptr(), length as usize);
-            buffer[length as usize] = 0;
-            garray::reovim_ga_concat_len(
-                (&raw const retired::reovim_array_host),
-                array,
-                buffer.as_ptr(),
-                length as usize,
-            );
-            return;
-        }
-        let escaped = match *text {
-            8 => Some(c"\\b"),
-            27 => Some(c"\\e"),
-            12 => Some(c"\\f"),
-            10 => Some(c"\\n"),
-            9 => Some(c"\\t"),
-            13 => Some(c"\\r"),
-            b'\\' => Some(c"\\\\"),
-            _ => None,
-        };
-        if let Some(escaped) = escaped {
-            concat(array, escaped.as_ptr().cast());
-        } else if *text < b' ' || *text == 127 {
+    let Some(&b) = bytes.first() else {
+        return;
+    };
+    match b {
+        8 => out.extend_from_slice(b"\\b"),
+        27 => out.extend_from_slice(b"\\e"),
+        12 => out.extend_from_slice(b"\\f"),
+        10 => out.extend_from_slice(b"\\n"),
+        9 => out.extend_from_slice(b"\\t"),
+        13 => out.extend_from_slice(b"\\r"),
+        b'\\' => out.extend_from_slice(b"\\\\"),
+        b if b < b' ' || b == 127 => {
             const HEX: &[u8; 16] = b"0123456789abcdef";
-            let buffer = [
-                b'\\',
-                b'x',
-                HEX[(*text >> 4) as usize],
-                HEX[(*text & 15) as usize],
-            ];
-            garray::reovim_ga_concat_len(
-                (&raw const retired::reovim_array_host),
-                array,
-                buffer.as_ptr(),
-                4,
-            );
+            out.extend_from_slice(&[b'\\', b'x', HEX[(b >> 4) as usize], HEX[(b & 15) as usize]]);
+        }
+        b => out.push(b),
+    }
+}
+
+/// Formats `text` for `assert_*` diagnostics, escaping control characters and collapsing
+/// runs of more than 20 identical characters into `\[<char> occurs <N> times]`.
+fn format_shortened_text(text: Option<&[u8]>) -> Vec<u8> {
+    let Some(mut rest) = text else {
+        return b"NULL".to_vec();
+    };
+    let mut out = Vec::with_capacity(rest.len());
+    while !rest.is_empty() {
+        let char_len = match core::str::from_utf8(rest) {
+            Ok(s) => s.chars().next().map_or(1, char::len_utf8),
+            Err(e) => {
+                if e.valid_up_to() > 0 {
+                    rest[..e.valid_up_to()]
+                        .iter()
+                        .next()
+                        .and_then(|_| {
+                            core::str::from_utf8(&rest[..e.valid_up_to()])
+                                .ok()
+                                .and_then(|s| s.chars().next())
+                                .map(char::len_utf8)
+                        })
+                        .unwrap_or(1)
+                } else {
+                    1
+                }
+            }
+        };
+        let unit = &rest[..char_len];
+        let mut repeats = 1usize;
+        let mut next = &rest[char_len..];
+        while next.starts_with(unit) {
+            repeats += 1;
+            next = &next[char_len..];
+        }
+        if repeats > 20 {
+            out.extend_from_slice(b"\\[");
+            push_escaped_char(&mut out, unit);
+            out.extend_from_slice(b" occurs ");
+            out.extend_from_slice(repeats.to_string().as_bytes());
+            out.extend_from_slice(b" times]");
+            rest = next;
         } else {
-            garray::reovim_ga_append((&raw const retired::reovim_array_host), array, *text);
+            push_escaped_char(&mut out, unit);
+            rest = &rest[char_len..];
         }
     }
+    out
 }
-/// # Safety
-/// Text is NULL or a terminated Native byte string; no owned Rust state spans callbacks.
-pub(super) unsafe fn reovim_testing_shorten(array: *mut GArray, mut text: *const u8) {
-    unsafe {
-        if text.is_null() {
-            concat(array, c"NULL".as_ptr().cast());
-            return;
+/// The items of `left` and `right` that are not the same in both, and how many are.
+fn differing_items(left: &Dict, right: &Dict) -> (OwnedDict, OwnedDict, usize) {
+    let (wanted, got) = (OwnedDict::new(), OwnedDict::new());
+    let (left, right) = (left.read(), right.read());
+    let mut omitted = 0;
+    for (item, hash) in left.items() {
+        let name = item.name().to_bytes();
+        let other = right.find_hashed(name, hash).map(|other| &other.value);
+        if other.is_some_and(|other| item.value.equals(other, false)) {
+            omitted += 1;
+            continue;
         }
-        while *text != 0 {
-            let mut repeats = 1i32;
-            let mut next = text;
-            let character = crate::text_unicode::reovim_text_char_adv(&mut next);
-            let length = next.offset_from(text) as i32;
-            while *next != 0 && character == crate::utf8::reovim_utf_ptr2char(next) {
-                repeats = repeats.wrapping_add(1);
-                next = next.add(length as usize);
-            }
-            if repeats > 20 {
-                concat(array, c"\\[".as_ptr().cast());
-                reovim_testing_escape(array, text, length);
-                concat(array, c" occurs ".as_ptr().cast());
-                let mut buffer = [0u8; 65];
-                let size = retired::reovim_testing_format_count(
-                    buffer.as_mut_ptr(),
-                    buffer.len(),
-                    repeats,
-                );
-                garray::reovim_ga_concat_len(
-                    (&raw const retired::reovim_array_host),
-                    array,
-                    buffer.as_ptr(),
-                    size,
-                );
-                concat(array, c" times]".as_ptr().cast());
-                text = next;
-            } else {
-                reovim_testing_escape(array, text, length);
-                text = text.add(length as usize);
-            }
+        wanted.insert(name, item.value.duplicate());
+        if let Some(other) = other {
+            got.insert(name, other.duplicate());
         }
     }
+    for (item, hash) in right.items() {
+        let name = item.name().to_bytes();
+        if left.find_hashed(name, hash).is_none() {
+            got.insert(name, item.value.duplicate());
+        }
+    }
+    (wanted, got, omitted)
 }
-/// # Safety
-/// Optional message and compared values follow Native assertion tag/ownership rules.
-pub(super) unsafe fn reovim_testing_fill(
-    array: *mut GArray,
-    message: *mut Value,
-    expected_text: *const u8,
-    expected: *mut Value,
-    actual: *mut Value,
-    kind: i32,
+
+/// `fill_assert_error()`.
+fn reovim_testing_fill(
+    out: &mut Vec<u8>,
+    message: Option<&Value>,
+    wanted: Wanted<'_>,
+    actual: &Value,
+    claim: Claim,
 ) {
-    unsafe {
-        let mut copied = false;
-        let mut omitted = 0i32;
-        if (*message).kind != UNKNOWN
-            && !((*message).kind == STRING
-                && ((*message).data.string.is_null() || *(*message).data.string == 0))
-        {
-            let text = retired::reovim_testing_echo(message);
-            concat(array, text);
-            crate::allocation::xfree(text.cast());
-            concat(array, c": ".as_ptr().cast());
-        }
-        concat(
-            array,
-            match kind {
-                2 | 3 => c"Pattern ",
-                1 => c"Expected not equal to ",
-                _ => c"Expected ",
-            }
-            .as_ptr()
-            .cast(),
-        );
-        if expected_text.is_null() {
-            if kind != 1
-                && (*expected).kind == DICT
-                && (*actual).kind == DICT
-                && !(*expected).data.dict.is_null()
-                && !(*actual).data.dict.is_null()
+    let is_empty = |message: &Value| {
+        message.kind() == STRING && message.as_text().unwrap_or_default().is_empty()
+    };
+    if let Some(message) = message.filter(|message| !is_empty(message)) {
+        encode::append_echo(message, out);
+        out.extend_from_slice(b": ");
+    }
+    out.extend_from_slice(match claim {
+        Claim::Match | Claim::NotMatch => b"Pattern ",
+        Claim::NotEqual => b"Expected not equal to ",
+        _ => b"Expected ",
+    });
+    let mut omitted = 0;
+    let mut actual_text = None;
+    match wanted {
+        Wanted::Value(expected) => {
+            let text = if claim != Claim::NotEqual
+                && let (Some(left), Some(right)) = (expected.as_dict(), actual.as_dict())
             {
-                let left = (*expected).data.dict;
-                let right = (*actual).data.dict;
-                copied = true;
-                (*expected).data.dict = reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
-                (*actual).data.dict = reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
-                let mut todo = (*left).table.used as i32;
-                let mut item = (*left).table.array;
-                while todo > 0 {
-                    let key = (*item).key;
-                    if !key.is_null() && key != retired::reovim_value_host.removed() {
-                        let other = reovim_tv_dict_find(
-                            (&raw const retired::reovim_value_host),
-                            right,
-                            key,
-                            -1,
-                        );
-                        let value = key
-                            .sub(core::mem::offset_of!(DictItem, key))
-                            .cast_mut()
-                            .cast::<Value>();
-                        if other.is_null()
-                            || !reovim_tv_equal(
-                                (&raw const retired::reovim_value_host),
-                                value,
-                                ptr::addr_of_mut!((*other).value),
-                                false,
-                            )
-                        {
-                            let length = core::ffi::CStr::from_ptr(key.cast()).to_bytes().len();
-                            reovim_tv_dict_add_tv(
-                                (&raw const retired::reovim_value_host),
-                                (*expected).data.dict,
-                                key,
-                                length,
-                                value,
-                            );
-                            if !other.is_null() {
-                                reovim_tv_dict_add_tv(
-                                    (&raw const retired::reovim_value_host),
-                                    (*actual).data.dict,
-                                    key,
-                                    length,
-                                    ptr::addr_of!((*other).value),
-                                );
-                            }
-                        } else {
-                            omitted = omitted.wrapping_add(1);
-                        }
-                        todo -= 1;
-                    }
-                    item = item.add(1);
-                }
-                let mut todo = (*right).table.used as i32;
-                let mut item = (*right).table.array;
-                while todo > 0 {
-                    let key = (*item).key;
-                    if !key.is_null() && key != retired::reovim_value_host.removed() {
-                        if reovim_tv_dict_find(
-                            (&raw const retired::reovim_value_host),
-                            left,
-                            key,
-                            -1,
-                        )
-                        .is_null()
-                        {
-                            let length = core::ffi::CStr::from_ptr(key.cast()).to_bytes().len();
-                            let value = key
-                                .sub(core::mem::offset_of!(DictItem, key))
-                                .cast::<Value>();
-                            reovim_tv_dict_add_tv(
-                                (&raw const retired::reovim_value_host),
-                                (*actual).data.dict,
-                                key,
-                                length,
-                                value,
-                            );
-                        }
-                        todo -= 1;
-                    }
-                    item = item.add(1);
-                }
-            }
-            let text = retired::reovim_testing_encode(expected);
-            reovim_testing_shorten(array, text);
-            crate::allocation::xfree(text.cast());
-        } else {
-            if kind == 4 {
-                concat(array, c"'".as_ptr().cast());
-            }
-            reovim_testing_shorten(array, expected_text);
-            if kind == 4 {
-                concat(array, c"'".as_ptr().cast());
-            }
-        }
-        if kind != 1 {
-            concat(
-                array,
-                match kind {
-                    2 => c" does not match ",
-                    3 => c" does match ",
-                    _ => c" but got ",
-                }
-                .as_ptr()
-                .cast(),
-            );
-            let text = retired::reovim_testing_encode(actual);
-            reovim_testing_shorten(array, text);
-            crate::allocation::xfree(text.cast());
-            if omitted != 0 {
-                let mut buffer = [0u8; 100];
-                let length =
-                    retired::reovim_testing_omitted(buffer.as_mut_ptr(), buffer.len(), omitted);
-                garray::reovim_ga_concat_len(
-                    (&raw const retired::reovim_array_host),
-                    array,
-                    buffer.as_ptr(),
-                    length,
-                );
-            }
-        }
-        if copied {
-            clear_value(&retired::reovim_value_host, expected);
-            clear_value(&retired::reovim_value_host, actual);
-        }
-    }
-}
-
-use crate::ffi::libc_ext::{fclose, fgetc};
-/// # Safety
-/// File APIs and shared I/O buffer follow the Native binary-read contract.
-pub(super) unsafe fn reovim_testing_equalfile(args: *mut Value) -> i32 {
-    unsafe {
-        let mut first = [0; 65];
-        let mut second = [0; 65];
-        let name1 = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args,
-            first.as_mut_ptr(),
-        );
-        let name2 = reovim_tv_get_string_buf_chk(
-            (&raw const retired::reovim_value_host),
-            args.add(1),
-            second.as_mut_ptr(),
-        );
-        if name1.is_null() || name2.is_null() {
-            return 0;
-        }
-        *(&raw mut (*retired::IObuff())).cast::<u8>() = 0;
-        let mut length = 0usize;
-        let file1 = retired::os_fopen(name1, c"rb".as_ptr().cast::<u8>());
-        let mut line1 = [0u8; 200];
-        let mut line2 = [0u8; 200];
-        let mut index = 0usize;
-        if file1.is_null() {
-            length = retired::reovim_testing_file_error(
-                (&raw mut (*retired::IObuff())).cast::<u8>(),
-                retired::IOSIZE,
-                name1,
-            );
-        } else {
-            let file2 = retired::os_fopen(name2, c"rb".as_ptr().cast::<u8>());
-            if file2.is_null() {
-                fclose(file1);
-                length = retired::reovim_testing_file_error(
-                    (&raw mut (*retired::IObuff())).cast::<u8>(),
-                    retired::IOSIZE,
-                    name2,
-                );
+                let (wanted, got, same) = differing_items(left, right);
+                omitted = same;
+                let text = encode::string(&wanted.as_value());
+                actual_text = Some(encode::string(&got.as_value()));
+                text
             } else {
-                let mut line = 1i64;
-                let mut count = 0i64;
-                loop {
-                    let left = fgetc(file1);
-                    let right = fgetc(file2);
-                    if left == retired::EOF {
-                        if right != retired::EOF {
-                            let message = c"first file is shorter";
-                            ptr::copy_nonoverlapping(
-                                message.as_ptr().cast::<u8>(),
-                                (&raw mut (*retired::IObuff())).cast::<u8>(),
-                                message.to_bytes_with_nul().len(),
-                            );
-                            length = message.to_bytes().len();
-                        }
-                        break;
-                    } else if right == retired::EOF {
-                        let message = c"second file is shorter";
-                        ptr::copy_nonoverlapping(
-                            message.as_ptr().cast::<u8>(),
-                            (&raw mut (*retired::IObuff())).cast::<u8>(),
-                            message.to_bytes_with_nul().len(),
-                        );
-                        length = message.to_bytes().len();
-                        break;
-                    } else {
-                        line1[index] = left as u8;
-                        line2[index] = right as u8;
-                        index += 1;
-                        if left != right {
-                            length = retired::reovim_testing_difference(
-                                (&raw mut (*retired::IObuff())).cast::<u8>(),
-                                retired::IOSIZE,
-                                count,
-                                line,
-                            );
-                            break;
-                        }
-                    }
-                    if left == 10 {
-                        line = line.wrapping_add(1);
-                        index = 0;
-                    } else if index + 2 == line1.len() {
-                        ptr::copy(line1.as_ptr().add(100), line1.as_mut_ptr(), index - 100);
-                        ptr::copy(line2.as_ptr().add(100), line2.as_mut_ptr(), index - 100);
-                        index -= 100;
-                    }
-                    count = count.wrapping_add(1);
-                }
-                fclose(file1);
-                fclose(file2);
-            }
+                encode::string(expected)
+            };
+            out.extend_from_slice(&format_shortened_text(Some(&text)));
         }
-        if length > 0 {
-            let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-            let array = array.as_mut_ptr();
-            reovim_testing_prepare(array);
-            if (*args.add(2)).kind != UNKNOWN {
-                let message = retired::reovim_testing_echo(args.add(2));
-                concat(array, message);
-                crate::allocation::xfree(message.cast());
-                concat(array, c": ".as_ptr().cast());
-            }
-            garray::reovim_ga_concat_len(
-                (&raw const retired::reovim_array_host),
-                array,
-                (&raw mut (*retired::IObuff())).cast::<u8>(),
-                length,
-            );
-            if index > 0 {
-                line1[index] = 0;
-                line2[index] = 0;
-                concat(array, c" after \"".as_ptr().cast());
-                garray::reovim_ga_concat_len(
-                    (&raw const retired::reovim_array_host),
-                    array,
-                    line1.as_ptr(),
-                    index,
-                );
-                if core::ffi::CStr::from_ptr(line1.as_ptr().cast())
-                    != core::ffi::CStr::from_ptr(line2.as_ptr().cast())
-                {
-                    concat(array, c"\" vs \"".as_ptr().cast());
-                    garray::reovim_ga_concat_len(
-                        (&raw const retired::reovim_array_host),
-                        array,
-                        line2.as_ptr(),
-                        index,
-                    );
-                }
-                concat(array, c"\"".as_ptr().cast());
-            }
-            retired::assert_error(array);
-            garray::reovim_ga_clear((&raw const retired::reovim_array_host), array);
-            return 1;
+        Wanted::Text(text) => {
+            let quote: &[u8] = if claim == Claim::Fails { b"'" } else { b"" };
+            out.extend_from_slice(quote);
+            out.extend_from_slice(&format_shortened_text(Some(text)));
+            out.extend_from_slice(quote);
         }
-        0
+    }
+    if claim == Claim::NotEqual {
+        return;
+    }
+    out.extend_from_slice(match claim {
+        Claim::Match => b" does not match ",
+        Claim::NotMatch => b" does match ",
+        _ => b" but got ",
+    });
+    let text = actual_text.unwrap_or_else(|| encode::string(actual));
+    out.extend_from_slice(&format_shortened_text(Some(&text)));
+    if omitted != 0 {
+        let suffix = if omitted == 1 { "" } else { "s" };
+        out.extend_from_slice(format!(" - {omitted} equal item{suffix} omitted").as_bytes());
     }
 }
-builtin!(reovim_testing_assert_equalfile, (h, args, ret), {
-    (*ret).data.number = reovim_testing_equalfile(args) as i64;
-});
-builtin!(reovim_testing_assert_exception, (h, args, ret), {
-    let mut buffer = [0; 65];
-    let error = reovim_tv_get_string_buf_chk(
-        (&raw const retired::reovim_value_host),
-        args,
-        buffer.as_mut_ptr(),
-    );
-    if *retired::reovim_testing_exception_string() == 0 {
-        let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-        let array = array.as_mut_ptr();
-        reovim_testing_prepare(array);
-        concat(array, c"v:exception is not set".as_ptr().cast());
-        retired::assert_error(array);
-        garray::reovim_ga_clear((&raw const retired::reovim_array_host), array);
-        (*ret).data.number = 1;
-    } else if !error.is_null() {
-        let exception = retired::reovim_testing_exception_string();
-        let text = core::ffi::CStr::from_ptr(exception.cast()).to_bytes();
-        let expected = core::ffi::CStr::from_ptr(error.cast()).to_bytes();
-        let found =
-            expected.is_empty() || text.windows(expected.len()).any(|part| part == expected);
-        if !found {
-            let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-            let array = array.as_mut_ptr();
-            reovim_testing_prepare(array);
-            reovim_testing_fill(
-                array,
-                args.add(1),
-                ptr::null(),
-                args,
-                retired::reovim_testing_exception_value(),
-                5,
-            );
-            retired::assert_error(array);
-            garray::reovim_ga_clear((&raw const retired::reovim_array_host), array);
-            (*ret).data.number = 1;
-        }
-    }
-});
 
-unsafe fn contains_text(text: *const u8, needle: *const u8) -> bool {
-    unsafe {
-        if needle.is_null() {
-            return false;
-        }
-        let needle = core::ffi::CStr::from_ptr(needle.cast()).to_bytes();
-        needle.is_empty()
-            || core::ffi::CStr::from_ptr(text.cast())
-                .to_bytes()
-                .windows(needle.len())
-                .any(|w| w == needle)
+#[derive(Debug, PartialEq, Eq)]
+struct EqualFileDiff {
+    summary: Vec<u8>,
+    line1: Vec<u8>,
+    line2: Vec<u8>,
+}
+
+fn open_binary_file(path: &[u8]) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::fs::File::open(std::ffi::OsStr::from_bytes(path))
+    }
+    #[cfg(not(unix))]
+    {
+        let text = core::str::from_utf8(path)
+            .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidInput, err))?;
+        std::fs::File::open(text)
     }
 }
-/// # Safety
-/// Arguments and state pointers follow the Native assert_fails contract. Command and
-/// pattern callbacks may mutate global error state; it is read again after each call.
-pub(super) unsafe fn reovim_testing_assert_fails(args: *mut Value, result: *mut Value) {
-    unsafe {
-        let saved = *retired::trylevel();
-        let before = *retired::called_emsg();
-        if retired::tv_check_for_string_or_number_arg(args, 0) == 0
-            || retired::tv_check_for_opt_string_or_list_arg(args, 1) == 0
-            || ((*args.add(1)).kind != UNKNOWN
-                && (*args.add(2)).kind != UNKNOWN
-                && (retired::tv_check_for_opt_number_arg(args, 3) == 0
-                    || ((*args.add(3)).kind != UNKNOWN
-                        && retired::tv_check_for_opt_string_arg(args, 4) == 0)))
-        {
-            return;
+
+fn cant_read_file_diff(path: &[u8]) -> EqualFileDiff {
+    let mut summary = Vec::with_capacity(22 + path.len());
+    summary.extend_from_slice(b"E485: Can't read file ");
+    summary.extend_from_slice(path);
+    summary.truncate(EQUALFILE_ERROR_MAX_BYTES);
+    EqualFileDiff {
+        summary,
+        line1: Vec::new(),
+        line2: Vec::new(),
+    }
+}
+
+fn next_byte(reader: &mut impl std::io::BufRead) -> Option<u8> {
+    let buf = loop {
+        match reader.fill_buf() {
+            Ok(bytes) => break bytes,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
         }
-        (*retired::trylevel()) = 0;
-        (*retired::suppress_errthrow()) = true;
-        (*retired::in_assert_fails()) = true;
-        (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_add(1);
-        let command = retired::tv_get_string_chk(args);
-        retired::do_cmdline_cmd(command);
-        (*retired::trylevel()) = saved;
-        (*retired::suppress_errthrow()) = false;
-        let mut wrong = 0;
-        let mut allocated = ptr::null_mut();
-        'check: {
-            if (*retired::called_emsg()) == before {
-                let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-                let a = array.as_mut_ptr();
-                reovim_testing_prepare(a);
-                garray::reovim_ga_concat(
-                    (&raw const retired::reovim_array_host),
-                    a,
-                    c"command did not fail: ".as_ptr().cast(),
-                );
-                reovim_testing_append(a, args, command);
-                retired::assert_error(a);
-                garray::reovim_ga_clear((&raw const retired::reovim_array_host), a);
-                (*result).data.number = 1;
-            } else if (*args.add(1)).kind != UNKNOWN {
-                let mut buffer = [0u8; 65];
-                let expected;
-                let mut expected_string = ptr::null();
-                let mut found = false;
-                let mut index = 1usize;
-                let mut actual = if (*retired::emsg_assert_fails_msg()).is_null() {
-                    c"[unknown]".as_ptr().cast()
-                } else {
-                    *retired::emsg_assert_fails_msg()
-                };
-                if (*args.add(1)).kind == STRING {
-                    expected = reovim_tv_get_string_buf_chk(
-                        (&raw const retired::reovim_value_host),
-                        args.add(1),
-                        buffer.as_mut_ptr(),
-                    );
-                    found = !contains_text(actual, expected);
-                } else if (*args.add(1)).kind == LIST {
-                    let list = (*args.add(1)).data.list;
-                    if list.is_null() || (*list).len < 1 || (*list).len > 2 {
-                        wrong = 2;
-                        break 'check;
-                    }
-                    expected = reovim_tv_get_string_buf_chk(
-                        (&raw const retired::reovim_value_host),
-                        ptr::addr_of!((*(*list).first).value),
-                        buffer.as_mut_ptr(),
-                    );
-                    if expected.is_null() {
-                        break 'check;
-                    }
-                    if expression::evaluator::reovim_pattern_match(
-                        (&raw const retired::reovim_evaluator_host),
-                        expected,
-                        actual,
-                        false,
-                    ) == 0
-                    {
-                        found = true;
-                        expected_string = expected;
-                    } else if (*list).len == 2 {
-                        let source = retired::reovim_testing_errmsg();
-                        allocated = duplicate(
-                            &retired::reovim_value_host,
-                            source,
-                            garray::string_len(source),
-                        );
-                        actual = allocated;
-                        let last = reovim_tv_get_string_buf_chk(
-                            (&raw const retired::reovim_value_host),
-                            ptr::addr_of!((*(*list).last).value),
-                            buffer.as_mut_ptr(),
-                        );
-                        if last.is_null() {
-                            break 'check;
-                        }
-                        if expression::evaluator::reovim_pattern_match(
-                            (&raw const retired::reovim_evaluator_host),
-                            last,
-                            actual,
-                            false,
-                        ) == 0
-                        {
-                            found = true;
-                            expected_string = last;
-                        }
-                    }
-                } else {
-                    wrong = 2;
-                    break 'check;
+    };
+    let byte = *buf.first()?;
+    reader.consume(1);
+    Some(byte)
+}
+
+fn compare_readers(
+    first: &mut impl std::io::BufRead,
+    second: &mut impl std::io::BufRead,
+) -> Option<EqualFileDiff> {
+    let mut line = 1i64;
+    let mut count = 0i64;
+    let mut line1 = [0u8; 200];
+    let mut line2 = [0u8; 200];
+    let mut index = 0usize;
+    loop {
+        match (next_byte(first), next_byte(second)) {
+            (None, None) => return None,
+            (None, Some(_)) => {
+                return Some(EqualFileDiff {
+                    summary: b"first file is shorter".to_vec(),
+                    line1: line1[..index].to_vec(),
+                    line2: line2[..index].to_vec(),
+                });
+            }
+            (Some(_), None) => {
+                return Some(EqualFileDiff {
+                    summary: b"second file is shorter".to_vec(),
+                    line1: line1[..index].to_vec(),
+                    line2: line2[..index].to_vec(),
+                });
+            }
+            (Some(left), Some(right)) => {
+                line1[index] = left;
+                line2[index] = right;
+                index += 1;
+                if left != right {
+                    return Some(EqualFileDiff {
+                        summary: format!("difference at byte {count}, line {line}").into_bytes(),
+                        line1: line1[..index].to_vec(),
+                        line2: line2[..index].to_vec(),
+                    });
                 }
-                if !found && (*args.add(2)).kind != UNKNOWN && (*args.add(3)).kind != UNKNOWN {
-                    if (*args.add(3)).kind != NUMBER {
-                        wrong = 4;
-                        break 'check;
-                    }
-                    if (*args.add(3)).data.number >= 0
-                        && (*args.add(3)).data.number != (*retired::emsg_assert_fails_lnum())
-                    {
-                        found = true;
-                        index = 3;
-                    }
-                    if !found && (*args.add(4)).kind != UNKNOWN {
-                        if (*args.add(4)).kind != STRING {
-                            wrong = 5;
-                            break 'check;
-                        }
-                        let pattern = (*args.add(4)).data.string;
-                        if !pattern.is_null()
-                            && expression::evaluator::reovim_pattern_match(
-                                (&raw const retired::reovim_evaluator_host),
-                                pattern,
-                                *retired::emsg_assert_fails_context(),
-                                false,
-                            ) == 0
-                        {
-                            found = true;
-                            index = 4;
-                        }
-                    }
+                if left == b'\n' {
+                    line = line.wrapping_add(1);
+                    index = 0;
+                } else if index + 2 == line1.len() {
+                    line1.copy_within(100..index, 0);
+                    line2.copy_within(100..index, 0);
+                    index -= 100;
                 }
-                if found {
-                    let mut actual_value = Value {
-                        kind: STRING,
-                        lock: 0,
-                        data: Payload {
-                            string: actual.cast_mut(),
-                        },
-                    };
-                    if index == 3 {
-                        actual_value.kind = NUMBER;
-                        actual_value.data.number = *retired::emsg_assert_fails_lnum();
-                    } else if index == 4 {
-                        actual_value.data.string = *retired::emsg_assert_fails_context();
-                    }
-                    let mut array = core::mem::MaybeUninit::<GArray>::uninit();
-                    let a = array.as_mut_ptr();
-                    reovim_testing_prepare(a);
-                    reovim_testing_fill(
-                        a,
-                        args.add(2),
-                        expected_string,
-                        args.add(index),
-                        &mut actual_value,
-                        4,
-                    );
-                    garray::reovim_ga_concat(
-                        (&raw const retired::reovim_array_host),
-                        a,
-                        c": ".as_ptr().cast(),
-                    );
-                    reovim_testing_append(a, args, command);
-                    retired::assert_error(a);
-                    garray::reovim_ga_clear((&raw const retired::reovim_array_host), a);
-                    (*result).data.number = 1;
-                }
+                count = count.wrapping_add(1);
             }
         }
-        (*retired::trylevel()) = saved;
-        (*retired::suppress_errthrow()) = false;
-        (*retired::in_assert_fails()) = false;
-        (*retired::did_emsg()) = 0;
-        (*retired::got_int()) = false;
-        (*retired::msg_col()) = 0;
-        (*retired::no_wait_return()) = (*retired::no_wait_return()).wrapping_sub(1);
-        (*retired::need_wait_return()) = false;
-        (*retired::emsg_on_display()) = false;
-        retired::msg_reset_scroll();
-        (*retired::lines_left()) = *retired::Rows();
-        crate::allocation::xfree((*retired::emsg_assert_fails_msg()).cast());
-        (*retired::emsg_assert_fails_msg()) = ptr::null_mut();
-        crate::allocation::xfree(allocated.cast());
-        retired::reovim_testing_clear_errmsg();
-        if wrong != 0 {
-            retired::reovim_testing_wrong_argument(wrong);
+    }
+}
+
+fn compare_files_for_assert(path1: &[u8], path2: &[u8]) -> Option<EqualFileDiff> {
+    let Ok(file1) = open_binary_file(path1) else {
+        return Some(cant_read_file_diff(path1));
+    };
+    let Ok(file2) = open_binary_file(path2) else {
+        return Some(cant_read_file_diff(path2));
+    };
+    let mut reader1 = std::io::BufReader::new(file1);
+    let mut reader2 = std::io::BufReader::new(file2);
+    compare_readers(&mut reader1, &mut reader2)
+}
+
+fn format_equalfile_diff(diff: &EqualFileDiff, out: &mut Vec<u8>) {
+    out.extend_from_slice(&diff.summary);
+    if !diff.line1.is_empty() {
+        out.extend_from_slice(b" after \"");
+        out.extend_from_slice(&diff.line1);
+        if c_str_bytes(&diff.line1) != c_str_bytes(&diff.line2) {
+            out.extend_from_slice(b"\" vs \"");
+            out.extend_from_slice(&diff.line2);
         }
+        out.extend_from_slice(b"\"");
+    }
+}
+
+pub fn f_assert_equalfile(args: &mut [Value], ret: &mut Value) {
+    let mut first = [0u8; 65];
+    let mut second = [0u8; 65];
+    let name1 = ValueRef::from_value(&args[0]).str_bytes(&mut first);
+    let name2 = ValueRef::from_value(&args[1]).str_bytes(&mut second);
+    let (Some(name1), Some(name2)) = (name1, name2) else {
+        return;
+    };
+    if let Some(diff) = compare_files_for_assert(name1, name2) {
+        let mut msg = Vec::with_capacity(100);
+        reovim_testing_prepare(&mut msg);
+        if let Some(message) = args.get(2) {
+            encode::append_echo(message, &mut msg);
+            msg.extend_from_slice(b": ");
+        }
+        format_equalfile_diff(&diff, &mut msg);
+        retired::assert_error(&msg);
+        ret.set_number(1);
+    }
+}
+pub fn f_assert_exception(args: &mut [Value], ret: &mut Value) {
+    let mut buffer = [0; 65];
+    let error = args[0].text(&mut buffer);
+    let exception = retired::vim_var_text(retired::VV_EXCEPTION);
+    if exception.is_empty() {
+        let mut msg = Vec::with_capacity(100);
+        reovim_testing_prepare(&mut msg);
+        msg.extend_from_slice(b"v:exception is not set");
+        retired::assert_error(&msg);
+        ret.set_number(1);
+    } else if let Some(error) = error
+        && !contains_bytes(exception.to_bytes(), error.to_bytes())
+    {
+        ret.set_number(fail(
+            args.get(1),
+            Wanted::Value(&args[0]),
+            &text_value(Some(&exception))[0],
+            Claim::Other,
+        ));
+    }
+}
+
+/// A copy of `text`, as the messages want a value.
+fn text_value(text: Option<&CStr>) -> [Value; 1] {
+    [text.map(HeapText::from).into()]
+}
+
+/// What `assert_fails()` wanted and did not get: one of its arguments, or a pattern out of the list.
+enum WantedError {
+    Argument(usize),
+    Pattern(CString),
+}
+enum Actual {
+    Message(CString),
+    Line(i64),
+    Context(Option<CString>),
+}
+
+/// Compares the error of the command of `assert_fails()` with the arguments after it. `Err` has the
+/// number of an argument of a wrong type, 0 when its error was given already.
+fn fails_difference(args: &[Value]) -> Result<Option<(WantedError, Actual)>, i32> {
+    use reovim_base::editor_globals as editor;
+    let mut actual = editor::EMSG_ASSERT_FAILS_MSG
+        .get()
+        .unwrap_or_else(|| c"[unknown]".to_owned());
+    let mut wanted = None;
+    if args[1].kind() == STRING {
+        let expected = args[1].as_text().unwrap_or_default();
+        if !contains_bytes(actual.to_bytes(), expected.to_bytes()) {
+            wanted = Some(WantedError::Argument(1));
+        }
+    } else if args[1].kind() == LIST {
+        let list = args[1].as_list().filter(|list| list.len() <= 2);
+        let Some((list, first)) = list.and_then(|list| Some((list, list.front()?))) else {
+            return Err(2);
+        };
+        let mut buffer = [0; 65];
+        let Some(expected) = first.text(&mut buffer) else {
+            return Err(0);
+        };
+        if !pattern_match(expected, &actual, false) {
+            wanted = Some(WantedError::Pattern(expected.to_owned()));
+        } else if let Some(second) = list.find(1) {
+            actual = retired::vim_var_text(retired::VV_ERRMSG);
+            let Some(expected) = second.text(&mut buffer) else {
+                return Err(0);
+            };
+            if !pattern_match(expected, &actual, false) {
+                wanted = Some(WantedError::Pattern(expected.to_owned()));
+            }
+        }
+    } else {
+        return Err(2);
+    }
+    if let Some(wanted) = wanted {
+        return Ok(Some((wanted, Actual::Message(actual))));
+    }
+    let Some(line) = args.get(3) else {
+        return Ok(None);
+    };
+    let Some(number) = line.as_number().filter(|_| line.kind() == NUMBER) else {
+        return Err(4);
+    };
+    let actual_line = editor::emsg_assert_fails_lnum();
+    if number >= 0 && number != actual_line {
+        return Ok(Some((WantedError::Argument(3), Actual::Line(actual_line))));
+    }
+    let Some(context) = args.get(4) else {
+        return Ok(None);
+    };
+    if context.kind() != STRING {
+        return Err(5);
+    }
+    let actual_context = editor::EMSG_ASSERT_FAILS_CONTEXT.get();
+    let differs = context.as_text().is_some_and(|pattern| {
+        !pattern_match(
+            pattern,
+            actual_context.as_deref().unwrap_or_default(),
+            false,
+        )
+    });
+    Ok(differs.then_some((WantedError::Argument(4), Actual::Context(actual_context))))
+}
+
+/// The command and the patterns may run other code, so the state of the error is read again after each.
+pub fn f_assert_fails(args: &mut [Value], ret: &mut Value) {
+    use reovim_base::editor_globals as editor;
+    let args = &*args;
+    let saved = editor::trylevel();
+    let before = editor::called_emsg();
+    let fits = |at: usize, kind: ArgType| args.get(at).is_none_or(|arg| kind.check(arg, at));
+    if !ArgType::StringOrNumber.check(&args[0], 0)
+        || !fits(1, ArgType::StringOrList)
+        || !fits(3, ArgType::Number)
+        || !fits(4, ArgType::String)
+    {
+        return;
+    }
+    editor::set_trylevel(0);
+    editor::set_suppress_errthrow(true);
+    editor::set_in_assert_fails(true);
+    editor::adjust_no_wait_return(1);
+    let mut number = [0; 65];
+    let command = args[0].text(&mut number);
+    // Without a text the command is empty: it still clears the error of the wrong type.
+    retired::do_cmdline_cmd(command.unwrap_or_default());
+    editor::set_trylevel(saved);
+    editor::set_suppress_errthrow(false);
+    let mut wrong = 0;
+    if editor::called_emsg() == before {
+        let mut msg = Vec::with_capacity(100);
+        reovim_testing_prepare(&mut msg);
+        msg.extend_from_slice(b"command did not fail: ");
+        reovim_testing_append(&mut msg, args, command);
+        retired::assert_error(&msg);
+        ret.set_number(1);
+    } else if args.len() > 1 {
+        match fails_difference(args) {
+            Err(argument) => wrong = argument,
+            Ok(None) => {}
+            Ok(Some((wanted, actual))) => {
+                let actual = match &actual {
+                    Actual::Message(text) => text_value(Some(text)),
+                    Actual::Line(line) => [Value::from(*line)],
+                    Actual::Context(text) => text_value(text.as_deref()),
+                };
+                let wanted = match &wanted {
+                    WantedError::Argument(at) => Wanted::Value(&args[*at]),
+                    WantedError::Pattern(pattern) => Wanted::Text(pattern.to_bytes()),
+                };
+                let mut msg = Vec::with_capacity(100);
+                reovim_testing_prepare(&mut msg);
+                reovim_testing_fill(&mut msg, args.get(2), wanted, &actual[0], Claim::Fails);
+                msg.extend_from_slice(b": ");
+                reovim_testing_append(&mut msg, args, command);
+                retired::assert_error(&msg);
+                ret.set_number(1);
+            }
+        }
+    }
+    editor::set_trylevel(saved);
+    editor::set_suppress_errthrow(false);
+    editor::set_in_assert_fails(false);
+    editor::set_did_emsg(0);
+    editor::set_got_int(false);
+    editor::set_msg_col(0);
+    editor::adjust_no_wait_return(-1);
+    editor::set_need_wait_return(false);
+    editor::set_emsg_on_display(false);
+    retired::msg_reset_scroll();
+    editor::set_lines_left(reovim_base::live_state::screen_rows());
+    editor::EMSG_ASSERT_FAILS_MSG.take();
+    retired::set_vim_string(retired::VV_ERRMSG, None);
+    if wrong != 0 {
+        retired::emsg_cstr(wrong_argument_msg(wrong));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        BOOL, DICT, NUMBER, STRING, Value, ValueRef, compare_files_for_assert, compare_readers,
+        format_equalfile_diff, format_int_out_of_range, format_shortened_text,
+        matches_expected_bool, push_escaped_char,
+    };
+    use std::io::BufReader;
+
+    #[test]
+    fn matches_expected_bool_handles_numbers_bools_and_other_kinds() {
+        let num_zero = Value::number(0);
+        let num_nonzero = Value::number(42);
+        let bool_false = Value::boolean(false);
+        let bool_true = Value::boolean(true);
+        let null_dict = Value::empty(crate::value::DICT);
+        let empty_str = Value::empty(crate::value::STRING);
+
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&num_zero),
+            true
+        ));
+        assert!(matches_expected_bool(
+            ValueRef::from_value(&num_zero),
+            false
+        ));
+        assert!(matches_expected_bool(
+            ValueRef::from_value(&num_nonzero),
+            true
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&num_nonzero),
+            false
+        ));
+
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&bool_false),
+            true
+        ));
+        assert!(matches_expected_bool(
+            ValueRef::from_value(&bool_false),
+            false
+        ));
+        assert!(matches_expected_bool(
+            ValueRef::from_value(&bool_true),
+            true
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&bool_true),
+            false
+        ));
+
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&null_dict),
+            true
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&null_dict),
+            false
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&empty_str),
+            true
+        ));
+        assert!(!matches_expected_bool(
+            ValueRef::from_value(&empty_str),
+            false
+        ));
+    }
+
+    #[test]
+    fn format_int_out_of_range_checks_inclusive_bounds() {
+        assert_eq!(format_int_out_of_range(1, 5, 1), None);
+        assert_eq!(format_int_out_of_range(1, 5, 5), None);
+        assert_eq!(
+            format_int_out_of_range(1, 5, 0).as_deref(),
+            Some("range 1 - 5,")
+        );
+        assert_eq!(
+            format_int_out_of_range(1, 5, 6).as_deref(),
+            Some("range 1 - 5,")
+        );
+    }
+
+    #[test]
+    fn compare_readers_detects_equal_shorter_and_byte_diffs() {
+        let mut r1 = BufReader::new(b"abc\ndef\n".as_slice());
+        let mut r2 = BufReader::new(b"abc\ndef\n".as_slice());
+        assert_eq!(compare_readers(&mut r1, &mut r2), None);
+
+        let mut r1 = BufReader::new(b"abc\n".as_slice());
+        let mut r2 = BufReader::new(b"abc\ndef\n".as_slice());
+        let diff = compare_readers(&mut r1, &mut r2).expect("first shorter");
+        assert_eq!(diff.summary, b"first file is shorter");
+        assert!(diff.line1.is_empty());
+
+        let mut r1 = BufReader::new(b"abc\ndef\n".as_slice());
+        let mut r2 = BufReader::new(b"abc\n".as_slice());
+        let diff = compare_readers(&mut r1, &mut r2).expect("second shorter");
+        assert_eq!(diff.summary, b"second file is shorter");
+        assert!(diff.line1.is_empty());
+
+        let mut r1 = BufReader::new(b"abc\ndef\n".as_slice());
+        let mut r2 = BufReader::new(b"abc\ndxf\n".as_slice());
+        let diff = compare_readers(&mut r1, &mut r2).expect("byte difference");
+        let mut formatted = Vec::new();
+        format_equalfile_diff(&diff, &mut formatted);
+        assert_eq!(
+            formatted,
+            b"difference at byte 5, line 2 after \"de\" vs \"dx\""
+        );
+    }
+
+    #[test]
+    fn compare_readers_slides_long_line_context_and_missing_file_reports_e485() {
+        let left = vec![b'a'; 220];
+        let mut right = left.clone();
+        right[210] = b'b';
+        let mut r1 = BufReader::new(left.as_slice());
+        let mut r2 = BufReader::new(right.as_slice());
+        let diff = compare_readers(&mut r1, &mut r2).expect("long line diff");
+        assert_eq!(diff.summary, b"difference at byte 210, line 1");
+        assert_eq!(diff.line1.len(), 111);
+        assert_eq!(diff.line2.last(), Some(&b'b'));
+
+        let missing = compare_files_for_assert(b"/nonexistent/reovim-a", b"/nonexistent/reovim-b")
+            .expect("missing file");
+        assert_eq!(
+            missing.summary,
+            b"E485: Can't read file /nonexistent/reovim-a"
+        );
+        assert!(missing.line1.is_empty());
+    }
+
+    #[test]
+    fn push_escaped_char_formats_controls_and_utf8() {
+        let mut out = Vec::new();
+        for ch in [
+            b"\x08".as_slice(),
+            b"\x1b",
+            b"\x0c",
+            b"\n",
+            b"\t",
+            b"\r",
+            b"\\",
+            b"\x01",
+            b"\x7f",
+            b"A",
+            "한".as_bytes(),
+        ] {
+            push_escaped_char(&mut out, ch);
+        }
+        assert_eq!(out, "\\b\\e\\f\\n\\t\\r\\\\\\x01\\x7fA한".as_bytes());
+    }
+
+    #[test]
+    fn format_shortened_text_handles_null_escapes_and_repeats() {
+        assert_eq!(format_shortened_text(None), b"NULL");
+        assert_eq!(format_shortened_text(Some(b"a\nb\tc")), b"a\\nb\\tc");
+
+        let twenty = vec![b'x'; 20];
+        assert_eq!(format_shortened_text(Some(&twenty)), twenty);
+
+        let twenty_one = vec![b'x'; 21];
+        assert_eq!(
+            format_shortened_text(Some(&twenty_one)),
+            b"\\[x occurs 21 times]"
+        );
+
+        let repeated_tabs = vec![b'\t'; 25];
+        assert_eq!(
+            format_shortened_text(Some(&repeated_tabs)),
+            b"\\[\\t occurs 25 times]"
+        );
+
+        let repeated_utf8 = "한".repeat(22);
+        assert_eq!(
+            format_shortened_text(Some(repeated_utf8.as_bytes())),
+            "\\[한 occurs 22 times]".as_bytes()
+        );
     }
 }

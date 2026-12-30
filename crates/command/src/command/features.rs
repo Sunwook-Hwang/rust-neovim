@@ -1,277 +1,320 @@
 //! Ex autocmd, fold, digraph, tag and path-search controllers.
+use super::global::{LineCommand, MarkedLines, run_on_marked};
+use super::ranges::cur_window as window;
 use super::{
-    arguments::reovim_cmd_check_nextcmd, ex_docmd_retired::feature_native as native, ranges::Exarg,
+    arguments::check_nextcmd_offset, ex_docmd_retired::feature_native as native, ranges::Exarg,
+    services::error_with_arg,
 };
-use crate::{
-    completion::user::reovim_ends_excmd,
-    text::reovim_text_skipwhite,
-    value::{expression::text::reovim_getdigits_int, mbyte::Position},
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
+use crate::value::mbyte::Position;
+use core::ptr;
+use native::id;
+use reovim_features::ex_command::ExCommand;
+
+/// Pure Safe Rust mapping from an Ex tag command name (`tag`, `tjump`, `tselect`,
+/// `tprevious`, `tnext`, `tfirst`, `tlast`, `ltag`, etc.) to `do_tag()` action code.
+fn tag_command_kind(name: &[u8]) -> i32 {
+    if name.first() == Some(&b'l') {
+        return 11;
+    }
+    match name.get(1).copied().unwrap_or(0) {
+        b'j' => 9,
+        b's' => 7,
+        b'p' | b'N' => 4,
+        b'n' => 3,
+        b'o' => 2,
+        b'f' | b'r' => 5,
+        b'l' => 6,
+        _ => 1,
+    }
 }
-unsafe fn window() -> *mut c_void {
-    unsafe { *(*(*native::settings()).range()).window() }
+
+/// Pure Safe Rust mapping from an Ex include/define search command name (`isearch`,
+/// `dsearch`, `ilist`, `dlist`, `ijump`, `djump`, `isplit`, `dsplit`, `psearch`) to
+/// `find_pattern_in_path()` action code.
+fn findpat_action(command: &[u8]) -> i32 {
+    match command.get(2).copied().unwrap_or(0) {
+        b'e' => {
+            if command.first() == Some(&b'p') {
+                2
+            } else {
+                1
+            }
+        }
+        b'i' => 4,
+        b'u' => 2,
+        _ => 3,
+    }
 }
-unsafe fn name(e: *mut Exarg) -> *mut u8 {
-    unsafe {
-        (*(*(*(*native::settings()).range()).lookup())
-            .commands()
-            .add((*e).cmdidx as usize))
+
+fn skip_ascii_ws(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len())
+}
+
+/// Parses an optional `[count][/...]` prefix from `:isearch` / `:dsearch` arguments,
+/// returning `(count, arg_offset, whole_word)`.
+fn parse_findpat_prefix(arg: &[u8]) -> (i32, usize, bool) {
+    let mut count = 1;
+    let mut offset = 0;
+    if arg.first().is_some_and(u8::is_ascii_digit) {
+        let (parsed, consumed) = reovim_base::text::getdigits_i32_bytes(arg, false, 0);
+        count = parsed;
+        offset = consumed + skip_ascii_ws(&arg[consumed..]);
+    }
+    let mut whole = true;
+    if arg.get(offset) == Some(&b'/') {
+        whole = false;
+        offset += 1;
+    }
+    (count, offset, whole)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum FindpatTail {
+    TrailingChars { arg_offset: usize },
+    NextCmd(Option<usize>),
+}
+
+/// Classifies the tail after the closing `/` of `:isearch` / `:dsearch` as either
+/// trailing garbage (`E488`) or an optional `|nextcmd` offset.
+fn classify_findpat_tail(tail: &[u8]) -> FindpatTail {
+    let ws = skip_ascii_ws(tail);
+    let after_ws = &tail[ws..];
+    let first = after_ws.first().copied().unwrap_or(0);
+    if !reovim_base::text::ends_excmd_byte(i32::from(first)) {
+        FindpatTail::TrailingChars { arg_offset: ws }
+    } else {
+        FindpatTail::NextCmd(check_nextcmd_offset(after_ws).map(|off| ws + off))
+    }
+}
+
+fn fold_pos(line: i32) -> Position {
+    Position {
+        line,
+        col: 1,
+        extra: 0,
+    }
+}
+
+fn preview_height() -> i32 {
+    reovim_base::option_values::PREVIEWHEIGHT.get() as i32
+}
+
+fn name(e: &Exarg) -> &'static [u8] {
+    super::ex_docmd_retired::CMDNAMES[e.cmdidx as usize]
         .name
+        .to_bytes()
+}
+
+fn tag_command(ex: &mut ExCommand<'_>, cmd_name: &[u8]) {
+    let command = tag_command_kind(cmd_name);
+    let count = if ex.addr_count > 0 { ex.line2 } else { 1 };
+    reovim_features::upcall_exports::reovim_upcall_feat_tag_do_tag(
+        ex.argument(),
+        command,
+        count,
+        ex.forceit,
+        true,
+    );
+}
+
+pub(crate) fn reovim_ex_autocmd(e: &mut ExCommand<'_>) {
+    if reovim_base::editor_globals::secure() != 0 {
+        reovim_base::editor_globals::set_secure(2);
+        e.set_error(c"E12: Command not allowed in secure mode in current dir or tag search");
+    } else if e.cmdidx == id(0) {
+        super::ex_docmd_retired::do_autocmd(e);
+    } else {
+        super::ex_docmd_retired::do_augroup(e.arg_cstr(), e.forceit != 0);
     }
 }
-/// # Safety
-/// Exarg and secure/autocmd state preserve Native dispatch/reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_autocmd(e: *mut Exarg) {
-    unsafe {
-        if *native::secure() != 0 {
-            *native::secure() = 2;
-            (*e).errmsg = c"E12: Command not allowed in secure mode in current dir or tag search"
-                .as_ptr()
-                .cast_mut()
-                .cast();
-        } else if (*e).cmdidx == id(0) {
-            super::ex_docmd_retired::do_autocmd(e, (*e).arg, (*e).forceit);
-        } else {
-            super::ex_docmd_retired::do_augroup((*e).arg, (*e).forceit != 0);
-        }
+
+pub(crate) fn reovim_ex_doautocmd(e: &mut ExCommand<'_>) {
+    let nomodeline = reovim_base::text::strip_nomodeline_prefix(e.arg());
+    let mut did = false;
+    crate::command::ex_docmd_retired::do_doautocmd(
+        &e.arg_cstr()[nomodeline.unwrap_or(0)..],
+        false,
+        Some(&mut did),
+    );
+    if nomodeline.is_none() && did {
+        crate::value::window::frame::do_modelines(0);
     }
 }
-/// # Safety
-/// Autocmd result and modeline services retain Native ordering.
-pub unsafe extern "C-unwind" fn reovim_ex_doautocmd(e: *mut Exarg) {
-    unsafe {
-        let mut arg = (*e).arg;
-        let modeline = super::ex_docmd_retired::check_nomodeline(&raw mut arg);
-        let mut did = false;
-        crate::command::ex_docmd_retired::do_doautocmd(arg, false, &raw mut did);
-        if modeline && did {
-            crate::value::window::frame::direct::do_modelines(0);
-        }
+
+pub(crate) fn reovim_ex_fold(e: &mut ExCommand<'_>) {
+    if super::ex_docmd_retired::foldManualAllowed(true) == 0 {
+        return;
+    }
+    let (line1, line2) = (e.line1, e.line2);
+    super::ex_docmd_retired::foldCreate(window(), fold_pos(line1), fold_pos(line2));
+}
+
+pub(crate) fn reovim_ex_foldopen(e: &mut ExCommand<'_>) {
+    let (line1, line2, cmdidx, forceit) = (e.line1, e.line2, e.cmdidx, e.forceit);
+    super::ex_docmd_retired::opFoldRange(
+        fold_pos(line1),
+        fold_pos(line2),
+        i32::from(cmdidx == id(1)),
+        forceit,
+        false,
+    );
+}
+
+/// `:folddoopen` and `:folddoclosed`.
+pub(crate) fn reovim_ex_folddo(e: &mut ExCommand<'_>) {
+    let want_folded = e.cmdidx == id(2);
+    let win = super::ranges::live_window();
+    let lines: Vec<i32> = (e.line1..=e.line2)
+        .filter(|&line| crate::fold::has_folding(win, line, None, None) == want_folded)
+        .collect();
+    run_on_marked(MarkedLines::mark(&lines), &LineCommand::new(e.arg()));
+}
+
+pub(crate) fn reovim_ex_digraphs(e: &mut ExCommand<'_>) {
+    if !e.arg().is_empty() {
+        super::ex_docmd_retired::putdigraph(e.arg());
+    } else {
+        super::ex_docmd_retired::listdigraphs(e.forceit != 0);
     }
 }
-/// # Safety
-/// Current window is reacquired after the manual-fold permission callback.
-pub unsafe extern "C-unwind" fn reovim_ex_fold(e: *mut Exarg) {
-    unsafe {
-        if super::ex_docmd_retired::foldManualAllowed(true) != 0 {
-            let first = Position {
-                line: (*e).line1,
-                col: 1,
-                extra: 0,
-            };
-            let last = Position {
-                line: (*e).line2,
-                col: 1,
-                extra: 0,
-            };
-            super::ex_docmd_retired::foldCreate(window(), first, last);
-        }
-    }
+
+pub(crate) fn reovim_ex_tag(e: &mut ExCommand<'_>) {
+    tag_command(e, name(e));
 }
-/// # Safety
-/// Exarg ranges and fold services preserve Native argument types.
-pub unsafe extern "C-unwind" fn reovim_ex_foldopen(e: *mut Exarg) {
-    unsafe {
-        let first = Position {
-            line: (*e).line1,
-            col: 1,
-            extra: 0,
-        };
-        let last = Position {
-            line: (*e).line2,
-            col: 1,
-            extra: 0,
-        };
-        super::ex_docmd_retired::opFoldRange(
-            first,
-            last,
-            i32::from((*e).cmdidx == id(1)),
-            (*e).forceit,
-            false,
-        );
-    }
+
+pub(crate) fn reovim_ex_stag(e: &mut ExCommand<'_>) {
+    reovim_base::editor_globals::set_postponed_split(-1);
+
+    let (flags, tab) = (super::navigation::split(), native::split_tab());
+    reovim_base::editor_globals::set_postponed_split_flags(flags);
+    reovim_base::editor_globals::set_postponed_split_tab(tab);
+    tag_command(e, name(e).get(1..).unwrap_or_default());
+    reovim_base::editor_globals::set_postponed_split_flags(0);
+
+    reovim_base::editor_globals::set_postponed_split_tab(0);
 }
-/// # Safety
-/// Current window/exarg values are reread after fold/mark callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_folddo(e: *mut Exarg) {
-    unsafe {
-        let mut line = (*e).line1;
-        while line <= (*e).line2 {
-            if super::ex_docmd_retired::hasFolding(window(), line, ptr::null_mut(), ptr::null_mut())
-                == ((*e).cmdidx == id(2))
-            {
-                super::ex_docmd_retired::ml_setmarked(line);
-            }
-            line += 1;
-        }
-        super::ex_docmd_retired::global_exe((*e).arg);
-        super::ex_docmd_retired::ml_clearmarked();
-    }
+
+pub(crate) fn reovim_ex_ptag(e: &mut ExCommand<'_>) {
+    reovim_base::editor_globals::set_g_do_tagpreview(preview_height());
+    tag_command(e, name(e).get(1..).unwrap_or_default());
 }
-/// # Safety
-/// Digraph input strings remain borrowed through Native services.
-pub unsafe extern "C-unwind" fn reovim_ex_digraphs(e: *mut Exarg) {
-    unsafe {
-        if *(*e).arg != 0 {
-            super::ex_docmd_retired::putdigraph((*e).arg);
-        } else {
-            super::ex_docmd_retired::listdigraphs((*e).forceit != 0);
-        }
-    }
-}
-/// # Safety
-/// Name is a Native command name with at least two readable bytes.
-pub unsafe extern "C-unwind" fn reovim_ex_tag_command(e: *mut Exarg, name: *const u8) {
-    unsafe {
-        let mut command = match *name.add(1) {
-            b'j' => 9,
-            b's' => 7,
-            b'p' | b'N' => 4,
-            b'n' => 3,
-            b'o' => 2,
-            b'f' | b'r' => 5,
-            b'l' => 6,
-            _ => 1,
-        };
-        if *name == b'l' {
-            command = 11;
-        }
-        super::ex_docmd_retired::do_tag(
-            (*e).arg,
-            command,
-            if (*e).addr_count > 0 { (*e).line2 } else { 1 },
-            (*e).forceit,
-            true,
-        );
-    }
-}
-/// # Safety
-/// Exarg command index addresses the Native table and tag services remain live.
-pub unsafe extern "C-unwind" fn reovim_ex_tag(e: *mut Exarg) {
-    unsafe {
-        reovim_ex_tag_command(e, name(e));
-    }
-}
-/// # Safety
-/// Split flags and tab state are restored after the Native tag callback.
-pub unsafe extern "C-unwind" fn reovim_ex_stag(e: *mut Exarg) {
-    unsafe {
-        *native::postponed() = -1;
-        *native::postponed_flags() = *(*native::navigation()).split();
-        *native::postponed_tab() = *native::split_tab();
-        reovim_ex_tag_command(e, name(e).add(1));
-        *native::postponed_flags() = 0;
-        *native::postponed_tab() = 0;
-    }
-}
-/// # Safety
-/// Preview height and tag command services retain Native state ordering.
-pub unsafe extern "C-unwind" fn reovim_ex_ptag(e: *mut Exarg) {
-    unsafe {
-        *(*native::navigation()).tag_preview() = *(*native::navigation()).preview_height() as i32;
-        reovim_ex_tag_command(e, name(e).add(1));
-    }
-}
-/// # Safety
-/// Writable pattern/exarg storage and regexp/path callbacks follow Native contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_findpat(e: *mut Exarg) {
-    unsafe {
-        let mut whole = true;
-        let command = name(e);
-        let action = match *command.add(2) {
-            b'e' => {
-                if *command == b'p' {
-                    2
-                } else {
-                    1
+
+pub(crate) fn reovim_ex_findpat(e: &mut ExCommand<'_>) {
+    let magic = crate::options::magic_isset();
+    let action = findpat_action(name(e));
+    let (count, offset, whole) = parse_findpat_prefix(e.arg());
+    e.advance_arg(offset);
+    if !whole {
+        let pattern_len = crate::regex::split_pattern(e.arg(), b'/', magic).end;
+        if pattern_len < e.arg().len() {
+            let tail = e.split_arg_at(pattern_len);
+            match classify_findpat_tail(tail) {
+                FindpatTail::TrailingChars { arg_offset } => {
+                    let error =
+                        error_with_arg(b"E488: Trailing characters: %s", &tail[arg_offset..]);
+                    e.set_error_text(Some(error));
                 }
-            }
-            b'i' => 4,
-            b'u' => 2,
-            _ => 3,
-        };
-        let mut count = 1;
-        if (*(*e).arg).is_ascii_digit() {
-            count = reovim_getdigits_int(
-                (*(*native::settings()).range()).text(),
-                &raw mut (*e).arg,
-                false,
-                0,
-            );
-            (*e).arg = reovim_text_skipwhite((*e).arg);
-        }
-        if *(*e).arg == b'/' {
-            whole = false;
-            (*e).arg = (*e).arg.add(1);
-            let mut p = super::ex_docmd_retired::skip_regexp(
-                (*e).arg,
-                i32::from(b'/'),
-                i32::from(crate::options::magic_isset()),
-            );
-            if *p != 0 {
-                *p = 0;
-                p = reovim_text_skipwhite(p.add(1));
-                if reovim_ends_excmd(i32::from(*p as i8)) == 0 {
-                    (*e).errmsg = super::services::reovim_ex_errmsg(
-                        c"E488: Trailing characters: %s".as_ptr().cast(),
-                        p,
-                        crate::host_tables::ex_service(),
-                    );
-                } else {
-                    (*e).nextcmd = reovim_cmd_check_nextcmd(p);
-                }
+                FindpatTail::NextCmd(offset) => e.set_next_after_split(offset),
             }
         }
-        if (*e).skip == 0 {
-            native::find(
-                (*e).arg,
-                0,
-                CStr::from_ptr((*e).arg.cast()).count_bytes(),
-                whole,
-                (*e).forceit == 0,
-                if *(*e).cmd == b'd' { 2 } else { 1 },
-                count,
-                action,
-                (*e).line1,
-                (*e).line2,
-                (*e).forceit != 0,
-                false,
-            );
-        }
     }
-}
-/// # Safety
-/// Preview state is cleared after Native pattern search services.
-pub unsafe extern "C-unwind" fn reovim_ex_psearch(e: *mut Exarg) {
-    unsafe {
-        *(*native::navigation()).tag_preview() = *(*native::navigation()).preview_height() as i32;
-        reovim_ex_findpat(e);
-        *(*native::navigation()).tag_preview() = 0;
-    }
-}
-/// # Safety
-/// Exarg flags and Native include-path search callbacks retain original contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_checkpath(e: *mut Exarg) {
-    unsafe {
+    if e.skip == 0 {
         native::find(
-            ptr::null_mut(),
+            e.arg(),
             0,
-            0,
+            whole,
+            e.forceit == 0,
+            if e.cmd().first() == Some(&b'd') { 2 } else { 1 },
+            count,
+            action,
+            e.line1,
+            e.line2,
+            e.forceit != 0,
             false,
-            false,
-            3,
-            1,
-            if (*e).forceit != 0 { 4 } else { 1 },
-            1,
-            i32::MAX,
-            (*e).forceit != 0,
-            false,
+        );
+    }
+}
+
+pub(crate) fn reovim_ex_psearch(e: &mut ExCommand<'_>) {
+    reovim_base::editor_globals::set_g_do_tagpreview(preview_height());
+    reovim_ex_findpat(e);
+    reovim_base::editor_globals::set_g_do_tagpreview(0);
+}
+
+pub(crate) fn reovim_ex_checkpath(e: &mut ExCommand<'_>) {
+    let forceit = e.forceit != 0;
+    native::find(
+        b"",
+        0,
+        false,
+        false,
+        3,
+        1,
+        if forceit { 4 } else { 1 },
+        1,
+        i32::MAX,
+        forceit,
+        false,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tag_command_kind_classifies_all_tag_commands_safely() {
+        assert_eq!(tag_command_kind(b"ltag"), 11);
+        assert_eq!(tag_command_kind(b"tjump"), 9);
+        assert_eq!(tag_command_kind(b"tselect"), 7);
+        assert_eq!(tag_command_kind(b"tprevious"), 4);
+        assert_eq!(tag_command_kind(b"tNext"), 4);
+        assert_eq!(tag_command_kind(b"tnext"), 3);
+        assert_eq!(tag_command_kind(b"pop"), 2);
+        assert_eq!(tag_command_kind(b"tfirst"), 5);
+        assert_eq!(tag_command_kind(b"trewind"), 5);
+        assert_eq!(tag_command_kind(b"tlast"), 6);
+        assert_eq!(tag_command_kind(b"tag"), 1);
+        assert_eq!(tag_command_kind(b""), 1);
+    }
+
+    #[test]
+    fn findpat_action_classifies_search_list_jump_and_split() {
+        assert_eq!(findpat_action(b"isearch"), 1);
+        assert_eq!(findpat_action(b"psearch"), 2);
+        assert_eq!(findpat_action(b"ilist"), 4);
+        assert_eq!(findpat_action(b"ijump"), 2);
+        assert_eq!(findpat_action(b"isplit"), 3);
+        assert_eq!(findpat_action(b""), 3);
+    }
+
+    #[test]
+    fn parse_findpat_prefix_handles_count_whitespace_and_slash() {
+        assert_eq!(parse_findpat_prefix(b""), (1, 0, true));
+        assert_eq!(parse_findpat_prefix(b"foo"), (1, 0, true));
+        assert_eq!(parse_findpat_prefix(b"/pat/"), (1, 1, false));
+        assert_eq!(parse_findpat_prefix(b"3foo"), (3, 1, true));
+        assert_eq!(parse_findpat_prefix(b"12  \t/pat/"), (12, 6, false));
+    }
+
+    #[test]
+    fn classify_findpat_tail_distinguishes_trailing_chars_and_nextcmd() {
+        assert_eq!(classify_findpat_tail(b""), FindpatTail::NextCmd(None));
+        assert_eq!(classify_findpat_tail(b"  \t"), FindpatTail::NextCmd(None));
+        assert_eq!(
+            classify_findpat_tail(b" \" comment"),
+            FindpatTail::NextCmd(None)
+        );
+        assert_eq!(
+            classify_findpat_tail(b"  | echo 1"),
+            FindpatTail::NextCmd(Some(3))
+        );
+        assert_eq!(
+            classify_findpat_tail(b"  foo"),
+            FindpatTail::TrailingChars { arg_offset: 2 }
         );
     }
 }

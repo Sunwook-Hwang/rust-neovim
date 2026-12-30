@@ -1,1004 +1,965 @@
 //! Command filename substitutions and findfunc callbacks retain Native reentry/ownership contracts.
 use super::{
-    arguments::reovim_cmd_check_nextcmd, ex_docmd_retired::filename_native as native,
-    ranges::Exarg, substitution::reovim_vimgrep_pattern,
+    ex_docmd_retired::filename_native as native, parser::expression_length,
+    substitution::find_vimgrep_pattern,
+};
+use crate::option_callbacks::{self, CallbackOwner, CallbackUse, HeldCallback};
+use crate::{
+    message::emsg_cstr,
+    paths::{native::path_tail_slice, retired::has_wildcard},
+    value::{BOOL, Callback, LIST, List, STRING, Value, ValueView, shared::OwnedList},
 };
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup},
-    garray::string_len,
-    message::{FormatArg, emsg, semsg_fmt},
-    options::strings::free_string_option,
-    os_shell::utfc_ptr2len,
-    paths::{full_name_save, path_tail},
-    value::expression::text::{reovim_getdigits_int, reovim_strrep},
-    value::{
-        Callback, List, Value, reovim_tv_list_copy, reovim_tv_list_find, reovim_tv_list_find_str,
-        reovim_tv_list_free,
-    },
+    upcalls_runtime::reovim_upcall_rt_estack_sfile,
+    value::execution_stack::{self, SourceName},
 };
-use core::{ffi::c_void, mem, ptr};
-pub type CompleteGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
-pub(super) fn filename_error_text(kind: i32) -> *const u8 {
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
+};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::editor_globals::SharedCStr;
+use reovim_base::ex_scan::SpecialName;
+use reovim_base::found_names::{FoundNames, NameMatches};
+use reovim_base::{
+    expand::Expand,
+    option_slot::OptionSlot,
+    option_values::OptionText,
+    options_consts::{OptionError, OptionSet},
+};
+use reovim_features::ex_command::ExCommand;
+use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
+use reovim_state::typed_refs::{Field, LiveBuffer, buf};
+use std::{borrow::Cow, ffi::CString};
+pub(super) fn filename_error_cstr(kind: i32) -> &'static CStr {
     match kind {
-        0 => c"E194: No alternate file name to substitute for '#'"
-            .as_ptr()
-            .cast(),
-        1 => c"E495: No autocommand file name to substitute for \"<afile>\""
-            .as_ptr()
-            .cast(),
-        2 => c"E496: No autocommand buffer number to substitute for \"<abuf>\""
-            .as_ptr()
-            .cast(),
-        3 => c"E497: No autocommand match name to substitute for \"<amatch>\""
-            .as_ptr()
-            .cast(),
-        4 => c"E498: No :source file name to substitute for \"<sfile>\""
-            .as_ptr()
-            .cast(),
-        5 => c"E489: No call stack to substitute for \"<stack>\""
-            .as_ptr()
-            .cast(),
-        6 => c"E1274: No script file name to substitute for \"<script>\""
-            .as_ptr()
-            .cast(),
-        7 => c"E842: No line number to use for \"<slnum>\""
-            .as_ptr()
-            .cast(),
-        8 => c"E961: No line number to use for \"<sflnum>\""
-            .as_ptr()
-            .cast(),
-        9 => c"E81: Using <SID> not in a script context".as_ptr().cast(),
-        10 => c"E499: Empty file name for '%' or '#', only works with \":p:h\""
-            .as_ptr()
-            .cast(),
-        11 => c"E500: Evaluates to an empty string".as_ptr().cast(),
-        12 => c"E1514: 'findfunc' did not return a List type"
-            .as_ptr()
-            .cast(),
-        14 => c"E523: Not allowed here".as_ptr().cast(),
-        15 => c"E192: Recursive use of :normal too deep".as_ptr().cast(),
-        16 => c"E25: Nvim does not have a built-in GUI".as_ptr().cast(),
-        _ => c"E474: Invalid argument".as_ptr().cast(),
+        0 => c"E194: No alternate file name to substitute for '#'",
+        1 => c"E495: No autocommand file name to substitute for \"<afile>\"",
+        2 => c"E496: No autocommand buffer number to substitute for \"<abuf>\"",
+        3 => c"E497: No autocommand match name to substitute for \"<amatch>\"",
+        4 => c"E498: No :source file name to substitute for \"<sfile>\"",
+        5 => c"E489: No call stack to substitute for \"<stack>\"",
+        6 => c"E1274: No script file name to substitute for \"<script>\"",
+        7 => c"E842: No line number to use for \"<slnum>\"",
+        8 => c"E961: No line number to use for \"<sflnum>\"",
+        9 => c"E81: Using <SID> not in a script context",
+        10 => c"E499: Empty file name for '%' or '#', only works with \":p:h\"",
+        11 => c"E500: Evaluates to an empty string",
+        12 => c"E1514: 'findfunc' did not return a List type",
+        14 => c"E523: Not allowed here",
+        15 => c"E192: Recursive use of :normal too deep",
+        16 => c"E25: Nvim does not have a built-in GUI",
+        _ => c"E474: Invalid argument",
     }
 }
-unsafe fn format_number(out: *mut u8, size: usize, value: i32, script: bool) {
-    unsafe {
-        if size == 0 {
-            return;
+/// Format `value` (or `<SNR>{value}_` when `script` is true) into `out`, NUL-terminating
+/// when `out` is non-empty. Returns the number of bytes written excluding the trailing NUL.
+pub(crate) fn format_number_slice(out: &mut [u8], value: i32, script: bool) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let mut buf = [0u8; 32];
+    let mut len = 0usize;
+    if script {
+        buf[..5].copy_from_slice(b"<SNR>");
+        len = 5;
+    }
+    let neg = value < 0;
+    let mut mag = value.unsigned_abs();
+    let mut digits = [0u8; 16];
+    let mut dpos = digits.len();
+    loop {
+        dpos -= 1;
+        digits[dpos] = b'0' + (mag % 10) as u8;
+        mag /= 10;
+        if mag == 0 {
+            break;
         }
-        let mut buf = [0u8; 32];
-        let mut len = 0usize;
-        if script {
-            buf[..5].copy_from_slice(b"<SNR>");
-            len = 5;
+    }
+    if neg {
+        buf[len] = b'-';
+        len += 1;
+    }
+    let dslice = &digits[dpos..];
+    buf[len..len + dslice.len()].copy_from_slice(dslice);
+    len += dslice.len();
+    if script {
+        buf[len] = b'_';
+        len += 1;
+    }
+    let n = len.min(out.len() - 1);
+    out[..n].copy_from_slice(&buf[..n]);
+    out[n] = 0;
+    n
+}
+
+/// Match a leading command-line filename variable (`%`, `#`, `<cword>`, `<SID>`, etc.),
+/// returning `Some((spec_index, matched_len))`.
+pub(crate) fn match_cmdline_variable(src: &[u8]) -> Option<(usize, usize)> {
+    const SUBJECTS: [&[u8]; 15] = [
+        b"%",
+        b"#",
+        b"<cword>",
+        b"<cWORD>",
+        b"<cexpr>",
+        b"<cfile>",
+        b"<sfile>",
+        b"<slnum>",
+        b"<stack>",
+        b"<script>",
+        b"<afile>",
+        b"<abuf>",
+        b"<amatch>",
+        b"<sflnum>",
+        b"<SID>",
+    ];
+    for (i, s) in SUBJECTS.iter().enumerate() {
+        if src.starts_with(s) {
+            return Some((i, s.len()));
         }
-        let neg = value < 0;
-        let mut mag = value.unsigned_abs();
-        let mut digits = [0u8; 16];
-        let mut dpos = digits.len();
-        loop {
-            dpos -= 1;
-            digits[dpos] = b'0' + (mag % 10) as u8;
-            mag /= 10;
-            if mag == 0 {
-                break;
-            }
+    }
+    None
+}
+
+/// Given the bytes before `=` in a `++opt=` completion context, return the completion
+/// getter table index (`0` = fileformat, `1` = encoding, `2` = bad), or `None`.
+pub(crate) fn argopt_value_getter_index(before_eq: &[u8]) -> Option<usize> {
+    const NAMES: [(&[u8], usize); 5] = [
+        (b"ff", 0),
+        (b"fileformat", 0),
+        (b"enc", 1),
+        (b"encoding", 1),
+        (b"bad", 2),
+    ];
+    for (name, index) in NAMES {
+        if before_eq.ends_with(name) {
+            return Some(index);
         }
-        if neg {
-            buf[len] = b'-';
-            len += 1;
-        }
-        let dslice = &digits[dpos..];
-        buf[len..len + dslice.len()].copy_from_slice(dslice);
-        len += dslice.len();
-        if script {
-            buf[len] = b'_';
-            len += 1;
-        }
-        let n = len.min(size - 1);
-        ptr::copy_nonoverlapping(buf.as_ptr(), out, n);
-        *out.add(n) = 0;
+    }
+    None
+}
+
+use native::id;
+
+/// Pure Safe Rust filename extension stripper (`:r` / `<` modifier): returns the byte length
+/// before the last `.` at or after `tail_offset`, or `bytes.len()` if none.
+#[inline]
+pub(crate) fn strip_extension_len(bytes: &[u8], tail_offset: usize) -> usize {
+    if let Some(dot) = bytes.iter().rposition(|&b| b == b'.')
+        && dot >= tail_offset
+    {
+        dot
+    } else {
+        bytes.len()
     }
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ArgoptAction {
+    None,
+    ValueGetter(usize),
+    FileFormatEquals,
+    DefaultArgopt,
 }
-unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
-}
-unsafe fn buf() -> *mut c_void {
-    unsafe { *(*native::range()).buffer() }
-}
-unsafe fn allocation() -> *const AllocationHost {
-    unsafe { (*(*(*native::range()).lookup()).arguments()).allocation() }
-}
-unsafe fn free(p: *mut u8) {
-    unsafe { reovim_xfree(p.cast(), allocation()) }
-}
-unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    unsafe { reovim_xstrdup(p, allocation()) }
-}
-unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
-    unsafe { s.iter().enumerate().all(|(i, v)| *p.add(i) == *v) }
-}
-unsafe fn contains(p: *const u8, byte: u8) -> bool {
-    unsafe {
-        let mut p = p;
-        while *p != 0 {
-            if *p == byte {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
-    }
-}
-/// # Safety
-/// Source is terminated; used points to writable storage and remains unchanged on no match.
-pub unsafe extern "C" fn reovim_cmdline_variable(src: *const u8, used: *mut usize) -> isize {
-    unsafe {
-        const SUBJECTS: [&[u8]; 15] = [
-            b"%",
-            b"#",
-            b"<cword>",
-            b"<cWORD>",
-            b"<cexpr>",
-            b"<cfile>",
-            b"<sfile>",
-            b"<slnum>",
-            b"<stack>",
-            b"<script>",
-            b"<afile>",
-            b"<abuf>",
-            b"<amatch>",
-            b"<sflnum>",
-            b"<SID>",
-        ];
-        for (i, s) in SUBJECTS.iter().enumerate() {
-            if prefix(src, s) {
-                *used = s.len();
-                return i as isize;
-            }
-        }
-        -1
-    }
-}
-/// # Safety
-/// Completion and option buffers follow Native expand_T contracts; returned matches transfer allocator ownership.
-pub unsafe extern "C-unwind" fn reovim_expand_argopt(
-    pat: *mut u8,
-    xp: *mut c_void,
-    regex: *mut c_void,
-    matches: *mut *mut *mut u8,
-    count: *mut i32,
-) -> i32 {
-    unsafe {
-        let pattern = *slot::<*mut u8>(xp, 0);
-        let line = *slot::<*mut u8>(xp, 1);
-        if pattern > line && *pattern.sub(1) == b'=' {
-            let end = pattern.sub(1);
-            let len = end.offset_from(line) as usize;
-            let mut getter = None;
-            for (name, index) in [
-                (b"ff".as_slice(), 0),
-                (b"fileformat".as_slice(), 0),
-                (b"enc".as_slice(), 1),
-                (b"encoding".as_slice(), 1),
-                (b"bad".as_slice(), 2),
-            ] {
-                if len >= name.len() && prefix(end.sub(name.len()), name) {
-                    getter = *native::complete_getters().add(index);
-                    break;
-                }
-            }
-            if getter.is_none() {
-                return 0;
-            }
-            super::ex_docmd_retired::ExpandGeneric(pat, xp, regex, matches, count, getter, false);
-            return 1;
-        }
-        if *slot::<usize>(xp, 2) == 2 && prefix(pattern, b"ff") {
-            *matches = reovim_xmalloc(mem::size_of::<*mut u8>(), allocation()).cast();
-            *count = 1;
-            **matches = duplicate(c"fileformat=".as_ptr().cast());
-            return 1;
-        }
-        super::ex_docmd_retired::ExpandGeneric(
-            pat,
-            xp,
-            regex,
-            matches,
-            count,
-            *native::complete_getters().add(3),
-            false,
-        );
-        1
-    }
-}
-/// # Safety
-/// Shared message buffer has Native IOSIZE capacity; character helpers preserve grapheme boundaries.
-pub unsafe extern "C" fn reovim_append_command(cmd: *const u8) {
-    unsafe {
-        let len = string_len(native::io());
-        let mut src = cmd;
-        if len > native::IO_SIZE - 100 {
-            let mut dst = native::io().add(native::IO_SIZE - 100);
-            dst = dst.sub(super::ex_docmd_retired::utf_head_off(native::io(), dst) as usize);
-            ptr::copy_nonoverlapping(c"...".as_ptr().cast::<u8>(), dst, 4);
-        }
-        crate::text::reovim_text_strlcat(native::io(), c": ".as_ptr().cast(), native::IO_SIZE);
-        let mut dst = native::io().add(string_len(native::io()));
-        while *src != 0 && dst.offset_from(native::io()) as usize + 5 < native::IO_SIZE {
-            if *src == 0xc2 && *src.add(1) == 0xa0 {
-                src = src.add(2);
-                ptr::copy_nonoverlapping(c"<a0>".as_ptr().cast::<u8>(), dst, 5);
-                dst = dst.add(4);
-            } else if dst.offset_from(native::io()) as usize + utfc_ptr2len(src) as usize + 1
-                >= native::IO_SIZE
-            {
-                break;
-            } else {
-                super::ex_docmd_retired::mb_copy_char(&mut src, &mut dst);
-            }
-        }
-        *dst = 0;
-    }
-}
-/// # Safety
-/// src and all Exarg pointers refer to cmdline's allocation; replacement may be separately owned or borrowed.
-pub unsafe extern "C" fn reovim_replace_cmdline(
-    e: *mut Exarg,
-    src: *mut u8,
-    source_len: usize,
-    replacement: *mut u8,
-    cmdline: *mut *mut u8,
-) -> *mut u8 {
-    unsafe {
-        let len = string_len(replacement);
-        let offset = src.offset_from(*cmdline) as usize;
-        let tail = string_len(src.add(source_len));
-        let next = if (*e).nextcmd.is_null() {
-            0
-        } else {
-            string_len((*e).nextcmd)
+
+fn classify_argopt(
+    before_pattern: Option<&[u8]>,
+    pat_len: usize,
+    pat_bytes: &[u8],
+) -> ArgoptAction {
+    if let Some(prefix) = before_pattern
+        && let Some(before_eq) = prefix.strip_suffix(b"=")
+    {
+        return match argopt_value_getter_index(before_eq) {
+            Some(index) => ArgoptAction::ValueGetter(index),
+            None => ArgoptAction::None,
         };
-        let new = reovim_xmalloc(offset + tail + len + 3 + next, allocation()).cast::<u8>();
-        ptr::copy_nonoverlapping(*cmdline, new, offset);
-        ptr::copy_nonoverlapping(replacement, new.add(offset), len);
-        ptr::copy_nonoverlapping(src.add(source_len), new.add(offset + len), tail + 1);
-        let resume = new.add(offset + len);
-        if !(*e).nextcmd.is_null() {
-            let i = string_len(new) + 1;
-            ptr::copy_nonoverlapping((*e).nextcmd, new.add(i), next + 1);
-            (*e).nextcmd = new.add(i);
-        }
-        (*e).cmd = new.offset((*e).cmd.offset_from(*cmdline));
-        (*e).arg = new.offset((*e).arg.offset_from(*cmdline));
-        for j in 0..(*e).argc {
-            let arg = (*e).args.add(j);
-            let old = (*arg).offset_from(*cmdline);
-            *arg = new.offset(
-                old + if offset >= old as usize {
-                    0
-                } else {
-                    len.wrapping_sub(source_len) as isize
-                },
-            );
-        }
-        if !(*e).do_ecmd_cmd.is_null() && (*e).do_ecmd_cmd != native::dollar_command() {
-            (*e).do_ecmd_cmd = new.offset((*e).do_ecmd_cmd.offset_from(*cmdline));
-        }
-        free(*cmdline);
-        *cmdline = new;
-        resume
+    }
+    if pat_len == 2 && pat_bytes.starts_with(b"ff") {
+        ArgoptAction::FileFormatEquals
+    } else {
+        ArgoptAction::DefaultArgopt
     }
 }
-/// # Safety
-/// Program options are read before message callbacks; new cmdline owns its terminated command.
-pub unsafe extern "C-unwind" fn reovim_replace_makeprg(
-    e: *mut Exarg,
-    mut arg: *mut u8,
-    cmdline: *mut *mut u8,
-) -> *mut u8 {
-    unsafe {
-        let grep = (0..4).any(|i| (*e).cmdidx == id(i));
-        if (grep || (*e).cmdidx == id(4) || (*e).cmdidx == id(5))
-            && native::grep_internal((*e).cmdidx) == 0
-        {
-            let local = *slot::<*mut u8>(buf(), if grep { 3 } else { 4 });
-            let program = if *local == 0 {
-                if grep {
-                    *native::grep_program()
-                } else {
-                    *native::make_program()
+/// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
+pub fn reovim_expand_argopt(
+    typed: &CStr,
+    xp: &Expand,
+    matches: &mut NameMatches<'_>,
+) -> Option<FoundNames> {
+    let (pattern, start, line) = (xp.pattern()?, xp.start()?, xp.text()?);
+    let before_pattern = (start > 0).then(|| &line.as_bytes()[..start]);
+    let getter = match classify_argopt(before_pattern, xp.pattern_length.get(), pattern.to_bytes())
+    {
+        ArgoptAction::None => return None,
+        ArgoptAction::ValueGetter(index) => super::ex_docmd_retired::ARGOPT_GETTERS[index],
+        ArgoptAction::FileFormatEquals => {
+            let mut found = FoundNames::default();
+            found.push(b"fileformat=");
+            return Some(found);
+        }
+        ArgoptAction::DefaultArgopt => super::ex_docmd_retired::ARGOPT_GETTERS[3],
+    };
+    Some(
+        crate::upcalls_features::reovim_upcall_feat_cmp_expand_generic(
+            typed, xp, matches, &getter, false,
+        ),
+    )
+}
+pub(super) fn append_command_into(io_buf: &mut [u8], cmd: &[u8]) {
+    let cap = io_buf.len();
+    if cap == 0 {
+        return;
+    }
+    let mut len = io_buf.iter().position(|&b| b == 0).unwrap_or(cap - 1);
+    if cap > 100 && len > cap - 100 {
+        let trunc = cap - 100 - crate::value::mbyte::utf_head_off_slice(io_buf, cap - 100);
+        if trunc + 4 <= cap {
+            io_buf[trunc..trunc + 3].copy_from_slice(b"...");
+            io_buf[trunc + 3] = 0;
+            len = trunc + 3;
+        }
+    }
+    for &b in b": " {
+        if len + 1 < cap {
+            io_buf[len] = b;
+            len += 1;
+        }
+    }
+    let arabic = reovim_base::live_state::arabic_shaping();
+    let mut src = 0usize;
+    while src < cmd.len() && len + 5 < cap {
+        if cmd[src] == 0xc2 && src + 1 < cmd.len() && cmd[src + 1] == 0xa0 {
+            io_buf[len..len + 4].copy_from_slice(b"<a0>");
+            len += 4;
+            src += 2;
+        } else {
+            // With its composing characters.
+            let char_len = reovim_base::grapheme::cluster_len(&cmd[src..], arabic);
+            if len + char_len + 1 >= cap {
+                break;
+            }
+            io_buf[len..len + char_len].copy_from_slice(&cmd[src..src + char_len]);
+            len += char_len;
+            src += char_len;
+        }
+    }
+    io_buf[len] = 0;
+}
+
+fn format_makeprg_command(program: &[u8], arg: &[u8]) -> Vec<u8> {
+    if let Some(replaced) = reovim_base::text::strrep_bytes(program, b"$*", arg) {
+        return replaced;
+    }
+    let mut out = Vec::with_capacity(program.len() + 1 + arg.len());
+    out.extend_from_slice(program);
+    out.push(b' ');
+    out.extend_from_slice(arg);
+    out
+}
+
+/// Whether the command is one of the four of `:grep`.
+#[inline]
+fn is_grep(cmdidx: i32) -> bool {
+    cmdidx == id(0) || cmdidx == id(1) || cmdidx == id(2) || cmdidx == id(3)
+}
+
+/// Whether [`reovim_replace_makeprg`] can have something to do: every command asks this.
+#[inline]
+pub fn may_run_program(cmdidx: i32) -> bool {
+    is_grep(cmdidx) || cmdidx == id(4) || cmdidx == id(5)
+}
+
+/// Puts 'makeprg' or 'grepprg' with the argument in place of the line of `:make` or `:grep`; that is
+/// the argument then.
+pub fn reovim_replace_makeprg(e: &mut ExCommand<'_>) {
+    let cmdidx = e.cmdidx;
+    let grep = is_grep(cmdidx);
+    if !may_run_program(cmdidx) || native::grep_internal(cmdidx) != 0 {
+        return;
+    }
+    let cur = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+    let local = cur.read_cstr_bytes(if grep { buf::GREPPRG } else { buf::MAKEPRG });
+    let global = if grep {
+        &reovim_base::option_values::GREPPRG
+    } else {
+        &reovim_base::option_values::MAKEPRG
+    }
+    .read();
+    let program = if local.is_empty() {
+        global.to_bytes()
+    } else {
+        &local
+    };
+    e.advance_arg(super::arguments::skipwhite_offset(e.arg()));
+    let line = format_makeprg_command(program, e.arg());
+    crate::message::msg_make_cstr(e.arg_cstr());
+    e.replace_line(&line);
+}
+
+/// Parses `#` / `#<` / `#N` / `#<N` filename specifiers.
+/// Returns `(index, used_bytes, is_oldfiles)`.
+fn parse_hash_spec(src: &[u8]) -> (i32, usize, bool) {
+    let is_oldfiles = src.get(1) == Some(&b'<');
+    let start = if is_oldfiles { 2 } else { 1 };
+    let (n, consumed) = reovim_base::text::getdigits_i32_bytes(&src[start..], false, 0);
+    let mut used = start + consumed;
+    if used == 2 && src.get(1) == Some(&b'-') {
+        used = 1;
+    }
+    (n, used, is_oldfiles)
+}
+
+/// The name of `buffer`, whether that is "~", and whether it has one.
+fn buffer_name(buffer: LiveBuffer<'_>) -> (Vec<u8>, bool, bool) {
+    let named = buffer.has_text(buf::FNAME);
+    let name = buffer.read_cstr_bytes(buf::FNAME).to_vec();
+    let tilde = name == b"~";
+    (name, tilde, named)
+}
+
+/// What the `%`, `#`, `<cword>` and the like at the start of `src` stands for (nvim's `eval_vars()`),
+/// with the modifiers behind it. The caller has looked for a backslash in front of it. The text of an
+/// error is empty when there is nothing to say or it was said. `empty_error`: a name that is empty is
+/// an error.
+pub fn reovim_eval_filename(src: &CStr, empty_error: bool) -> Result<SpecialName, &'static CStr> {
+    let src_bytes = src.to_bytes();
+    let mut found = SpecialName {
+        text: None,
+        used: 1,
+        last_line: false,
+        escaped: false,
+    };
+    let Some((spec, matched_len)) = match_cmdline_variable(src_bytes) else {
+        return Ok(found);
+    };
+    found.used = matched_len;
+    if matches!(spec, 2..=4) {
+        let word = super::ex_docmd_retired::ident_under_cursor(match spec {
+            2 => id(7),
+            4 => id(8),
+            _ => id(9),
+        });
+        found.text = Some(word.ok_or(c"")?.0);
+        return Ok(found);
+    }
+    let mut named = true;
+    let mut tilde = false;
+    let mut skip_mod = false;
+    let mut number = [0u8; 65];
+    let mut numbered = |value: i32, script: bool| {
+        let len = format_number_slice(&mut number, value, script);
+        number[..len].to_vec()
+    };
+    let mut name = match spec {
+        0 => {
+            let current = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+            let name;
+            (name, tilde, named) = buffer_name(current);
+            name
+        }
+        1 if src_bytes.get(1) == Some(&b'#') => {
+            found.used = 2;
+            found.escaped = true;
+            skip_mod = true;
+            super::ex_docmd_retired::all_arguments()
+        }
+        1 => {
+            let (n, used, is_oldfiles) = parse_hash_spec(src_bytes);
+            found.used = used;
+            if is_oldfiles && n != 0 {
+                if used < 2 {
+                    found.used = 1;
+                    return Ok(found);
                 }
+                let index = n.wrapping_sub(1);
+                let Some(name) = super::global::old_file(index) else {
+                    crate::message::semsg_fmt(
+                        c"E684: List index out of range: %lld",
+                        &[crate::message::FormatArg::Signed(index.into())],
+                    );
+                    return Err(c"");
+                };
+                name.into_bytes()
             } else {
-                local
+                if n == 0 && is_oldfiles && used > 1 {
+                    found.used = 1;
+                }
+                let buffer = LiveBuffer::find(crate::value::window::reovim_buflist_findnr(n))
+                    .ok_or(filename_error_cstr(0))?;
+                found.last_line = true;
+                let name;
+                (name, tilde, named) = buffer_name(buffer);
+                name
+            }
+        }
+        5 => native::cursor_filename(id(11)).ok_or(c"")?,
+        10 => {
+            let name = afile().ok_or(filename_error_cstr(1))?;
+            let name = name.as_c_str();
+            name.to_bytes()[crate::paths::retired::offset_in_current_directory(name)..].to_vec()
+        }
+        11 => {
+            let buffer = reovim_base::editor_globals::autocmd_bufnr();
+            if buffer <= 0 {
+                return Err(filename_error_cstr(2));
+            }
+            numbered(buffer, false)
+        }
+        12 => {
+            let name = reovim_base::editor_globals::AUTOCMD_MATCH.get();
+            let name = name.ok_or(filename_error_cstr(3))?;
+            name.as_c_str().to_bytes().to_vec()
+        }
+        6 | 8 | 9 => {
+            let (source, error) = match spec {
+                6 => (SourceName::File, 4),
+                8 => (SourceName::Stack, 5),
+                _ => (SourceName::Script, 6),
             };
-            arg = crate::text::reovim_text_skipwhite(arg);
-            let mut new = reovim_strrep(
-                (*native::range()).text(),
-                program,
-                c"$*".as_ptr().cast(),
-                arg,
-            );
-            if new.is_null() {
-                let n = string_len(program);
-                let m = string_len(arg);
-                new = reovim_xmalloc(n + m + 2, allocation()).cast();
-                ptr::copy_nonoverlapping(program, new, n);
-                *new.add(n) = b' ';
-                ptr::copy_nonoverlapping(arg, new.add(n + 1), m + 1);
-            }
-            super::ex_docmd_retired::msg_make(arg);
-            free(*cmdline);
-            *cmdline = new;
-            arg = new;
+            let name = reovim_upcall_rt_estack_sfile(source);
+            name.ok_or(filename_error_cstr(error))?.to_bytes().to_vec()
         }
-        arg
+        7 => {
+            let line = execution_stack::line();
+            if !execution_stack::has_name() || line == 0 {
+                return Err(filename_error_cstr(7));
+            }
+            numbered(line, false)
+        }
+        13 => {
+            let line =
+                reovim_base::editor_globals::CURRENT_SCRIPT.get().line + execution_stack::line();
+            if line == 0 {
+                return Err(filename_error_cstr(8));
+            }
+            numbered(line, false)
+        }
+        14 => {
+            let script = reovim_base::editor_globals::CURRENT_SCRIPT.id();
+            if script <= 0 {
+                return Err(filename_error_cstr(9));
+            }
+            numbered(script, true)
+        }
+        _ => return Err(c""),
+    };
+    // A name that is not there can get one from ":p:h".
+    let mut valid = named;
+    if src_bytes.get(found.used) == Some(&b'<') {
+        found.used += 1;
+        let tail = name.len() - path_tail_slice(&name).len();
+        name.truncate(strip_extension_len(&name, tail));
+    } else if !skip_mod {
+        let text = CString::new(name).unwrap_or_default();
+        let modified = crate::value::fs::modify_fname(&src_bytes[found.used..], tilde, &text);
+        found.used += modified.used;
+        valid = (if named { id(6) } else { 0 }) | modified.valid == id(6);
+        name = modified.text;
     }
-}
-/// # Safety
-/// Current filename/autocommand/script state and returned allocations follow Native modifier contracts.
-pub unsafe extern "C-unwind" fn reovim_eval_filename(
-    src: *mut u8,
-    start: *const u8,
-    used: *mut usize,
-    line: *mut i32,
-    error: *mut *const u8,
-    escaped: *mut i32,
-    empty_error: bool,
-) -> *mut u8 {
-    unsafe {
-        *error = ptr::null();
-        if !escaped.is_null() {
-            *escaped = 0;
+    if name.is_empty() || !valid {
+        if empty_error {
+            return Err(filename_error_cstr(if valid { 11 } else { 10 }));
         }
-        let spec = reovim_cmdline_variable(src, used);
-        if spec < 0 {
-            *used = 1;
-            return ptr::null_mut();
-        }
-        if src.cast_const() > start && *src.sub(1) == b'\\' {
-            *used = 0;
-            let n = string_len(src);
-            ptr::copy(src, src.sub(1), n + 1);
-            return ptr::null_mut();
-        }
-        let mut result = c"".as_ptr().cast_mut().cast::<u8>();
-        let mut owned = ptr::null_mut();
-        let mut valid = id(6);
-        let mut tilde = false;
-        let mut skip_mod = false;
-        let mut number = [0u8; 30];
-        let mut length;
-        if matches!(spec, 2..=4) {
-            length = super::ex_docmd_retired::find_ident_under_cursor(
-                &mut result,
-                match spec {
-                    2 => id(7),
-                    4 => id(8),
-                    _ => id(9),
-                },
-                ptr::null_mut(),
-            );
-            if length == 0 {
-                *error = c"".as_ptr().cast();
-                return ptr::null_mut();
-            }
-        } else {
-            match spec {
-                0 => {
-                    result = *slot::<*mut u8>(buf(), 5);
-                    if result.is_null() {
-                        result = c"".as_ptr().cast_mut().cast();
-                        valid = 0;
-                    } else {
-                        tilde = *result == b'~' && *result.add(1) == 0;
-                    }
-                }
-                1 => {
-                    if *src.add(1) == b'#' {
-                        result = super::ex_docmd_retired::arg_all();
-                        owned = result;
-                        *used = 2;
-                        if !escaped.is_null() {
-                            *escaped = 1;
-                        }
-                        skip_mod = true;
-                    } else {
-                        let mut p = src.add(1);
-                        if *p == b'<' {
-                            p = p.add(1);
-                        }
-                        let n = reovim_getdigits_int((*native::range()).text(), &mut p, false, 0);
-                        if p == src.add(2) && *src.add(1) == b'-' {
-                            p = p.sub(1);
-                        }
-                        *used = p.offset_from(src) as usize;
-                        if *src.add(1) == b'<' && n != 0 {
-                            if *used < 2 {
-                                *used = 1;
-                                return ptr::null_mut();
-                            }
-                            result = reovim_tv_list_find_str(
-                                native::values(),
-                                super::ex_docmd_retired::reovim_filename_oldfiles(),
-                                n - 1,
-                            )
-                            .cast_mut();
-                            if result.is_null() {
-                                *error = c"".as_ptr().cast();
-                                return ptr::null_mut();
-                            }
-                        } else {
-                            if n == 0 && *src.add(1) == b'<' && *used > 1 {
-                                *used = 1;
-                            }
-                            let b = super::ex_docmd_retired::buflist_findnr(n);
-                            if b.is_null() {
-                                *error = filename_error_text(0);
-                                return ptr::null_mut();
-                            }
-                            if !line.is_null() {
-                                *line = id(10);
-                            }
-                            result = *slot::<*mut u8>(b, 5);
-                            if result.is_null() {
-                                result = c"".as_ptr().cast_mut().cast();
-                                valid = 0;
-                            } else {
-                                tilde = *result == b'~' && *result.add(1) == 0;
-                            }
-                        }
-                    }
-                }
-                5 => {
-                    result = native::cursor_filename(id(11), 1, ptr::null_mut());
-                    if result.is_null() {
-                        *error = c"".as_ptr().cast();
-                        return ptr::null_mut();
-                    }
-                    owned = result;
-                }
-                10 => {
-                    if !(*native::autocmd_name()).is_null() && !*native::autocmd_full() {
-                        *native::autocmd_full() = true;
-                        result = full_name_save(*native::autocmd_name(), false);
-                        crate::text::reovim_text_strlcpy(
-                            *native::autocmd_name(),
-                            result,
-                            native::PATH_SIZE,
-                        );
-                        free(result);
-                    }
-                    result = *native::autocmd_name();
-                    if result.is_null() {
-                        *error = filename_error_text(1);
-                        return ptr::null_mut();
-                    }
-                    result = super::ex_docmd_retired::path_try_shorten_fname(result);
-                }
-                11 => {
-                    if *native::autocmd_buffer() <= 0 {
-                        *error = filename_error_text(2);
-                        return ptr::null_mut();
-                    }
-                    format_number(
-                        number.as_mut_ptr(),
-                        number.len(),
-                        *native::autocmd_buffer(),
-                        false,
-                    );
-                    result = number.as_mut_ptr();
-                }
-                12 => {
-                    result = *native::autocmd_match();
-                    if result.is_null() {
-                        *error = filename_error_text(3);
-                        return ptr::null_mut();
-                    }
-                }
-                6 | 8 | 9 => {
-                    result = super::ex_docmd_retired::reovim_filename_stack(id(match spec {
-                        6 => 12,
-                        8 => 13,
-                        _ => 14,
-                    }));
-                    if result.is_null() {
-                        *error = filename_error_text(match spec {
-                            6 => 4,
-                            8 => 5,
-                            _ => 6,
-                        });
-                        return ptr::null_mut();
-                    }
-                    owned = result;
-                }
-                7 => {
-                    let l = super::ex_docmd_retired::reovim_filename_source_line();
-                    if native::sourcing_name().is_null() || l == 0 {
-                        *error = filename_error_text(7);
-                        return ptr::null_mut();
-                    }
-                    format_number(
-                        number.as_mut_ptr(),
-                        number.len(),
-                        super::ex_docmd_retired::reovim_filename_source_line(),
-                        false,
-                    );
-                    result = number.as_mut_ptr();
-                }
-                13 => {
-                    let l = (*native::context()).line
-                        + super::ex_docmd_retired::reovim_filename_source_line();
-                    if l == 0 {
-                        *error = filename_error_text(8);
-                        return ptr::null_mut();
-                    }
-                    format_number(
-                        number.as_mut_ptr(),
-                        number.len(),
-                        (*native::context()).line
-                            + super::ex_docmd_retired::reovim_filename_source_line(),
-                        false,
-                    );
-                    result = number.as_mut_ptr();
-                }
-                14 => {
-                    if (*native::context()).id <= 0 {
-                        *error = filename_error_text(9);
-                        return ptr::null_mut();
-                    }
-                    format_number(
-                        number.as_mut_ptr(),
-                        number.len(),
-                        (*native::context()).id,
-                        true,
-                    );
-                    result = number.as_mut_ptr();
-                }
-                _ => {
-                    *error = c"".as_ptr().cast();
-                }
-            }
-            length = string_len(result);
-            if *src.add(*used) == b'<' {
-                *used += 1;
-                let mut last = ptr::null_mut();
-                for i in 0..length {
-                    if *result.add(i) == b'.' {
-                        last = result.add(i);
-                    }
-                }
-                if !last.is_null() && last >= path_tail(result) {
-                    length = last.offset_from(result) as usize;
-                }
-            } else if !skip_mod {
-                valid |= native::modify(src, tilde, used, &mut result, &mut owned, &mut length);
-                if result.is_null() {
-                    *error = c"".as_ptr().cast();
-                    return ptr::null_mut();
-                }
-            }
-        }
-        if length == 0 || valid != id(6) {
-            if empty_error {
-                *error = filename_error_text(if valid != id(6) { 10 } else { 11 });
-            }
-            result = ptr::null_mut();
-        } else {
-            result = reovim_xmemdupz(result.cast(), length, allocation()).cast();
-        }
-        free(owned);
-        result
+        return Ok(found);
     }
+    found.text = Some(name);
+    Ok(found)
 }
-/// # Safety
-/// Input is terminated; each replacement transfers Native allocation ownership and repositions scan pointers.
-pub unsafe extern "C-unwind" fn reovim_expand_sfile(arg: *mut u8) -> *mut u8 {
-    unsafe {
-        let mut result = duplicate(arg);
-        let mut p = result;
-        while *p != 0 {
-            if !prefix(p, b"<sfile>") {
-                p = p.add(1);
-                continue;
-            }
-            let mut used = 0;
-            let mut error = ptr::null();
-            let replacement = reovim_eval_filename(
-                p,
-                result,
-                &mut used,
-                ptr::null_mut(),
-                &mut error,
-                ptr::null_mut(),
-                true,
-            );
-            if !error.is_null() {
-                if *error != 0 {
-                    emsg(error);
-                }
-                free(result);
-                return ptr::null_mut();
-            }
-            if replacement.is_null() {
-                p = p.add(used);
-                continue;
-            }
-            let n = string_len(result) - used + string_len(replacement) + 1;
-            let new = reovim_xmalloc(n, allocation()).cast::<u8>();
-            let offset = p.offset_from(result) as usize;
-            ptr::copy_nonoverlapping(result, new, offset);
-            let len = string_len(replacement);
-            ptr::copy_nonoverlapping(replacement, new.add(offset), len + 1);
-            let resume = string_len(new);
-            let tail = p.add(used);
-            ptr::copy_nonoverlapping(tail, new.add(resume), string_len(tail) + 1);
-            free(replacement);
-            free(result);
-            result = new;
-            p = new.add(resume);
-        }
-        result
+/// `<afile>`: the autocommand file name, turned into a full path on first use
+/// (postponed by the autocommand to avoid the delay when `<afile>` is unused).
+fn afile() -> Option<SharedCStr> {
+    let name = reovim_base::editor_globals::AUTOCMD_FNAME.get()?;
+    if reovim_base::editor_globals::autocmd_fname_full() != 0 {
+        return Some(name);
     }
+    reovim_base::editor_globals::set_autocmd_fname_full(1);
+    let full = crate::paths::resolve::save_full_name_bytes(
+        name.as_c_str(),
+        false,
+        crate::paths::HOST_PATH_FLAGS,
+    );
+    let full = CStr::from_bytes_until_nul(&full).map_or(&[][..], CStr::to_bytes);
+    // Cut to the `xstrlcpy(autocmd_fname, full, MAXPATHL)` capacity.
+    let [full_name] = SharedCStr::pack(
+        [Some(&full[..full.len().min(native::PATH_SIZE - 1)])],
+        |_, _| {},
+    );
+    let name = full_name.expect("a present name is packed");
+    reovim_base::editor_globals::AUTOCMD_FNAME.replace(Some(name.clone()));
+    Some(name)
 }
-/// # Safety
-/// Exarg's argument is terminated and regex helper returns a pointer into it or NULL.
-pub unsafe extern "C" fn reovim_skip_grep_pattern(e: *mut Exarg) -> *mut u8 {
-    unsafe {
-        let mut p = (*e).arg;
-        if *p != 0
-            && ((15..19).any(|i| (*e).cmdidx == id(i)) || native::grep_internal((*e).cmdidx) != 0)
-        {
-            p = reovim_vimgrep_pattern(p, ptr::null_mut(), ptr::null_mut());
-            if p.is_null() {
-                p = (*e).arg;
-            }
+/// `text` with each `<sfile>` replaced; `None` after an error.
+pub fn reovim_expand_sfile(text: &CStr) -> Option<CString> {
+    const SFILE: &[u8] = b"<sfile>";
+    let mut out = text.to_bytes().to_vec();
+    let mut at = 0;
+    while let Some(found) = memchr::memmem::find(&out[at..], SFILE) {
+        at += found;
+        if at > 0 && out[at - 1] == b'\\' {
+            out.remove(at - 1);
+            continue;
         }
-        p
-    }
-}
-/// # Safety
-/// Argument is writable; expression and character callbacks borrow live Native state synchronously.
-pub unsafe extern "C-unwind" fn reovim_separate_nextcmd(e: *mut Exarg) {
-    unsafe {
-        let mut p = reovim_skip_grep_pattern(e);
-        while *p != 0 {
-            if *p == 22 {
-                if (*e).argt & (id(19) | id(20)) as u32 != 0 {
-                    p = p.add(1);
-                } else {
-                    ptr::copy(p.add(1), p, string_len(p.add(1)) + 1);
+        let rest = CString::new(&out[at..]).unwrap_or_default();
+        match reovim_eval_filename(&rest, true) {
+            Err(error) => {
+                if !error.is_empty() {
+                    crate::message::emsg_cstr(error);
                 }
-                if *p == 0 {
-                    break;
-                }
-            } else if *p == b'`' && *p.add(1) == b'=' && (*e).argt & id(20) as u32 != 0 {
-                p = p.add(2);
-                super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
-                if *p == 0 {
-                    break;
-                }
-            } else if (*p == b'"'
-                && (*e).argt & id(21) as u32 == 0
-                && ((*e).cmdidx != id(22) || p != (*e).arg)
-                && ((*e).cmdidx != id(23) || p != (*e).arg.add(1) || *p.sub(1) != b'@'))
-                || (*p == b'|' && !(24..27).any(|i| (*e).cmdidx == id(i)))
-                || *p == b'\n'
-            {
-                // The preceding byte belongs to the command prefix even when p equals arg.
-                if (!contains(*native::cpoptions(), id(27) as u8) || (*e).argt & id(19) as u32 == 0)
-                    && *p.sub(1) == b'\\'
-                {
-                    ptr::copy(p, p.sub(1), string_len(p) + 1);
-                    p = p.sub(1);
-                } else {
-                    (*e).nextcmd = reovim_cmd_check_nextcmd(p);
-                    *p = 0;
-                    break;
-                }
+                return None;
             }
-            p = p.add(utfc_ptr2len(p) as usize);
-        }
-        if (*e).argt & id(21) as u32 == 0 {
-            super::ex_docmd_retired::del_trailing_spaces((*e).arg);
+            Ok(SpecialName {
+                text: Some(name),
+                used,
+                ..
+            }) => {
+                let len = name.len();
+                out.splice(at..at + used, name);
+                at += len;
+            }
+            Ok(SpecialName { used, .. }) => at += used,
         }
     }
+    CString::new(out).ok()
 }
-/// # Safety
-/// Wildcard and evaluation callbacks retain original option and command-line mutation order.
-pub unsafe extern "C-unwind" fn reovim_expand_filename(
-    e: *mut Exarg,
-    cmdline: *mut *mut u8,
-    error: *mut *const u8,
-) -> i32 {
-    unsafe {
-        let mut p = reovim_skip_grep_pattern(e);
-        let mut wild = super::ex_docmd_retired::path_has_wildcard(p);
-        while *p != 0 {
-            if *p == b'`' && *p.add(1) == b'=' {
-                p = p.add(2);
-                super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
-                if *p == b'`' {
-                    p = p.add(1);
-                }
-                continue;
-            }
-            if !matches!(*p, b'%' | b'#' | b'<') {
-                p = p.add(1);
-                continue;
-            }
-            let mut used = 0;
-            let mut escaped = 0;
-            let mut repl = reovim_eval_filename(
-                p,
-                (*e).arg,
-                &mut used,
-                ptr::addr_of_mut!((*e).do_ecmd_lnum),
-                error,
-                &mut escaped,
-                true,
-            );
-            if !(*error).is_null() {
-                return 0;
-            }
-            if repl.is_null() {
-                p = p.add(used);
-                continue;
-            }
-            if contains(repl, b'$') || contains(repl, b'~') {
-                let old = repl;
-                repl = super::ex_docmd_retired::expand_env_save(repl);
-                free(old);
-            }
-            if (*e).usefilter == 0
-                && escaped == 0
-                && !((0..6).any(|i| (*e).cmdidx == id(i))
-                    || (*e).cmdidx == id(28)
-                    || (*e).cmdidx == id(29))
-                && (*e).argt & id(30) as u32 == 0
-            {
-                let mut scan = repl;
-                while *scan != 0 {
-                    if contains(*native::escape_chars(), *scan) {
-                        let old = repl;
-                        repl = super::ex_docmd_retired::vim_strsave_escaped(
-                            repl,
-                            *native::escape_chars(),
-                        );
-                        free(old);
-                        break;
-                    }
-                    scan = scan.add(1);
-                }
-            }
-            if ((*e).usefilter != 0 || (*e).cmdidx == id(28) || (*e).cmdidx == id(29))
-                && contains(repl, b'!')
-            {
-                let old = repl;
-                repl = super::ex_docmd_retired::vim_strsave_escaped(repl, c"!".as_ptr().cast());
-                free(old);
-            }
-            p = reovim_replace_cmdline(e, p, used, repl, cmdline);
-            free(repl);
-        }
-        if (*e).argt & id(30) as u32 != 0 && (*e).usefilter == 0 {
-            if wild {
-                if contains((*e).arg, b'$') || contains((*e).arg, b'~') {
-                    super::ex_docmd_retired::expand_env_esc(
-                        (*e).arg,
-                        native::name(),
-                        native::PATH_SIZE as i32,
-                        true,
-                        true,
-                        ptr::null_mut(),
-                    );
-                    wild = super::ex_docmd_retired::path_has_wildcard(native::name());
-                    p = native::name();
-                } else {
-                    p = ptr::null_mut();
-                }
-                if !p.is_null() {
-                    reovim_replace_cmdline(e, (*e).arg, string_len((*e).arg), p, cmdline);
-                }
-            }
-            if !cfg!(unix) || !wild {
-                super::ex_docmd_retired::backslash_halve((*e).arg);
-            }
-            if wild {
-                let flags = id(31)
-                    + if *native::wildcard_ignore_case() != 0 {
-                        id(32)
-                    } else {
-                        0
-                    };
-                p = super::ex_docmd_retired::reovim_filename_expand_one(
-                    (*e).arg,
-                    id(33),
-                    flags,
-                    id(34),
-                );
-                if p.is_null() {
-                    return 0;
-                }
-                reovim_replace_cmdline(e, (*e).arg, string_len((*e).arg), p, cmdline);
-                free(p);
-            }
-        }
-        1
+
+/// How many bytes at the start of the argument are the pattern of a `:vimgrep`, in which nothing is
+/// expanded and no command ends.
+fn skip_grep_pattern(e: &ExCommand<'_>) -> usize {
+    if e.first_of_arg() != 0
+        && ((15..19).any(|i| e.cmdidx == id(i)) || native::grep_internal(e.cmdidx) != 0)
+    {
+        find_vimgrep_pattern(e.arg_cstr(), false).map_or(0, |pattern| pattern.next)
+    } else {
+        0
     }
 }
-unsafe fn list_len(list: *const List) -> i32 {
-    unsafe { if list.is_null() { 0 } else { (*list).len } }
+
+fn is_nextcmd_separator(
+    byte: u8,
+    cmdidx: i32,
+    argt: u32,
+    at_arg_start: bool,
+    at_at_prefix: bool,
+) -> bool {
+    (byte == b'"'
+        && argt & id(21) as u32 == 0
+        && (cmdidx != id(22) || !at_arg_start)
+        && (cmdidx != id(23) || !at_at_prefix))
+        || (byte == b'|' && !(24..27).any(|i| cmdidx == id(i)))
+        || byte == b'\n'
 }
-/// # Safety
-/// Callback selection borrows current buffer/global option storage.
-pub unsafe extern "C" fn reovim_find_callback() -> *mut Callback {
-    unsafe {
-        if **slot::<*mut u8>(buf(), 6) != 0 {
-            slot::<Callback>(buf(), 7)
-        } else {
-            native::find_callback()
-        }
-    }
-}
-/// # Safety
-/// Callback invocation may reenter; original script context and textlock are restored before result processing.
-pub unsafe extern "C-unwind" fn reovim_call_findfunc(pattern: *mut u8, complete: i32) -> *mut List {
-    unsafe {
-        let saved = *native::context();
-        let mut args = mem::MaybeUninit::<[Value; 3]>::uninit();
-        let a = args.as_mut_ptr().cast::<Value>();
-        // Only active Native typval fields are initialized; UNKNOWN terminates the argument vector.
-        ptr::addr_of_mut!((*a).kind).write(2);
-        ptr::addr_of_mut!((*a).data.string).write(pattern);
-        ptr::addr_of_mut!((*a.add(1)).kind).write(7);
-        ptr::addr_of_mut!((*a.add(1)).data.small).write(complete);
-        ptr::addr_of_mut!((*a.add(2)).kind).write(0);
-        *native::textlock() += 1;
-        let context = super::ex_docmd_retired::get_option_sctx(id(35));
-        if !context.is_null() {
-            *native::context() = *context;
-        }
-        let cb = reovim_find_callback();
-        let mut result = mem::MaybeUninit::<Value>::uninit();
-        let status = native::callback_call(cb, 2, a, result.as_mut_ptr());
-        *native::context() = saved;
-        *native::textlock() -= 1;
-        let mut list = ptr::null_mut();
-        if status {
-            let result = result.as_mut_ptr();
-            if (*result).kind == 4 {
-                list = reovim_tv_list_copy(
-                    native::values(),
-                    ptr::null(),
-                    (*result).data.list,
-                    false,
-                    super::ex_docmd_retired::get_copyID(),
-                );
+
+/// Ends the argument of `e` before the next command, which it finds.
+pub fn reovim_separate_nextcmd(e: &mut ExCommand<'_>) {
+    let mut at = skip_grep_pattern(e);
+    // Every other byte, also each byte of a longer character, is passed.
+    let special = |byte: &u8| matches!(*byte, 22 | b'`' | b'"' | b'|' | b'\n');
+    while let Some(passed) = e.arg()[at..].iter().position(special) {
+        at += passed;
+        let byte = e.arg()[at];
+        if byte == 22 {
+            if e.argt & (id(19) | id(20)) as u32 != 0 {
+                at += 1;
             } else {
-                emsg(filename_error_text(12));
+                e.drop_arg_byte(at);
             }
-            super::ex_docmd_retired::tv_clear(result);
+            // The byte behind it is no separator.
+            if at == e.arg().len() {
+                break;
+            }
+        } else if byte == b'`' && e.arg().get(at + 1) == Some(&b'=') && e.argt & id(20) as u32 != 0
+        {
+            at += 2;
+            at += expression_length(e.argument_text().after(at));
+            if at == e.arg().len() {
+                break;
+            }
+        } else if is_nextcmd_separator(
+            byte,
+            e.cmdidx,
+            e.argt,
+            at == 0,
+            at == 1 && e.first_of_arg() == b'@',
+        ) {
+            if (!reovim_base::option_values::CPOPTIONS.has_flag(id(27) as u8)
+                || e.argt & id(19) as u32 == 0)
+                && e.drop_backslash_before(at)
+            {
+                // The separator is one byte earlier now, or in front of the argument.
+                continue;
+            }
+            e.end_arg_before_next(at);
+            if byte == b'"' {
+                e.set_next_in_cmd(None);
+            }
+            break;
         }
-        list
+        at += 1;
+    }
+    if e.argt & id(21) as u32 == 0 {
+        e.trim_arg_end();
     }
 }
-/// # Safety
-/// Output matches own duplicated strings; callback result list is consumed once.
-pub unsafe extern "C-unwind" fn reovim_expand_findfunc(
-    pattern: *mut u8,
-    files: *mut *mut *mut u8,
-    count: *mut i32,
-) -> i32 {
-    unsafe {
-        *count = 0;
-        *files = ptr::null_mut();
-        let list = reovim_call_findfunc(pattern, 1);
-        if list.is_null() {
-            return 0;
-        }
-        let len = list_len(list);
-        if len == 0 {
-            reovim_tv_list_free(native::values(), list);
-            return 0;
-        }
-        *files = reovim_xmalloc(mem::size_of::<*mut u8>() * len as usize, allocation()).cast();
-        let mut index = 0;
-        let mut item = (*list).first;
-        while !item.is_null() {
-            if (*item).value.kind == 2 {
-                *(*files).add(index) = duplicate((*item).value.data.string);
-                index += 1;
-            }
-            item = (*item).next;
-        }
-        *count = index as i32;
-        reovim_tv_list_free(native::values(), list);
-        1
-    }
+
+fn should_escape_filename_chars(cmdidx: i32, usefilter: i32, argt: u32, escaped: i32) -> bool {
+    usefilter == 0
+        && escaped == 0
+        && !((0..6).any(|i| cmdidx == id(i)) || cmdidx == id(28) || cmdidx == id(29))
+        && argt & id(30) as u32 == 0
 }
-/// # Safety
-/// Pattern storage is writable through the temporary terminator and restored after callback/error processing.
-pub unsafe extern "C-unwind" fn reovim_findfunc_file(
-    arg: *mut u8,
-    len: usize,
-    count: i32,
-) -> *mut u8 {
-    unsafe {
-        let old = *arg.add(len);
-        *arg.add(len) = 0;
-        let list = reovim_call_findfunc(arg, 0);
-        let n = list_len(list);
-        let mut result = ptr::null_mut();
-        if n == 0 {
-            semsg_fmt(
-                c"E345: Can't find file \"%s\" in path".as_ptr().cast(),
-                &[FormatArg::Str(arg)],
-            );
-        } else if count > n {
-            semsg_fmt(
-                c"E347: No more file \"%s\" found in path".as_ptr().cast(),
-                &[FormatArg::Str(arg)],
-            );
-        } else {
-            let item = reovim_tv_list_find(native::values(), list, count - 1);
-            if !item.is_null() && (*item).value.kind == 2 {
-                result = duplicate((*item).value.data.string);
-            }
-        }
-        if !list.is_null() {
-            reovim_tv_list_free(native::values(), list);
-        }
-        *arg.add(len) = old;
-        result
-    }
+
+fn should_escape_bang(cmdidx: i32, usefilter: i32) -> bool {
+    usefilter != 0 || cmdidx == id(28) || cmdidx == id(29)
 }
-/// # Safety
-/// Native optset field offsets identify live option storage; callback cleanup preserves scope semantics.
-pub unsafe extern "C" fn reovim_set_findfunc(args: *mut c_void) -> *const u8 {
-    unsafe {
-        let b = *slot::<*mut c_void>(args, 8);
-        let flags = *slot::<i32>(args, 9);
-        let status = if flags & id(36) != 0 {
-            native::set_callback(*slot::<*mut u8>(b, 6), slot::<Callback>(b, 7))
-        } else {
-            let status = native::set_callback(*native::find_option(), native::find_callback());
-            if flags & id(37) == 0 {
-                native::free_callback(slot::<Callback>(b, 7));
+
+/// Expands `%`, `#`, `<cword>` and the like, and then wildcards, in the argument of `command`, whose
+/// line is replaced. On failure gives the text of the error if there is one; it is empty when the
+/// error was reported already.
+pub fn reovim_expand_filename(e: &mut ExCommand<'_>) -> Result<(), Option<&'static CStr>> {
+    let escaped = |text: &[u8], chars: &[u8]| {
+        let arabic = reovim_base::live_state::arabic_shaping();
+        crate::text_unicode::escape_chars(text, chars, b'\\', arabic)
+    };
+    let mut at = skip_grep_pattern(e);
+    let mut wild = has_wildcard(&e.arg_cstr()[at..]);
+    let special = |byte: &u8| matches!(*byte, b'`' | b'%' | b'#' | b'<');
+    while let Some(passed) = e.arg()[at..].iter().position(special) {
+        at += passed;
+        if e.arg()[at] == b'`' {
+            if e.arg().get(at + 1) == Some(&b'=') {
+                at += 2;
+                at += expression_length(e.argument_text().after(at));
+                if e.arg().get(at) != Some(&b'`') {
+                    continue;
+                }
             }
-            status
+            at += 1;
+            continue;
+        }
+        let src = &e.arg_cstr()[at..];
+        if at > 0 && e.arg()[at - 1] == b'\\' && match_cmdline_variable(src.to_bytes()).is_some() {
+            e.drop_arg_byte(at - 1);
+            continue;
+        }
+        let found = reovim_eval_filename(src, true).map_err(Some)?;
+        if found.last_line {
+            e.set_file_line(id(10));
+        }
+        let Some(mut name) = found.text else {
+            at += found.used;
+            continue;
         };
-        if status == 0 {
-            return filename_error_text(13);
+        if name.contains(&b'$') || name.contains(&b'~') {
+            let text = CString::new(name).unwrap_or_default();
+            name = crate::environment::expand::expand_env_owned(&text);
         }
-        let var = (*slot::<*mut c_void>(args, 10)).cast::<*mut u8>();
-        let name = super::ex_docmd_retired::get_scriptlocal_funcname(*var);
-        if !name.is_null() {
-            free_string_option(*var);
-            *var = name;
+        if should_escape_filename_chars(e.cmdidx, e.usefilter, e.argt, i32::from(found.escaped)) {
+            let chars = native::escape_chars().to_bytes();
+            if name.iter().any(|byte| chars.contains(byte)) {
+                name = escaped(&name, chars);
+            }
         }
-        ptr::null()
+        if should_escape_bang(e.cmdidx, e.usefilter) && name.contains(&b'!') {
+            name = escaped(&name, b"!");
+        }
+        e.replace_in_arg(at, found.used, &name);
+        at += name.len();
     }
-}
-/// # Safety
-/// Global callback storage is live and cleanup is delegated to Native callback ownership.
-pub unsafe extern "C" fn reovim_free_findfunc() {
-    unsafe {
-        native::free_callback(native::find_callback());
+    if e.argt & id(30) as u32 == 0 || e.usefilter != 0 {
+        return Ok(());
     }
+    if wild && (e.arg().contains(&b'$') || e.arg().contains(&b'~')) {
+        let mut expanded = vec![0; native::PATH_SIZE];
+        let source = e.arg_cstr().to_bytes_with_nul();
+        crate::environment::expand::expand_env_into(source, &mut expanded, true, true, None);
+        let text = CStr::from_bytes_until_nul(&expanded).unwrap_or_default();
+        wild = has_wildcard(text);
+        e.replace_in_arg(0, e.arg().len(), text.to_bytes());
+    }
+    if !cfg!(unix) || !wild {
+        e.edit_arg(|text| {
+            crate::text::halve_in_place(text, crate::text::rem_backslash);
+            ((), 0)
+        });
+    }
+    if wild {
+        let flags = id(31)
+            + if reovim_base::option_values::WILDIGNORECASE.get() {
+                id(32)
+            } else {
+                0
+            };
+        let expanded = crate::upcalls_features::reovim_upcall_feat_cmp_expand_text(
+            id(33),
+            e.arg_cstr(),
+            flags,
+            id(34),
+        );
+        let expanded = expanded.ok_or(None)?;
+        e.replace_in_arg(0, e.arg().len(), expanded.to_bytes());
+    }
+    Ok(())
 }
-/// # Safety
-/// Callback tracing follows Native GC's copy identifier and null auxiliary stack contracts.
-pub unsafe extern "C" fn reovim_ref_findfunc(copy: i32) -> bool {
-    unsafe {
-        native::reference(
-            native::find_callback(),
-            copy,
-            ptr::null_mut(),
-            ptr::null_mut(),
-        )
+
+/// The function of 'findfunc': the one of the current buffer, or else the global one.
+fn find_callback() -> HeldCallback {
+    let buffer = crate::value::window::host::curbuf_live().expect("curbuf is non-null");
+    let owner = if buffer.first_byte(buf::FIND_FUNCTION) == 0 {
+        CallbackOwner::Global
+    } else {
+        CallbackOwner::Buffer(BufferNumber::of(buffer))
+    };
+    option_callbacks::callback(owner, CallbackUse::Find)
+}
+fn call_findfunc(pattern: &CStr, complete: bool) -> Option<OwnedList> {
+    let mut args = [
+        Value::from(pattern),
+        Value::boolean(complete),
+        Value::unknown(),
+    ];
+    let lock = reovim_base::live_state::TextLock::enter();
+    let option = super::ex_docmd_retired::get_option(id(35));
+    let script = reovim_base::editor_globals::CURRENT_SCRIPT.enter(option.context.get());
+    let cb = find_callback();
+    let mut result = Value::unknown();
+    let status = crate::value::expression::evaluator::callback_call(&cb, &mut args, &mut result);
+    drop(script);
+    drop(lock);
+    let mut list = None;
+    if status {
+        if result.kind() == LIST {
+            let copy_id = super::ex_docmd_retired::get_copyID();
+            list = result.as_list().and_then(|names| names.copy(copy_id));
+        } else {
+            emsg_cstr(filename_error_cstr(12));
+        }
+        TypvalMut::from_mut(&mut result).clear();
+    }
+    list
+}
+
+fn collect_list_strings(list: &ListRef) -> Vec<&[u8]> {
+    list.iter().filter_map(|item| item.as_str_bytes()).collect()
+}
+
+/// The names that `'findfunc'` gives for `pattern`, or `None` when it gives no list or an empty one.
+pub fn reovim_expand_findfunc(pattern: &CStr) -> Option<FoundNames> {
+    let list = call_findfunc(pattern, true)?;
+    let names = ListRef::from_ref(&list);
+    (!names.is_empty()).then(|| {
+        let mut found = FoundNames::with_room(names.len() as usize);
+        for name in collect_list_strings(&names) {
+            found.push(name);
+        }
+        found
+    })
+}
+
+fn format_findfunc_error(more: bool, pattern: &[u8]) -> Option<std::ffi::CString> {
+    use crate::paths::file_search::{E_CANT_FIND_FILE, E_NO_MORE_FILE};
+    let template = if more {
+        E_NO_MORE_FILE
+    } else {
+        E_CANT_FIND_FILE
+    }
+    .to_bytes();
+    let at = template.windows(2).position(|w| w == b"%s")?;
+    let mut msg = Vec::with_capacity(template.len() + pattern.len());
+    msg.extend_from_slice(&template[..at]);
+    msg.extend_from_slice(pattern);
+    msg.extend_from_slice(&template[at + 2..]);
+    std::ffi::CString::new(msg).ok()
+}
+
+/// Invokes `'findfunc'` for `pattern` and returns the 1-based `count`-th match as NUL-terminated bytes.
+pub(crate) fn findfunc_file(pattern: &[u8], count: i32) -> Option<CString> {
+    let mut pat_buf = Vec::with_capacity(pattern.len() + 1);
+    pat_buf.extend_from_slice(pattern);
+    pat_buf.push(0);
+    let pat_cstr = CStr::from_bytes_until_nul(&pat_buf).unwrap_or(c"");
+    let list = call_findfunc(pat_cstr, false);
+    let n = list.as_ref().map_or(0, |list| list.len());
+    if n == 0 || count > n {
+        if let Some(msg) = format_findfunc_error(n != 0, pattern) {
+            emsg_cstr(&msg);
+        }
+        return None;
+    }
+    let found = list.as_ref().and_then(|list| list.find(count - 1))?;
+    CString::new(TypvalRef::from_ref(&found).as_str_bytes()?).ok()
+}
+pub(crate) fn reovim_set_findfunc(optset: &mut OptionSet<'_>) -> Option<OptionError> {
+    let buffer = CallbackOwner::Buffer(BufferNumber::of(optset.buffer.as_ref()));
+    let set = if optset.flags & id(36) != 0 {
+        option_callbacks::set_named(buffer, CallbackUse::Find, &optset.text().read())
+    } else {
+        let text = reovim_base::option_values::FINDFUNC.read();
+        let set = option_callbacks::set_named(CallbackOwner::Global, CallbackUse::Find, &text);
+        if optset.flags & id(37) == 0 {
+            option_callbacks::set(buffer, CallbackUse::Find, HeldCallback::NONE);
+        }
+        set
+    };
+    if !set {
+        return Some(Cow::Borrowed(filename_error_cstr(13)));
+    }
+    let option = optset.text();
+    let name = super::ex_docmd_retired::scriptlocal_function_name(option.read().as_ref());
+    if let Some(name) = name {
+        drop(option.replace(OptionText::copy_of(name.to_bytes())));
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_number_slice_handles_plain_negative_and_snr() {
+        let mut buf = [0u8; 32];
+        let n = format_number_slice(&mut buf, 42, false);
+        assert_eq!(&buf[..n], b"42");
+        assert_eq!(buf[n], 0);
+
+        let n = format_number_slice(&mut buf, -7, false);
+        assert_eq!(&buf[..n], b"-7");
+
+        let n = format_number_slice(&mut buf, i32::MIN, false);
+        assert_eq!(&buf[..n], b"-2147483648");
+
+        let n = format_number_slice(&mut buf, 12, true);
+        assert_eq!(&buf[..n], b"<SNR>12_");
+
+        let mut small = [0xFFu8; 6];
+        let n = format_number_slice(&mut small, 12, true);
+        assert_eq!(n, 5);
+        assert_eq!(&small, b"<SNR>\0");
+    }
+
+    #[test]
+    fn match_cmdline_variable_recognizes_all_specifiers() {
+        assert_eq!(match_cmdline_variable(b"%:p"), Some((0, 1)));
+        assert_eq!(match_cmdline_variable(b"#2"), Some((1, 1)));
+        assert_eq!(match_cmdline_variable(b"<cword>"), Some((2, 7)));
+        assert_eq!(match_cmdline_variable(b"<cWORD>x"), Some((3, 7)));
+        assert_eq!(match_cmdline_variable(b"<sfile>:h"), Some((6, 7)));
+        assert_eq!(match_cmdline_variable(b"<SID>foo"), Some((14, 5)));
+        assert_eq!(match_cmdline_variable(b"<unknown>"), None);
+        assert_eq!(match_cmdline_variable(b""), None);
+    }
+
+    #[test]
+    fn argopt_value_getter_index_matches_suffixes() {
+        assert_eq!(argopt_value_getter_index(b"e ++ff"), Some(0));
+        assert_eq!(argopt_value_getter_index(b"e ++fileformat"), Some(0));
+        assert_eq!(argopt_value_getter_index(b"e ++enc"), Some(1));
+        assert_eq!(argopt_value_getter_index(b"e ++encoding"), Some(1));
+        assert_eq!(argopt_value_getter_index(b"e ++bad"), Some(2));
+        assert_eq!(argopt_value_getter_index(b"e ++bin"), None);
+        assert_eq!(argopt_value_getter_index(b""), None);
+    }
+
+    #[test]
+    fn append_command_into_formats_nbsp_utf8_and_truncation() {
+        let mut buf = [0u8; 64];
+        buf[..4].copy_from_slice(b"E492");
+        append_command_into(&mut buf, b"foo\xc2\xa0bar");
+        let end = buf.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&buf[..end], b"E492: foo<a0>bar");
+
+        let mut long_buf = [0u8; 120];
+        long_buf[..25].fill(b'x');
+        append_command_into(&mut long_buf, b"cmd");
+        let end = long_buf.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&long_buf[..end], b"xxxxxxxxxxxxxxxxxxxx...: cmd");
+    }
+
+    #[test]
+    fn strip_extension_len_strips_only_after_tail_offset() {
+        assert_eq!(strip_extension_len(b"dir.d/file.txt", 6), 10);
+        assert_eq!(strip_extension_len(b"dir.d/file", 6), 10);
+        assert_eq!(strip_extension_len(b"a.b.c", 0), 3);
+    }
+
+    #[test]
+    fn classify_argopt_routes_eq_ff_and_default() {
+        assert_eq!(
+            classify_argopt(Some(b"e ++ff="), 0, b""),
+            ArgoptAction::ValueGetter(0)
+        );
+        assert_eq!(
+            classify_argopt(Some(b"e ++encoding="), 3, b"utf"),
+            ArgoptAction::ValueGetter(1)
+        );
+        assert_eq!(
+            classify_argopt(Some(b"e ++unknown="), 0, b""),
+            ArgoptAction::None
+        );
+        assert_eq!(
+            classify_argopt(Some(b"e ++"), 2, b"ff"),
+            ArgoptAction::FileFormatEquals
+        );
+        assert_eq!(
+            classify_argopt(None, 3, b"enc"),
+            ArgoptAction::DefaultArgopt
+        );
+    }
+
+    #[test]
+    fn format_makeprg_command_substitutes_dollar_star_or_appends() {
+        assert_eq!(
+            format_makeprg_command(b"rg --vimgrep $* --json", b"needle"),
+            b"rg --vimgrep needle --json"
+        );
+        assert_eq!(format_makeprg_command(b"make", b"-j4"), b"make -j4");
+    }
+
+    #[test]
+    fn parse_hash_spec_handles_alternate_and_oldfiles() {
+        assert_eq!(parse_hash_spec(b"#"), (0, 1, false));
+        assert_eq!(parse_hash_spec(b"#12x"), (12, 3, false));
+        assert_eq!(parse_hash_spec(b"#<3"), (3, 3, true));
+        assert_eq!(parse_hash_spec(b"#<0"), (0, 3, true));
+        assert_eq!(parse_hash_spec(b"#-4"), (-4, 3, false));
+        assert_eq!(parse_hash_spec(b"#-x"), (0, 1, false));
+    }
+
+    #[test]
+    fn collect_list_strings_filters_non_strings_without_unsafe() {
+        use crate::value::NUMBER;
+        let list = crate::value::shared::OwnedList::new();
+        for value in [
+            Value::from(c"alpha.rs"),
+            Value::from(99),
+            Value::from(c"beta.rs"),
+            Value::empty(crate::value::STRING),
+        ] {
+            list.append_owned(value);
+        }
+        let list = ListRef::from_ref(&list);
+        let collected = collect_list_strings(&list);
+        assert_eq!(
+            collected,
+            vec![
+                b"alpha.rs".as_slice(),
+                b"beta.rs".as_slice(),
+                b"".as_slice()
+            ]
+        );
+    }
+
+    #[test]
+    fn format_findfunc_error_formats_and_rejects_interior_nul() {
+        assert_eq!(
+            format_findfunc_error(false, b"foo.rs").as_deref(),
+            Some(c"E345: Can't find file \"foo.rs\" in path")
+        );
+        assert_eq!(
+            format_findfunc_error(true, b"foo.rs").as_deref(),
+            Some(c"E347: No more file \"foo.rs\" found in path")
+        );
+        assert!(format_findfunc_error(false, b"foo\0bar").is_none());
     }
 }

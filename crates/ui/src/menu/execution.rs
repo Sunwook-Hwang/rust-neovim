@@ -1,21 +1,12 @@
 //! Menu state selection and execution preserve Native reentry/state restoration.
-use super::ownership::Menu;
+use super::MENU_MODE_NAMES;
+use super::ownership::{Mapping, Menu, with_root_menus};
 use super::retired;
-use super::tree::reovim_menu_getbyname;
-use core::ffi::c_void;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Position {
-    pub line: i32,
-    pub column: i32,
-    pub added: i32,
-}
-unsafe fn load<T: Copy>(object: *const c_void, offset: usize) -> T {
-    unsafe { object.cast::<u8>().add(offset).cast::<T>().read() }
-}
-unsafe fn store<T>(object: *mut c_void, offset: usize, value: T) {
-    unsafe { object.cast::<u8>().add(offset).cast::<T>().write(value) }
-}
+use super::tree::menu_by_name;
+use crate::value::abi_types::Exarg;
+use reovim_base::Position;
+use reovim_state::typed_refs::{BufferTag, Field, buf};
+
 pub extern "C" fn reovim_get_menu_mode(
     state: i32,
     active: bool,
@@ -49,189 +40,155 @@ pub extern "C" fn reovim_get_menu_mode_flag(
     let mode = reovim_get_menu_mode(state, active, select, finish);
     if mode == -1 { 0 } else { 1 << mode }
 }
-/// # Safety
-/// State snapshot and live Native menu/event services follow show_popupmenu.
-pub unsafe fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: bool) {
-    unsafe {
-        let mode = reovim_get_menu_mode(state, active, select, finish);
-        if mode == -1 {
-            return;
-        }
-        let name = *(&raw const retired::menu_mode_chars)
-            .cast::<*const u8>()
-            .add(mode as usize);
-        let mode_length = crate::options::bytes(name).len();
-        retired::reovim_menu_native_popup_autocmd(name.cast_mut());
-        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
-        while !menu.is_null() {
-            if super::reovim_menu_is_popup((*menu).name)
-                && super::prefix(
-                    (*menu).name.add(5),
-                    core::slice::from_raw_parts(name, mode_length),
-                )
-            {
-                break;
-            }
-            menu = (*menu).next;
-        }
-        if !menu.is_null() && !(*menu).children.is_null() {
-            retired::pum_show_popupmenu(menu);
-        }
+/// Shows the popup menu for the given editor mode snapshot.
+pub fn reovim_show_popupmenu(state: i32, active: bool, select: bool, finish: bool) {
+    let mode = reovim_get_menu_mode(state, active, select, finish);
+    if mode == -1 {
+        return;
+    }
+    let mode_idx = mode as usize;
+    let mode_name = MENU_MODE_NAMES[mode_idx];
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::current(retired::EVENT_MENUPOPUP).named(Some(mode_name)),
+    );
+    let popup = with_root_menus(|roots| {
+        roots.menus().into_iter().find(|menu| {
+            menu.name_bytes()
+                .strip_prefix(b"PopUp")
+                .is_some_and(|rest| rest.starts_with(mode_name.to_bytes()))
+        })
+    });
+    if let Some(menu) = popup.filter(|menu| menu.has_children()) {
+        crate::popupmenu::reovim_pum_show_popupmenu(&menu);
     }
 }
-/// # Safety
-/// Eap is optional Native exarg storage, menu is live, offsets and mutable globals
-/// match the Native ABI. Saved storage is a caller-owned save_state_T, and host
-/// services follow the original save/restore and callback lifetime contracts.
-pub unsafe fn reovim_execute_menu(
-    eap: *const c_void,
-    menu: *mut Menu,
-    mut index: i32,
-    saved: *mut c_void,
-) {
-    unsafe {
-        if index < 0 {
-            let state = *(&raw const crate::startup::globals_retired::State).cast::<i32>();
-            if state & 128 != 0 {
-                index = 6;
-            } else if state & 8 != 0 {
-                index = 5;
-            } else if retired::get_real_state() & 2 != 0 {
-                index = 1;
-            } else if (state & 16 != 0
-                || *(&raw const crate::startup::globals_retired::restart_edit).cast::<i32>() != 0)
-                && *(&raw const crate::startup::globals_retired::current_sctx).cast::<i32>() == 0
-            {
-                index = 4;
-            } else if !eap.is_null() && load::<i32>(eap, retired::EXECUTION_OFFSETS[0]) != 0 {
-                index = 1;
-                let line1 = load::<i32>(eap, retired::EXECUTION_OFFSETS[1]);
-                let line2 = load::<i32>(eap, retired::EXECUTION_OFFSETS[2]);
-                let curbuf =
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
-                let curwin =
-                    *(&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>();
-                let visual = curbuf.cast::<u8>().add(retired::EXECUTION_OFFSETS[3]);
-                let end;
-                if load::<i32>(visual.cast(), 0) == line1 && load::<i32>(visual.cast(), 12) == line2
-                {
-                    *(&raw mut crate::startup::globals_retired::VIsual_mode).cast::<i32>() =
-                        load(visual.cast(), 24);
-                    end = load::<Position>(visual.cast(), 12);
-                    store(
-                        curwin,
-                        retired::EXECUTION_OFFSETS[4],
-                        load::<Position>(visual.cast(), 0),
-                    );
-                    store(
-                        curwin,
-                        retired::EXECUTION_OFFSETS[5],
-                        load::<i32>(visual.cast(), 28),
-                    );
-                } else {
-                    *(&raw mut crate::startup::globals_retired::VIsual_mode).cast::<i32>() =
-                        i32::from(b'V');
-                    store(curwin, retired::EXECUTION_OFFSETS[4], line1);
-                    store(curwin, retired::EXECUTION_OFFSETS[4] + 4, 1i32);
-                    end = Position {
-                        line: line2,
-                        column: i32::MAX,
-                        added: 0,
-                    };
-                }
-                *(&raw mut crate::startup::globals_retired::VIsual_active).cast::<bool>() = true;
-                *(&raw mut crate::startup::globals_retired::VIsual_reselect).cast::<i32>() = 1;
-                check_cursor(curwin);
-                *(&raw mut crate::startup::globals_retired::VIsual).cast::<Position>() =
-                    load(curwin, retired::EXECUTION_OFFSETS[4]);
-                store(curwin, retired::EXECUTION_OFFSETS[4], end);
-                check_cursor(curwin);
-                if **(&raw const crate::startup::globals_retired::p_sel).cast::<*const u8>() == b'e'
-                    && cursor_character() != 0
-                {
-                    let column = load::<i32>(curwin, retired::EXECUTION_OFFSETS[4] + 4);
-                    store(curwin, retired::EXECUTION_OFFSETS[4] + 4, column + 1);
-                }
-            }
+/// Runs the entry `menu`, by the mode of slot `index` or, when that is negative, by the mode the editor
+/// is in. Without a `command` the entry of Normal mode runs.
+pub(crate) fn execute_menu(command: Option<&Exarg>, menu: &Menu, mut index: i32) {
+    if index < 0 {
+        let state = reovim_base::live_state::mode_state();
+        if state & 128 != 0 {
+            index = 6;
+        } else if state & 8 != 0 {
+            index = 5;
+        } else if retired::get_real_state() & 2 != 0 {
+            index = 1;
+        } else if (state & 16 != 0 || reovim_base::editor_globals::restart_edit() != 0)
+            && reovim_base::editor_globals::CURRENT_SCRIPT.id() == 0
+        {
+            index = 4;
+        } else if let Some(command) = command.filter(|command| command.addr_count != 0) {
+            index = 1;
+            select_range(command.line1, command.line2);
         }
-        if index == -1 || eap.is_null() {
-            index = 0;
+    }
+    if index == -1 || command.is_none() {
+        index = 0;
+    }
+    let bit = index as usize;
+    // The menu may be gone when its keys have run, or be another one.
+    let mapping = menu
+        .mapping(bit)
+        .filter(|_| menu.modes.get() & (1 << bit) != 0);
+    if let Some(mapping) = mapping {
+        if command.is_none() || reovim_base::editor_globals::CURRENT_SCRIPT.id() != 0 {
+            reovim_base::editor_globals::add_ex_normal_busy(1);
+            let saved = retired::save_current_state();
+            retired::exec_normal_cmd(&mapping.keys, mapping.noremap, mapping.silent);
+            retired::restore_current_state(saved);
+            reovim_base::editor_globals::add_ex_normal_busy(-1);
+        } else {
+            let Mapping {
+                keys,
+                noremap,
+                silent,
+            } = &mapping;
+            crate::input::buffer::insert_typeahead(keys, *noremap, 0, true, *silent);
         }
-        let bit = index as usize;
-        if !(*menu).strings[bit].is_null() && (*menu).modes & (1 << bit) != 0 {
-            if eap.is_null()
-                || *(&raw const crate::startup::globals_retired::current_sctx).cast::<i32>() != 0
-            {
-                *(&raw mut crate::startup::globals_retired::ex_normal_busy).cast::<i32>() += 1;
-                if retired::save_current_state(saved) {
-                    retired::exec_normal_cmd(
-                        (*menu).strings[bit],
-                        (*menu).noremap[bit],
-                        (*menu).silent[bit],
-                    );
-                }
-                retired::restore_current_state(saved);
-                *(&raw mut crate::startup::globals_retired::ex_normal_busy).cast::<i32>() -= 1;
-            } else {
-                retired::ins_typebuf(
-                    (*menu).strings[bit],
-                    (*menu).noremap[bit],
-                    0,
-                    true,
-                    (*menu).silent[bit],
+    } else if command.is_some() {
+        let mode = match index {
+            1 => c"Visual",
+            2 => c"Select",
+            3 => c"Op-pending",
+            4 => c"Insert",
+            5 => c"Cmdline",
+            6 => c"Terminal",
+            _ => c"Normal",
+        };
+        crate::message::semsg_fmt(
+            c"E335: Menu not defined for %s mode",
+            &[crate::message::FormatArg::Str(mode)],
+        );
+    }
+}
+/// Selects the lines of a range: the last selection when that is the range, all of the lines else.
+fn select_range(line1: i32, line2: i32) {
+    let buffer = crate::value::window::host::curbuf_live()
+        .expect("current buffer must be live during menu execution");
+    let mut curwin = crate::value::window::host::curwin_live_mut()
+        .expect("current window must be live during menu execution");
+    let start = buffer.read(buf::VISUAL_START);
+    let mut end = buffer.read(buf::VISUAL_END);
+    if start.line == line1 && end.line == line2 {
+        reovim_base::editor_globals::set_visual_mode(buffer.read(buf::VISUAL_MODE));
+        curwin.set_cursor(start);
+        curwin.set_curswant(buffer.read(buf::VISUAL_CURSWANT));
+    } else {
+        reovim_base::editor_globals::set_visual_mode(i32::from(b'V'));
+        curwin.set_cursor(Position {
+            line: line1,
+            col: 1,
+            ..curwin.as_ref().cursor()
+        });
+        end = Position {
+            line: line2,
+            col: i32::MAX,
+            extra: 0,
+        };
+    }
+    reovim_base::editor_globals::set_visual_active(true);
+    reovim_base::editor_globals::set_visual_reselect(1);
+    check_cursor(curwin.as_ref());
+    reovim_base::editor_globals::VISUAL.set(curwin.as_ref().cursor());
+    curwin.set_cursor(end);
+    check_cursor(curwin.as_ref());
+    if reovim_base::option_values::SELECTION.first_byte() == b'e' && cursor_character() != 0 {
+        let mut cursor = curwin.as_ref().cursor();
+        cursor.col += 1;
+        curwin.set_cursor(cursor);
+    }
+}
+/// `:emenu [mode] path`.
+pub fn ex_emenu(command: &Exarg) {
+    let mut path = command.argument();
+    let mut index = -1;
+    if let [mode, b' ' | b'\t', ..] = path.to_bytes() {
+        index = match mode {
+            b'n' => 0,
+            b'v' => 1,
+            b's' => 2,
+            b'o' => 3,
+            b'i' => 4,
+            b'c' => 5,
+            b't' => 6,
+            _ => {
+                crate::message::semsg_fmt(
+                    reovim_base::errors::E_INVARG2,
+                    &[crate::message::FormatArg::Str(path)],
                 );
+                return;
             }
-        } else if !eap.is_null() {
-            let mode = match index {
-                1 => c"Visual",
-                2 => c"Select",
-                3 => c"Op-pending",
-                4 => c"Insert",
-                5 => c"Cmdline",
-                6 => c"Terminal",
-                _ => c"Normal",
-            };
-            retired::reovim_menu_native_execution_error(0, mode.as_ptr().cast());
-        }
+        };
+        let blanks = path.to_bytes()[1..]
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
+        path = &path[1 + blanks..];
     }
-}
-/// # Safety
-/// Eap/argument/tree/save storage obey ex_emenu and execute_menu contracts.
-pub(crate) unsafe fn reovim_ex_emenu(eap: *const c_void, saved: *mut c_void) {
-    unsafe {
-        let mut arg = load::<*mut u8>(eap, retired::EXECUTION_OFFSETS[6]);
-        let mut index = -1;
-        if *arg != 0 && matches!(*arg.add(1), b' ' | b'\t') {
-            index = match *arg {
-                b'n' => 0,
-                b'v' => 1,
-                b's' => 2,
-                b'o' => 3,
-                b'i' => 4,
-                b'c' => 5,
-                b't' => 6,
-                _ => {
-                    retired::reovim_menu_native_execution_error(1, arg);
-                    return;
-                }
-            };
-            arg = arg.add(2);
-            while matches!(*arg, b' ' | b'\t') {
-                arg = arg.add(1);
-            }
-        }
-        let menu = reovim_menu_getbyname(arg);
-        if !menu.is_null() {
-            reovim_execute_menu(eap, menu, index, saved);
-        }
+    if let Some(menu) = menu_by_name(path) {
+        execute_menu(Some(command), &menu, index);
     }
 }
 
-#[inline]
-unsafe fn cursor_character() -> i32 {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor() }
-}
-#[inline]
-unsafe fn check_cursor(a0: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(a0) }
-}
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_gchar_cursor as cursor_character;

@@ -2,9 +2,21 @@
 #[path = "os_retired.rs"]
 pub mod retired;
 
-use super::{buffer::BufferHost, state::StateHost};
-use core::{ffi::c_void, ptr};
+use crate::event::loop_state::NothingDue;
+use crate::event::stream::{self, StreamId};
+use crate::event::{
+    loop_state::{before_blocking, main_events, run_waiting},
+    multiqueue::Queue,
+};
+use core::{
+    cell::RefCell,
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::typed_refs::buf;
+use std::rc::Rc;
 #[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MouseClicks {
     pub count: i32,
     pub code: i32,
@@ -17,104 +29,340 @@ pub(crate) const CAPACITY: usize = (0xfff * 4) + 6;
 pub(crate) const BUFFER_MAPPED_OFFSET: usize = 12496;
 pub(crate) const MOUSE_MOVE: i32 = 100;
 pub(crate) const INPUT_FLAGS: i32 = 1;
-pub type OsHost = u8;
+
+/// Bytes that were read from the terminal or the UI and not used yet, at most [`CAPACITY`] of them.
+struct OsInputBuffer {
+    bytes: Vec<u8>,
+    /// Where the unread bytes start.
+    read: usize,
+}
+
+impl OsInputBuffer {
+    const fn new() -> Self {
+        Self {
+            bytes: Vec::new(),
+            read: 0,
+        }
+    }
+
+    #[inline]
+    fn available(&self) -> usize {
+        self.bytes.len() - self.read
+    }
+
+    /// Room behind the last byte. The bytes that were read count until the next `enqueue_raw`.
+    #[inline]
+    fn space(&self) -> usize {
+        CAPACITY - self.bytes.len()
+    }
+
+    fn enqueue_raw(&mut self, data: &[u8]) {
+        self.bytes.drain(..self.read);
+        self.read = 0;
+        let n = data.len().min(self.space());
+        self.bytes.extend_from_slice(&data[..n]);
+    }
+
+    fn read_into(&mut self, dst: &mut [u8]) -> usize {
+        let unread = &self.bytes[self.read..];
+        let count = dst.len().min(unread.len());
+        dst[..count].copy_from_slice(&unread[..count]);
+        self.read += count;
+        count
+    }
+
+    /// Scans backwards for Ctrl-C (`0x03` or `[k_special, ks_modifier, mod_ctrl, b'C']`).
+    /// If found, replaces the byte with `0x03`, discards preceding unread bytes, and returns `true`.
+    fn scan_ctrl_c(&mut self, k_special: u8, ks_modifier: u8, mod_ctrl: u8) -> bool {
+        let slice = &mut self.bytes[self.read..];
+        let mut idx = slice.len();
+        while idx > 0 {
+            idx -= 1;
+            let b = slice[idx];
+            let is_ctrl_c = b == 3
+                || (b == b'C'
+                    && idx >= 3
+                    && slice[idx - 3] == k_special
+                    && slice[idx - 2] == ks_modifier
+                    && slice[idx - 1] == mod_ctrl);
+            if is_ctrl_c {
+                slice[idx] = 3;
+                if idx > 0 {
+                    self.read += idx;
+                }
+                return true;
+            }
+        }
+        false
+    }
+}
+
+impl MouseClicks {
+    const fn empty() -> Self {
+        Self {
+            count: 0,
+            code: 0,
+            grid: 0,
+            column: 0,
+            row: 0,
+            time: 0,
+        }
+    }
+
+    /// Updates multi-click tracking state and returns `(modifier_mask, skip)`.
+    fn record_click(
+        &mut self,
+        code: i32,
+        grid: i32,
+        row: i32,
+        column: i32,
+        now: u64,
+        mouse_time_ms: i64,
+    ) -> (u8, bool) {
+        let range = os_hf::mouse_ranges()[2];
+        if code >= range[0] && code <= range[1] {
+            return (0, false);
+        }
+        let stationary = self.grid == grid && self.column == column && self.row == row;
+        if code == MOUSE_MOVE {
+            if stationary {
+                return (0, true);
+            }
+        } else if os_hf::mouse_clicks().contains(&code) {
+            let difference = now.wrapping_sub(self.time);
+            let limit = (mouse_time_ms as u64).wrapping_mul(1_000_000);
+            if code == self.code && stationary && difference < limit && self.count != 4 {
+                self.count += 1;
+            } else {
+                self.count = 1;
+            }
+            self.code = code;
+            self.time = now;
+        }
+        self.grid = grid;
+        self.column = column;
+        self.row = row;
+        let click_modifiers = os_hf::click_modifiers();
+        let mask = if code == MOUSE_MOVE {
+            0
+        } else {
+            match self.count {
+                2 => click_modifiers[0],
+                3 => click_modifiers[1],
+                4 => click_modifiers[2],
+                _ => 0,
+            }
+        };
+        (mask, false)
+    }
+}
+
+/// Parses `<col,row>` mouse coordinate suffixes in pure Safe Rust, returning
+/// `Some((column, row, bytes_consumed))` when a complete `<col,row>` token is present.
+fn parse_mouse_coordinates(text: &[u8]) -> Option<(i32, i32, usize)> {
+    if text.first().copied() != Some(b'<') {
+        return None;
+    }
+    let mut pos = 1usize;
+    let parse_int = |idx: &mut usize| -> Option<i32> {
+        while *idx < text.len() && matches!(text[*idx], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+        {
+            *idx += 1;
+        }
+        let neg = match text.get(*idx).copied() {
+            Some(b'-') => {
+                *idx += 1;
+                true
+            }
+            Some(b'+') => {
+                *idx += 1;
+                false
+            }
+            _ => false,
+        };
+        if !text.get(*idx).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        let mut val = 0i32;
+        while let Some(&b) = text.get(*idx) {
+            if !b.is_ascii_digit() {
+                break;
+            }
+            val = val.wrapping_mul(10).wrapping_add(i32::from(b - b'0'));
+            *idx += 1;
+        }
+        Some(if neg { val.wrapping_neg() } else { val })
+    };
+    let col = parse_int(&mut pos)?;
+    if text.get(pos).copied() != Some(b',') {
+        return None;
+    }
+    pos += 1;
+    let row = parse_int(&mut pos)?;
+    if text.get(pos).copied() != Some(b'>') {
+        return None;
+    }
+    pos += 1;
+    Some((col, row, pos))
+}
+
+/// Writes up to `dst.len()` bytes of the 3-byte `K_EVENT` sequence into `dst`,
+/// advancing `event_index` modulo 3 and stopping at sequence wrap or `dst.len()`.
+fn push_event_key_slice(event_index: &mut i32, dst: &mut [u8], event_key: [u8; 3]) -> usize {
+    let mut count = 0usize;
+    while count < dst.len() {
+        dst[count] = event_key[*event_index as usize];
+        count += 1;
+        *event_index = (*event_index + 1) % 3;
+        if *event_index == 0 {
+            break;
+        }
+    }
+    count
+}
+
+/// Safe Rust runtime state for OS input polling, CursorHold tracking, breakcheck throttling,
+/// and `K_EVENT` byte emission — replacing 6 `SyncCell` globals in `os_retired.rs`.
+struct OsInputRuntimeState {
+    eof: bool,
+    blocking: bool,
+    cursorhold_time: i32,
+    cursorhold_tb_change_cnt: i32,
+    event_index: i32,
+    breakcheck_count: i32,
+}
+
+impl OsInputRuntimeState {
+    const fn new() -> Self {
+        Self {
+            eof: false,
+            blocking: false,
+            cursorhold_time: 0,
+            cursorhold_tb_change_cnt: 0,
+            event_index: 0,
+            breakcheck_count: 0,
+        }
+    }
+
+    fn reset_cursorhold_wait(&mut self, change: i32) {
+        self.cursorhold_time = 0;
+        self.cursorhold_tb_change_cnt = change;
+    }
+
+    fn record_breakcheck(&mut self, threshold: i32) -> bool {
+        self.breakcheck_count += 1;
+        if self.breakcheck_count >= threshold {
+            self.breakcheck_count = 0;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+/// Unwind-safe RAII guard ensuring `OsInputRuntimeState::blocking` is always cleared on exit.
+struct BlockingGuard {
+    active: bool,
+}
+
+impl BlockingGuard {
+    const fn inactive() -> Self {
+        Self { active: false }
+    }
+
+    fn set_blocking(&mut self) {
+        self.active = true;
+        with_os_state(|s| s.blocking = true);
+    }
+}
+
+impl Drop for BlockingGuard {
+    fn drop(&mut self) {
+        if self.active {
+            with_os_state(|s| s.blocking = false);
+        }
+    }
+}
+
+/// Pure Safe Rust classifier for a 3-byte or 6-byte encoded key sequence header.
+/// Returns `Some((code, kind))` when `size` is 3 or 6.
+fn classify_mouse_event_header(bytes: &[u8]) -> Option<(i32, u8)> {
+    match bytes.len() {
+        3 => Some((i32::from(bytes[2]), bytes[1])),
+        6 => Some((i32::from(bytes[5]), bytes[4])),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust modifier prepender/merger for a 3-byte or 6-byte encoded mouse key sequence.
+fn apply_mouse_modifiers(
+    bytes: &mut [u8; 6],
+    size: usize,
+    modifiers: u8,
+    key_bytes: [u8; 5],
+) -> usize {
+    if modifiers == 0 || size < 3 {
+        return size;
+    }
+    if bytes[1] != key_bytes[1] {
+        bytes.copy_within(0..3, 3);
+        bytes[0] = key_bytes[0];
+        bytes[1] = key_bytes[1];
+        bytes[2] = modifiers;
+        size + 3
+    } else {
+        bytes[2] |= modifiers;
+        size
+    }
+}
+
+/// Pure Safe Rust encoder for a mouse key sequence with optional modifier prefix.
+fn encode_mouse_key_sequence(code: i32, modifier: u8, key_bytes: [u8; 5]) -> ([u8; 6], usize) {
+    let mut bytes = [0u8; 6];
+    let offset = if modifier != 0 {
+        bytes[..3].copy_from_slice(&[key_bytes[0], key_bytes[1], modifier]);
+        3
+    } else {
+        0
+    };
+    bytes[offset..offset + 3].copy_from_slice(&[key_bytes[0], key_bytes[2], code as u8]);
+    (bytes, offset + 3)
+}
+
+/// Pure Safe Rust scanner for an unrecognized `<...>` token in `input_enqueue`.
+/// Returns `Some(consumed)` when a closing `>` is found, or `None` if incomplete.
+fn skip_unrecognized_angle_token(text: &[u8]) -> Option<usize> {
+    if text.first().copied() != Some(b'<') {
+        return None;
+    }
+    text[1..].iter().position(|&b| b == b'>').map(|pos| pos + 2)
+}
+
+std::thread_local! {
+    static OS_INPUT_BUF: RefCell<OsInputBuffer> = const { RefCell::new(OsInputBuffer::new()) };
+    static MOUSE_CLICKS_STATE: RefCell<MouseClicks> = const { RefCell::new(MouseClicks::empty()) };
+    static OS_INPUT_STATE: RefCell<OsInputRuntimeState> =
+        const { RefCell::new(OsInputRuntimeState::new()) };
+}
+
+#[inline]
+fn with_os_state<R>(f: impl FnOnce(&mut OsInputRuntimeState) -> R) -> R {
+    OS_INPUT_STATE.with(|cell| f(&mut cell.borrow_mut()))
+}
 
 pub(crate) mod os_hf {
     use super::retired;
-    use super::{BufferHost, MouseClicks, StateHost};
+    pub(crate) use super::retired::STDIN;
     use core::ffi::c_void;
-
-    #[inline(always)]
-    pub(crate) fn buffers() -> *const BufferHost {
-        &raw const crate::input::buffer::retired::reovim_input_buffer_host
-    }
-    #[inline(always)]
-    pub(crate) fn state() -> *const StateHost {
-        &raw const crate::foundations::state_retired::reovim_state_host
-    }
-    #[inline(always)]
-    pub(crate) fn stream() -> *mut c_void {
-        (&raw mut retired::READ_STREAM).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn stream_closed() -> *const bool {
-        (&raw const retired::READ_STREAM).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn used_stdin() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::used_stdin).cast::<bool>()
-    }
     #[inline(always)]
     pub(crate) fn loop_state() -> *mut c_void {
-        (&raw mut crate::startup::globals_retired::main_loop).cast::<c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn buffer() -> *mut u8 {
-        (&raw mut retired::INPUT_BUFFER).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn read() -> *mut *mut u8 {
-        &raw mut retired::INPUT_READ_POS
-    }
-    #[inline(always)]
-    pub(crate) fn write() -> *mut *mut u8 {
-        &raw mut retired::INPUT_WRITE_POS
-    }
-    #[inline(always)]
-    pub(crate) fn eof() -> *mut bool {
-        &raw mut retired::INPUT_EOF
-    }
-    #[inline(always)]
-    pub(crate) fn blocking() -> *mut bool {
-        &raw mut retired::BLOCKING
-    }
-    #[inline(always)]
-    pub(crate) fn hold_time() -> *mut i32 {
-        &raw mut retired::CURSORHOLD_TIME
-    }
-    #[inline(always)]
-    pub(crate) fn hold_changed() -> *mut i32 {
-        &raw mut retired::CURSORHOLD_TB_CHANGE_CNT
-    }
-    #[inline(always)]
-    pub(crate) fn hold_option() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_ut).cast::<i64>()
-    }
-    #[inline(always)]
-    pub(crate) fn mapped_control_c() -> *const i32 {
-        (&raw const crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn interrupt_control_c() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::ctrl_c_interrupts).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn silent() -> *const bool {
-        (&raw const crate::startup::globals_retired::silent_mode).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn hold_triggered() -> *mut bool {
-        (&raw mut crate::startup::globals_retired::did_cursorhold).cast::<bool>()
+        crate::startup::globals_retired::main_loop
+            .get()
+            .cast::<c_void>()
     }
     #[inline(always)]
     pub(crate) fn hold_events() -> [i32; 2] {
         [retired::EVENT_CURSORHOLD, retired::EVENT_CURSORHOLDI]
-    }
-    #[inline(always)]
-    pub(crate) fn breakcheck_count() -> *mut i32 {
-        &raw mut retired::reovim_breakcheck_count
-    }
-    #[inline(always)]
-    pub(crate) fn current_ui() -> *mut u64 {
-        (&raw mut crate::startup::globals_retired::current_ui).cast::<u64>()
-    }
-    #[inline(always)]
-    pub(crate) fn mouse_state() -> *mut MouseClicks {
-        &raw mut retired::MOUSE_CLICKS
-    }
-    #[inline(always)]
-    pub(crate) fn mouse_time() -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_mouset).cast::<i64>()
     }
     #[inline(always)]
     pub(crate) fn mouse_ranges() -> [[i32; 2]; 3] {
@@ -153,365 +401,563 @@ pub(crate) mod os_hf {
         ]
     }
     #[inline(always)]
-    pub(crate) fn columns() -> *const i32 {
-        (&raw const crate::startup::globals_retired::Columns).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn rows() -> *const i32 {
-        (&raw const crate::startup::globals_retired::Rows).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn profiling() -> *const i32 {
-        (&raw const crate::startup::globals_retired::do_profiling).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn blocking_events() -> *const *mut c_void {
-        (&raw const crate::startup::globals_retired::ch_before_blocking_events)
-            .cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn event_index() -> *mut i32 {
-        &raw mut retired::EVENT_INDEX
-    }
-    #[inline(always)]
     pub(crate) fn event_key() -> [u8; 3] {
         [retired::K_SPECIAL, retired::KS_EXTRA, retired::KE_EVENT]
     }
     #[inline(always)]
-    pub(crate) fn profile_input_wait() -> *mut u64 {
-        &raw mut crate::profile_retired::reovim_profile_input_wait_time
+    pub(crate) fn apply_event(event: i32) {
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
     }
-    #[inline(always)]
-    pub(crate) fn profile_total_wait() -> *mut u64 {
-        &raw mut crate::profile_retired::reovim_profile_wait_time
-    }
+    pub(crate) use crate::autocmd::dispatch::reovim_autocmd_trigger_cursorhold as trigger_hold;
+    pub(crate) use crate::profile_retired::{
+        prof_input_end as profile_end, prof_input_start as profile_start,
+    };
+    pub(crate) use crate::runtime_rs::uv::os::hrtime_ns as clock;
+}
 
-    #[inline(always)]
-    pub(crate) unsafe fn stream_initialize(loop_state: *mut c_void, stream: *mut c_void, fd: i32) {
-        unsafe {
-            crate::event::rstream::reovim_event_rstream_rstream_init_fd(
-                loop_state,
-                stream,
-                fd,
-                &raw const crate::input::edit::reovim_rstream_host,
-            )
-        }
+pub fn reovim_input_start() {
+    if !stream::is_closed(os_hf::STDIN.get()) {
+        return;
     }
-    #[inline(always)]
-    pub(crate) unsafe fn stream_stop(stream: *mut c_void) {
-        unsafe {
-            crate::event::rstream::reovim_event_rstream_rstream_stop(
-                stream,
-                &raw const crate::input::edit::reovim_rstream_host,
-            )
-        }
+    reovim_base::editor_globals::set_used_stdin(true);
+    let stdin = StreamId::from_fd(0).ok();
+    os_hf::STDIN.set(stdin);
+    if let Some(stdin) = stdin {
+        stdin.start(Some(Rc::new(reovim_input_read_cb)));
     }
-    #[inline(always)]
-    pub(crate) unsafe fn stream_close(stream: *mut c_void) {
-        unsafe {
-            crate::event::rstream::reovim_event_rstream_rstream_may_close(
-                stream,
-                &raw const crate::input::edit::reovim_rstream_host,
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn apply_event(event: i32) {
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply(
-                event,
-                core::ptr::null_mut(),
-                core::ptr::null_mut(),
-                false,
-                *crate::input::state::state_hf::buffer(),
-                crate::host_tables::autocmd_dispatch(),
-            );
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn clock() -> u64 {
-        unsafe { crate::os_time::entry_os_hrtime() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn trigger_hold() -> bool {
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_trigger_cursorhold(
-                crate::host_tables::autocmd_dispatch(),
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn poll(loop_state: *mut c_void, ms: i64) -> bool {
-        unsafe {
-            crate::event::loop_state::reovim_event_loop_loop_poll_events(
-                loop_state,
-                ms,
-                &raw const crate::input::edit::reovim_event_runtime_host,
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn coordinates(
-        text: *const u8,
-        column: *mut i32,
-        row: *mut i32,
-        advance: *mut i32,
-    ) -> i32 {
-        unsafe {
-            if *text != b'<' {
-                return 0;
-            }
-            let mut p = text.add(1);
-            let parse_int = |ptr: &mut *const u8| -> Option<i32> {
-                while matches!(**ptr, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
-                    *ptr = ptr.add(1);
-                }
-                let neg = if **ptr == b'-' {
-                    *ptr = ptr.add(1);
-                    true
-                } else {
-                    if **ptr == b'+' {
-                        *ptr = ptr.add(1);
-                    }
-                    false
-                };
-                if !(**ptr).is_ascii_digit() {
-                    return None;
-                }
-                let mut val = 0i32;
-                while (**ptr).is_ascii_digit() {
-                    val = val.wrapping_mul(10).wrapping_add((**ptr - b'0') as i32);
-                    *ptr = ptr.add(1);
-                }
-                Some(if neg { val.wrapping_neg() } else { val })
-            };
-            let Some(c) = parse_int(&mut p) else {
-                return 0;
-            };
-            if *p != b',' {
-                return 1;
-            }
-            p = p.add(1);
-            let Some(r) = parse_int(&mut p) else {
-                *column = c;
-                return 1;
-            };
-            *column = c;
-            *row = r;
-            if *p != b'>' {
-                return 2;
-            }
-            p = p.add(1);
-            *advance = p.offset_from(text) as i32;
-            2
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn process_events(events: *mut c_void) {
-        unsafe {
-            crate::event::multiqueue::reovim_multiqueue_process_events(
-                events.cast(),
-                crate::allocation::host(),
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn preserve_exit(message: *const u8) -> ! {
-        unsafe { crate::event::lifecycle::leave::reovim_preserve_exit(message.cast()) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn profile_start() {
-        unsafe {
-            crate::profile::reovim_profile_input_start(
-                profile_input_wait(),
-                crate::os_time::entry_os_hrtime,
-            )
-        }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn profile_end() {
-        unsafe {
-            crate::profile::reovim_profile_input_end(
-                profile_input_wait(),
-                profile_total_wait(),
-                crate::os_time::entry_os_hrtime,
-            )
-        }
+}
+pub fn reovim_input_stop() {
+    if let Some(stdin) = os_hf::STDIN
+        .get()
+        .filter(|&stdin| !stream::is_closed(Some(stdin)))
+    {
+        stdin.stop();
+        stream::may_close(Some(stdin));
     }
 }
 
-macro_rules! export {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        /// # Safety
-        /// Storage, streams and arguments obey the pinned native input contract.
-        pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const OsHost)->$ret {unsafe {let $h=&*host;let _=$h;$body}}
+pub(crate) use reovim_input_stop as stop;
+fn cursorhold_event() {
+    let in_insert = reovim_base::live_state::mode_state() & 16 != 0;
+    let event = os_hf::hold_events()[usize::from(in_insert)];
+    os_hf::apply_event(event);
+    reovim_base::editor_globals::set_did_cursorhold(true);
+}
+pub fn reovim_create_cursorhold_event(events_enabled: bool) {
+    debug_assert!(!events_enabled || super::state::main_queue_empty());
+    crate::event::loop_state::queue(cursorhold_event);
+}
+pub fn reovim_reset_cursorhold_wait(change: i32) {
+    with_os_state(|s| s.reset_cursorhold_wait(change));
+}
+pub fn reovim_input_available() -> usize {
+    OS_INPUT_BUF.with_borrow(OsInputBuffer::available)
+}
+pub fn reovim_input_space() -> usize {
+    OS_INPUT_BUF.with_borrow(OsInputBuffer::space)
+}
+fn events_wait(events: Option<Queue>) -> bool {
+    events.is_some_and(|events| !events.is_empty())
+}
+#[inline]
+pub fn reovim_os_input_ready(events: Option<Queue>) -> bool {
+    reovim_base::editor_globals::typebuf_was_filled()
+        || reovim_input_available() != 0
+        || events_wait(events)
+}
+pub fn reovim_input_blocking() -> bool {
+    with_os_state(|s| s.blocking)
+}
+pub fn reovim_os_char_avail() -> bool {
+    reovim_inbuf_poll(0, None, None) == 1
+}
+pub fn reovim_os_isatty(descriptor: i32) -> bool {
+    retired::reovim_os_is_terminal(descriptor)
+}
+pub fn reovim_os_breakcheck() {
+    let _ = breakcheck_due();
+}
+/// `os_breakcheck()`, which tells when there was nothing to do.
+pub(super) fn breakcheck_due() -> Option<NothingDue> {
+    if reovim_base::editor_globals::got_int() {
+        return None;
+    }
+    crate::event::loop_state::poll_due()
+}
+fn breakcheck(threshold: i32) {
+    if with_os_state(|s| s.record_breakcheck(threshold)) {
+        reovim_os_breakcheck();
     }
 }
-macro_rules! export_c {
-    ($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        /// # Safety
-        /// Storage, streams and arguments obey the pinned native input contract.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const OsHost)->$ret {unsafe {let $h=&*host;let _=$h;$body}}
+pub fn reovim_line_breakcheck() {
+    breakcheck(1000);
+}
+pub fn reovim_fast_breakcheck() {
+    breakcheck(10000);
+}
+pub fn reovim_veryfast_breakcheck() {
+    breakcheck(100000);
+}
+pub fn enqueue_raw(keys: &[u8]) {
+    OS_INPUT_BUF.with_borrow_mut(|buf| buf.enqueue_raw(keys));
+}
+pub fn reovim_input_enqueue(channel: u64, keys: &[u8]) -> usize {
+    reovim_base::editor_globals::set_current_ui(channel);
+    let mut pos = 0usize;
+    let key_bytes = os_hf::key_bytes();
+    while reovim_input_space() >= 19 && pos < keys.len() {
+        let mut bytes = [0u8; 19];
+        if let Some((consumed, mut size)) =
+            crate::keycodes::trans_special_slice(&keys[pos..], INPUT_FLAGS, true, &mut bytes)
+        {
+            pos += consumed;
+            let (advance, new_size) = handle_mouse_event(&keys[pos..], &mut bytes, size);
+            pos += advance;
+            size = new_size;
+            if size > 0 {
+                enqueue_raw(&bytes[..size]);
+            }
+            continue;
+        }
+        if keys[pos] == b'<' {
+            match skip_unrecognized_angle_token(&keys[pos..]) {
+                Some(consumed) => {
+                    pos += consumed;
+                    continue;
+                }
+                None => break,
+            }
+        }
+        if keys[pos] == key_bytes[0] {
+            enqueue_raw(&[key_bytes[0], key_bytes[3], key_bytes[4]]);
+        } else {
+            enqueue_raw(&[keys[pos]]);
+        }
+        pos += 1;
     }
+    reovim_process_ctrl_c();
+    pos
 }
-export!(reovim_input_start,()->(),_h,{
-    if !*os_hf::stream_closed() {return;}*os_hf::used_stdin()=true;os_hf::stream_initialize(os_hf::loop_state(),os_hf::stream(),0);retired::reovim_os_stream_start(os_hf::stream());
-});
-export!(reovim_input_stop,()->(),_h,{if *os_hf::stream_closed() {return;}os_hf::stream_stop(os_hf::stream());os_hf::stream_close(os_hf::stream());});
-
-pub(crate) unsafe fn stop() {
-    unsafe { reovim_input_stop(crate::input::hosts::os_input()) }
+fn check_multiclick(code: i32, grid: i32, row: i32, column: i32, skip: &mut bool) -> u8 {
+    let (mask, should_skip) = MOUSE_CLICKS_STATE.with_borrow_mut(|clicks| {
+        clicks.record_click(
+            code,
+            grid,
+            row,
+            column,
+            os_hf::clock(),
+            reovim_base::option_values::MOUSETIME.get(),
+        )
+    });
+    if should_skip {
+        *skip = true;
+    }
+    mask
 }
-export!(reovim_cursorhold_event,(_arguments:*mut *mut c_void)->(),_h,{
-    let event=os_hf::hold_events()[usize::from(*crate::input::state::state_hf::mode() & 16!=0)];os_hf::apply_event(event);*os_hf::hold_triggered()=true;
-});
-export!(reovim_create_cursorhold_event,(events_enabled:bool)->(),_h,{
-    debug_assert!(!events_enabled || (*os_hf::state()).queue_empty(*crate::input::state::state_hf::events()));retired::reovim_os_queue_hold();
-});
-export!(reovim_reset_cursorhold_wait,(change:i32)->(),_h,{*os_hf::hold_time()=0;*os_hf::hold_changed()=change;});
-export!(reovim_input_available,()->usize,_h,{(*os_hf::write()).offset_from(*os_hf::read()) as usize});
-export!(reovim_input_space,()->usize,_h,{os_hf::buffer().add(CAPACITY).offset_from(*os_hf::write()) as usize});
-export!(reovim_pending_events,(events:*mut c_void)->bool,_h,{!events.is_null() && !(*os_hf::state()).queue_empty(events)});
-export!(reovim_os_input_ready,(events:*mut c_void)->bool,h,{*crate::input::buffer::buffer_hf::filled() || reovim_input_available(h)!=0 || reovim_pending_events(events,h)});
-export!(reovim_input_blocking,()->bool,_h,{*os_hf::blocking()});
-export!(reovim_os_char_avail,()->bool,h,{reovim_inbuf_poll(0,ptr::null_mut(),h)==1});
-export!(reovim_os_isatty,(descriptor:i32)->bool,_h,{retired::reovim_os_is_terminal(descriptor)});
-export!(reovim_os_breakcheck,()->(),_h,{if *crate::input::state::state_hf::interrupted() || crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return;}os_hf::poll(os_hf::loop_state(),0);});
-unsafe fn breakcheck(h: &OsHost, threshold: i32) {
-    unsafe {
-        *os_hf::breakcheck_count() += 1;
-        if *os_hf::breakcheck_count() >= threshold {
-            *os_hf::breakcheck_count() = 0;
-            reovim_os_breakcheck(h);
+fn handle_mouse_event(remaining: &[u8], bytes: &mut [u8], size: usize) -> (usize, usize) {
+    let Some((code, kind)) = classify_mouse_event_header(&bytes[..size]) else {
+        return (0, size);
+    };
+    let key_bytes = os_hf::key_bytes();
+    if kind != key_bytes[2]
+        || !(os_hf::mouse_ranges()
+            .iter()
+            .any(|range| code >= range[0] && code <= range[1])
+            || code == MOUSE_MOVE)
+    {
+        return (0, size);
+    }
+    let mut advance = 0;
+    let until_nul = &remaining[..memchr::memchr(0, remaining).unwrap_or(remaining.len())];
+    if let Some((mut column, mut row, consumed)) = parse_mouse_coordinates(until_nul) {
+        if column >= 0 && row >= 0 {
+            column = column.min(reovim_base::live_state::screen_columns() - 1);
+            row = row.min(reovim_base::live_state::screen_rows() - 1);
+            reovim_base::editor_globals::set_mouse_grid(0);
+            reovim_base::editor_globals::set_mouse_row(row);
+            reovim_base::editor_globals::set_mouse_col(column);
+        }
+        advance = consumed;
+    }
+    let mut skip = false;
+    let modifiers = check_multiclick(
+        code,
+        reovim_base::editor_globals::mouse_grid(),
+        reovim_base::editor_globals::mouse_row(),
+        reovim_base::editor_globals::mouse_col(),
+        &mut skip,
+    );
+    if skip {
+        return (advance, 0);
+    }
+    if modifiers != 0 {
+        let mut buf = [0u8; 6];
+        buf[..size].copy_from_slice(&bytes[..size]);
+        let new_size = apply_mouse_modifiers(&mut buf, size, modifiers, key_bytes);
+        bytes[..new_size].copy_from_slice(&buf[..new_size]);
+        return (advance, new_size);
+    }
+    (advance, size)
+}
+pub fn reovim_input_enqueue_mouse(code: i32, modifier: u8, grid: i32, row: i32, column: i32) {
+    let mut skip = false;
+    let modifier = modifier | check_multiclick(code, grid, row, column, &mut skip);
+    if skip {
+        return;
+    }
+    let (bytes, len) = encode_mouse_key_sequence(code, modifier, os_hf::key_bytes());
+    reovim_base::editor_globals::set_mouse_grid(grid);
+    reovim_base::editor_globals::set_mouse_row(row);
+    reovim_base::editor_globals::set_mouse_col(column);
+    OS_INPUT_BUF.with_borrow_mut(|buf| buf.enqueue_raw(&bytes[..len]));
+}
+// With `polled`, a poll that does not wait has been done just before.
+pub fn reovim_inbuf_poll(
+    milliseconds: i32,
+    events: Option<Queue>,
+    polled: Option<NothingDue>,
+) -> i32 {
+    if reovim_os_input_ready(events) {
+        return 1;
+    }
+    if reovim_base::editor_globals::do_profiling() == 1 && milliseconds != 0 {
+        os_hf::profile_start();
+    }
+    let mut ready = false;
+    let mut blocking_guard = BlockingGuard::inactive();
+    if (milliseconds == -1 || milliseconds > 0)
+        && events != main_events()
+        && !with_os_state(|s| s.eof)
+    {
+        blocking_guard.set_blocking();
+        run_waiting(before_blocking());
+        ready = reovim_os_input_ready(events);
+    }
+    let mut remaining = milliseconds as i64;
+    let mut before = if remaining > 0 { os_hf::clock() } else { 0 };
+    while !ready && !with_os_state(|s| s.eof) {
+        if remaining == 0 {
+            // The keys that waited are used up: here only an answer of the kernel for this very key counts.
+            if !polled.is_some_and(|due| due.is_from_kernel()) {
+                crate::event::loop_state::poll_main_loop(0);
+                ready = reovim_os_input_ready(events);
+            }
+            break;
+        }
+        crate::event::loop_state::poll_main_loop(remaining);
+        ready = reovim_os_input_ready(events);
+        if remaining > 0 {
+            let now = os_hf::clock();
+            remaining -= now.wrapping_sub(before).wrapping_div(1_000_000) as i64;
+            before = now;
+            if remaining <= 0 {
+                break;
+            }
         }
     }
+    drop(blocking_guard);
+    if reovim_base::editor_globals::do_profiling() == 1 && milliseconds != 0 {
+        os_hf::profile_end();
+    }
+    if ready {
+        1
+    } else if with_os_state(|s| s.eof) {
+        -1
+    } else {
+        0
+    }
 }
-export!(reovim_line_breakcheck,()->(),h,{breakcheck(h,1000);});
-export!(reovim_fast_breakcheck,()->(),h,{breakcheck(h,10000);});
-export!(reovim_veryfast_breakcheck,()->(),h,{breakcheck(h,100000);});
-export_c!(reovim_input_enqueue_raw,(data:*const u8,size:usize)->(),h,{
-    if *os_hf::read()>os_hf::buffer() {let available=reovim_input_available(h);ptr::copy(*os_hf::read(),os_hf::buffer(),available);*os_hf::read()=os_hf::buffer();*os_hf::write()=os_hf::buffer().add(available);}
-    let size=size.min(reovim_input_space(h));ptr::copy_nonoverlapping(data,*os_hf::write(),size);*os_hf::write()=(*os_hf::write()).add(size);
-});
-export!(reovim_input_enqueue,(channel:u64,keys:crate::decoration::ApiString)->usize,h,{
-    *os_hf::current_ui()=channel;let mut text=keys.data.cast_const();let end=text.add(keys.size);
-    let key_bytes=os_hf::key_bytes();
-    while reovim_input_space(h)>=19 && text<end {
-        let mut bytes=[0u8;19];let mut size=crate::keycodes::reovim_trans_special(&mut text,end.offset_from(text) as usize,bytes.as_mut_ptr(),INPUT_FLAGS,true,ptr::null_mut(),crate::input::buffer::buffer_hf::keys());
-        if size>0 {size=reovim_handle_mouse_event(&mut text,bytes.as_mut_ptr(),size,h);if size>0 {reovim_input_enqueue_raw(bytes.as_ptr(),size as usize,h);}continue;}
-        if *text==b'<' {let old=text;loop {text=text.add(1);if text>=end || *text==b'>' {break;}}
-    if *text!=b'>' {text=old;break;}text=text.add(1);continue;}
-        if *text==key_bytes[0] {for byte in [key_bytes[0],key_bytes[3],key_bytes[4]] {reovim_input_enqueue_raw(&byte,1,h);}} else {reovim_input_enqueue_raw(text,1,h);}text=text.add(1);
+fn reovim_input_read_cb(bytes: &[u8], eof: bool) -> usize {
+    if eof {
+        with_os_state(|s| s.eof = true);
     }
-    let consumed=text.offset_from(keys.data) as usize;reovim_process_ctrl_c(h);consumed
-});
-export_c!(reovim_check_multiclick,(code:i32,grid:i32,row:i32,column:i32,skip:*mut bool)->u8,_h,{
-    let range=os_hf::mouse_ranges()[2];if code>=range[0] && code<=range[1] {return 0;}
-    let clicks=os_hf::mouse_state();let stationary=(*clicks).grid==grid && (*clicks).column==column && (*clicks).row==row;
-    if code==MOUSE_MOVE {if stationary {*skip=true;return 0;}}
-    else if os_hf::mouse_clicks().contains(&code) {
-        let time=os_hf::clock();let difference=time.wrapping_sub((*clicks).time);let limit=(*os_hf::mouse_time() as u64).wrapping_mul(1_000_000);
-        if code==(*clicks).code && stationary && difference<limit && (*clicks).count!=4 {(*clicks).count+=1;} else {(*clicks).count=1;}(*clicks).code=code;(*clicks).time=time;
+    debug_assert!(reovim_input_space() >= bytes.len());
+    if !bytes.is_empty() {
+        enqueue_raw(bytes);
     }
-    (*clicks).grid=grid;(*clicks).column=column;(*clicks).row=row;
-    let click_modifiers=os_hf::click_modifiers();
-    if code==MOUSE_MOVE {0} else {match (*clicks).count {2=>click_modifiers[0],3=>click_modifiers[1],4=>click_modifiers[2],_=>0}}
-});
-export!(reovim_handle_mouse_event,(text:*mut *const u8,bytes:*mut u8,size:u32)->u32,h,{
-    let mut size=size;let (code,kind)=match size {3=>(*bytes.add(2) as i32,*bytes.add(1)),6=>(*bytes.add(5) as i32,*bytes.add(4)),_=>(0,0)};
-    let key_bytes=os_hf::key_bytes();
-    if kind!=key_bytes[2] || !(os_hf::mouse_ranges().iter().any(|range|code>=range[0] && code<=range[1]) || code==MOUSE_MOVE) {return size;}
-    let mut column=0;let mut row=0;let mut advance=0;
-    if os_hf::coordinates(*text,&mut column,&mut row,&mut advance)!= -1 && advance!=0 {
-        if column>=0 && row>=0 {column=column.min(*os_hf::columns()-1);row=row.min(*os_hf::rows()-1);*crate::input::buffer::buffer_hf::mouse_grid().cast_mut()=0;*crate::input::buffer::buffer_hf::mouse_row().cast_mut()=row;*crate::input::buffer::buffer_hf::mouse_column().cast_mut()=column;}*text=(*text).add(advance as usize);
+    bytes.len()
+}
+pub fn reovim_process_ctrl_c() {
+    if !reovim_base::editor_globals::ctrl_c_interrupts() {
+        return;
     }
-    let mut skip=false;let modifiers=reovim_check_multiclick(code,*crate::input::buffer::buffer_hf::mouse_grid(),*crate::input::buffer::buffer_hf::mouse_row(),*crate::input::buffer::buffer_hf::mouse_column(),&mut skip,h);if skip {return 0;}
-    if modifiers!=0 {if *bytes.add(1)!=key_bytes[1] {ptr::copy_nonoverlapping(bytes,bytes.add(3),3);*bytes=key_bytes[0];*bytes.add(1)=key_bytes[1];*bytes.add(2)=modifiers;size+=3;} else {*bytes.add(2) |= modifiers;}}size
-});
-export!(reovim_input_enqueue_mouse,(code:i32,modifier:u8,grid:i32,row:i32,column:i32)->(),h,{
-    let mut skip=false;let modifier=modifier | reovim_check_multiclick(code,grid,row,column,&mut skip,h);if skip {return;}
-    let key_bytes=os_hf::key_bytes();
-    let mut bytes=[0u8;7];let offset=if modifier!=0 {bytes[..3].copy_from_slice(&[key_bytes[0],key_bytes[1],modifier]);3} else {0};bytes[offset..offset+3].copy_from_slice(&[key_bytes[0],key_bytes[2],code as u8]);
-    *crate::input::buffer::buffer_hf::mouse_grid().cast_mut()=grid;*crate::input::buffer::buffer_hf::mouse_row().cast_mut()=row;*crate::input::buffer::buffer_hf::mouse_column().cast_mut()=column;reovim_input_enqueue_raw(bytes.as_ptr(),offset+3,h);
-});
-export!(reovim_inbuf_poll,(milliseconds:i32,events:*mut c_void)->i32,h,{
-    if reovim_os_input_ready(events,h) {return 1;}
-    if milliseconds==0 && !*os_hf::eof() && crate::event::loop_state::can_skip_nowait_poll(os_hf::clock()) {return 0;}
-    if *os_hf::profiling()==1 && milliseconds!=0 {os_hf::profile_start();}
-    if (milliseconds== -1 || milliseconds>0) && events!= *crate::input::state::state_hf::events() && !*os_hf::eof() {*os_hf::blocking()=true;os_hf::process_events(*os_hf::blocking_events());}
-    let mut remaining=milliseconds as i64;let mut before=if remaining>0 {os_hf::clock()} else {0};
-    while !reovim_os_input_ready(events,h) && !*os_hf::eof() {
-        os_hf::poll(os_hf::loop_state(),remaining);if remaining==0 {break;}else if remaining>0 {let now=os_hf::clock();remaining-=now.wrapping_sub(before).wrapping_div(1_000_000) as i64;before=now;if remaining<=0 {break;}}
+    let key_bytes = os_hf::key_bytes();
+    let mod_ctrl = crate::input::buffer::buffer_hf::modifier_flags()[2] as u8;
+    if OS_INPUT_BUF.with_borrow_mut(|buf| buf.scan_ctrl_c(key_bytes[0], key_bytes[1], mod_ctrl)) {
+        reovim_base::editor_globals::set_got_int(true);
     }
-    *os_hf::blocking()=false;if *os_hf::profiling()==1 && milliseconds!=0 {os_hf::profile_end();}
-    if reovim_os_input_ready(events,h) {1} else if *os_hf::eof() {-1} else {0}
-});
-export!(reovim_input_read_cb,(_stream:*mut c_void,bytes:*const u8,count:usize,_data:*mut c_void,eof:bool)->usize,h,{
-    if eof {*os_hf::eof()=true;}debug_assert!(reovim_input_space(h)>=count);reovim_input_enqueue_raw(bytes,count,h);count
-});
-export_c!(reovim_process_ctrl_c,()->(),h,{
-    if !*os_hf::interrupt_control_c() {return;}
-    let key_bytes=os_hf::key_bytes();
-    let available=reovim_input_available(h);let mut index=available as isize-1;
-    while index>=0 {
-        let byte= *(*os_hf::read()).offset(index);
-        if byte==3 || (byte==b'C' && index>=3 && *(*os_hf::read()).offset(index-3)==key_bytes[0] && *(*os_hf::read()).offset(index-2)==key_bytes[1] && *(*os_hf::read()).offset(index-1)==crate::input::buffer::buffer_hf::modifier_flags()[2] as u8) {*(*os_hf::read()).offset(index)=3;*crate::input::state::state_hf::interrupted().cast_mut()=true;break;}index-=1;
+}
+pub fn reovim_read_error_exit() -> ! {
+    if reovim_base::editor_globals::silent_mode() {
+        retired::getout(0);
     }
-    if *crate::input::state::state_hf::interrupted() && index>0 {*os_hf::read()=(*os_hf::read()).offset(index);}
-});
-export_c!(reovim_push_event_key,(bytes:*mut u8,maximum:i32)->i32,_h,{
-    let mut count=0;let event_key=os_hf::event_key();loop {*bytes.add(count)=event_key[*os_hf::event_index() as usize];count+=1;*os_hf::event_index()=(*os_hf::event_index()+1)%3;if *os_hf::event_index()==0 || count>=maximum as usize {break;}}count as i32
-});
-export!(reovim_read_error_exit,()->!,_h,{
-    if *os_hf::silent() {retired::getout(0);}
     // `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
-    os_hf::preserve_exit(c"Nvim: Error reading input, exiting...\n".as_ptr().cast())
-});
-unsafe fn try_read(h: &OsHost, bytes: *mut u8, maximum: i32, change: i32) -> Option<i32> {
-    unsafe {
-        let available = reovim_input_available(h);
-        if maximum == 0 || available == 0 {
-            return None;
-        }
-        reovim_reset_cursorhold_wait(change, h);
-        let count = (maximum as usize).min(available);
-        ptr::copy_nonoverlapping(*os_hf::read(), bytes, count);
-        *os_hf::read() = (*os_hf::read()).add(count);
-        Some(count as i32)
-    }
+    crate::event::lifecycle::leave::preserve_exit(Some(c"Nvim: Error reading input, exiting...\n"))
 }
-export!(reovim_input_get,(bytes:*mut u8,maximum:i32,milliseconds:i32,change:i32,events:*mut c_void)->i32,h,{
-    if change!= *os_hf::hold_changed() {reovim_reset_cursorhold_wait(change,h);}
-    if let Some(count)=try_read(h,bytes,maximum,change) {return count;}
+fn try_read(dst: &mut [u8], change: i32) -> Option<i32> {
+    if dst.is_empty() || OS_INPUT_BUF.with_borrow(OsInputBuffer::available) == 0 {
+        return None;
+    }
+    reovim_reset_cursorhold_wait(change);
+    let count = OS_INPUT_BUF.with_borrow_mut(|buf| buf.read_into(dst));
+    Some(count as i32)
+}
+/// nvim's `input_get`: waits up to `milliseconds` (-1: without an end) for typed keys and puts
+/// them into `dst`, or the key of an event when `dst` has room. Gives the number of bytes.
+pub fn reovim_input_get(
+    dst: &mut [u8],
+    milliseconds: i32,
+    change: i32,
+    events: Option<Queue>,
+    polled: Option<NothingDue>,
+) -> i32 {
+    if change != with_os_state(|s| s.cursorhold_tb_change_cnt) {
+        reovim_reset_cursorhold_wait(change);
+    }
+    if let Some(count) = try_read(dst, change) {
+        return count;
+    }
 
-    let current= *(*crate::input::buffer::buffer_hf::completion()).current_buffer();
-    let mapped= *current.cast::<u8>().add(BUFFER_MAPPED_OFFSET).cast::<i32>();
-    if (*os_hf::mapped_control_c() | mapped) & super::state::reovim_get_real_state(os_hf::state())!=0 {*os_hf::interrupt_control_c()=false;}
+    if super::mapping::ctrl_c_modes() & super::state::reovim_get_real_state() != 0 {
+        reovim_base::editor_globals::set_ctrl_c_interrupts(false);
+    }
     let mut result;
-    if milliseconds>=0 {result=reovim_inbuf_poll(milliseconds,events,h);if result==0 {return 0;}}
-    else {
-        let started=os_hf::clock();*os_hf::hold_time()=(*os_hf::hold_time()).min(*os_hf::hold_option() as i32);result=reovim_inbuf_poll(*os_hf::hold_option() as i32-*os_hf::hold_time(),events,h);
-        if result==0 {
-            if *os_hf::stream_closed() && *os_hf::silent() {reovim_read_error_exit(h);}reovim_reset_cursorhold_wait(change,h);
-            if os_hf::trigger_hold() && !super::buffer::reovim_typebuf_changed(change,os_hf::buffers()) {reovim_create_cursorhold_event(events== *crate::input::state::state_hf::events(),h);}
-            else {super::buffer::reovim_before_blocking(os_hf::buffers());result=reovim_inbuf_poll(-1,events,h);}
-        } else {*os_hf::hold_time()+=(os_hf::clock().wrapping_sub(started)/1_000_000) as i32;}
+    if milliseconds >= 0 {
+        result = reovim_inbuf_poll(milliseconds, events, polled);
+        if result == 0 {
+            return 0;
+        }
+    } else {
+        let started = os_hf::clock();
+        let hold_opt = reovim_base::option_values::UPDATETIME.get() as i32;
+        let wait_ms = with_os_state(|s| {
+            s.cursorhold_time = s.cursorhold_time.min(hold_opt);
+            hold_opt - s.cursorhold_time
+        });
+        result = reovim_inbuf_poll(wait_ms, events, None);
+        if result == 0 {
+            if stream::is_closed(os_hf::STDIN.get()) && reovim_base::editor_globals::silent_mode() {
+                reovim_read_error_exit();
+            }
+            reovim_reset_cursorhold_wait(change);
+            if os_hf::trigger_hold() && !super::buffer::reovim_typebuf_changed(change) {
+                reovim_create_cursorhold_event(events == main_events());
+            } else {
+                super::buffer::reovim_before_blocking();
+                result = reovim_inbuf_poll(-1, events, None);
+            }
+        } else {
+            let elapsed = (os_hf::clock().wrapping_sub(started) / 1_000_000) as i32;
+            with_os_state(|s| s.cursorhold_time += elapsed);
+        }
     }
-    *os_hf::interrupt_control_c()=true;if super::buffer::reovim_typebuf_changed(change,os_hf::buffers()) {return 0;}
-    if let Some(count)=try_read(h,bytes,maximum,change) {return count;}
-    if maximum!=0 && reovim_pending_events(events,h) {return reovim_push_event_key(bytes,maximum,h);}
-    if result== -1 && milliseconds!=0 {reovim_read_error_exit(h);}0
-});
-
-pub(crate) unsafe fn input_start() {
-    unsafe { reovim_input_start(crate::input::hosts::os_input()) }
+    reovim_base::editor_globals::set_ctrl_c_interrupts(true);
+    if super::buffer::reovim_typebuf_changed(change) {
+        return 0;
+    }
+    if let Some(count) = try_read(dst, change) {
+        return count;
+    }
+    if !dst.is_empty() && events_wait(events) {
+        return with_os_state(|s| {
+            push_event_key_slice(&mut s.event_index, dst, os_hf::event_key()) as i32
+        });
+    }
+    if result == -1 && milliseconds != 0 {
+        reovim_read_error_exit();
+    }
+    0
 }
 
-pub(crate) unsafe fn line_breakcheck() {
-    unsafe { reovim_line_breakcheck(crate::input::hosts::os_input()) }
-}
+pub(crate) use reovim_input_start as input_start;
+pub(crate) use reovim_line_breakcheck as line_breakcheck;
+pub(crate) use reovim_os_breakcheck as os_breakcheck;
 
-pub(crate) unsafe fn os_breakcheck() {
-    unsafe { reovim_os_breakcheck(crate::input::hosts::os_input()) }
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn os_input_buffer_enqueue_compact_read_and_ctrl_c() {
+        let mut buf = OsInputBuffer::new();
+        assert_eq!(buf.available(), 0);
+        assert_eq!(buf.space(), CAPACITY);
+
+        buf.enqueue_raw(b"hello");
+        assert_eq!(buf.available(), 5);
+        assert_eq!(buf.space(), CAPACITY - 5);
+
+        let mut out = [0u8; 2];
+        assert_eq!(buf.read_into(&mut out), 2);
+        assert_eq!(&out, b"he");
+        assert_eq!(buf.available(), 3);
+
+        // Enqueue compacts remaining "llo" to index 0 before appending.
+        buf.enqueue_raw(b"!");
+        assert_eq!(buf.read, 0);
+        assert_eq!(buf.bytes.len(), 4);
+        let mut rest = [0u8; 8];
+        assert_eq!(buf.read_into(&mut rest), 4);
+        assert_eq!(&rest[..4], b"llo!");
+
+        // Raw Ctrl-C (0x03) discards preceding unread bytes.
+        buf.enqueue_raw(&[b'a', b'b', 3, b'z']);
+        assert!(buf.scan_ctrl_c(retired::K_SPECIAL, retired::KS_MODIFIER, 0x04));
+        let mut after = [0u8; 4];
+        assert_eq!(buf.read_into(&mut after), 2);
+        assert_eq!(&after[..2], &[3, b'z']);
+
+        // Modified K_SPECIAL + KS_MODIFIER + MOD_CTRL + 'C' converts 'C' to 0x03.
+        buf.enqueue_raw(&[
+            b'x',
+            retired::K_SPECIAL,
+            retired::KS_MODIFIER,
+            0x04,
+            b'C',
+            b'y',
+        ]);
+        assert!(buf.scan_ctrl_c(retired::K_SPECIAL, retired::KS_MODIFIER, 0x04));
+        let mut after_mod = [0u8; 4];
+        assert_eq!(buf.read_into(&mut after_mod), 2);
+        assert_eq!(&after_mod[..2], &[3, b'y']);
+
+        // No Ctrl-C leaves buffer untouched.
+        buf.enqueue_raw(b"abc");
+        assert!(!buf.scan_ctrl_c(retired::K_SPECIAL, retired::KS_MODIFIER, 0x04));
+        assert_eq!(buf.available(), 3);
+    }
+
+    #[test]
+    fn parse_mouse_coordinates_valid_and_invalid() {
+        assert_eq!(parse_mouse_coordinates(b"<12,34>rest"), Some((12, 34, 7)));
+        assert_eq!(parse_mouse_coordinates(b"< -5, +10>"), Some((-5, 10, 10)));
+        assert_eq!(parse_mouse_coordinates(b"12,34>"), None);
+        assert_eq!(parse_mouse_coordinates(b"<12>"), None);
+        assert_eq!(parse_mouse_coordinates(b"<12,>"), None);
+        assert_eq!(parse_mouse_coordinates(b"<12,34"), None);
+        assert_eq!(parse_mouse_coordinates(b""), None);
+    }
+
+    #[test]
+    fn mouse_clicks_tracks_multiclick_and_stationary_move_skip() {
+        let mut clicks = MouseClicks::empty();
+        // First click at (1, 2, 3).
+        assert_eq!(
+            clicks.record_click(retired::KE_LEFTMOUSE, 1, 2, 3, 1_000_000, 500),
+            (0, false)
+        );
+        // Second click within 500ms at same position -> 2-click modifier.
+        assert_eq!(
+            clicks.record_click(retired::KE_LEFTMOUSE, 1, 2, 3, 100_000_000, 500),
+            (retired::MOD_MASK_2CLICK, false)
+        );
+        // Third click within 500ms -> 3-click modifier.
+        assert_eq!(
+            clicks.record_click(retired::KE_LEFTMOUSE, 1, 2, 3, 200_000_000, 500),
+            (retired::MOD_MASK_3CLICK, false)
+        );
+        // Fourth click within 500ms -> 4-click modifier.
+        assert_eq!(
+            clicks.record_click(retired::KE_LEFTMOUSE, 1, 2, 3, 300_000_000, 500),
+            (retired::MOD_MASK_4CLICK, false)
+        );
+        // Fifth click wraps back to 1.
+        assert_eq!(
+            clicks.record_click(retired::KE_LEFTMOUSE, 1, 2, 3, 400_000_000, 500),
+            (0, false)
+        );
+        // Stationary MOUSE_MOVE is skipped.
+        assert_eq!(
+            clicks.record_click(MOUSE_MOVE, 1, 2, 3, 500_000_000, 500),
+            (0, true)
+        );
+        // Moved MOUSE_MOVE is not skipped and updates coords.
+        assert_eq!(
+            clicks.record_click(MOUSE_MOVE, 1, 2, 4, 500_000_000, 500),
+            (0, false)
+        );
+        // Scroll events in range [KE_MOUSEDOWN, KE_MOUSERIGHT] return (0, false).
+        assert_eq!(
+            clicks.record_click(retired::KE_MOUSEDOWN, 1, 2, 4, 500_000_000, 500),
+            (0, false)
+        );
+    }
+
+    #[test]
+    fn push_event_key_slice_splits_across_partial_buffers() {
+        let key = [retired::K_SPECIAL, retired::KS_EXTRA, retired::KE_EVENT];
+        let mut idx = 0;
+        let mut out1 = [0u8; 2];
+        assert_eq!(push_event_key_slice(&mut idx, &mut out1, key), 2);
+        assert_eq!(out1, [retired::K_SPECIAL, retired::KS_EXTRA]);
+        assert_eq!(idx, 2);
+
+        let mut out2 = [0u8; 4];
+        assert_eq!(push_event_key_slice(&mut idx, &mut out2, key), 1);
+        assert_eq!(out2[0], retired::KE_EVENT);
+        assert_eq!(idx, 0);
+    }
+
+    #[test]
+    fn os_input_runtime_state_and_blocking_guard_unwind() {
+        let mut st = OsInputRuntimeState::new();
+        assert!(!st.record_breakcheck(3));
+        assert!(!st.record_breakcheck(3));
+        assert!(st.record_breakcheck(3));
+        assert_eq!(st.breakcheck_count, 0);
+
+        st.cursorhold_time = 250;
+        st.reset_cursorhold_wait(42);
+        assert_eq!((st.cursorhold_time, st.cursorhold_tb_change_cnt), (0, 42));
+
+        let _ = std::panic::catch_unwind(|| {
+            let mut guard = BlockingGuard::inactive();
+            guard.set_blocking();
+            assert!(reovim_input_blocking());
+            panic!("simulated poll panic");
+        });
+        assert!(!reovim_input_blocking());
+    }
+
+    #[test]
+    fn mouse_key_encoding_modifiers_and_angle_token_helpers() {
+        let kb = os_hf::key_bytes();
+        // Unmodified 3-byte mouse sequence.
+        let (seq, len) = encode_mouse_key_sequence(retired::KE_LEFTMOUSE, 0, kb);
+        assert_eq!(len, 3);
+        assert_eq!(
+            classify_mouse_event_header(&seq[..len]),
+            Some((retired::KE_LEFTMOUSE, kb[2]))
+        );
+
+        // Prepending modifiers expands 3-byte sequence to 6 bytes.
+        let mut buf = seq;
+        let new_len = apply_mouse_modifiers(&mut buf, 3, retired::MOD_MASK_2CLICK, kb);
+        assert_eq!(new_len, 6);
+        assert_eq!(
+            buf,
+            [
+                kb[0],
+                kb[1],
+                retired::MOD_MASK_2CLICK,
+                kb[0],
+                kb[2],
+                retired::KE_LEFTMOUSE as u8
+            ]
+        );
+        // Merging additional modifiers ORs into existing modifier byte.
+        let merged_len = apply_mouse_modifiers(&mut buf, 6, 0x04, kb);
+        assert_eq!(merged_len, 6);
+        assert_eq!(buf[2], retired::MOD_MASK_2CLICK | 0x04);
+        assert_eq!(
+            classify_mouse_event_header(&buf[..merged_len]),
+            Some((retired::KE_LEFTMOUSE, kb[2]))
+        );
+        assert_eq!(classify_mouse_event_header(&buf[..2]), None);
+
+        // Angle token scanning.
+        assert_eq!(skip_unrecognized_angle_token(b"<Foo>rest"), Some(5));
+        assert_eq!(skip_unrecognized_angle_token(b"<unterminated"), None);
+        assert_eq!(skip_unrecognized_angle_token(b"plain"), None);
+    }
 }

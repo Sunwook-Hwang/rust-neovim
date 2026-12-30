@@ -1,9 +1,6 @@
 //! L2 `reovim-storage::paths::file_search`: context, state, init, iterate, find, and cursor search.
 pub use super::identity::FileId;
-pub use reovim_base::allocation::AllocationHost;
 pub use reovim_base::api_string::ApiString;
-pub use reovim_base::grapheme::Break;
-pub use reovim_base::libc_ext::{isalpha, strtol};
 
 pub mod cursor;
 pub mod find;
@@ -16,115 +13,185 @@ pub const PATHSEPSTR: &[u8] = b"\\\0";
 #[cfg(not(windows))]
 pub const PATHSEPSTR: &[u8] = b"/\0";
 
-#[repr(C)]
-pub struct Stack {
-    pub prev: *mut Stack,
-    pub fixed: ApiString,
-    pub wild: ApiString,
-    pub names: *mut *mut u8,
-    pub count: i32,
-    pub index: i32,
+/// Safe Rust NUL-terminated owned byte string replacing C `ApiString` (`xmalloc`/`xfree`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CBytes {
+    buf: Vec<u8>,
+}
+
+impl Default for CBytes {
+    fn default() -> Self {
+        Self::empty()
+    }
+}
+
+impl CBytes {
+    pub fn empty() -> Self {
+        Self { buf: vec![0] }
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Self {
+        let mut buf = Vec::with_capacity(bytes.len() + 1);
+        buf.extend_from_slice(bytes);
+        buf.push(0);
+        Self { buf }
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.buf.len() - 1
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.len()]
+    }
+
+    #[inline]
+    pub fn as_bytes_with_nul(&self) -> &[u8] {
+        &self.buf
+    }
+
+    #[inline]
+    pub fn as_mut_bytes(&mut self) -> &mut [u8] {
+        let n = self.len();
+        &mut self.buf[..n]
+    }
+
+    #[inline]
+    pub fn as_c_str(&self) -> &core::ffi::CStr {
+        core::ffi::CStr::from_bytes_until_nul(&self.buf).expect("CBytes is always NUL-terminated")
+    }
+
+    pub fn clear(&mut self) {
+        self.buf.clear();
+        self.buf.push(0);
+    }
+
+    pub fn truncate(&mut self, new_len: usize) {
+        let n = new_len.min(self.len());
+        self.buf.truncate(n);
+        self.buf.push(0);
+    }
+
+    pub fn remove_prefix(&mut self, count: usize) {
+        let n = count.min(self.len());
+        self.buf.drain(..n);
+    }
+
+    pub fn prepend_bytes(&mut self, prefix: &[u8]) {
+        if prefix.is_empty() {
+            return;
+        }
+        let mut next = Vec::with_capacity(prefix.len() + self.buf.len());
+        next.extend_from_slice(prefix);
+        next.extend_from_slice(&self.buf);
+        self.buf = next;
+    }
+
+    /// Returns the length up to the first NUL byte (matching C `strlen`).
+    #[inline]
+    pub fn cstr_len(&self) -> usize {
+        self.as_bytes()
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(self.len())
+    }
+}
+
+pub struct StackFrame {
+    pub fixed: CBytes,
+    pub wild: CBytes,
+    pub names: Option<Vec<CBytes>>,
+    pub index: usize,
     pub stage: i32,
     pub level: i32,
     pub empty_star: i32,
 }
 
-#[repr(C)]
-pub struct Visited {
-    pub next: *mut Visited,
-    pub wild: *mut u8,
-    pub valid: bool,
-    pub id: FileId,
-    pub name: [u8; 0],
-}
-
-#[repr(C)]
-pub struct List {
-    pub next: *mut List,
-    pub name: *mut u8,
-    pub visited: *mut Visited,
-}
-
-#[repr(C)]
-pub struct Context {
-    pub stack: *mut Stack,
-    pub files: *mut List,
-    pub dirs: *mut List,
-    pub file_lists: *mut List,
-    pub dir_lists: *mut List,
-    pub file: ApiString,
-    pub start: ApiString,
-    pub fixed: ApiString,
-    pub wild: ApiString,
-    pub level: i32,
-    pub stops: *mut ApiString,
-    pub what: i32,
-    pub tag: i32,
-}
-
-#[repr(C)]
-pub struct StateCfg {
-    pub alloc: *const AllocationHost,
-    pub mbyte: *const core::ffi::c_void,
-    pub scratch: *mut ApiString,
-    pub maxpath: usize,
-    pub ignore_case: *const i32,
-    pub breaks: Break,
-    pub compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-    pub compare_n: unsafe extern "C" fn(*const u8, *const u8, usize) -> i32,
-    pub stat: unsafe extern "C" fn(*const u8, *mut FileId) -> bool,
-    pub trace_list: Option<unsafe extern "C" fn(bool, *const u8)>,
-}
-
-// SAFETY: `StateCfg` holds process-global immutable pointers and callbacks.
-unsafe impl Sync for StateCfg {}
-
-#[inline]
-pub(super) unsafe fn state_host() -> &'static StateCfg {
-    // SAFETY: `reovim_upcall_l2_fs_state_host_ptr` returns `&STATE_HOST` with static lifetime.
-    unsafe { &*crate::upcalls::reovim_upcall_l2_fs_state_host_ptr().cast::<StateCfg>() }
-}
-
-#[inline]
-#[allow(non_snake_case)]
-pub(super) unsafe fn FullName_save(name: *const u8, force: bool) -> *mut u8 {
-    // SAFETY: Caller passes valid NUL-terminated path pointer.
-    unsafe { super::resolve::reovim_path_save_full_name(name, force, super::retired::PLATFORM) }
-}
-
-#[inline]
-pub(super) unsafe extern "C" fn fs_full_name(
-    fname: *const u8,
-    buf: *mut u8,
-    len: usize,
-    force: bool,
-) -> i32 {
-    // SAFETY: Caller passes valid path and output buffer pointers.
-    unsafe {
-        super::resolve::reovim_path_full_name(fname, buf, len, force, super::retired::PLATFORM)
-    }
-}
-
-#[inline]
-pub(super) unsafe fn fs_init_error(invalid_depth: bool) {
-    // SAFETY: Delegates to `reovim_upcall_l2_fs_init_error`.
-    unsafe { crate::upcalls::reovim_upcall_l2_fs_init_error(invalid_depth) }
-}
-
-#[inline]
-pub(super) unsafe fn cstr_as_api_string(p: *mut u8) -> ApiString {
-    // SAFETY: Caller passes a nullable NUL-terminated heap C string.
-    unsafe {
-        if p.is_null() {
-            ApiString {
-                data: core::ptr::null_mut(),
-                size: 0,
-            }
-        } else {
-            ApiString {
-                data: p,
-                size: reovim_base::text::length(p),
-            }
+impl StackFrame {
+    pub fn new(fixed: &[u8], wild: &[u8], level: i32, empty_star: i32) -> Self {
+        Self {
+            fixed: CBytes::from_bytes(fixed),
+            wild: CBytes::from_bytes(wild),
+            names: None,
+            index: 0,
+            stage: 0,
+            level,
+            empty_star,
         }
     }
+}
+
+pub struct VisitedEntry {
+    pub wild: Option<CBytes>,
+    pub valid: bool,
+    pub id: FileId,
+    pub name: CBytes,
+}
+
+pub struct VisitedList {
+    pub name: CBytes,
+    pub visited: Vec<VisitedEntry>,
+}
+
+#[derive(Default)]
+pub struct Context {
+    pub stack: Vec<StackFrame>,
+    pub files: Option<usize>,
+    pub dirs: Option<usize>,
+    pub file_lists: Vec<VisitedList>,
+    pub dir_lists: Vec<VisitedList>,
+    pub file: CBytes,
+    pub start: Option<CBytes>,
+    pub fixed: CBytes,
+    pub wild: Option<CBytes>,
+    pub level: i32,
+    pub stops: Option<Vec<CBytes>>,
+    pub what: i32,
+    pub tag: bool,
+}
+
+impl Context {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.stack.clear();
+        self.stops = None;
+        self.file.clear();
+        self.start = None;
+        self.fixed.clear();
+        self.wild = None;
+        self.level = 0;
+    }
+
+    pub fn clear_visited(&mut self) {
+        self.file_lists.clear();
+        self.dir_lists.clear();
+        self.files = None;
+        self.dirs = None;
+    }
+}
+
+/// The most bytes that a path has, with its NUL.
+pub(super) const MAX_PATH: usize = super::retired::MAXPATHL;
+
+#[inline]
+pub(super) fn resolve_full_name_cbytes(name: &core::ffi::CStr, force: bool) -> Option<CBytes> {
+    let bytes = super::resolve::save_full_name_bytes(name, force, super::retired::PLATFORM);
+    let len =
+        core::ffi::CStr::from_bytes_until_nul(&bytes).map_or(bytes.len(), |s| s.to_bytes().len());
+    Some(CBytes::from_bytes(&bytes[..len]))
+}
+
+#[inline]
+pub(super) fn fs_full_name(fname: &core::ffi::CStr, buf: &mut [u8], force: bool) -> i32 {
+    super::resolve::full_name_into(fname, buf, force, super::retired::PLATFORM)
 }

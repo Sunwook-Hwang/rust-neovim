@@ -7,11 +7,6 @@ publish = false
 [lib]
 crate-type = ["rlib", "staticlib"]
 
-[features]
-# Entry point for the CMake code generator's nlua0 module.
-codegen-module = []
 
 [dependencies]
 libc = "0.2"
-mlua = { version = "0.11.6", default-features = false, features = ["luajit"] }
-mlua-sys = { version = "0.10.0", features = ["external"] }

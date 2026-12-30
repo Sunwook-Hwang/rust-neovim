@@ -1,416 +1,345 @@
 //! Prepare marks, search patterns, registers and the list of persisted buffers.
 use super::{history::*, *};
-use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_e_get_globvar_ht as get_globvar_ht,
-    reovim_upcall_l4e_e_var_flavour as var_flavour,
-};
-use crate::upcalls_l5_edit::{
-    reovim_upcall_l5e_m_cleanup_jumplist as cleanup_jumplist,
-    reovim_upcall_l5e_m_jumplist_iter as mark_jumplist_iter,
-    reovim_upcall_l5e_m_setpcmark as setpcmark,
-};
 use crate::{
-    allocation::xmalloc,
-    garray::array_host,
-    maps::{self, Map, Set},
-    os_time::reovim_os_time as os_time,
-    storage::buffer::{bt_quickfix, bt_terminal},
-    upcalls_l5_input::reovim_upcall_l5i_reg_op_global_iter,
-    value::{DictItem, Value, mbyte::Position, tv_copy, window::frame::direct::buflist_findnr},
+    format::printf::address_text,
+    search::patterns::state::remembered_pattern,
+    value::{DictItem, Value, mbyte::Position, window::frame::direct::buflist_findnr},
 };
 use core::mem::offset_of;
+use reovim_base::buffer_marks::BufferMark;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::jump_list::Jump;
+use reovim_base::registers::{self, Slot};
+use reovim_base::typed_refs::{BufferTag, BufferTypeKind, Field, LiveBuffer, LiveBufferMut, buf};
+use reovim_expr::value::expression::evaluator::{
+    parser::classify_variable_bytes, vars::global_variables,
+};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 #[repr(C)]
 pub(super) struct Layout {
     pub(super) next: usize,
     pub(super) listed: usize,
     pub(super) initialized: usize,
-    pub(super) cursor: usize,
-    pub(super) additional: usize,
     pub(super) timestamp: usize,
-    pub(super) jumplist: usize,
-    pub(super) jump_count: usize,
-    pub(super) reg_index: unsafe extern "C" fn(i32) -> i32,
+    pub(super) reg_index: fn(i32) -> i32,
 }
-#[repr(C)]
-pub(super) struct PatternOffset {
-    pub(super) direction: u8,
-    pub(super) line: bool,
-    pub(super) end: bool,
-    pub(super) offset: i64,
+
+/// Gives `f` the name and a copy of each global variable that `flavour` asks for, until it returns
+/// false. They are collected first: an error message about one can run a script that changes `g:`.
+pub(super) fn for_each_shada_var(flavour: i32, mut f: impl FnMut(Rc<CStr>, Value) -> bool) -> bool {
+    let variables: Vec<Variable> = global_variables()
+        .read()
+        .items()
+        .filter(|(item, _)| classify_variable_bytes(item.name_bytes()) & flavour != 0)
+        .map(|(item, _)| Variable {
+            name: item.name().into(),
+            value: item.value.duplicate(),
+        })
+        .collect();
+    variables.into_iter().all(|mut variable| {
+        let value = core::mem::replace(&mut variable.value, empty_value());
+        f(Rc::clone(&variable.name), value)
+    })
 }
-#[repr(C)]
-pub(super) struct Pattern {
-    pub(super) text: *mut u8,
-    pub(super) len: usize,
-    pub(super) magic: bool,
-    pub(super) no_smartcase: bool,
-    pub(super) timestamp: u64,
-    pub(super) offset: PatternOffset,
-    pub(super) extra: Native,
+/// The buffer of each file that was asked for. It lives as long as the read, and the buffer list in
+/// a file runs autocommands: a buffer is kept by its number.
+#[derive(Default)]
+pub(super) struct FileBuffers {
+    known: HashMap<Box<[u8]>, BufferNumber>,
+    /// The marks of a file mostly follow each other: its name is compared before one is looked up.
+    last: (Vec<u8>, BufferNumber),
 }
-use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
-use reovim_state::foundations::hashtab_retired::HASH_REMOVED as hash_removed;
-const PTR: usize = size_of::<Native>();
-const POINTER_KEY: u32 = (PTR == 8) as u32;
-pub(super) unsafe extern "C" fn reovim_shada_var_shada_iter(
-    iter: *const c_void,
-    name: *mut *const u8,
-    out: *mut Value,
-    flavour: i32,
-) -> *const c_void {
-    unsafe {
-        let table = &*get_globvar_ht();
-        let begin = table.array;
-        let end = begin.add(table.mask + 1);
-        let next = |mut at: *mut crate::hashtab::HashItem| {
-            while at != end {
-                let key = (*at).key;
-                if !key.is_null()
-                    && key != &raw const hash_removed
-                    && var_flavour(key) & flavour != 0
-                {
-                    break;
-                }
-                at = at.add(1);
-            }
-            at
-        };
-        let at = if iter.is_null() {
-            next(begin)
-        } else {
-            iter.cast_mut().cast()
-        };
-        if at == end {
-            *name = ptr::null();
-            return ptr::null();
+impl FileBuffers {
+    /// The buffer of the file `name`.
+    pub(super) fn find<'a>(&mut self, name: &CStr) -> Option<LiveBufferMut<'a>> {
+        let (last, buffer) = &mut self.last;
+        if last != name.to_bytes() {
+            *buffer = reovim_shada_find_buffer(&mut self.known, name);
+            last.clear();
+            last.extend_from_slice(name.to_bytes());
         }
-        let key = (*at).key;
-        *name = key;
-        let item = key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
-        tv_copy(&raw const (*item).value, out);
-        let remaining = next(at.add(1));
-        if remaining == end {
-            ptr::null()
-        } else {
-            remaining.cast()
-        }
+        buffer.get_mut()
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_find_buffer(
-    cache: *mut Map,
-    filename: *const u8,
-) -> Native {
-    unsafe {
-        let mut allocated = ptr::null_mut();
-        let mut created = false;
-        let empty: Native = ptr::null_mut();
-        let slot = maps::reovim_map_put_ref(
-            cache,
-            (&raw const filename).cast(),
-            PTR,
-            2,
-            PTR,
-            (&raw const empty).cast(),
-            &raw mut allocated,
-            &raw mut created,
-            array_host(),
-        )
-        .cast::<Native>();
-        if created {
-            *allocated.cast::<*mut u8>() = xstrdup(filename);
-            let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
-            while !buf.is_null() {
-                let path = read::<*mut u8>(buf, retired::io().fullname);
-                if !path.is_null() && path_fnamecmp(filename, path) == 0 {
-                    break;
-                }
-                buf = read(buf, retired::snapshots().next);
-            }
-            *slot = buf;
-        }
-        *slot
+fn reovim_shada_find_buffer(
+    cache: &mut HashMap<Box<[u8]>, BufferNumber>,
+    filename: &CStr,
+) -> BufferNumber {
+    let key = filename.to_bytes();
+    if let Some(&buf) = cache.get(key) {
+        return buf;
     }
+    let mut found = BufferNumber::NONE;
+    for buf in crate::value::window::host::buffers_live_iter() {
+        if let Some(path) = buf.read_cstr(buf::FULL_NAME)
+            && crate::same_name(filename, &path)
+        {
+            found = BufferNumber::of(buf);
+            break;
+        }
+    }
+    cache.insert(key.into(), found);
+    found
 }
-pub(super) extern "C" fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
+pub(super) fn reovim_shada_marks_equal(a: Position, b: Position) -> bool {
     a.line == b.line && a.col == b.col
 }
-pub(super) unsafe extern "C" fn reovim_shada_marklist_insert(
-    jumps: *mut u8,
-    stride: usize,
-    len: i32,
-    mut idx: i32,
-) -> i32 {
-    unsafe {
-        if len == 100 && idx == 0 {
-            return -1;
+
+/// Shifts `list` to open a slot for inserting a mark/jump at `idx` (within capacity `list.len()`).
+/// Returns the destination index to write into, or `None` if the entry should be dropped
+/// (`idx < 0` or the list is already at capacity and `idx == 0`).
+pub(super) fn marklist_insert_slot<T>(list: &mut [T], len: usize, idx: isize) -> Option<usize> {
+    if idx < 0 {
+        return None;
+    }
+    let cap = list.len();
+    let mut pos = idx as usize;
+    if len == cap {
+        if pos == 0 {
+            return None;
         }
-        if len == 100 && idx > 0 {
-            idx -= 1;
-            if idx > 0 {
-                ptr::copy(jumps.add(stride), jumps, stride * idx as usize);
+        pos -= 1;
+        if pos > 0 {
+            list[0..=pos].rotate_left(1);
+        }
+        Some(pos)
+    } else {
+        if pos < len {
+            list[pos..=len].rotate_right(1);
+        }
+        Some(pos)
+    }
+}
+pub(super) fn reovim_shada_ignore_buf(buf: Option<LiveBuffer<'_>>, set: &HashSet<usize>) -> bool {
+    let Some(buf) = buf else {
+        return true;
+    };
+    !buf.has_text(buf::FULL_NAME)
+        || (buf.read(buf::LISTED) == 0 && buf.read(buf::OPTIONS_INITIALIZED))
+        || buf.has_type(BufferTypeKind::Quickfix)
+        || buf.has_type(BufferTypeKind::Terminal)
+        || set.contains(&(buf.as_ptr() as usize))
+}
+pub(super) fn reovim_shada_get_buflist(set: &HashSet<usize>) -> (u64, Vec<Buffer>) {
+    let limit = reovim_get_shada_parameter(i32::from(b'%'));
+    let stamp = now_timestamp();
+    let mut items = Vec::new();
+    for buf in crate::value::window::host::buffers_live_iter() {
+        if !reovim_shada_ignore_buf(Some(buf), set) && buf.read(buf::LISTED) != 0 {
+            if limit >= 0 && items.len() >= limit as usize {
+                break;
             }
-        } else if idx >= 0 && idx < len {
-            let slot = jumps.add(idx as usize * stride);
-            ptr::copy(slot, slot.add(stride), (len - idx) as usize * stride);
-        }
-        idx
-    }
-}
-pub(super) unsafe extern "C" fn reovim_shada_compare_file_marks(
-    a: *const Native,
-    b: *const Native,
-) -> i32 {
-    unsafe {
-        let offset = retired::snapshots().timestamp;
-        match read::<u64>(*b, offset).cmp(&read::<u64>(*a, offset)) {
-            core::cmp::Ordering::Less => -1,
-            core::cmp::Ordering::Equal => 0,
-            core::cmp::Ordering::Greater => 1,
+            let last = buf.mark_position(BufferMark::LAST_CURSOR);
+            items.push(Buffer {
+                pos: [last.line, last.col, last.extra],
+                filename: text_until_nul(&buf.read_cstr_bytes(buf::FULL_NAME)),
+                extra: buf.listed_extra(),
+            });
         }
     }
+    (stamp, items)
 }
-pub(super) unsafe extern "C" fn reovim_shada_ignore_buf(buf: Native, set: *mut Set) -> bool {
-    unsafe {
-        let h = retired::snapshots();
-        buf.is_null()
-            || read::<Native>(buf, retired::io().fullname).is_null()
-            || read::<i32>(buf, h.listed) == 0 && read::<bool>(buf, h.initialized)
-            || bt_quickfix(buf)
-            || bt_terminal(buf)
-            || maps::reovim_set_has(set, (&raw const buf).cast(), PTR, POINTER_KEY, array_host())
-    }
-}
-pub(super) unsafe extern "C" fn reovim_shada_get_buflist(set: *mut Set) -> Entry {
-    unsafe {
-        let h = retired::snapshots();
-        let limit = reovim_get_shada_parameter(b'%' as i32);
-        let eligible = |buf| !reovim_shada_ignore_buf(buf, set) && read::<i32>(buf, h.listed) != 0;
-        let mut count = 0;
-        let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
-        while !buf.is_null() {
-            if eligible(buf) && (limit < 0 || count < limit as usize) {
-                count += 1
-            }
-            buf = read(buf, h.next);
-        }
-        let stamp = os_time();
-        let items = xmalloc(count * size_of::<Buffer>()).cast::<Buffer>();
-        let mut index = 0;
-        buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
-        while index < count && !buf.is_null() {
-            if eligible(buf) {
-                items.add(index).write(Buffer {
-                    pos: read(buf, h.cursor),
-                    filename: read(buf, retired::io().fullname),
-                    extra: read(buf, h.additional),
-                });
-                index += 1;
-            }
-            buf = read(buf, h.next);
-        }
-        Entry {
-            kind: 9,
-            owned: false,
-            timestamp: stamp,
-            extra: ptr::null_mut(),
-            data: Data {
-                buffers: Buffers { count, items },
-            },
-        }
-    }
-}
-pub(super) unsafe extern "C" fn reovim_shada_add_search_pattern(
-    out: *mut Entry,
-    get: unsafe extern "C" fn(*mut Pattern),
+pub(super) fn reovim_shada_add_search_pattern(
+    out: &mut Entry,
     substitute: bool,
     last_search: bool,
     highlighted: bool,
 ) {
-    unsafe {
-        let mut pat = MaybeUninit::uninit();
-        get(pat.as_mut_ptr());
-        let pat = pat.assume_init();
-        if !pat.text.is_null() {
-            let last = substitute ^ last_search;
-            out.write(Entry {
-                kind: 2,
-                owned: false,
-                timestamp: pat.timestamp,
-                extra: pat.extra,
-                data: Data {
-                    search: Search {
-                        fields: 0,
-                        magic: pat.magic,
-                        smartcase: !pat.no_smartcase,
-                        has_offset: !substitute && pat.offset.line,
-                        at_end: !substitute && pat.offset.end,
-                        last,
-                        substitute,
-                        highlight: last && highlighted,
-                        backward: !substitute && pat.offset.direction == b'?',
-                        offset: if substitute { 0 } else { pat.offset.offset },
-                        pattern: ApiString {
-                            data: pat.text,
-                            size: CStr::from_ptr(pat.text.cast()).count_bytes(),
-                        },
-                    },
-                },
-            });
+    let pat = remembered_pattern(substitute);
+    if let Some(text) = &pat.text {
+        let last = substitute ^ last_search;
+        *out = Entry {
+            timestamp: pat.timestamp,
+            extra: pat.extra.clone(),
+            data: EntryData::Search(Search {
+                fields: 0,
+                magic: pat.magic,
+                smartcase: !pat.no_scs,
+                has_offset: !substitute && pat.offset.line,
+                at_end: !substitute && pat.offset.end,
+                last,
+                substitute,
+                highlight: last && highlighted,
+                backward: !substitute && pat.offset.dir == b'?',
+                offset: if substitute { 0 } else { pat.offset.amount },
+                pattern: text.as_cstr().to_bytes().into(),
+            }),
+        };
+    }
+}
+pub(super) fn reovim_shada_initialize_registers(regs: &mut [Entry; 37], limit: i32) {
+    for slot in (0..Slot::OWN).filter_map(Slot::at) {
+        let reg = registers::get(slot);
+        if reg.is_empty() || (limit >= 0 && reg.lines().len() > limit as usize) {
+            continue;
+        }
+        let timestamp = reg.timestamp;
+        let extra = reg.extra().cloned();
+        let kind = reg.motion;
+        let width = if reg.motion == 2 {
+            reg.width as usize
+        } else {
+            0
+        };
+        regs[slot.index()] = Entry {
+            timestamp,
+            extra,
+            data: EntryData::Register(Register {
+                name: slot.name(),
+                kind,
+                lines: RegisterLines::Borrowed(reg),
+                unnamed: registers::previous() == Some(slot),
+                width,
+            }),
+        };
+    }
+}
+pub(super) fn replace_numbered_mark(marks: &mut [Entry; 10], idx: usize, mut entry: Entry) {
+    for (i, m) in marks[idx..9].iter_mut().enumerate() {
+        if let EntryData::GlobalMark(mark) = &mut m.data {
+            mark.name = b'1' + (idx + i) as u8;
+        }
+    }
+    marks[idx..10].rotate_right(1);
+    if let EntryData::GlobalMark(mark) = &mut entry.data {
+        mark.name = b'0' + idx as u8;
+    }
+    marks[idx] = entry;
+}
+pub(super) fn reovim_shada_find_removable_bufs(set: &mut HashSet<usize>, part: &mut [u8]) {
+    for buf in crate::value::window::host::buffers_live_iter() {
+        if let Some(name_cstr) = buf.read_cstr(buf::FULL_NAME)
+            && reovim_shada_removable(&name_cstr, part)
+        {
+            set.insert(buf.as_ptr() as usize);
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_initialize_registers(regs: *mut Entry, limit: i32) {
-    unsafe {
-        let mut iter = ptr::null();
-        loop {
-            let mut r = MaybeUninit::<crate::value::abi_types::YankRegister>::uninit();
-            let mut name = 0;
-            let mut unnamed = false;
-            iter = reovim_upcall_l5i_reg_op_global_iter(
-                iter,
-                &raw mut name,
-                r.as_mut_ptr().cast(),
-                &raw mut unnamed,
-            );
-            if name == 0 {
-                break;
-            }
-            let reg = r.assume_init();
-            if limit < 0 || reg.count <= limit as usize {
-                let index = (retired::snapshots().reg_index)(i32::from(name));
-                regs.add(index as usize).write(Entry {
-                    kind: 5,
-                    owned: false,
-                    timestamp: reg.timestamp,
-                    extra: reg.additional,
-                    data: Data {
-                        reg: Register {
-                            name,
-                            kind: reg.motion,
-                            contents: reg.lines,
-                            unnamed,
-                            count: reg.count,
-                            width: if reg.motion == 2 {
-                                reg.width as usize
-                            } else {
-                                0
-                            },
-                        },
-                    },
-                });
-            }
-            if iter.is_null() {
-                break;
-            }
-        }
+pub(super) fn reovim_shada_init_jumps(out: &mut [Entry; 100], set: &HashSet<usize>) -> usize {
+    let Some(win_ref) = crate::value::window::host::curwin_live().map(|w| w.raw()) else {
+        return 0;
+    };
+    reovim_edit::value::marks::reovim_setpcmark();
+    reovim_edit::value::marks::reovim_cleanup_jumplist(win_ref, false);
+    let Some(window) = crate::value::window::host::curwin_id() else {
+        return 0;
+    };
+    let jumps = window.with_jumps(|jumps| jumps.clone());
+    let jumps = jumps.jumps();
+    if jumps.is_empty() {
+        zero_line_error(jumps, 0);
     }
-}
-pub(super) unsafe extern "C" fn reovim_shada_replace_numbered_mark(
-    marks: *mut Entry,
-    idx: usize,
-    entry: *const Entry,
-) {
-    unsafe {
-        reovim_shada_free_shada_entry(marks.add(9));
-        for i in idx..9 {
-            let m = &mut *marks.add(i);
-            if m.kind == 7 {
-                m.data.mark.name = b'1' + i as u8;
-            }
+    let mut count = 0;
+    for (i, jump) in jumps.iter().enumerate() {
+        if jump.position.line == 0 {
+            zero_line_error(jumps, i);
+            continue;
         }
-        ptr::copy(marks.add(idx), marks.add(idx + 1), 9 - idx);
-        marks.add(idx).write(*entry);
-        (*marks.add(idx)).data.mark.name = b'0' + idx as u8;
+        let filename = if jump.file == 0 {
+            jump.name().map(Rc::from)
+        } else {
+            BufferNumber::from(jump.file)
+                .get()
+                .filter(|&buf| !reovim_shada_ignore_buf(Some(buf), set))
+                .map(|buf| text_until_nul(&buf.read_cstr_bytes(buf::FULL_NAME)))
+        };
+        let Some(filename) = filename else {
+            continue;
+        };
+        out[count] = Entry {
+            timestamp: jump.timestamp,
+            extra: jump.from_shada.as_ref().and_then(|from| from.extra.clone()),
+            data: EntryData::Jump(Mark {
+                name: 0,
+                position: [jump.position.line, jump.position.col, jump.position.extra],
+                filename,
+            }),
+        };
+        count += 1;
     }
+    count
 }
-pub(super) unsafe extern "C" fn reovim_shada_find_removable_bufs(set: *mut Set, part: *mut u8) {
-    unsafe {
-        let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
-        while !buf.is_null() {
-            let name = read::<*mut u8>(buf, retired::io().fullname);
-            if !name.is_null() && reovim_shada_removable(name, part) {
-                maps::reovim_set_put(
-                    set,
-                    (&raw const buf).cast(),
-                    PTR,
-                    POINTER_KEY,
-                    ptr::null_mut(),
-                    array_host(),
-                );
-            }
-            buf = read(buf, retired::snapshots().next);
-        }
+
+fn zero_line_error(jumps: &[Jump], i: usize) {
+    let mut buf = [0u8; 128];
+    let len = crate::message::format_into_stack_buf(
+        &mut buf,
+        format_args!(
+            "ShaDa: mark lnum zero (ji:{}, js:{}, len:{})",
+            address_text(
+                jumps
+                    .get(i + 1)
+                    .map_or(0, |jump| ptr::from_ref(jump).addr())
+            ),
+            address_text(jumps.as_ptr().addr()),
+            jumps.len(),
+        ),
+    );
+    crate::message::siemsg_bytes(&buf[..len]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marklist_insert_slot_handles_open_mid_tail_and_full_eviction() {
+        let mut arr = [0i32; 4];
+        arr[0] = 10;
+        arr[1] = 20;
+        // Insert in middle (len=2, idx=1)
+        assert_eq!(marklist_insert_slot(&mut arr, 2, 1), Some(1));
+        arr[1] = 15;
+        assert_eq!(&arr[..3], &[10, 15, 20]);
+
+        // Insert at tail (len=3, idx=3)
+        assert_eq!(marklist_insert_slot(&mut arr, 3, 3), Some(3));
+        arr[3] = 30;
+        assert_eq!(&arr, &[10, 15, 20, 30]);
+
+        // Full list: idx == 0 or negative drops entry
+        assert_eq!(marklist_insert_slot(&mut arr, 4, 0), None);
+        assert_eq!(marklist_insert_slot(&mut arr, 4, -1), None);
+
+        // Full list: idx == 1 evicts oldest slot 0
+        assert_eq!(marklist_insert_slot(&mut arr, 4, 1), Some(0));
+        arr[0] = 12;
+        assert_eq!(&arr, &[12, 15, 20, 30]);
+
+        // Full list: idx == 3 shifts 1..=2 left into 0..2 and opens slot 2
+        assert_eq!(marklist_insert_slot(&mut arr, 4, 3), Some(2));
+        arr[2] = 25;
+        assert_eq!(&arr, &[15, 20, 25, 30]);
+
+        // Full list: idx == 4 shifts 1..=3 left into 0..3 and opens slot 3
+        assert_eq!(marklist_insert_slot(&mut arr, 4, 4), Some(3));
+        arr[3] = 40;
+        assert_eq!(&arr, &[20, 25, 30, 40]);
     }
-}
-pub(super) unsafe extern "C" fn reovim_shada_init_jumps(out: *mut Entry, set: *mut Set) -> usize {
-    unsafe {
-        setpcmark();
-        cleanup_jumplist(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
-            false,
-        );
-        let mut count = 0;
-        let mut iter = ptr::null();
-        loop {
-            let mut mark = MaybeUninit::uninit();
-            iter = mark_jumplist_iter(
-                iter,
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
-                mark.as_mut_ptr(),
-            );
-            let fm = mark.assume_init();
-            let pos = fm.mark.position;
-            if pos.line == 0 {
-                let h = retired::snapshots();
-                let mut buf = [0u8; 128];
-                let len = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!(
-                        "ShaDa: mark lnum zero (ji:{:p}, js:{:p}, len:{})",
-                        iter,
-                        (*(&raw mut crate::startup::globals_retired::curwin).cast::<Native>())
-                            .cast::<u8>()
-                            .add(h.jumplist),
-                        read::<i32>(
-                            *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
-                            h.jump_count
-                        ),
-                    ),
-                );
-                crate::message::siemsg_bytes(&buf[..len]);
-            } else {
-                let name = if fm.mark.number == 0 {
-                    fm.name
-                } else {
-                    let buf = buflist_findnr(fm.mark.number);
-                    if reovim_shada_ignore_buf(buf, set) {
-                        ptr::null_mut()
-                    } else {
-                        read(buf, retired::io().fullname)
-                    }
-                };
-                if !name.is_null() {
-                    out.add(count).write(Entry {
-                        kind: 8,
-                        owned: false,
-                        timestamp: fm.mark.timestamp,
-                        extra: fm.mark.additional,
-                        data: Data {
-                            mark: Mark {
-                                name: 0,
-                                position: [pos.line, pos.col, pos.extra],
-                                filename: name,
-                            },
-                        },
-                    });
-                    count += 1;
-                }
-            }
-            if iter.is_null() {
-                break;
-            }
-        }
-        count
+
+    #[test]
+    fn replace_numbered_mark_shifts_and_renumbers() {
+        let make_mark = |ts: u64| Entry {
+            timestamp: ts,
+            data: EntryData::GlobalMark(Mark {
+                name: b'0',
+                position: [ts as i32, 0, 0],
+                filename: Rc::default(),
+            }),
+            extra: None,
+        };
+        let mut marks: [Entry; 10] = core::array::from_fn(|_| Entry::empty());
+        replace_numbered_mark(&mut marks, 0, make_mark(10));
+        replace_numbered_mark(&mut marks, 0, make_mark(20));
+        replace_numbered_mark(&mut marks, 1, make_mark(15));
+        assert_eq!(marks[0].timestamp, 20);
+        assert_eq!(marks[0].mark().unwrap().name, b'0');
+        assert_eq!(marks[1].timestamp, 15);
+        assert_eq!(marks[1].mark().unwrap().name, b'1');
+        assert_eq!(marks[2].timestamp, 10);
+        assert_eq!(marks[2].mark().unwrap().name, b'2');
+        assert!(marks[3].is_empty());
     }
 }

@@ -4,231 +4,307 @@ use crate::arglist::retired as ar;
 use crate::command as cm;
 use crate::command::{
     arguments as ca, buffer_commands as cb, commandline as ccl, directories as cd, editing as ce,
-    ex_cmds_retired as ecr, ex_docmd_retired as edr, file_edit as cfe, filename as cfn,
-    help::{self as ch, retired as chr},
+    ex_cmds_retired as ecr, ex_docmd_retired as edr, file_edit as cfe, filename as cfn, help,
     lifecycle as clc, lookup as clk, navigation as cnv, parser as cp, printing as cpr,
     services as csv, settings as cst, shell_controller as csc, substitution as csu,
     write_commands as cwr,
 };
-use crate::upcalls_l4_eval::Getter;
-use crate::value::abi_types::{Exarg, Replacement};
-use core::ffi::c_void;
+use crate::value::abi_types::Exarg;
+use core::ffi::{CStr, c_void};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
+use reovim_features::ex_command::ExCommand;
 type B = bool;
 type N = i32;
 type V = *mut c_void;
 type CV = *const c_void;
 type U = *const u8;
 
-macro_rules! e {
+macro_rules! e_safe {
     ($n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
         #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
-            // SAFETY: L4 command link-time downcall shim; caller satisfies editor invariants.
-            unsafe { $body }
+        pub extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
+            $body
+        }
+    };
+    (rust $n:ident, ($($a:ident: $t:ty),*) $(-> $r:ty)?, $body:expr) => {
+        #[unsafe(export_name = stringify!($n))]
+        pub fn $n($($a: $t),*) $(-> $r)? {
+            $body
         }
     };
 }
 
-/// Boxes a `CompiledBody` for the state-side handle; null when the call is too deep.
-unsafe fn body_begin(cookie: V) -> V {
-    // SAFETY: forwarded caller contract of `CompiledBody::begin`.
-    match unsafe { cm::commandline::CompiledBody::begin(cookie) } {
-        Some(body) => Box::into_raw(Box::new(body)).cast(),
-        None => core::ptr::null_mut(),
-    }
+thread_local! {
+    static PREVIEW_MODIFIERS: core::cell::RefCell<Vec<cm::dispatch::NativeModifiers>> =
+        const { core::cell::RefCell::new(Vec::new()) };
 }
 
-/// `CompiledBody::leave_try` with a boxed (or null) pending state, consumed here.
-unsafe fn body_leave_try(body: V, pending: V, resume: B) -> B {
-    // SAFETY: `body` came from `body_begin`; non-null `pending` from `body_enter_finally`.
-    unsafe {
-        let pending = (!pending.is_null())
-            .then(|| *Box::from_raw(pending.cast::<cm::commandline::PendingTry>()));
-        (*body.cast::<cm::commandline::CompiledBody>()).leave_try(pending, resume)
-    }
+/// Starts a compiled function body; `None` when the call is too deep.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_body_begin(
+    level: N,
+    aborts: B,
+) -> Option<Box<dyn crate::value::expr_types::BodyShell>> {
+    cm::commandline::CompiledBody::begin(level, aborts).map(|body| body as Box<_>)
 }
 
 // Moved with `command`/`arglist` from the L4 shims in reovim-state (upcall_exports_l4.rs).
-e!(
-    reovim_upcall_l4e_free_findfunc_opt,
-    (),
-    edr::free_findfunc_option()
-);
-e!(
+e_safe!(
     reovim_upcall_l4e_cmd_autowrite_all,
     (),
-    cb::reovim_cmd_autowrite_all(&raw const ecr::reovim_buffer_command_host)
+    cb::reovim_cmd_autowrite_all()
 );
-e!(
+e_safe!(
     reovim_upcall_l4e_filetype_maybe_enable,
     (),
     cst::filetype_maybe_enable()
 );
-e!(
+e_safe!(
     reovim_upcall_l4e_filetype_plugin_enable,
     (),
     cst::filetype_plugin_enable()
 );
-#[cfg(feature = "exitfree")]
-e!(
-    reovim_upcall_l4e_free_prev_shellcmd,
-    (),
-    ecr::free_prev_shellcmd()
-);
-e!(
-    reovim_upcall_l4e_ex_new_tab,
-    (),
-    cnv::reovim_ex_new_tab(&raw const edr::reovim_ex_navigation_host)
-);
-e!(
+e_safe!(reovim_upcall_l4e_ex_new_tab, (), cnv::reovim_ex_new_tab());
+e_safe!(
     reovim_upcall_l4e_get_local_additions,
     (),
-    chr::get_local_additions()
+    help::add_local_additions()
 );
-e!(reovim_upcall_l4e_alist_exp, (a: *mut u8, b: *mut N, c: *mut *mut *mut u8, d: B) -> N, ar::get_arglist_exp(a, b, c, d));
-e!(reovim_upcall_l4e_alist_init, (a: V), ar::alist_init(a.cast()));
-e!(reovim_upcall_l4e_alist_name, (a: CV) -> *mut u8, ar::alist_name(a.cast()));
-e!(reovim_upcall_l4e_alist_add, (a: V, b: *mut u8, c: N), ar::alist_add(a.cast(), b, c));
-e!(reovim_upcall_l4e_alist_clear, (a: V), ar::alist_clear(a.cast()));
-e!(reovim_upcall_l4e_alist_unlink, (a: V), ar::alist_unlink(a.cast()));
-e!(reovim_upcall_l4e_check_arg_idx, (a: V), ar::check_arg_idx(a));
-e!(reovim_upcall_l4e_do_cmdline, (a: *mut u8, b: Option<unsafe extern "C-unwind" fn(N, V, N, B) -> *mut u8>, c: V, d: N) -> N, ccl::do_cmdline(a, b, c, d));
-e!(reovim_upcall_l4e_expand_sfile, (a: *mut u8) -> *mut u8, edr::expand_sfile(a));
-e!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
-e!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
-e!(reovim_upcall_l4e_get_address, (a: *mut Exarg, b: *mut *mut u8, c: N, d: B, e: B, f: N, g: N, h: *mut U) -> N, cp::reovim_get_address(a, b, c, d, e, f, g, h));
-e!(reovim_upcall_l4e_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::append_redir(a, b, c, d));
-e!(reovim_upcall_l4e_ex_file, (a: *mut Exarg), cwr::reovim_ex_file(a, &raw const ecr::reovim_write_host));
-e!(reovim_upcall_l4e_do_cmdline_cmd, (a: U) -> N, csv::reovim_do_cmdline_cmd(a, &raw const edr::reovim_ex_service_host));
-e!(reovim_upcall_l4e_do_exedit, (a: *mut Exarg, b: V), ce::reovim_do_exedit(a, b));
-e!(reovim_upcall_l4e_ex_errmsg, (a: U, b: U) -> *mut u8, csv::reovim_ex_errmsg(a, b, &raw const edr::reovim_ex_service_host));
-e!(reovim_upcall_l4e_cmd_find_nextcmd, (a: U) -> *mut u8, ca::reovim_cmd_find_nextcmd(a));
-e!(reovim_upcall_l4e_cmd_check_nextcmd, (a: *mut u8) -> *mut u8, ca::reovim_cmd_check_nextcmd(a));
-e!(reovim_upcall_l4e_set_no_hlsearch, (a: B), cst::set_no_hlsearch(a));
-e!(reovim_upcall_l4e_cmd_sleep, (a: i64, b: B), clc::reovim_cmd_sleep(a, b, &raw const edr::reovim_quit_host));
-e!(reovim_upcall_l4e_ex_range, (a: U, b: *mut N, c: N) -> *mut u8, crate::command::reovim_ex_range(a, b, c));
-e!(reovim_upcall_l4e_cmd_expr_locked, () -> B, clc::reovim_cmd_expression_locked(&raw const edr::reovim_quit_host));
-e!(reovim_upcall_l4e_parse_modifiers, (a: V, b: *mut U, c: V, d: B) -> N, cp::reovim_parse_modifiers(a.cast(), b, c.cast(), d));
-e!(reovim_upcall_l4e_parse_address, (a: V, b: *mut U, c: B) -> N, cp::reovim_parse_address(a.cast(), b, c));
-e!(reovim_upcall_l4e_parse_cmdline, (a: *mut *mut u8, b: V, c: V, d: *mut U) -> B, cp::reovim_parse_cmdline(a, b.cast(), c.cast(), d));
-e!(reovim_upcall_l4e_write_rename, (a: *mut u8) -> N, cwr::reovim_write_rename(a, &raw const ecr::reovim_write_host));
-e!(reovim_upcall_l4e_cleanup_help_tags, (a: N, b: *mut *mut u8), chr::cleanup_help_tags(a, b));
-e!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
-e!(reovim_upcall_l4e_excmd_get_cmdidx, (a: U, b: usize) -> N, edr::excmd_get_cmdidx(a, b));
-e!(reovim_upcall_l4e_execute_cmd, (a: V, b: V, c: B) -> N, edr::execute_cmd(a.cast(), b, c));
-e!(reovim_upcall_l4e_expand_argopt, (a: *mut u8, b: V, c: V, d: *mut *mut *mut u8, e: *mut N) -> N, edr::expand_argopt(a, b, c, d, e));
-e!(reovim_upcall_l4e_expand_findfunc, (a: *mut u8, b: *mut *mut *mut u8, c: *mut N) -> N, edr::expand_findfunc(a, b, c));
-e!(reovim_upcall_l4e_find_help_tags, (a: U, b: *mut N, c: *mut *mut *mut u8, d: B) -> N, chr::find_help_tags(a, b, c, d));
-e!(reovim_upcall_l4e_skip_cmd_arg, (a: *mut u8, b: B) -> *mut u8, edr::skip_cmd_arg(a, b));
-e!(reovim_upcall_l4e_undo_cmdmod, (a: V), edr::undo_cmdmod(a.cast()));
-e!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure(&raw const ecr::reovim_write_host));
-e!(reovim_upcall_l4e_filter_command, (a: *mut u8, b: *mut u8, c: *mut u8, d: B) -> *mut u8, csu::reovim_filter_command(a, b, c, d));
-e!(reovim_upcall_l4e_eval_filename, (a: *mut u8, b: U, c: *mut usize, d: *mut N, e: *mut U, f: *mut N, g: B) -> *mut u8, cfn::reovim_eval_filename(a, b, c, d, e, f, g));
-e!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclist(a, &raw const edr::reovim_ex_lookup_host));
-e!(reovim_upcall_l4e_ex_cd, (a: *mut Exarg), cd::reovim_ex_cd(a));
-e!(reovim_upcall_l4e_help_language, (a: *mut u8) -> *mut u8, ch::reovim_help_language(a));
-e!(reovim_upcall_l4e_cmd_can_abandon, (a: V, b: B) -> B, cb::reovim_cmd_can_abandon(a, b, &raw const ecr::reovim_buffer_command_host));
-e!(reovim_upcall_l4e_do_ecmd, (a: N, b: *mut u8, c: *mut u8, d: *mut Exarg, e: N, f: N, g: V) -> N, cfe::reovim_do_ecmd(a, b, c, d, e, f, g));
-e!(reovim_upcall_l4e_filter_append_redir, (a: *mut u8, b: usize, c: U, d: U), csu::reovim_filter_append_redir(a, b, c, d));
-e!(reovim_upcall_l4e_do_shell, (a: *mut u8, b: N), csc::reovim_do_shell(a, b));
-e!(reovim_upcall_l4e_vimgrep_pattern, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, csu::reovim_vimgrep_pattern(a, b, c));
-e!(reovim_upcall_l4e_sub_message, (a: B) -> B, cpr::reovim_sub_message(a, &raw const ecr::reovim_printing_host));
-e!(reovim_upcall_l4e_prepare_tagpreview, (a: B) -> B, ecr::retired_prepare_tagpreview(a));
-e!(reovim_upcall_l4e_getfile, (a: N, b: *mut u8, c: *mut u8, d: B, e: N, f: B) -> N, ecr::retired_getfile(a, b, c, d, e, f));
-e!(reovim_upcall_l4e_sub_get_replacement, (a: *mut Replacement), ecr::retired_sub_get_replacement(a));
-e!(reovim_upcall_l4e_sub_set_replacement, (a: Replacement), ecr::retired_sub_set_replacement(a));
-e!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
-e!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
-e!(reovim_upcall_l4e_separate_nextcmd, (a: *mut Exarg), cfn::reovim_separate_nextcmd(a));
-e!(reovim_upcall_l4e_expand_filename, (a: *mut Exarg, b: *mut *mut u8, c: *mut U) -> N, cfn::reovim_expand_filename(a, b, c));
-e!(reovim_upcall_l4e_help_heuristic, (a: U, b: N, c: B) -> N, ch::reovim_help_heuristic(a, b, c));
-e!(reovim_upcall_l4e_ex_close_tab, (a: N), cnv::reovim_ex_close_tab(a, &raw const edr::reovim_ex_navigation_host));
-e!(reovim_upcall_l4e_cmd_dialog_changed, (a: V, b: B), cb::reovim_cmd_dialog_changed(a, b, &raw const ecr::reovim_buffer_command_host));
-e!(reovim_upcall_l4e_cmd_close_terminal, (a: V) -> B, cb::reovim_cmd_close_terminal(a, &raw const ecr::reovim_buffer_command_host));
-e!(reovim_upcall_l4e_autowrite, (a: V, b: B) -> N, ecr::retired_autowrite(a, b));
-e!(reovim_upcall_l4e_setting_eval, (a: *mut u8, b: B, c: B) -> *mut u8, edr::setting_native::evaluate(a, b, c));
+/// The files that the arguments in `text` name; `'wildignore'` counts when `wildignore`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_alist_exp(
+    text: &core::ffi::CStr,
+    wildignore: B,
+) -> Option<reovim_base::found_names::FoundNames> {
+    ar::get_arglist_exp(text, wildignore)
+}
+/// Adds the file `name` of the command line to the global argument list.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_alist_add(name: &core::ffi::CStr, use_curbuf: B) {
+    ar::add_startup_file(name, use_curbuf);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_alist_unlink(args: &reovim_base::arglist::Args) {
+    ar::unlink(args);
+}
+e_safe!(rust reovim_upcall_l4e_check_arg_idx, (a: LiveWindow<'_>), ar::check_arg_idx(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_sfile(text: &CStr) -> Option<std::ffi::CString> {
+    cfn::reovim_expand_sfile(text)
+}
+e_safe!(reovim_upcall_l4e_get_pressedreturn, () -> B, edr::get_pressedreturn());
+e_safe!(reovim_upcall_l4e_set_pressedreturn, (a: B), edr::set_pressedreturn(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_get_address(
+    text: &core::ffi::CStr,
+    request: &crate::value::ex_command::AddressRequest,
+) -> Result<(i32, usize), Option<&'static core::ffi::CStr>> {
+    cp::reovim_get_address(text.into(), request)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_append_redir(line: &mut [u8], opt: &[u8], name: &[u8]) {
+    csu::append_redir(line, opt, name);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_ex_file(command: &mut ExCommand<'_>) {
+    cwr::reovim_ex_file(command);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_cmdline_cmd(command: &core::ffi::CStr) -> N {
+    csv::run_command(command)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_run_lines(
+    line: Option<&core::ffi::CStr>,
+    source: Option<&dyn reovim_base::line_source::LineSource>,
+    flags: N,
+) -> N {
+    ccl::run_lines(line, source, flags)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_exedit(command: &mut ExCommand<'_>, old_window: *mut c_void) {
+    ce::edit_command(command, old_window);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_filename(
+    command: &mut ExCommand<'_>,
+) -> Result<(), Option<&'static core::ffi::CStr>> {
+    cfn::reovim_expand_filename(command)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_ex_errmsg(
+    message: &CStr,
+    arg: Option<&CStr>,
+) -> std::borrow::Cow<'static, CStr> {
+    csv::reovim_ex_errmsg(message, arg)
+}
+e_safe!(reovim_upcall_l4e_set_no_hlsearch, (a: B), cst::set_no_hlsearch(a));
+e_safe!(reovim_upcall_l4e_cmd_sleep, (a: i64, b: B), clc::reovim_cmd_sleep(a, b));
+e_safe!(reovim_upcall_l4e_cmd_expr_locked, () -> B, clc::reovim_cmd_expression_locked());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_skip_modifiers(command: &mut ExCommand<'_>) {
+    cp::skip_modifiers(command);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_parse_address(
+    command: &mut ExCommand<'_>,
+    silent: bool,
+) -> Result<(), Option<&'static core::ffi::CStr>> {
+    cp::reovim_parse_address(command, silent)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_parse_cmdline(
+    command: &mut reovim_features::ex_command::ExCommand<'_>,
+) -> Option<reovim_state::upcalls_l4_eval::PreviewModifiers> {
+    let mut info = cp::ParseInfo::default();
+    cp::reovim_parse_cmdline(command, &mut info).ok()?;
+    PREVIEW_MODIFIERS.with(|slot| slot.borrow_mut().push(info.modifiers));
+    Some(reovim_state::upcalls_l4_eval::PreviewModifiers::new())
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_write_rename(name: &core::ffi::CStr) -> N {
+    cwr::reovim_write_rename(name)
+}
+e_safe!(reovim_upcall_l4e_excmd_get_argt, (a: N) -> u32, edr::excmd_get_argt(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_excmd_get_cmdidx(name: &[u8], length: usize) -> N {
+    clk::reovim_cmd_get_cmdidx(name, length)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_execute_cmd(
+    command: &mut ExCommand<'_>,
+    _modifiers: reovim_state::upcalls_l4_eval::PreviewModifiers,
+    preview: B,
+) -> N {
+    let modifiers = PREVIEW_MODIFIERS
+        .with(|slot| slot.borrow_mut().pop())
+        .expect("PreviewModifiers token without stored modifiers");
+    edr::execute_cmd(command, modifiers, preview)
+}
+/// What completes the `++opt` argument in front of the cursor; `None` when nothing does.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_argopt(
+    typed: &core::ffi::CStr,
+    xp: &reovim_base::expand::Expand,
+    matches: &mut reovim_base::found_names::NameMatches<'_>,
+) -> Option<reovim_base::found_names::FoundNames> {
+    cfn::reovim_expand_argopt(typed, xp, matches)
+}
+/// The names that `'findfunc'` gives for `pattern`.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_expand_findfunc(
+    pattern: &core::ffi::CStr,
+) -> Option<reovim_base::found_names::FoundNames> {
+    edr::expand_findfunc(pattern)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_undo_cmdmod(_modifiers: reovim_state::upcalls_l4_eval::PreviewModifiers) {
+    let mut modifiers = PREVIEW_MODIFIERS
+        .with(|slot| slot.borrow_mut().pop())
+        .expect("PreviewModifiers token without stored modifiers");
+    edr::undo_cmdmod(&mut modifiers);
+}
+e_safe!(reovim_upcall_l4e_write_secure, () -> B, cwr::reovim_write_secure());
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_filter_command(
+    command: &core::ffi::CStr,
+    input: Option<&core::ffi::CStr>,
+    output: Option<&core::ffi::CStr>,
+    do_in: B,
+) -> std::ffi::CString {
+    csu::reovim_filter_command(command, input, output, do_in)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_eval_filename(
+    text: &CStr,
+    empty_error: B,
+) -> Result<reovim_base::ex_scan::SpecialName, &'static CStr> {
+    cfn::reovim_eval_filename(text, empty_error)
+}
+e_safe!(reovim_upcall_l4e_cmd_is_loclist, (a: N) -> B, clk::reovim_cmd_is_loclist(a));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_ex_cd(command: &mut ExCommand<'_>) {
+    crate::command::directories::reovim_ex_cd(command);
+}
+e_safe!(rust reovim_upcall_l4e_cmd_can_abandon, (a: LiveBuffer<'_>, b: B) -> B, cb::reovim_cmd_can_abandon(a, b));
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_ecmd(
+    number: N,
+    name: Option<&CStr>,
+    line: N,
+    flags: N,
+    old_window: Option<LiveWindow<'_>>,
+) -> N {
+    cfe::do_ecmd(number, name, None, None, line, flags, old_window)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_do_shell(command: &core::ffi::CStr, flags: N) {
+    csc::reovim_do_shell(command, flags);
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_vimgrep_pattern(
+    text: &core::ffi::CStr,
+    terminate: B,
+) -> Option<crate::value::ex_command::VimgrepPattern> {
+    csu::find_vimgrep_pattern(text, terminate)
+}
+e_safe!(reovim_upcall_l4e_sub_message, (a: B) -> B, cpr::reovim_sub_message(a));
+e_safe!(reovim_upcall_l4e_prepare_tagpreview, (a: B) -> B, ecr::retired_prepare_tagpreview(a));
+/// `getfile()`: goes to the buffer `number`, or to the file `name` when that is 0.
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_getfile(
+    number: N,
+    name: Option<&core::ffi::CStr>,
+    set_mark: B,
+    line: N,
+    force: B,
+) -> N {
+    crate::command::write_commands::getfile(number, name, set_mark, line, force)
+}
+e_safe!(reovim_upcall_l4e_free_cd_dir, (), edr::free_cd_dir());
+e_safe!(reovim_upcall_l4e_expr_map_locked, () -> B, edr::expr_map_locked());
+e_safe!(rust reovim_upcall_l4e_cmd_dialog_changed, (a: LiveBuffer<'_>, b: B), cb::reovim_cmd_dialog_changed(a, b));
+e_safe!(rust reovim_upcall_l4e_cmd_close_terminal, (a: LiveBuffer<'_>) -> B, cb::reovim_cmd_close_terminal(a));
+e_safe!(rust reovim_upcall_l4e_autowrite, (a: LiveBuffer<'_>, b: B) -> N, ecr::retired_autowrite(a, b));
 
-e!(reovim_upcall_l4e_cmd_skip_vimgrep_pat, (a: *mut u8, b: *mut *mut u8, c: *mut N) -> *mut u8, cm::ex_cmds_retired::retired_skip_vimgrep_pat(a, b, c));
-e!(reovim_upcall_l4e_cmd_get_arglist_name, (a: V, b: N) -> *mut u8, crate::arglist::retired::get_arglist_name(a, b));
-e!(reovim_upcall_l4e_cmd_get_command_name, (a: V, b: N) -> *mut u8, cm::ex_docmd_retired::get_command_name(a, b));
-e!(
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_get_arglist_name(
+    a: &reovim_base::expand::Expand,
+    b: N,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    crate::arglist::retired::get_arglist_name(a, b, take)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_get_command_name(
+    a: &reovim_base::expand::Expand,
+    b: N,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    cm::ex_docmd_retired::get_command_name(a, b, take)
+}
+e_safe!(
     reovim_upcall_l4e_cmd_handle_did_throw,
     (),
     cm::ex_docmd_retired::handle_did_throw()
 );
-e!(reovim_upcall_l4e_cmd_checkforcmd, (a: *mut *mut u8, b: U, c: N) -> B, cm::arguments::reovim_cmd_checkforcmd(a, b, c));
-e!(reovim_upcall_l4e_cmd_exec_normal_cmd, (a: *mut u8, b: N, c: B), cm::ex_docmd_retired::exec_normal_cmd(a, b, c));
-e!(reovim_upcall_l4e_cmd_save_current_state, (a: V) -> B, cm::ex_docmd_retired::save_current_state(a));
-e!(reovim_upcall_l4e_cmd_restore_current_state, (a: V), cm::ex_docmd_retired::restore_current_state(a));
-e!(reovim_upcall_l4e_cmd_source_getter, () -> CV, cm::commandline::source_getter());
-e!(reovim_upcall_l4e_cmd_getline_cookie, (a: CV, b: V) -> V, cm::lines::reovim_cmd_getline_cookie(a, b));
-e!(reovim_upcall_l4e_cmd_getline_equal, (a: CV, b: V, c: CV) -> B, cm::lines::reovim_cmd_getline_equal(a, b, c));
-e!(reovim_upcall_l4e_cmd_set_ref_in_findfunc, (a: N) -> B, cm::ex_docmd_retired::set_ref_in_findfunc(a));
-e!(reovim_upcall_l4e_cmd_exists, (a: U) -> N, cm::ex_docmd_retired::cmd_exists(a));
-e!(reovim_upcall_l4e_cmd_find_cmdline_var, (a: U, b: *mut usize) -> isize, cm::ex_docmd_retired::find_cmdline_var(a, b));
-e!(reovim_upcall_l4e_cmd_changedir_func, (a: *mut u8, b: N) -> B, cm::ex_docmd_retired::changedir_func(a, b));
-e!(reovim_upcall_l4e_cmd_vim_mkdir_emsg, (a: U, b: N) -> N, cm::ex_docmd_retired::vim_mkdir_emsg(a, b));
-e!(reovim_upcall_l4e_cmd_body_begin, (a: V) -> V, body_begin(a));
-e!(reovim_upcall_l4e_cmd_body_run_pre, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).run_pre());
-e!(reovim_upcall_l4e_cmd_body_run_post, (a: V, b: U) -> B, (*a.cast::<cm::commandline::CompiledBody>()).run_post(b));
-e!(reovim_upcall_l4e_cmd_body_enter_try, (a: V), (*a.cast::<cm::commandline::CompiledBody>()).enter_try());
-e!(reovim_upcall_l4e_cmd_body_enter_finally, (a: V) -> V, Box::into_raw(Box::new((*a.cast::<cm::commandline::CompiledBody>()).enter_finally())).cast());
-e!(reovim_upcall_l4e_cmd_body_leave_try, (a: V, b: V, c: B) -> B, body_leave_try(a, b, c));
-e!(reovim_upcall_l4e_cmd_body_pending_free, (a: V), drop(Box::from_raw(a.cast::<cm::commandline::PendingTry>())));
-e!(reovim_upcall_l4e_cmd_body_end, (a: V), Box::from_raw(a.cast::<cm::commandline::CompiledBody>()).end());
-
-/// C-name exports for the Ex command table entries defined here: the generated table in
-/// reovim-state names them as `extern` functions.
-macro_rules! table_callback {
-    ($n:ident, ($($a:ident : $t:ty),*) $(-> $r:ty)?, $target:path) => {
-        #[unsafe(export_name = stringify!($n))]
-        pub unsafe extern "C-unwind" fn $n($($a: $t),*) $(-> $r)? {
-            // SAFETY: Same contract as the table slot; the arguments pass through unchanged.
-            unsafe { $target($($a),*) }
-        }
-    };
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_exists(name: &[u8]) -> N {
+    clk::reovim_cmd_exists(name)
 }
-
-table_callback!(ex_exusage, (eap: *mut Exarg), cm::help::retired::ex_exusage);
-table_callback!(ex_help, (eap: *mut Exarg), cm::help::retired::ex_help);
-table_callback!(ex_helpclose, (eap: *mut Exarg), cm::help::retired::ex_helpclose);
-table_callback!(ex_helptags, (eap: *mut Exarg), cm::help::retired::ex_helptags);
-table_callback!(ex_syncbind, (eap: *mut Exarg), cm::ex_docmd_retired::ex_syncbind);
-table_callback!(ex_tabs, (eap: *mut Exarg), cm::ex_docmd_retired::ex_tabs);
-table_callback!(ex_viusage, (eap: *mut Exarg), cm::help::retired::ex_viusage);
-
-table_callback!(
-    ex_submagic_preview,
-    (eap: *mut Exarg, ns: N, bufnr: N) -> N,
-    cm::ex_docmd_retired::ex_submagic_preview
-);
-
-/// # Safety
-/// Forwards `command::services::reovim_do_cmdline_cmd` for `reovim-text::spell_language` (defined here since B8 moved `command`).
-#[unsafe(export_name = "reovim_upcall_l3_do_cmdline_cmd")]
-pub unsafe extern "C-unwind" fn reovim_upcall_l3_do_cmdline_cmd(cmd: *const u8) {
-    // SAFETY: caller guarantees NUL-terminated `cmd`.
-    unsafe {
-        cm::services::reovim_do_cmdline_cmd(
-            cmd,
-            &raw const cm::ex_docmd_retired::reovim_ex_service_host,
-        );
-    }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_full_command_name(text: &[u8]) -> Option<Vec<u8>> {
+    clk::full_command_name(text)
 }
-
-#[cfg(test)]
-mod getter_identity_tests {
-    /// `do_cmdline` tells a user-function body from a sourced script by comparing the
-    /// getter's address with `function_getter()`. Two distinct functions only share an
-    /// address when the linker happens to fold one into the other, so the getter user
-    /// functions run with must be the very function `function_getter()` returns.
-    #[test]
-    fn do_cmdline_recognises_the_getter_user_functions_run_with() {
-        let passed = crate::value::expression::evaluator::userfunc::retired::reovim_userfunc_get_func_line_unwind
-            as *const core::ffi::c_void;
-        assert_eq!(
-            crate::command::ex_docmd_retired::normal_native::function_getter(),
-            passed
-        );
-    }
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_find_cmdline_var(text: &[u8]) -> Option<usize> {
+    cm::filename::match_cmdline_variable(text).map(|(_, length)| length)
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_changedir_func(new_dir: Option<&CStr>, scope: N) -> B {
+    new_dir.is_some_and(|dir| cm::directories::change_directory_to(dir.to_bytes(), scope))
+}
+#[unsafe(no_mangle)]
+pub fn reovim_upcall_l4e_cmd_vim_mkdir_emsg(name: &CStr, mode: N) -> N {
+    cm::ex_docmd_retired::vim_mkdir_emsg(name, mode)
 }

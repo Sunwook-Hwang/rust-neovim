@@ -2,12 +2,13 @@
 pub(super) mod commands;
 use super::*;
 use crate::cursor::mouse::control::Command;
-use crate::input::{buffer, buffer::OperatorArguments, state::VimState};
-use core::mem::{MaybeUninit, offset_of, size_of};
+use crate::input::{buffer, buffer::OperatorArguments, state::InputMode};
+use crate::startup::globals_retired as globals;
+use crate::value::normal_mode::retired::callbacks;
+use core::mem::size_of;
+use core::ptr::NonNull;
 
-#[repr(C)]
-pub struct NormalState {
-    state: VimState,
+struct NormalState {
     command_finished: bool,
     ctrl_w: bool,
     need_flushbuf: bool,
@@ -16,7 +17,6 @@ pub struct NormalState {
     cmdwin: bool,
     noexmode: bool,
     toplevel: bool,
-    oa: OperatorArguments,
     ca: Command,
     mapped_len: i32,
     old_mapped_len: i32,
@@ -26,115 +26,166 @@ pub struct NormalState {
     old_pos: Position,
 }
 
-const _: () = {
-    assert!(size_of::<NormalState>() == 232);
-    assert!(offset_of!(NormalState, oa) == 24 && offset_of!(NormalState, ca) == 112);
-    assert!(offset_of!(NormalState, mapped_len) == 200 && offset_of!(NormalState, old_pos) == 220);
-};
-
-unsafe fn normal_state_init(_h: &NormalHost, s: *mut NormalState) {
-    unsafe {
-        ptr::write_bytes(s, 0, 1);
-        (&raw mut (*s).state).write(VimState {
-            check: Some(crate::value::normal_mode::retired::normal_check),
-            execute: crate::value::normal_mode::retired::normal_execute,
-        });
-    }
-}
-export!(reovim_normal_state_init,normal_state_init,(s:*mut NormalState) -> ());
-
-unsafe fn normal_enter(h: &NormalHost, cmdwin: bool, noexmode: bool) {
-    unsafe {
-        let mut storage = MaybeUninit::uninit();
-        let s = storage.as_mut_ptr();
-        normal_state_init(h, s);
-        let previous = h.current_oap().replace((&raw mut (*s).oa).cast());
-        (*s).cmdwin = cmdwin;
-        (*s).noexmode = noexmode;
-        (*s).toplevel = (!cmdwin || *h.cmdwin_result() == 0) && !noexmode;
-        crate::input::state::reovim_state_enter(&raw mut (*s).state, h.input_state());
-        *h.current_oap() = previous;
-    }
-}
-export!(reovim_normal_enter,normal_enter,(cmdwin:bool,noexmode:bool) -> ());
-
-unsafe fn normal_prepare(h: &NormalHost, s: *mut NormalState) {
-    unsafe {
-        let ca = &raw mut (*s).ca;
-        ptr::write_bytes(ca, 0, 1);
-        (*ca).operator = &raw mut (*s).oa;
-        (*ca).operator_count = *h.opcount();
-        let finishing = (*s).oa.operation != OP_NOP;
-        if h.finish_op().replace(finishing) != finishing {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
-        }
-        crate::value::normal_mode::retired::may_trigger_modechanged();
-        (*s).set_prevcount = !*h.finish_op() && (*s).oa.register == 0;
-        if (*s).set_prevcount {
-            (*ca).operator_count = 0;
-        }
-        if (*s).oa.previous_operator_count > 0 || (*s).oa.previous_count > 0 {
-            (*ca).operator_count = (*s).oa.previous_operator_count;
-            (*ca).count = (*s).oa.previous_count;
-            (*s).oa.previous_operator_count = 0;
-            (*s).oa.previous_count = 0;
-        }
-        let input = crate::input::state::state_hf::buffers();
-        (*s).mapped_len = buffer::reovim_typebuf_maplen(input);
-        *h.state() = 0x1001; // MODE_NORMAL_BUSY
-        if (*s).toplevel && buffer::reovim_readbuf1_empty(input) {
-            set_vcount_ca(h, ca.cast(), &raw mut (*s).set_prevcount);
+impl NormalState {
+    fn new() -> Self {
+        Self {
+            command_finished: false,
+            ctrl_w: false,
+            need_flushbuf: false,
+            set_prevcount: false,
+            previous_got_int: false,
+            cmdwin: false,
+            noexmode: false,
+            toplevel: false,
+            ca: Command::empty(),
+            mapped_len: 0,
+            old_mapped_len: 0,
+            idx: 0,
+            c: 0,
+            old_col: 0,
+            old_pos: Position {
+                line: 0,
+                col: 0,
+                extra: 0,
+            },
         }
     }
 }
-export!(reovim_normal_prepare,normal_prepare,(s:*mut NormalState) -> ());
 
-unsafe fn normal_cmd(h: &NormalHost, oap: *mut OperatorArguments, toplevel: bool) {
-    unsafe {
-        let mut storage = MaybeUninit::uninit();
-        let s = storage.as_mut_ptr();
-        normal_state_init(h, s);
-        (*s).toplevel = toplevel;
-        let oa = &raw mut (*s).oa;
-        ptr::copy_nonoverlapping(oap, oa, 1);
-        normal_prepare(h, s);
-        let key = buffer::reovim_safe_vgetc(crate::input::state::state_hf::buffers());
-        commands::normal_execute(h, &raw mut (*s).state, key);
-        ptr::copy_nonoverlapping(oa, oap, 1);
+/// Pure Safe Rust decimal count accumulator for Normal-mode digit prefixes,
+/// saturating at Vim's 9-digit cap (`999_999_999`).
+pub(super) const fn accumulate_count_digit(count: i32, digit: i32) -> i32 {
+    if count > 99_999_999 {
+        999_999_999
+    } else {
+        count * 10 + digit
     }
 }
-export!(reovim_normal_cmd,normal_cmd,(oap:*mut OperatorArguments,toplevel:bool) -> ());
 
-pub(super) unsafe fn check_text_locked(h: &NormalHost, oa: *mut c_void) -> bool {
-    unsafe {
-        if !crate::completion::reovim_text_locked(crate::host_tables::option()) {
-            return false;
-        }
-        if !oa.is_null() {
-            clearopbeep(h, oa);
-        }
-        crate::completion::boundary::reovim_text_locked_msg(h.command_line());
-        true
+/// Pure Safe Rust combination of an operator count and motion count (`2d3w` -> `6`),
+/// saturating at Vim's 9-digit cap (`999_999_999`).
+pub(super) const fn combine_operator_count(count: i32, operator_count: i32) -> i32 {
+    if operator_count == 0 {
+        count
+    } else if count == 0 {
+        operator_count
+    } else if operator_count >= 999_999_999 / count {
+        999_999_999
+    } else {
+        count * operator_count
     }
 }
-export!(reovim_check_text_locked,check_text_locked,(oa:*mut c_void) -> bool);
 
-pub(super) unsafe fn check_text_or_curbuf_locked(h: &NormalHost, oa: *mut c_void) -> bool {
-    unsafe {
-        if check_text_locked(h, oa) {
-            return true;
-        }
-        if !crate::completion::reovim_curbuf_locked(crate::host_tables::option()) {
-            return false;
-        }
-        if !oa.is_null() {
-            clearop(h, oa);
-        }
-        true
+pub fn reovim_normal_enter(cmdwin: bool, noexmode: bool) {
+    let mut storage = NormalState::new();
+    storage.cmdwin = cmdwin;
+    storage.noexmode = noexmode;
+    storage.toplevel = (!cmdwin || reovim_base::editor_globals::cmdwin_result() == 0) && !noexmode;
+    let _oap_guard = super::CurrentOapGuard::push(&storage.ca.operator);
+    let _keys = reovim_base::own_work::Keys::are_read();
+    crate::input::state::reovim_state_enter(&mut storage);
+}
+
+fn replace_mode_state(new_state: i32) -> i32 {
+    reovim_base::live_state::replace_mode_state(new_state)
+}
+
+fn ui_cursor_shape() {
+    crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
+}
+
+fn ui_flush() {
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
+}
+
+fn screen_update() {
+    {
+        let _ = crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
     }
 }
-export!(reovim_check_text_or_curbuf_locked,check_text_or_curbuf_locked,(oa:*mut c_void) -> bool);
 
+fn screen_redraw_statuslines() {
+    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
+}
+
+fn screen_show_cursor_info_later(force: bool) {
+    crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(force);
+}
+
+fn is_text_locked() -> bool {
+    crate::completion::reovim_text_locked()
+}
+
+fn emit_text_locked_msg() {
+    crate::completion::boundary::reovim_text_locked_msg();
+}
+
+fn is_curbuf_locked() -> bool {
+    crate::completion::reovim_curbuf_locked()
+}
+
+fn normal_prepare(s: &mut NormalState) {
+    s.ca.next_command();
+    s.ca.operator_count = reovim_base::editor_globals::opcount();
+    let finishing = s.ca.operator.operation != OP_NOP;
+    if reovim_base::editor_globals::replace_finish_op(finishing) != finishing {
+        ui_cursor_shape();
+    }
+    crate::input::state::reovim_may_trigger_modechanged();
+    s.set_prevcount = !reovim_base::editor_globals::finish_op() && s.ca.operator.register == 0;
+    if s.set_prevcount {
+        s.ca.operator_count = 0;
+    }
+    if s.ca.operator.previous_operator_count > 0 || s.ca.operator.previous_count > 0 {
+        s.ca.operator_count = s.ca.operator.previous_operator_count;
+        s.ca.count = s.ca.operator.previous_count;
+        s.ca.operator.previous_operator_count = 0;
+        s.ca.operator.previous_count = 0;
+        super::sync_op_pending(&s.ca.operator);
+    }
+    s.mapped_len = buffer::reovim_typebuf_maplen();
+    let _ = replace_mode_state(0x1001); // MODE_NORMAL_BUSY
+    if s.toplevel && buffer::reovim_readbuf1_empty() {
+        set_vcount_ca(&s.ca, &mut s.set_prevcount);
+    }
+}
+
+pub fn reovim_normal_cmd(oap: &mut OperatorArguments, toplevel: bool) {
+    let mut storage = NormalState::new();
+    storage.toplevel = toplevel;
+    core::mem::swap(&mut storage.ca.operator, oap);
+    normal_prepare(&mut storage);
+    let key = buffer::reovim_safe_vgetc();
+    commands::normal_execute_state(&mut storage, key);
+    core::mem::swap(&mut storage.ca.operator, oap);
+}
+
+pub(super) fn check_text_locked(oa: Option<&mut OperatorArguments>) -> bool {
+    if !is_text_locked() {
+        return false;
+    }
+    if let Some(op) = oa {
+        clearopbeep(op);
+    }
+    emit_text_locked_msg();
+    true
+}
+
+pub fn reovim_check_text_or_curbuf_locked(mut oa: Option<&mut OperatorArguments>) -> bool {
+    if check_text_locked(oa.as_deref_mut()) {
+        return true;
+    }
+    if !is_curbuf_locked() {
+        return false;
+    }
+    if let Some(op) = oa {
+        clearop(op);
+    }
+    true
+}
+pub(super) use reovim_check_text_or_curbuf_locked as check_text_or_curbuf_locked;
+
+const KEYS_LEN: usize = 21;
 const NV_NCH: u16 = 1;
 const NV_NCH_NOP: u16 = 3;
 const NV_NCH_ALW: u16 = 5;
@@ -142,391 +193,546 @@ const NV_SS: u16 = 16;
 const NV_SSS: u16 = 32;
 const NV_STS: u16 = 64;
 
-unsafe fn normal_need_additional_char(h: &NormalHost, s: *mut NormalState) -> bool {
-    unsafe {
-        let flags = (*h.commands().add((*s).idx as usize)).flags;
-        let pending = (*s).oa.operation != OP_NOP;
-        let key = (*s).ca.character;
-        flags & NV_NCH != 0
-            && ((flags & NV_NCH_NOP == NV_NCH_NOP && !pending)
-                || flags & NV_NCH_ALW == NV_NCH_ALW
-                || (key == i32::from(b'q')
-                    && !pending
-                    && *h.reg_recording() == 0
-                    && *h.reg_executing() == 0)
-                || ((key == i32::from(b'a') || key == i32::from(b'i'))
-                    && (pending || *h.visual_active())))
-    }
-}
-export!(reovim_normal_need_additional_char,normal_need_additional_char,(s:*mut NormalState) -> bool);
-
-unsafe fn refresh_index(h: &NormalHost, s: *mut NormalState) {
-    unsafe {
-        (*s).idx = command_index::reovim_find_command(
-            (*s).ca.character,
-            h.commands(),
-            h.command_index(),
-            188_usize,
-            *h.max_linear(),
-        );
-    }
+pub(super) fn command_flags(idx: i32) -> u16 {
+    crate::value::normal_mode::retired::command_flags(idx)
 }
 
-unsafe fn normal_handle_special_visual_command(h: &NormalHost, s: *mut NormalState) -> bool {
-    unsafe {
-        if *h.stop_selection_keys()
-            && (*h.commands().add((*s).idx as usize)).flags & NV_STS != 0
-            && *h.mod_mask() & MOD_MASK_SHIFT == 0
+pub(super) fn keys_table() -> &'static [i32; KEYS_LEN] {
+    crate::value::normal_mode::retired::keys_table()
+}
+
+fn start_selection_keys_enabled() -> bool {
+    reovim_base::editor_globals::km_startsel()
+}
+
+fn needs_additional_char_for(
+    flags: u16,
+    key: i32,
+    pending: bool,
+    reg_recording: i32,
+    reg_executing: i32,
+    visual_active: bool,
+) -> bool {
+    flags & NV_NCH != 0
+        && ((flags & NV_NCH_NOP == NV_NCH_NOP && !pending)
+            || flags & NV_NCH_ALW == NV_NCH_ALW
+            || (key == i32::from(b'q') && !pending && reg_recording == 0 && reg_executing == 0)
+            || ((key == i32::from(b'a') || key == i32::from(b'i')) && (pending || visual_active)))
+}
+
+fn normal_need_additional_char(s: &NormalState) -> bool {
+    needs_additional_char_for(
+        command_flags(s.idx),
+        s.ca.character,
+        s.ca.operator.operation != OP_NOP,
+        reovim_base::editor_globals::reg_recording(),
+        reovim_base::editor_globals::reg_executing(),
+        reovim_base::editor_globals::visual_active(),
+    )
+}
+
+fn refresh_index(s: &mut NormalState) {
+    s.idx = crate::value::normal_mode::retired::find_normal_command(s.ca.character);
+}
+
+fn normal_handle_special_visual_command(s: &mut NormalState) -> bool {
+    if reovim_base::editor_globals::km_stopsel()
+        && command_flags(s.idx) & NV_STS != 0
+        && reovim_base::editor_globals::mod_mask() & MOD_MASK_SHIFT == 0
+    {
+        end_visual_mode();
+        crate::value::normal_mode::retired::callbacks::redraw_inverted();
+    }
+    if start_selection_keys_enabled() {
+        let flags = command_flags(s.idx);
+        if flags & NV_SS != 0 {
+            unshift_special(&mut s.ca);
+            refresh_index(s);
+            if s.idx < 0 {
+                clearopbeep(&mut s.ca.operator);
+                return true;
+            }
+        } else if flags & NV_SSS != 0 {
+            reovim_base::editor_globals::set_mod_mask(
+                reovim_base::editor_globals::mod_mask() & !MOD_MASK_SHIFT,
+            );
+        }
+    }
+    false
+}
+
+fn invert_horizontal_key(ch: i32, keys: &[i32; KEYS_LEN]) -> i32 {
+    let pairs = [
+        (i32::from(b'l'), i32::from(b'h')),
+        (i32::from(b'>'), i32::from(b'<')),
+        (keys[1], keys[3]),
+        (keys[0], keys[2]),
+        (keys[19], keys[20]),
+    ];
+    for (right, left) in pairs {
+        if ch == right {
+            return left;
+        }
+        if ch == left {
+            return right;
+        }
+    }
+    ch
+}
+
+fn normal_invert_horizontal(s: &mut NormalState) {
+    s.ca.character = invert_horizontal_key(s.ca.character, keys_table());
+    refresh_index(s);
+}
+
+fn check_timestamps_now() {
+    crate::fileio::retired::c_check_timestamps(0);
+}
+
+fn wait_return_pending() -> bool {
+    reovim_base::editor_globals::need_wait_return()
+}
+
+fn wait_return(redraw: i32) {
+    crate::message::reovim_wait_return(redraw);
+}
+
+fn normal_check_stuff_buffer() {
+    if !buffer::reovim_stuff_empty() {
+        return;
+    }
+    reovim_base::editor_globals::set_did_check_timestamps(false);
+    if reovim_base::editor_globals::need_check_timestamps() {
+        check_timestamps_now();
+    }
+    if wait_return_pending() {
+        wait_return(0);
+    }
+}
+
+fn normal_check_interrupt(s: &mut NormalState) {
+    if !reovim_base::editor_globals::got_int() {
+        s.previous_got_int = false;
+        return;
+    }
+    if s.noexmode
+        && reovim_base::editor_globals::global_busy() != 0
+        && !reovim_base::editor_globals::exmode_active()
+        && s.previous_got_int
+    {
+        reovim_base::editor_globals::set_exmode_active(true);
+        let _ = replace_mode_state(1); // MODE_NORMAL
+    } else if reovim_base::editor_globals::global_busy() == 0
+        || !reovim_base::editor_globals::exmode_active()
+    {
+        if !reovim_base::editor_globals::quit_more() {
+            buffer::reovim_vgetc();
+        }
+        reovim_base::editor_globals::set_got_int(false);
+    }
+    s.previous_got_int = true;
+}
+
+fn normal_check_safe_state() {
+    crate::input::state::reovim_may_trigger_safestate(
+        !op_pending() && reovim_base::editor_globals::restart_edit() == 0,
+    );
+}
+
+fn foldopen_flags_bits() -> u32 {
+    reovim_base::editor_globals::FDO_FLAGS.get()
+}
+
+fn normal_check_folds(ca: &mut Command) {
+    crate::fold::finish::reovim_fold_visual();
+    if crate::fold::any_folding(ca.view().window) && !buffer::reovim_char_avail() {
+        crate::fold::reovim_fold_check_close();
+        if foldopen_flags_bits() & 1 != 0 {
+            crate::fold::fold_open_cursor(ca.view().window);
+        }
+    }
+}
+
+fn count_key(s: &mut NormalState, between_digits: bool) {
+    let _ctrl_w_guard = s.ctrl_w.then(reovim_base::live_state::UnmappedKeys::enter);
+    if between_digits {
+        reovim_base::editor_globals::add_no_zero_mapping(1);
+    }
+    let c = buffer::reovim_plain_vgetc();
+    s.c = crate::input::reader::language(c, true);
+    if between_digits {
+        reovim_base::editor_globals::add_no_zero_mapping(-1);
+    }
+    drop(_ctrl_w_guard);
+    s.need_flushbuf |= showcmd::add_to_showcmd(s.c);
+}
+
+fn visual_select_active() -> bool {
+    reovim_base::editor_globals::visual_select()
+}
+
+fn normal_get_command_count(s: &mut NormalState) -> bool {
+    if reovim_base::editor_globals::visual_active() && visual_select_active() {
+        return false;
+    }
+    let keys = keys_table();
+    let del_key = keys.get(K_DEL).copied();
+    let kdel_key = keys.get(K_KDEL).copied();
+    loop {
+        let c = s.c;
+        let delete = Some(c) == del_key || Some(c) == kdel_key;
+        if (i32::from(b'1')..=i32::from(b'9')).contains(&c)
+            || (s.ca.count != 0 && c == i32::from(b'0'))
         {
-            end_visual_mode(h);
-            crate::value::normal_mode::retired::callbacks::redraw_inverted();
-        }
-        if *h.start_selection_keys() {
-            let flags = (*h.commands().add((*s).idx as usize)).flags;
-            if flags & NV_SS != 0 {
-                unshift_special(h, (&raw mut (*s).ca).cast());
-                refresh_index(h, s);
-                if (*s).idx < 0 {
-                    clearopbeep(h, (&raw mut (*s).oa).cast());
-                    return true;
-                }
-            } else if flags & NV_SSS != 0 {
-                *h.mod_mask() &= !MOD_MASK_SHIFT;
-            }
-        }
-        false
-    }
-}
-export!(reovim_normal_handle_special_visual_command,normal_handle_special_visual_command,(s:*mut NormalState) -> bool);
-
-unsafe fn normal_invert_horizontal(h: &NormalHost, s: *mut NormalState) {
-    unsafe {
-        for (right, left) in [
-            (i32::from(b'l'), i32::from(b'h')),
-            (i32::from(b'>'), i32::from(b'<')),
-            (*h.keys().add(1), *h.keys().add(3)),
-            (*h.keys(), *h.keys().add(2)),
-            (*h.keys().add(19), *h.keys().add(20)),
-        ] {
-            if (*s).ca.character == right {
-                (*s).ca.character = left;
-                break;
-            }
-            if (*s).ca.character == left {
-                (*s).ca.character = right;
-                break;
-            }
-        }
-        refresh_index(h, s);
-    }
-}
-export!(reovim_normal_invert_horizontal,normal_invert_horizontal,(s:*mut NormalState) -> ());
-
-unsafe fn normal_check_stuff_buffer(h: &NormalHost, _s: *mut NormalState) {
-    unsafe {
-        if buffer::reovim_stuff_empty(crate::input::state::state_hf::buffers()) {
-            *h.did_timestamps() = false;
-            if *(*h.messages()).need_timestamps() {
-                crate::fileio::retired::c_check_timestamps(0);
-            }
-            if *crate::input::state::state_hf::wait_return() {
-                crate::message::reovim_wait_return(0, h.messages());
-            }
-        }
-    }
-}
-export!(reovim_normal_check_stuff_buffer,normal_check_stuff_buffer,(s:*mut NormalState) -> ());
-
-unsafe fn normal_check_interrupt(h: &NormalHost, s: *mut NormalState) {
-    unsafe {
-        if *h.got_int() {
-            if (*s).noexmode
-                && *(*h.messages()).global_busy() != 0
-                && !*h.exmode()
-                && (*s).previous_got_int
-            {
-                *h.exmode() = true;
-                *h.state() = 1; // MODE_NORMAL
-            } else if *(*h.messages()).global_busy() == 0 || !*h.exmode() {
-                if !*(*h.messages()).quit_more() {
-                    buffer::reovim_vgetc(crate::input::state::state_hf::buffers());
-                }
-                *h.got_int() = false;
-            }
-            (*s).previous_got_int = true;
+            s.ca.count = accumulate_count_digit(s.ca.count, c - i32::from(b'0'));
+        } else if s.ca.count != 0 && delete {
+            s.ca.count /= 10;
+            showcmd::del_from_showcmd(4);
         } else {
-            (*s).previous_got_int = false;
+            break;
+        }
+        if s.toplevel && buffer::reovim_readbuf1_empty() {
+            set_vcount_ca(&s.ca, &mut s.set_prevcount);
+        }
+        count_key(s, true);
+    }
+    if s.c == 23 && !s.ctrl_w && s.ca.operator.operation == OP_NOP {
+        s.ctrl_w = true;
+        s.ca.operator_count = s.ca.count;
+        s.ca.count = 0;
+        count_key(s, false);
+        return true;
+    }
+    false
+}
+
+fn normal_need_redraw_mode_message(s: &NormalState) -> bool {
+    let visual = reovim_base::editor_globals::visual_active();
+    let restart = reovim_base::editor_globals::restart_edit() != 0;
+    let same_visual_pos = visual && {
+        let pos = cursor();
+        s.old_pos.line == pos.line && s.old_pos.col == pos.col
+    };
+    let mode_overwrites_message = crate::value::normal_mode::retired::callbacks::showmode_option()
+        && reovim_base::editor_globals::msg_silent() == 0
+        && (restart || same_visual_pos)
+        && (reovim_base::editor_globals::clear_cmdline()
+            || reovim_base::editor_globals::redraw_cmdline())
+        && (reovim_base::editor_globals::msg_didout()
+            || (reovim_base::editor_globals::msg_didany()
+                && reovim_base::editor_globals::msg_scroll() != 0))
+        && !reovim_base::editor_globals::msg_nowait()
+        && reovim_base::editor_globals::key_typed();
+    (mode_overwrites_message
+        || (restart
+            && !visual
+            && reovim_base::editor_globals::msg_scroll() != 0
+            && reovim_base::editor_globals::emsg_on_display()))
+        && s.ca.operator.register == 0
+        && s.ca.result & CA_COMMAND_BUSY == 0
+        && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
+        && crate::value::normal_mode::retired::callbacks::typed()
+        && reovim_base::editor_globals::emsg_silent() == 0
+        && !reovim_base::editor_globals::in_assert_fails()
+        && !reovim_base::editor_globals::did_wait_return()
+        && s.ca.operator.operation == OP_NOP
+}
+
+struct KeptMessageGuard {
+    saved: Option<std::ffi::CString>,
+}
+
+impl KeptMessageGuard {
+    fn try_take() -> Option<Self> {
+        crate::message::replace_keep_msg(None).map(|saved| Self { saved: Some(saved) })
+    }
+}
+
+impl Drop for KeptMessageGuard {
+    fn drop(&mut self) {
+        if let Some(saved) = self.saved.take() {
+            crate::message::replace_keep_msg(Some(saved));
         }
     }
 }
-export!(reovim_normal_check_interrupt,normal_check_interrupt,(s:*mut NormalState) -> ());
 
-unsafe fn normal_check_safe_state(h: &NormalHost, _s: *mut NormalState) {
-    unsafe {
-        crate::input::state::reovim_may_trigger_safestate(
-            !op_pending(h) && *h.restart_edit() == 0,
-            h.input_state(),
-        );
+fn display_kept_message(hist_off: bool) {
+    // Display can clear keep_msg. Hold an independent NUL-terminated copy through the call.
+    let Some(text) = crate::message::keep_msg() else {
+        return;
+    };
+    let cstr = text.as_c_str();
+    if hist_off {
+        reovim_base::editor_globals::set_msg_hist_off(true);
+    }
+    let _ = callbacks::show_message(cstr, reovim_base::editor_globals::keep_msg_hl_id());
+    if hist_off {
+        reovim_base::editor_globals::set_msg_hist_off(false);
     }
 }
-export!(reovim_normal_check_safe_state,normal_check_safe_state,(s:*mut NormalState) -> ());
 
-unsafe fn normal_check_folds(h: &NormalHost, _s: *mut NormalState) {
-    unsafe {
-        crate::fold::finish::reovim_fold_visual();
-        let query = &crate::fold::retired::reovim_fold_query_host;
-        let control = &*query.control();
-        if crate::fold::reovim_fold_any(*h.current_win(), control.tree()) != 0
-            && !buffer::reovim_char_avail(crate::input::state::state_hf::buffers())
+fn msg_delay(milliseconds: u64, ignore_input: bool) {
+    crate::message::reovim_msg_delay(milliseconds, ignore_input);
+}
+
+fn normal_redraw_mode_message() {
+    let saved_state =
+        (reovim_base::editor_globals::restart_edit() != 0).then(|| replace_mode_state(0x10));
+    if reovim_base::editor_globals::must_redraw() != 0
+        && !reovim_base::editor_globals::emsg_on_display()
+        && let Some(guard) = KeptMessageGuard::try_take()
+    {
+        callbacks::set_cursor();
+        screen_update();
+        drop(guard);
+        display_kept_message(false);
+    }
+    callbacks::set_cursor();
+    ui_cursor_shape();
+    ui_flush();
+    if reovim_base::editor_globals::msg_scroll() != 0
+        || reovim_base::editor_globals::emsg_on_display()
+    {
+        msg_delay(1003, true);
+    }
+    msg_delay(3003, false);
+    if let Some(prev) = saved_state {
+        let _ = replace_mode_state(prev);
+    }
+    reovim_base::editor_globals::set_msg_scroll(0);
+    reovim_base::editor_globals::set_emsg_on_display(false);
+}
+
+fn validate_current_cursor() {
+    callbacks::with_curwin_mut(|w| {
+        crate::cursor::viewport::validate_cursor_win(w.as_ref());
+    });
+}
+
+fn update_normal_cursor() {
+    callbacks::topline();
+    validate_current_cursor();
+}
+
+fn show_fileinfo(full: i32, short_help: i32, dont_truncate: bool) {
+    crate::value::window::reovim_fileinfo(full, short_help, dont_truncate);
+}
+
+fn may_clear_sb_text() {
+    crate::message::reovim_may_clear_sb_text();
+}
+
+fn normal_redraw() {
+    update_normal_cursor();
+    screen_show_cursor_info_later(false);
+    if reovim_base::editor_globals::must_redraw() != 0 {
+        screen_update();
+    } else {
+        screen_redraw_statuslines();
+        if reovim_base::editor_globals::redraw_cmdline()
+            || reovim_base::editor_globals::clear_cmdline()
+            || reovim_base::editor_globals::redraw_mode()
         {
-            crate::fold::reovim_fold_check_close(control);
-            if *h.foldopen_flags() & 1_usize as u32 != 0 {
-                crate::fold::reovim_fold_open_cursor(query);
+            let _ = callbacks::show_mode();
+        }
+    }
+    let now = crate::value::window::eval_retired::reovim_buffer_current_time();
+    callbacks::with_curbuf_mut(|b| {
+        b.write(reovim_state::typed_refs::buf::LAST_USED, now);
+    });
+    display_kept_message(true);
+    if reovim_base::editor_globals::need_fileinfo() && !reovim_base::option_values::shortmess(b'F')
+    {
+        show_fileinfo(0, 1, false);
+        reovim_base::editor_globals::set_need_fileinfo(false);
+    }
+    reovim_base::editor_globals::set_emsg_on_display(false);
+    reovim_base::editor_globals::set_did_emsg(0);
+    reovim_base::editor_globals::set_msg_didany(false);
+    may_clear_sb_text();
+    callbacks::set_cursor();
+}
+
+fn exception_thrown() -> bool {
+    reovim_base::editor_globals::did_throw()
+}
+
+fn terminal_check_refresh() {
+    crate::value::normal_mode::retired::terminal_check_refresh();
+}
+
+fn check_change_events() {
+    crate::value::normal_events::reovim_normal_check_change_events(
+        crate::value::normal_mode::retired::normal_events(),
+    );
+}
+
+fn normal_check_inner(s: &mut NormalState) -> i32 {
+    normal_check_stuff_buffer();
+    normal_check_interrupt(s);
+    if exception_thrown() && reovim_base::editor_globals::ex_normal_busy() == 0 {
+        crate::ex_eval::lifecycle::reovim_discard_current_exception();
+    }
+    if !reovim_base::editor_globals::exmode_active() {
+        reovim_base::editor_globals::set_msg_scroll(0);
+    }
+    reovim_base::editor_globals::set_quit_more(false);
+    crate::input::state::reovim_state_no_longer_safe(None);
+    if reovim_base::editor_globals::skip_redraw() || reovim_base::editor_globals::exmode_active() {
+        reovim_base::editor_globals::set_skip_redraw(false);
+        crate::value::normal_mode::retired::callbacks::set_cursor();
+    } else if reovim_base::editor_globals::do_redraw()
+        || crate::value::normal_mode::retired::callbacks::stuff_is_empty()
+    {
+        terminal_check_refresh();
+        update_normal_cursor();
+        check_change_events();
+        normal_check_safe_state();
+        let current_tab = reovim_base::live_state::current_tab();
+        if current_tab.is_some_and(|tab| tab.with_diff(|diff| diff.update || diff.invalid.get())) {
+            crate::value::normal_mode::retired::callbacks::update_diffs();
+            if let Some(tab) = reovim_base::live_state::current_tab() {
+                tab.update_diff(|diff| diff.update = false);
             }
         }
+        if reovim_base::editor_globals::diff_need_scrollbind() {
+            scrollbind::check_scrollbind(0, 0);
+            reovim_base::editor_globals::set_diff_need_scrollbind(false);
+        }
+        normal_check_folds(&mut s.ca);
+        normal_redraw();
+        reovim_base::editor_globals::set_do_redraw(false);
+        crate::value::normal_mode::retired::callbacks::finish_startup_timing();
+        crate::value::window::reovim_may_make_initial_scroll_size_snapshot();
     }
-}
-export!(reovim_normal_check_folds,normal_check_folds,(s:*mut NormalState) -> ());
-
-unsafe fn count_key(h: &NormalHost, s: *mut NormalState, between_digits: bool) {
-    unsafe {
-        let b = &*crate::input::state::state_hf::buffers();
-        if (*s).ctrl_w {
-            *crate::input::buffer::buffer_hf::no_mapping() += 1;
-            *crate::input::buffer::buffer_hf::allow_keys() += 1;
-        }
-        if between_digits {
-            *h.no_zero_mapping() += 1;
-        }
-        let c = buffer::reovim_plain_vgetc(b);
-        (*s).c = crate::input::reader::language(c, true, &*crate::input::reader::rh_hf::mapping());
-        if between_digits {
-            *h.no_zero_mapping() -= 1;
-        }
-        if (*s).ctrl_w {
-            *crate::input::buffer::buffer_hf::no_mapping() -= 1;
-            *crate::input::buffer::buffer_hf::allow_keys() -= 1;
-        }
-        (*s).need_flushbuf |= showcmd::add_to_showcmd(h, (*s).c);
-    }
-}
-
-unsafe fn normal_get_command_count(h: &NormalHost, s: *mut NormalState) -> bool {
-    unsafe {
-        if *h.visual_active() && *h.visual_select() {
-            return false;
-        }
-        loop {
-            let c = (*s).c;
-            let delete = c == *h.keys().add(K_DEL) || c == *h.keys().add(K_KDEL);
-            if (i32::from(b'1')..=i32::from(b'9')).contains(&c)
-                || ((*s).ca.count != 0 && c == i32::from(b'0'))
-            {
-                (*s).ca.count = if (*s).ca.count > 99_999_999 {
-                    999_999_999
-                } else {
-                    (*s).ca.count * 10 + c - i32::from(b'0')
-                };
-            } else if (*s).ca.count != 0 && delete {
-                (*s).ca.count /= 10;
-                showcmd::del_from_showcmd(h, 4);
-            } else {
-                break;
-            }
-            if (*s).toplevel
-                && buffer::reovim_readbuf1_empty(crate::input::state::state_hf::buffers())
-            {
-                set_vcount_ca(h, (&raw mut (*s).ca).cast(), &raw mut (*s).set_prevcount);
-            }
-            count_key(h, s, true);
-        }
-        if (*s).c == 23 && !(*s).ctrl_w && (*s).oa.operation == OP_NOP {
-            (*s).ctrl_w = true;
-            (*s).ca.operator_count = (*s).ca.count;
-            (*s).ca.count = 0;
-            count_key(h, s, false);
-            return true;
-        }
-        false
-    }
-}
-export!(reovim_normal_get_command_count,normal_get_command_count,(s:*mut NormalState) -> bool);
-
-unsafe fn normal_need_redraw_mode_message(h: &NormalHost, s: *mut NormalState) -> bool {
-    unsafe {
-        let m = &*h.messages();
-        let pos = cursor(h);
-        let restart = *h.restart_edit() != 0;
-        let same_visual_pos = *h.visual_active()
-            && (*s).old_pos.line == (*pos).line
-            && (*s).old_pos.col == (*pos).col;
-        let mode_overwrites_message =
-            *(&raw const crate::startup::globals_retired::p_smd).cast::<i32>() != 0
-                && *m.silent() == 0
-                && (restart || same_visual_pos)
-                && (*h.clear_cmdline() || *m.redraw_command())
-                && (*m.did_out() || (*m.did_any() && *m.scroll() != 0))
-                && !*m.nowait()
-                && crate::value::normal_mode::retired::callbacks::key_typed();
-        (mode_overwrites_message
-            || (restart && !*h.visual_active() && *m.scroll() != 0 && *m.error_displayed()))
-            && (*s).oa.register == 0
-            && (*s).ca.result & CA_COMMAND_BUSY == 0
-            && crate::value::normal_mode::retired::callbacks::stuff_is_empty()
-            && crate::value::normal_mode::retired::callbacks::typed()
-            && *m.error_silent() == 0
-            && !*m.assert_fails()
-            && !*m.did_wait()
-            && (*s).oa.operation == OP_NOP
-    }
-}
-export!(reovim_normal_need_redraw_mode_message,normal_need_redraw_mode_message,(s:*mut NormalState)->bool);
-
-unsafe fn display_kept_message(m: &crate::message::Host) {
-    unsafe {
-        // Display can clear keep_msg. Hold an independent NUL-terminated copy through the call.
-        let text = core::ffi::CStr::from_ptr((*m.kept()).cast())
-            .to_bytes_with_nul()
-            .to_vec();
-        crate::message::reovim_msg(text.as_ptr(), *m.kept_highlight(), m);
-    }
-}
-
-unsafe fn normal_redraw_mode_message(h: &NormalHost, _s: *mut NormalState) {
-    unsafe {
-        let m = &*h.messages();
-        let saved = *h.state();
-        if *h.restart_edit() != 0 {
-            *h.state() = 0x10;
-        }
-        if *(&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>() != 0
-            && !(*m.kept()).is_null()
-            && !*m.error_displayed()
-        {
-            let kept = m.kept().replace(ptr::null_mut());
-            crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-            crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-            *m.kept() = kept;
-            display_kept_message(m);
-        }
-        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-        crate::upcalls_l6_ui::reovim_upcall_l6u_cursor_shape();
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        if *m.scroll() != 0 || *m.error_displayed() {
-            crate::message::reovim_msg_delay(1003, true, m);
-        }
-        crate::message::reovim_msg_delay(3003, false, m);
-        *h.state() = saved;
-        *m.scroll() = 0;
-        *m.error_displayed() = false;
-    }
-}
-export!(reovim_normal_redraw_mode_message,normal_redraw_mode_message,(s:*mut NormalState)->());
-
-unsafe fn update_normal_cursor(h: &NormalHost) {
-    unsafe {
-        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        crate::cursor::viewport::scroll::reovim_update_topline(
-            *h.current_win(),
-            crate::cursor::hosts::scroll(),
-        );
-        crate::cursor::viewport::reovim_validate_cursor(*h.current_win(), viewport);
-    }
-}
-
-unsafe fn normal_redraw(h: &NormalHost, _s: *mut NormalState) {
-    unsafe {
-        let m = &*h.messages();
-        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<crate::value::window::WindowHost>();
-        update_normal_cursor(h);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(false);
-        if *(&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>() != 0 {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-        } else {
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_statuslines();
-            if *m.redraw_command() || *h.clear_cmdline() || *h.redraw_mode() {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_showmode();
-            }
-        }
-        *field::<i64>(*h.current_buf(), crate::value::window::BUFFER_LAST_USED) =
-            crate::value::window::eval_retired::reovim_buffer_current_time();
-        if !(*m.kept()).is_null() {
-            *m.history_off() = true;
-            display_kept_message(m);
-            *m.history_off() = false;
-        }
-        if *m.file_info() && !crate::options::reovim_shortmess(i32::from(b'F'), m.options()) {
-            crate::value::window::reovim_fileinfo(0, 1, false, w);
-            *m.file_info() = false;
-        }
-        *m.error_displayed() = false;
-        *m.did_error() = 0;
-        *m.did_any() = false;
-        crate::message::reovim_may_clear_sb_text(m);
-        crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-    }
-}
-export!(reovim_normal_redraw,normal_redraw,(s:*mut NormalState)->());
-
-unsafe fn normal_check(h: &NormalHost, state: *mut VimState) -> i32 {
-    unsafe {
-        let s = state.cast::<NormalState>();
-        let m = &*h.messages();
-        let w = &*(&raw const crate::value::window::eval_retired::REOVIM_WINDOW_HOST)
-            .cast::<crate::value::window::WindowHost>();
-        normal_check_stuff_buffer(h, s);
-        normal_check_interrupt(h, s);
-        let exceptions = &*crate::ex_eval::retired::reovim_ex_pending_host.lifecycle();
-        if *(*exceptions.primitive()).thrown() && *h.ex_normal_busy() == 0 {
-            crate::ex_eval::lifecycle::reovim_discard_current_exception(exceptions);
-        }
-        if !*h.exmode() {
-            *m.scroll() = 0;
-        }
-        *m.quit_more() = false;
-        crate::input::state::reovim_state_no_longer_safe(ptr::null(), h.input_state());
-        if *m.skip_redraw() || *h.exmode() {
-            *m.skip_redraw() = false;
-            crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
-        } else if *m.do_redraw() || crate::value::normal_mode::retired::callbacks::stuff_is_empty()
-        {
-            crate::value::normal_mode::retired::terminal_check_refresh();
-            update_normal_cursor(h);
-            crate::value::normal_events::reovim_normal_check_change_events(h.change_events());
-            normal_check_safe_state(h, s);
-            if load::<i32>(*w.current_tab(), 164_usize) != 0
-                || load::<i32>(*w.current_tab(), crate::value::window::TAB_DIFF_INVALID) != 0
-            {
-                crate::value::normal_mode::retired::callbacks::update_diffs();
-                *field::<i32>(*w.current_tab(), 164_usize) = 0;
-            }
-            if *w.diff_scrollbind() {
-                scrollbind::check_scrollbind(h, 0, 0);
-                *w.diff_scrollbind() = false;
-            }
-            normal_check_folds(h, s);
-            normal_redraw(h, s);
-            *m.do_redraw() = false;
-            crate::value::normal_mode::retired::callbacks::finish_startup_timing();
-            crate::value::window::reovim_may_make_initial_scroll_size_snapshot(w);
-        }
-        *h.may_garbage_collect() = !(*s).cmdwin && !(*s).noexmode;
-        crate::cursor::viewport::reovim_update_curswant(
-            (&raw const crate::cursor::viewport::retired::reovim_viewport_host),
-        );
-        if *h.exmode() {
-            if (*s).noexmode {
-                return 0;
-            }
-            crate::value::normal_mode::retired::do_exmode();
-            return -1;
-        }
-        if (*s).cmdwin && *h.cmdwin_result() != 0 {
+    reovim_base::editor_globals::set_may_garbage_collect(!s.cmdwin && !s.noexmode);
+    crate::cursor::viewport::update_curswant(s.ca.view().window);
+    if reovim_base::editor_globals::exmode_active() {
+        if s.noexmode {
             return 0;
         }
-        normal_prepare(h, s);
-        1
+        crate::value::normal_mode::retired::do_exmode();
+        return -1;
+    }
+    if s.cmdwin && reovim_base::editor_globals::cmdwin_result() != 0 {
+        return 0;
+    }
+    normal_prepare(s);
+    1
+}
+
+impl InputMode for NormalState {
+    fn check(&mut self) -> i32 {
+        normal_check_inner(self)
+    }
+
+    fn execute(&mut self, key: i32) -> i32 {
+        commands::normal_execute_state(self, key)
     }
 }
-export!(reovim_normal_check,normal_check,(state:*mut VimState)->i32);
+
+#[cfg(test)]
+mod state_safe_tests {
+    use super::{
+        KEYS_LEN, NV_NCH, NV_NCH_ALW, NV_NCH_NOP, accumulate_count_digit, combine_operator_count,
+        invert_horizontal_key, needs_additional_char_for,
+    };
+
+    #[test]
+    fn additional_char_predicate_handles_flags_and_pending_states() {
+        assert!(!needs_additional_char_for(
+            0,
+            b'q' as i32,
+            false,
+            0,
+            0,
+            false
+        ));
+        assert!(needs_additional_char_for(
+            NV_NCH_NOP,
+            b'r' as i32,
+            false,
+            0,
+            0,
+            false
+        ));
+        assert!(!needs_additional_char_for(
+            NV_NCH_NOP,
+            b'r' as i32,
+            true,
+            0,
+            0,
+            false
+        ));
+        assert!(needs_additional_char_for(
+            NV_NCH_ALW,
+            b'f' as i32,
+            true,
+            0,
+            0,
+            false
+        ));
+        assert!(needs_additional_char_for(
+            NV_NCH,
+            b'q' as i32,
+            false,
+            0,
+            0,
+            false
+        ));
+        assert!(!needs_additional_char_for(
+            NV_NCH,
+            b'q' as i32,
+            false,
+            b'a' as i32,
+            0,
+            false
+        ));
+        assert!(needs_additional_char_for(
+            NV_NCH,
+            b'a' as i32,
+            false,
+            0,
+            0,
+            true
+        ));
+        assert!(!needs_additional_char_for(
+            NV_NCH,
+            b'a' as i32,
+            false,
+            0,
+            0,
+            false
+        ));
+    }
+
+    #[test]
+    fn invert_horizontal_key_swaps_ascii_and_special_pairs() {
+        let mut keys = [0i32; KEYS_LEN];
+        keys[0] = 1000;
+        keys[1] = 1001;
+        keys[2] = 1002;
+        keys[3] = 1003;
+        keys[19] = 1019;
+        keys[20] = 1020;
+
+        assert_eq!(invert_horizontal_key(b'l' as i32, &keys), b'h' as i32);
+        assert_eq!(invert_horizontal_key(b'h' as i32, &keys), b'l' as i32);
+        assert_eq!(invert_horizontal_key(b'<' as i32, &keys), b'>' as i32);
+        assert_eq!(invert_horizontal_key(1001, &keys), 1003);
+        assert_eq!(invert_horizontal_key(1002, &keys), 1000);
+        assert_eq!(invert_horizontal_key(1020, &keys), 1019);
+        assert_eq!(invert_horizontal_key(b'j' as i32, &keys), b'j' as i32);
+    }
+
+    #[test]
+    fn count_accumulators_saturate_at_nine_digits() {
+        assert_eq!(accumulate_count_digit(0, 4), 4);
+        assert_eq!(accumulate_count_digit(12, 3), 123);
+        assert_eq!(accumulate_count_digit(100_000_000, 9), 999_999_999);
+        assert_eq!(combine_operator_count(5, 0), 5);
+        assert_eq!(combine_operator_count(0, 7), 7);
+        assert_eq!(combine_operator_count(2, 3), 6);
+        assert_eq!(combine_operator_count(100_000, 10_000), 999_999_999);
+    }
+}

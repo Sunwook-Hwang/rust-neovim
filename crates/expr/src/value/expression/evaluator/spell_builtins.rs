@@ -1,56 +1,163 @@
 //! Spelling builtin iteration and suggestion ownership use native spell lookup services.
-#[allow(unused_imports)]
-use self::spell_builtins_funcs_retired::*;
 use super::*;
-const WINDOW: *const *mut u8 = (&raw const curwin).cast();
-const BUFFER: *const *mut u8 = (&raw const curbuf).cast();
-const OFFSETS: [usize; 5] = [1036, 152, 16, 1104, 12368];
-const ATTRIBUTES: [i32; 5] = [76, 37, 39, 40, 38];
+use crate::value::ValueMut;
+use crate::value::expression::safe_tv;
+use core::ffi::CStr;
+use reovim_base::found_names::FoundNames;
+use reovim_state::typed_refs::{SynBlockTag, buf, synblock, win};
+use reovim_text::{spell_lookup, spell_navigation};
+
+const HLF_COUNT: i32 = 76;
+const HLF_SPB: i32 = 37;
+const HLF_SPC: i32 = 38;
+const HLF_SPR: i32 = 39;
+const HLF_SPL: i32 = 40;
 const FORWARD: i32 = 1;
 const ALL_WORDS: i32 = 0;
-macro_rules! spell_builtin{
- ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Current window spell state, values and suggestion allocations obey native contracts.
-  pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
- };
-}
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
-unsafe fn spell_option() -> *mut i32 {
-    unsafe { (*WINDOW).add(OFFSETS[0]).cast() }
-}
-unsafe fn language() -> *const u8 {
-    unsafe {
-        let state = *(*WINDOW).add(OFFSETS[2]).cast::<*mut u8>();
-        *state.add(OFFSETS[3]).cast::<*const u8>()
+
+/// Pure Safe Rust mapping from Neovim spell highlight attribute ID to `spellbadword()` type label.
+#[inline]
+pub(crate) fn spell_attr_description(attr: i32) -> Option<&'static CStr> {
+    match attr {
+        HLF_SPB => Some(c"bad"),
+        HLF_SPR => Some(c"rare"),
+        HLF_SPL => Some(c"local"),
+        HLF_SPC => Some(c"caps"),
+        _ => None,
     }
 }
-spell_builtin!(f_soundfold,reovim_f_soundfold,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=STRING;let mut buf=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(values(),args,buf.as_mut_ptr());(*ret).data.string=funcs_retired::native::reovim_spell_soundfold_direct(if p.is_null(){values().empty()}else{p});}
-});
-spell_builtin!(f_spellbadword,reovim_f_spellbadword,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values();let saved=*spell_option();if *spell_option()==0{funcs_retired::native::reovim_spell_language_parse_direct(*WINDOW);*spell_option()=1;}
-if *language()==0{(crate::value::typval_retired::reovim_value_message)(c"E756: Spell checking is not possible".as_ptr().cast());*spell_option()=saved;return;}
-  let mut word=c"".as_ptr().cast::<u8>();let mut attr=ATTRIBUTES[0];let mut len=0;let mut argbuf=[0u8;65];if (*args).kind==UNKNOWN{len=funcs_retired::native::reovim_spell_navigation_move_direct(*WINDOW,FORWARD,ALL_WORDS,true,&mut attr);if len!=0{word=cursor_text();*(*WINDOW).add(OFFSETS[1]).cast::<bool>()=true;}}
-  else if **(*BUFFER).add(OFFSETS[4]).cast::<*const u8>()!=0{let mut text=crate::value::reovim_tv_get_string_buf_chk(v,args,argbuf.as_mut_ptr()).cast_mut();let mut capital=-1;if !text.is_null(){while *text!=0{len=funcs_retired::native::reovim_spell_lookup_check_direct(*WINDOW,text,&mut attr,&mut capital,false);if attr!=ATTRIBUTES[0]{word=text;break;}text=text.add(len);capital-=len as i32;len=0;}}}
-  *spell_option()=saved;assert!(len<=i32::MAX as usize);crate::value::reovim_tv_list_alloc_ret(v,ret,2);let list=(*ret).data.list;crate::value::reovim_tv_list_append_string(v,list,word,len as isize);let description=if attr==ATTRIBUTES[1]{c"bad".as_ptr().cast()}else if attr==ATTRIBUTES[2]{c"rare".as_ptr().cast()}else if attr==ATTRIBUTES[3]{c"local".as_ptr().cast()}else if attr==ATTRIBUTES[4]{c"caps".as_ptr().cast()}else{ptr::null()};crate::value::reovim_tv_list_append_string(v,list,description,-1);
- }
-});
-spell_builtin!(f_spellsuggest,reovim_f_spellsuggest,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values();let mut ga=GArray{len:0,maxlen:0,itemsize:0,growsize:0,data:ptr::null_mut()};let saved=*spell_option();if *spell_option()==0{funcs_retired::native::reovim_spell_language_parse_direct(*WINDOW);*spell_option()=1;}
-if *language()==0{(crate::value::typval_retired::reovim_value_message)(c"E756: Spell checking is not possible".as_ptr().cast());*spell_option()=saved;return;}
-  let mut buf=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(v,args,buf.as_mut_ptr());let text=if p.is_null(){v.empty().cast_mut()}else{p.cast_mut()};let mut capital=false;let mut call=true;let max=if (*args.add(1)).kind!=UNKNOWN{let mut error=false;let max=crate::value::reovim_tv_get_number_chk(v,args.add(1),&mut error) as i32;if max<=0{call=false;}else if (*args.add(2)).kind!=UNKNOWN{capital=crate::value::reovim_tv_get_number_chk(v,args.add(2),&mut error)!=0;if error{call=false;}}max}else{25};
-  if call{funcs_retired::native::spell_suggest_list(&mut ga,text,max,capital,false);}crate::value::reovim_tv_list_alloc_ret(v,ret,ga.len as isize);for i in 0..ga.len{crate::value::reovim_tv_list_append_allocated_string(v,(*ret).data.list,*ga.data.cast::<*mut u8>().add(i as usize));}garray::reovim_ga_clear(v.array(),&mut ga);*spell_option()=saved;
- }
-});
 
-#[inline]
-unsafe fn cursor_text() -> *mut u8 {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr() }
+fn prepare_spell_window<'a>() -> Option<(reovim_base::typed_refs::LiveWindowMut<'a>, i32)> {
+    let mut cw = crate::value::window::host::curwin_live_mut()?;
+    let saved = cw.read(win::SPELL);
+    if saved == 0 {
+        crate::spell::language::parse(cw.as_ref());
+        // A SpellFileMissing autocommand can go to another window.
+        cw = crate::value::window::host::curwin_live_mut()?;
+        cw.write(win::SPELL, 1);
+    }
+    let has_lang = cw
+        .as_ref()
+        .read_linked::<SynBlockTag>(win::SYNTAX)
+        .is_some_and(|syn| syn.first_byte(synblock::SPELL_LANGUAGE) != 0);
+    if !has_lang {
+        safe_tv::emit_error(c"E756: Spell checking is not possible");
+        cw.write(win::SPELL, saved);
+        return None;
+    }
+    Some((cw, saved))
+}
+
+pub fn reovim_f_soundfold(args: &mut [Value], ret: &mut Value) {
+    let mut buf = [0u8; 65];
+    let text = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+    safe_tv::set_string_bytes(ret, &reovim_text::spell_phonetic::eval(text.to_bytes()));
+}
+
+pub fn reovim_f_spellbadword(args: &mut [Value], ret: &mut Value) {
+    let Some((mut cw, saved)) = prepare_spell_window() else {
+        return;
+    };
+    let mut attr = HLF_COUNT;
+    let mut bad_word: &[u8] = b"";
+    let mut argbuf = [0u8; 65];
+    let mut nav_buf = Vec::new();
+    if let Some(arg0) = args.first() {
+        let buf_has_lang = crate::value::window::host::curbuf_live().is_some_and(|cb| {
+            cb.sub_ref(buf::SYNBLOCK)
+                .first_byte(synblock::SPELL_LANGUAGE)
+                != 0
+        });
+        if buf_has_lang && let Some(text) = safe_tv::get_string_buf(arg0, &mut argbuf) {
+            let bytes = text.to_bytes();
+            let mut offset = 0usize;
+            let mut capital = -1;
+            let checker = spell_lookup::LineChecker::new(cw.as_ref());
+            while offset < bytes.len() {
+                let rest = &text.to_bytes_with_nul()[offset..];
+                let checked = checker.check(rest, Some(&mut capital), false);
+                if let Some(kind) = checked.bad {
+                    attr = kind;
+                    bad_word = &bytes[offset..(offset + checked.len).min(bytes.len())];
+                    break;
+                }
+                offset += checked.len;
+                capital -= checked.len as i32;
+            }
+        }
+    } else {
+        let window = cw.as_ref().to_mut();
+        let len = spell_navigation::move_to(window, FORWARD, ALL_WORDS, true, Some(&mut attr));
+        if len != 0 {
+            let cursor = cw.read(win::CURSOR);
+            if let Some(buffer) = cw.as_ref().buffer() {
+                // The word can go on in the next line, which is not given.
+                crate::storage::memline::with_buf_line(buffer, cursor.line, |line| {
+                    let rest = line.get(cursor.col as usize..).unwrap_or_default();
+                    nav_buf.extend_from_slice(&rest[..len.min(rest.len())]);
+                });
+            }
+            cw.write(win::SET_CURSWANT, 1);
+            bad_word = &nav_buf;
+        }
+    }
+    cw.write(win::SPELL, saved);
+    if let Some(list) = ValueMut::from_value(ret).alloc_list(2) {
+        list.append_bytes(bad_word);
+        list.append_bytes(spell_attr_description(attr).map_or(b"", CStr::to_bytes));
+    }
+}
+
+pub fn reovim_f_spellsuggest(args: &mut [Value], ret: &mut Value) {
+    let Some((mut cw, saved)) = prepare_spell_window() else {
+        return;
+    };
+    let mut buf = [0u8; 65];
+    let text = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+    let mut capital = false;
+    let mut call = true;
+    let max = if let Some(arg1) = args.get(1) {
+        let (n, _) = safe_tv::get_number_checked(arg1);
+        let max = n as i32;
+        if max <= 0 {
+            call = false;
+        } else if let Some(arg2) = args.get(2) {
+            let (cap, error) = safe_tv::get_number_checked(arg2);
+            capital = cap != 0;
+            if error {
+                call = false;
+            }
+        }
+        max
+    } else {
+        25
+    };
+    let found = if call {
+        crate::spell::suggest_drive::suggest_list_of(text, max, capital, false)
+    } else {
+        FoundNames::with_room(0)
+    };
+    if let Some(list) = ValueMut::from_value(ret).alloc_list(found.len() as isize) {
+        for word in found.texts() {
+            list.append_bytes(word);
+        }
+    }
+    cw.write(win::SPELL, saved);
 }
 
 #[path = "spell_builtins_funcs_retired.rs"]
 pub(crate) mod spell_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{HLF_COUNT, HLF_SPB, HLF_SPC, HLF_SPL, HLF_SPR, spell_attr_description};
+
+    #[test]
+    fn spell_attr_description_maps_known_highlights() {
+        assert_eq!(spell_attr_description(HLF_SPB), Some(c"bad"));
+        assert_eq!(spell_attr_description(HLF_SPR), Some(c"rare"));
+        assert_eq!(spell_attr_description(HLF_SPL), Some(c"local"));
+        assert_eq!(spell_attr_description(HLF_SPC), Some(c"caps"));
+        assert_eq!(spell_attr_description(HLF_COUNT), None);
+    }
+}

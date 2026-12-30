@@ -1,416 +1,384 @@
 //! Terminal-mode state transitions, window options and terminal input dispatch.
-use super::*;
-use crate::{
-    allocation::xstrdup,
-    autocmd::dispatch::direct::has_event,
-    cursor::{shape::parse_shape_opt, viewport::validate_cursor},
-    input::{
-        buffer::{map_execute_lua, merge_modifiers, paste_repeat},
-        state::{VimState, may_trigger_modechanged, state_enter, state_handle_k_event},
+use super::{
+    record::{TermData, TermRetainGuard},
+    retired::{
+        DOBUF_FIRST, DOBUF_WIPE, EVENT_TERMENTER, EVENT_TERMLEAVE, EVENT_TEXTCHANGEDT, FORWARD,
+        K_COMMAND, K_CULOPT_FLAG_NUMBER, K_EVENT, K_IGNORE, K_LUA, K_NOP, K_PASTE_START,
+        SHAPE_CURSOR, UPD_SOME_VALID, UPD_VALID,
     },
-    options::strings::free_string_option,
+    *,
+};
+use crate::{
+    autocmd::dispatch::direct::has_event,
+    cursor::{shape::parse_shape_opt, viewport::validate_cursor_win},
+    input::{
+        buffer::{map_execute_lua, paste_repeat},
+        state::{InputMode, may_trigger_modechanged, reovim_state_enter, state_handle_k_event},
+    },
     screen::{
         redraw_later, redraw_statuslines, setcursor, show_cursor_info_later, showmode, unshowmode,
         update_screen,
     },
     storage::buffer::do_buffer,
     ui::{ui_busy_stop, ui_cursor_shape, ui_flush},
-    value::window::{control::win_valid, frame::direct::may_trigger_win_scrolled_resized},
+    value::window::{
+        WIN_ONEBUF_OPTIONS, control::win_valid, frame::direct::may_trigger_win_scrolled_resized,
+        host,
+    },
 };
-use core::ffi::CStr;
+use reovim_base::live_state::{mode_state, replace_mode_state};
+use reovim_base::option_text::OptionText;
+use reovim_state::typed_refs::{BufferTag, Field, LiveWindow, LiveWindowMut, WindowTag, buf, win};
+use std::rc::Rc;
 
-// The native state loop sees the VimState prefix. Terminal mode owns the enclosing state.
-#[repr(C)]
+/// `'cursorlineopt'` in the options block.
+const WO_CULOPT: usize = 240;
+
+/// The options of the window that terminal mode changes.
+#[derive(Clone, Copy, Default)]
+struct WinOptions {
+    cul: i32,
+    cuc: i32,
+    so: i64,
+    siso: i64,
+}
+
+/// What [`set_terminal_winopts`] changed, to be put back.
+struct SavedOptions {
+    win_handle: i32,
+    options: WinOptions,
+    /// The own value of `'cursorlineopt'`, when `number` took its place.
+    culopt: Option<OptionText>,
+    culopt_flags: u8,
+}
+
+/// Terminal mode, from its first key to its last.
 struct Mode {
-    state: VimState,
-    term: Terminal,
+    term: Rc<TermData>,
     save_rd: i32,
     close: bool,
     got_bsl: bool,
     got_bsl_o: bool,
     visible: bool,
-    win_handle: i32,
-    cul: bool,
-    culopt: *mut u8,
-    flags: u8,
-    cuc: i32,
-    so: i64,
-    siso: i64,
-}
-#[repr(C)]
-pub(super) struct Layout {
-    pub(super) win_handle: usize,
-    pub(super) win_buf: usize,
-    pub(super) onebuf: usize,
-    pub(super) win_flags: usize,
-    pub(super) cul: usize,
-    pub(super) culopt: usize,
-    pub(super) cuc: usize,
-    pub(super) so: usize,
-    pub(super) siso: usize,
-    pub(super) buf_handle: usize,
-    pub(super) info_count: usize,
-    pub(super) info_items: usize,
-    pub(super) info_win: usize,
-    pub(super) info_valid: usize,
-    pub(super) info_opt: usize,
-    pub(super) tick: usize,
-    pub(super) last_i: usize,
-    pub(super) last: usize,
-    pub(super) refcount: usize,
-    pub(super) destroy: usize,
-    pub(super) close: usize,
-    pub(super) resume: usize,
-    pub(super) want_cursor: usize,
-    pub(super) number: u8,
-    pub(super) valid: i32,
-    pub(super) some_valid: i32,
-    pub(super) shape: i32,
-    pub(super) enter: i32,
-    pub(super) leave: i32,
-    pub(super) text: i32,
-    pub(super) wipe: i32,
-    pub(super) first: i32,
-    pub(super) forward: i32,
-    pub(super) paste: i32,
-    pub(super) event: i32,
-    pub(super) command: i32,
-    pub(super) lua: i32,
-    pub(super) ignore: i32,
-    pub(super) nop: i32,
-    pub(super) run_cmd: unsafe extern "C" fn(),
+    saved: Option<SavedOptions>,
 }
 
-unsafe fn redraw_options(s: &Mode, win: Terminal) {
-    unsafe {
-        let h = retired::mode_host();
-        let opts = win.byte_add(h.onebuf);
-        let cur_cul = read::<i32>(opts, h.cul) != 0;
-        if s.cuc != read::<i32>(opts, h.cuc) {
-            redraw_later(win, h.some_valid)
-        } else if s.cul != cur_cul || cur_cul && s.flags != read::<u8>(win, h.win_flags) {
-            redraw_later(win, h.valid)
-        }
+fn redraw_options(saved: &SavedOptions, win: LiveWindow<'_>) {
+    let cul = win.read(win::CURSORLINE) != 0;
+    if saved.options.cuc != win.read(win::CURSORCOLUMN) {
+        redraw_later(win, UPD_SOME_VALID);
+    } else if (saved.options.cul != 0) != cul
+        || cul && saved.culopt_flags != win.read(win::CURSORLINE_FLAGS)
+    {
+        redraw_later(win, UPD_VALID);
     }
 }
-unsafe extern "C" fn reovim_terminal_set_terminal_winopts(s: &mut Mode) {
-    unsafe {
-        let h = retired::mode_host();
-        let win = *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>();
-        let opts = win.byte_add(h.onebuf);
-        debug_assert_eq!(s.win_handle, 0);
-        s.win_handle = read(win, h.win_handle);
-        s.cul = read::<i32>(opts, h.cul) != 0;
-        s.culopt = ptr::null_mut();
-        s.flags = read(win, h.win_flags);
-        s.cuc = read(opts, h.cuc);
-        s.so = read(opts, h.so);
-        s.siso = read(opts, h.siso);
-        if s.cul && s.flags & h.number != 0 {
-            let p = read::<*mut u8>(opts, h.culopt);
-            if CStr::from_ptr(p.cast()) != c"number" {
-                s.culopt = p;
-                write(opts, h.culopt, xstrdup(c"number".as_ptr().cast()));
+fn set_terminal_winopts() -> Option<SavedOptions> {
+    let mut curwin = host::curwin_live_mut()?;
+    let mut saved = SavedOptions {
+        win_handle: curwin.read(win::HANDLE),
+        options: WinOptions {
+            cul: curwin.read(win::CURSORLINE),
+            cuc: curwin.read(win::CURSORCOLUMN),
+            so: curwin.read(win::SCROLLOFF),
+            siso: curwin.read(win::SIDESCROLLOFF),
+        },
+        culopt: None,
+        culopt_flags: curwin.read(win::CURSORLINE_FLAGS),
+    };
+    if saved.options.cul != 0 && saved.culopt_flags & K_CULOPT_FLAG_NUMBER != 0 {
+        let is_number = |text| text == c"number";
+        if !curwin
+            .read_cstr(win::CURSORLINE_OPTION)
+            .is_some_and(is_number)
+        {
+            let number = OptionText::copy_of(b"number");
+            saved.culopt = curwin.replace_text(win::CURSORLINE_OPTION, Some(number));
+        }
+        curwin.write(win::CURSORLINE_FLAGS, K_CULOPT_FLAG_NUMBER);
+    } else {
+        curwin.write(win::CURSORLINE, 0);
+    }
+    curwin.write(win::CURSORCOLUMN, 0);
+    curwin.write(win::SCROLLOFF, 0);
+    curwin.write(win::SIDESCROLLOFF, 0);
+    redraw_options(&saved, curwin.as_ref());
+    Some(saved)
+}
+fn window_by_handle<'a>(handle: i32) -> Option<LiveWindowMut<'a>> {
+    let window = reovim_base::window_store::by_handle(handle)?;
+    // SAFETY: a listed window lives until it is closed, on the main thread.
+    Some(window.as_live_mut())
+}
+/// Puts the options back: in the window, or in what the window remembers of the terminal buffer when
+/// it shows another one now.
+fn unset_terminal_winopts(term: &TermData, mut saved: SavedOptions) {
+    let mut culopt = saved.culopt.take();
+    let options = saved.options;
+    let number = reovim_base::buffer_store::BufferNumber::from(term.buf_handle.get());
+    if let Some(mut window) = window_by_handle(saved.win_handle) {
+        // A terminal without a buffer has handle 0, which no window shows.
+        if number.names(window.as_ref().buffer()) {
+            if win_valid(window.as_ptr()) {
+                redraw_options(&saved, window.as_ref());
             }
-            write(win, h.win_flags, h.number);
-        } else {
-            write(opts, h.cul, 0i32);
-        }
-        write(opts, h.cuc, 0i32);
-        write(opts, h.so, 0i64);
-        write(opts, h.siso, 0i64);
-        redraw_options(s, win);
-    }
-}
-unsafe extern "C" fn reovim_terminal_unset_terminal_winopts(s: &mut Mode) {
-    unsafe {
-        let h = retired::mode_host();
-        let win = reovim_api_helpers_host.find_window(s.win_handle);
-        let mut opts: Terminal = ptr::null_mut();
-        if !win.is_null() {
-            let b: Terminal = read(win, h.win_buf);
-            let handle = reovim_terminal_buf(s.term);
-            if read::<i32>(b, h.buf_handle) == handle {
-                opts = win.byte_add(h.onebuf);
-                if win_valid(win) {
-                    redraw_options(s, win)
+            window.write(win::CURSORLINE_FLAGS, saved.culopt_flags);
+            if let Some(own) = culopt.take() {
+                window.set_text(win::CURSORLINE_OPTION, Some(own));
+            }
+            window.write(win::CURSORLINE, options.cul);
+            window.write(win::CURSORCOLUMN, options.cuc);
+            window.write(win::SCROLLOFF, options.so);
+            window.write(win::SIDESCROLLOFF, options.siso);
+        } else if let Some(buffer) = number.get() {
+            buffer.with_win_infos(|infos| {
+                let own = infos
+                    .iter_mut()
+                    .find(|info| info.window == window.as_ptr() && info.options.is_some());
+                let Some(kept) = own.and_then(|info| info.options.as_deref_mut()) else {
+                    return;
+                };
+                if let Some(own) = culopt.take() {
+                    kept.cursorlineopt = own;
                 }
-                write(win, h.win_flags, s.flags);
-            } else {
-                let buf = reovim_api_helpers_host.find_buffer(handle);
-                if !buf.is_null() {
-                    let items = read::<*mut Terminal>(buf, h.info_items);
-                    for i in 0..read::<usize>(buf, h.info_count) {
-                        let info = *items.add(i);
-                        if read::<Terminal>(info, h.info_win) == win
-                            && read::<bool>(info, h.info_valid)
-                        {
-                            opts = info.byte_add(h.info_opt);
-                            break;
-                        }
-                    }
-                }
-            }
+                kept.cursorline = options.cul;
+                kept.cursorcolumn = options.cuc;
+                kept.scrolloff = options.so;
+                kept.sidescrolloff = options.siso;
+            });
         }
-        if !opts.is_null() {
-            if !s.culopt.is_null() {
-                free_string_option(read(opts, h.culopt));
-                write(opts, h.culopt, s.culopt);
-                s.culopt = ptr::null_mut();
-            }
-            write(opts, h.cul, i32::from(s.cul));
-            write(opts, h.cuc, s.cuc);
-            write(opts, h.so, s.so);
-            write(opts, h.siso, s.siso);
-        }
-        free_string_option(s.culopt);
-        s.win_handle = 0;
     }
 }
-unsafe fn retain(term: Terminal) {
-    unsafe {
-        let off = retired::mode_host().refcount;
-        write(term, off, read::<usize>(term, off) + 1);
+fn autocmd(event: i32) {
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
+}
+/// `curbuf->b_last_changedtick_i != buf_get_changedtick(curbuf)`
+fn curbuf_changed_since_last_check() -> bool {
+    crate::value::window::host::curbuf_live()
+        .is_some_and(|b| b.read(buf::LAST_INSERT_TICK) != b.changedtick())
+}
+/// `curbuf->{seen} = buf_get_changedtick(curbuf)` for `b_last_changedtick_i` (TextChangedT)
+/// or `b_last_changedtick` (TextChanged).
+fn mark_curbuf_tick_seen(seen: Field<BufferTag, i64>) {
+    if let Some(mut cur_buf) = crate::value::window::host::curbuf_live_mut() {
+        let tick = cur_buf.as_ref().changedtick();
+        cur_buf.write(seen, tick);
     }
 }
-unsafe fn release(term: Terminal) {
-    unsafe {
-        let off = retired::mode_host().refcount;
-        write(term, off, read::<usize>(term, off) - 1);
-    }
-}
-unsafe fn close_terminal(term: Terminal) {
-    unsafe {
-        let h = retired::mode_host();
-        write(term, h.destroy, true);
-        read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(
-            term,
-            retired::transport().data,
-        ));
-    }
-}
-unsafe fn autocmd(event: i32) {
-    unsafe {
-        crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, *CURBUF);
-    }
-}
-unsafe fn update_tick(off: usize) {
-    unsafe {
-        write(
-            *CURBUF,
-            off,
-            read::<i64>(*CURBUF, retired::mode_host().tick),
-        );
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_terminal_enter() -> bool {
-    unsafe {
-        let h = retired::mode_host();
-        let buf = *CURBUF;
-        let term = current();
-        let mut s = Mode {
-            state: VimState {
-                check: Some(reovim_terminal_check),
-                execute: reovim_terminal_execute,
-            },
-            term,
-            save_rd: 0,
-            close: false,
-            got_bsl: false,
-            got_bsl_o: false,
-            visible: true,
-            win_handle: 0,
-            cul: false,
-            culopt: ptr::null_mut(),
-            flags: 0,
-            cuc: 0,
-            so: 0,
-            siso: 0,
-        };
-        *(&raw mut crate::startup::globals_retired::stop_insert_mode).cast::<bool>() = false;
-        refresh::reovim_terminal_check_size(term);
-        let saved = *STATE;
-        s.save_rd = *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>();
-        *STATE = 0x80;
-        *(&raw mut crate::startup::globals_retired::mapped_ctrl_c).cast::<i32>() |= 0x80;
-        *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() = 0;
-        reovim_terminal_set_terminal_winopts(&mut s);
-        write(term, h.want_cursor, true);
-        refresh::reovim_terminal_adjust_topline_cursor(term, buf, 0);
-        showmode();
-        ui_cursor_shape();
-        reovim_terminal_focus(term, true);
-        update_tick(h.last_i);
-        retain(term);
-        autocmd(h.enter);
+/// Terminal mode for the terminal of the current buffer. True when CTRL-\ CTRL-O ended it.
+pub(crate) fn reovim_terminal_enter() -> bool {
+    let (Some(term), Some(buffer)) = (current(), host::curbuf_live()) else {
+        return false;
+    };
+    // Its keys are written to the job.
+    let _script = reovim_base::own_work::Script::runs();
+    reovim_base::editor_globals::set_stop_insert_mode(false);
+    refresh::check_size(&term);
+    let save_rd = reovim_base::editor_globals::redrawing_disabled();
+    let save_state = replace_mode_state(0x80);
+    reovim_base::editor_globals::set_mapped_ctrl_c(
+        reovim_base::editor_globals::mapped_ctrl_c() | 0x80,
+    );
+    reovim_base::editor_globals::set_redrawing_disabled(0);
+    let mut s = Mode {
+        saved: set_terminal_winopts(),
+        term,
+        save_rd,
+        close: false,
+        got_bsl: false,
+        got_bsl_o: false,
+        visible: true,
+    };
+    s.term.pending_cursor.set(true);
+    refresh::reovim_terminal_adjust_topline_cursor(&s.term, buffer, 0);
+    showmode();
+    ui_cursor_shape();
+    reovim_terminal_focus(&s.term, true);
+    mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
+    {
+        let _retain = TermRetainGuard::new(&s.term);
+        autocmd(EVENT_TERMENTER);
         may_trigger_modechanged();
-        release(term);
-        if reovim_terminal_buf(term) == 0 {
-            s.close = true;
+    }
+    if s.term.buf_handle.get() == 0 {
+        s.close = true;
+    }
+    reovim_state_enter(&mut s);
+    if !s.got_bsl_o {
+        reovim_base::editor_globals::set_restart_edit(0);
+    }
+    replace_mode_state(save_state);
+    reovim_base::editor_globals::set_redrawing_disabled(s.save_rd);
+    if !s.visible {
+        ui_busy_stop();
+    }
+    let _ = parse_shape_opt(SHAPE_CURSOR);
+    leave(s)
+}
+/// The end of [`reovim_terminal_enter`], after its loop.
+fn leave(mut s: Mode) -> bool {
+    let term = &s.term;
+    if let Some(saved) = s.saved.take() {
+        unset_terminal_winopts(term, saved);
+    }
+    reovim_terminal_focus(term, false);
+    mark_curbuf_tick_seen(buf::LAST_TICK);
+    if !s.close && current().is_some_and(|cur| Rc::ptr_eq(&cur, term)) {
+        refresh::reovim_terminal_check_cursor(term);
+    }
+    if reovim_base::editor_globals::restart_edit() != 0 {
+        showmode();
+    } else {
+        unshowmode(true);
+    }
+    ui_cursor_shape();
+    {
+        let _retain = s.close.then(|| TermRetainGuard::new(term));
+        autocmd(EVENT_TERMLEAVE);
+    }
+    if s.close {
+        let handle = term.buf_handle.get();
+        term.close_job();
+        if handle != 0 {
+            do_buffer(DOBUF_WIPE, DOBUF_FIRST, FORWARD, handle, 1);
         }
-        state_enter((&raw mut s).cast());
-        if !s.got_bsl_o {
-            *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() = 0;
+    }
+    s.got_bsl_o
+}
+/// Follows the current window and buffer. False when the buffer is no terminal.
+fn check_focus(s: &mut Mode) -> bool {
+    let Some(cur) = current() else {
+        return false;
+    };
+    let curwin = host::curwin_live().map_or(0, |win| win.read(win::HANDLE));
+    if s.saved.as_ref().map_or(0, |saved| saved.win_handle) != curwin {
+        if let Some(saved) = s.saved.take() {
+            unset_terminal_winopts(&s.term, saved);
         }
-        *STATE = saved;
-        *(&raw mut crate::startup::globals_retired::RedrawingDisabled).cast::<i32>() = s.save_rd;
-        if !s.visible {
-            ui_busy_stop();
-        }
-        parse_shape_opt(h.shape);
-        reovim_terminal_unset_terminal_winopts(&mut s);
-        reovim_terminal_focus(s.term, false);
-        update_tick(h.last);
-        if current() == s.term && !s.close {
-            refresh::reovim_terminal_check_cursor();
-        }
-        if *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() != 0 {
-            showmode();
-        } else {
-            unshowmode(true);
-        }
-        ui_cursor_shape();
+        s.saved = set_terminal_winopts();
+    }
+    if !Rc::ptr_eq(&s.term, &cur) {
+        reovim_terminal_focus(&s.term, false);
         if s.close {
-            retain(s.term);
+            s.term.close_job();
+            s.close = false;
         }
-        autocmd(h.leave);
-        if s.close {
-            release(s.term);
-            let handle = reovim_terminal_buf(s.term);
-            close_terminal(s.term);
-            if handle != 0 {
-                do_buffer(h.wipe, h.first, h.forward, handle, 1);
-            }
-        }
-        s.got_bsl_o
+        s.term = cur;
+        s.term.pending_cursor.set(true);
+        refresh::reovim_terminal_invalidate_terminal(&s.term, -1, -1);
+        reovim_terminal_focus(&s.term, true);
+    }
+    true
+}
+impl InputMode for Mode {
+    fn check(&mut self) -> i32 {
+        i32::from(check(self))
+    }
+
+    fn execute(&mut self, key: i32) -> i32 {
+        i32::from(execute(self, key))
     }
 }
-unsafe extern "C" fn reovim_terminal_check_focus(s: &mut Mode) -> bool {
-    unsafe {
-        let h = retired::mode_host();
-        if current().is_null() {
-            return false;
-        }
-        if s.win_handle
-            != read::<i32>(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
-                h.win_handle,
-            )
-        {
-            reovim_terminal_unset_terminal_winopts(s);
-            reovim_terminal_set_terminal_winopts(s);
-        }
-        if s.term != current() {
-            reovim_terminal_focus(s.term, false);
-            if s.close {
-                close_terminal(s.term);
-                s.close = false;
-            }
-            s.term = current();
-            write(s.term, h.want_cursor, true);
-            refresh::reovim_terminal_invalidate_terminal(s.term, -1, -1);
-            reovim_terminal_focus(s.term, true);
-        }
-        true
+/// Before each key: refreshes, runs the pending events and redraws. False ends terminal mode.
+fn check(s: &mut Mode) -> bool {
+    if reovim_base::editor_globals::stop_insert_mode() || !check_focus(s) {
+        return false;
     }
-}
-unsafe extern "C" fn reovim_terminal_check(state: *mut VimState) -> i32 {
-    unsafe {
-        let s = &mut *state.cast::<Mode>();
-        let h = retired::mode_host();
-        if *(&raw mut crate::startup::globals_retired::stop_insert_mode).cast::<bool>()
-            || !reovim_terminal_check_focus(s)
-        {
-            return 0;
-        }
-        refresh::reovim_terminal_check_refresh();
-        refresh::reovim_terminal_check_cursor();
-        validate_cursor(*(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>());
-        retain(s.term);
-        if has_event(h.text) && read::<i64>(*CURBUF, h.last_i) != read::<i64>(*CURBUF, h.tick) {
-            autocmd(h.text);
-            update_tick(h.last_i);
+    refresh::reovim_terminal_check_refresh();
+    check_current_cursor();
+    {
+        let _retain = TermRetainGuard::new(&s.term);
+        if has_event(EVENT_TEXTCHANGEDT) && curbuf_changed_since_last_check() {
+            autocmd(EVENT_TEXTCHANGEDT);
+            mark_curbuf_tick_seen(buf::LAST_INSERT_TICK);
         }
         may_trigger_win_scrolled_resized();
-        release(s.term);
-        if reovim_terminal_buf(s.term) == 0 {
-            s.close = true;
-        }
-        if !reovim_terminal_check_focus(s) {
-            return 0;
-        }
-        refresh::reovim_terminal_check_cursor();
-        validate_cursor(*(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>());
-        show_cursor_info_later(false);
-        if *(&raw mut crate::startup::globals_retired::must_redraw).cast::<i32>() != 0 {
-            update_screen();
-        } else {
-            redraw_statuslines();
-            if *(&raw mut crate::startup::globals_retired::clear_cmdline).cast::<bool>()
-                || *(&raw mut crate::startup::globals_retired::redraw_cmdline).cast::<bool>()
-                || *(&raw mut crate::startup::globals_retired::redraw_mode).cast::<bool>()
-            {
-                showmode();
-            }
-        }
-        setcursor();
-        refresh::reovim_terminal_refresh_cursor(s.term, &raw mut s.visible);
-        ui_flush();
-        1
     }
+    if s.term.buf_handle.get() == 0 {
+        s.close = true;
+    }
+    if !check_focus(s) {
+        return false;
+    }
+    check_current_cursor();
+    show_cursor_info_later(false);
+    if reovim_base::editor_globals::must_redraw() != 0 {
+        update_screen();
+    } else {
+        redraw_statuslines();
+        if reovim_base::editor_globals::clear_cmdline()
+            || reovim_base::editor_globals::redraw_cmdline()
+            || reovim_base::editor_globals::redraw_mode()
+        {
+            showmode();
+        }
+    }
+    setcursor();
+    refresh::reovim_terminal_refresh_cursor(&s.term, &mut s.visible);
+    ui_flush();
+    true
 }
-unsafe extern "C" fn reovim_terminal_execute(state: *mut VimState, key: i32) -> i32 {
-    unsafe {
-        let s = &mut *state.cast::<Mode>();
-        let h = retired::mode_host();
-        let mut mask = *(&raw mut crate::startup::globals_retired::mod_mask).cast::<i32>();
-        let k = merge_modifiers(key, &raw mut mask);
-        if keys::button(k).is_some() {
-            return i32::from(!keys::reovim_terminal_send_mouse_event(s.term, key));
-        }
-        if k == h.paste {
-            paste_repeat(1);
-        } else if k == h.event {
-            retain(s.term);
-            state_handle_k_event();
-            release(s.term);
-            if reovim_terminal_buf(s.term) == 0 {
-                s.close = true;
-            }
-        } else if k == h.command {
-            (h.run_cmd)();
-        } else if k == h.lua {
-            map_execute_lua(false, false);
-        } else if k != h.ignore && k != h.nop {
-            match k {
-                14 if s.got_bsl => return 0,
-                15 if s.got_bsl => {
-                    s.got_bsl_o = true;
-                    *(&raw mut crate::startup::globals_retired::restart_edit).cast::<i32>() =
-                        i32::from(b'I');
-                    return 0;
-                }
-                3 => *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() = false,
-                28 if !s.got_bsl => {
-                    s.got_bsl = true;
-                    return 1;
-                }
-                _ => {}
-            }
-            if reovim_terminal_suspended(s.term) {
-                read::<unsafe extern "C" fn(Terminal)>(s.term, h.resume)(read(
-                    s.term,
-                    retired::transport().data,
-                ));
-                refresh::reovim_terminal_set_state(s.term, false);
-            } else if !reovim_terminal_running(s.term) {
-                s.close = true;
-                return 0;
-            } else {
-                s.got_bsl = false;
-                keys::reovim_terminal_send_key(s.term, key);
-            }
-        }
-        1
+fn check_current_cursor() {
+    if let Some(term) = current() {
+        refresh::reovim_terminal_check_cursor(&term);
     }
+    validate_cursor_win(host::curwin());
+}
+/// Handles one key. False ends terminal mode.
+fn execute(s: &mut Mode, key: i32) -> bool {
+    let mut mask = reovim_base::editor_globals::mod_mask();
+    let k = reovim_base::key_text::merge_ctrl_modifiers(key, &mut mask);
+    if keys::button(k).is_some() {
+        return !keys::reovim_terminal_send_mouse_event(&s.term, key);
+    }
+    match k {
+        K_PASTE_START => paste_repeat(1),
+        K_EVENT => {
+            {
+                let _retain = TermRetainGuard::new(&s.term);
+                state_handle_k_event();
+            }
+            if s.term.buf_handle.get() == 0 {
+                s.close = true;
+            }
+        }
+        K_COMMAND => {
+            let keys = &reovim_state::key_lines::CommandKeys;
+            crate::command::commandline::run_lines(None, Some(keys), 0);
+        }
+        K_LUA => {
+            map_execute_lua(false, false);
+        }
+        K_IGNORE | K_NOP => {}
+        _ => return execute_typed(s, k, key),
+    }
+    true
+}
+/// Handles a key that is for the job, or that ends terminal mode.
+fn execute_typed(s: &mut Mode, k: i32, key: i32) -> bool {
+    match k {
+        14 if s.got_bsl => return false,
+        15 if s.got_bsl => {
+            s.got_bsl_o = true;
+            reovim_base::editor_globals::set_restart_edit(i32::from(b'I'));
+            return false;
+        }
+        3 => reovim_base::editor_globals::set_got_int(false),
+        28 if !s.got_bsl => {
+            s.got_bsl = true;
+            return true;
+        }
+        _ => {}
+    }
+    if s.term.suspended.get() {
+        s.term.resume_job();
+        refresh::set_suspended(&s.term, false);
+    } else if !s.term.running() {
+        s.close = true;
+        return false;
+    } else {
+        s.got_bsl = false;
+        keys::reovim_terminal_send_key(&s.term, key);
+    }
+    true
 }

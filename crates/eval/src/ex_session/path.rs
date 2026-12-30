@@ -1,260 +1,276 @@
 //! Session names, argument lists and view paths retain Native allocation ownership.
-use crate::allocation::reovim_xmalloc;
-use crate::ffi::libc_ext::{fprintf, fputs};
-use crate::garray::GArray;
-use crate::options::bytes;
-use core::{ffi::c_void, ptr};
+use crate::value::expression::evaluator::input_builtins::fnameescape_bytes;
+use core::{ffi::CStr, ptr};
+use reovim_base::arglist::ArgList;
+use reovim_base::typed_refs::{LiveBuffer, buf};
+use std::ffi::CString;
+use std::io::Write;
 /// `sizeof(aentry_T)`
 const AENTRY_SIZE: usize = 16;
 /// `MAXPATHL`
 pub(super) const MAXPATHL: usize = 4096;
-#[cfg(unix)]
-const PATH_FLAGS: u32 = 1;
-#[cfg(windows)]
-const PATH_FLAGS: u32 = 2 | 4;
-#[cfg(not(any(unix, windows)))]
-const PATH_FLAGS: u32 = 0;
+const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 
-unsafe fn buffer_name(buffer: *const c_void, index: usize) -> *mut u8 {
-    unsafe {
-        buffer
-            .cast::<u8>()
-            .add(super::retired::reovim_session_path_offsets[index])
-            .cast::<*mut u8>()
-            .read()
-    }
+fn should_use_short_name(
+    has_short: bool,
+    same_flags: bool,
+    ssop_flags: u32,
+    autochdir: bool,
+    did_lcd: bool,
+) -> bool {
+    has_short && same_flags && ssop_flags & (4096 | 2048) != 0 && !autochdir && !did_lcd
 }
-/// # Safety
-/// Native buffer names, flag identity and session globals are live.
-pub unsafe extern "C-unwind" fn reovim_ses_get_fname(
-    buffer: *const c_void,
-    flags: *const u32,
-) -> *mut u8 {
-    unsafe {
-        let short = buffer_name(buffer, 0);
-        let ssop_ptr = super::retired::ssop_flags_ptr();
-        let autochdir = *(&raw const crate::startup::globals_retired::p_acd).cast::<i32>();
-        if !short.is_null()
-            && flags == ssop_ptr
-            && *ssop_ptr & (4096 | 2048) != 0
-            && autochdir == 0
-            && super::retired::did_lcd == 0
-        {
-            short
-        } else {
-            buffer_name(buffer, 1)
+
+fn normalize_backslashes(bytes: &mut [u8]) {
+    for byte in bytes {
+        if *byte == b'\\' {
+            *byte = b'/';
         }
     }
 }
-/// # Safety
-/// Name and host services follow Native home replacement/fname escaping contracts.
-pub unsafe extern "C-unwind" fn reovim_ses_escape_fname(
-    name: *const u8,
-    _flags: *const u32,
-) -> *mut u8 {
-    unsafe {
-        let home = super::retired::reovim_session_home(name);
-        let mut p = home;
-        while *p != 0 {
-            if *p == b'\\' {
-                *p = b'/';
-            }
-            // ASCII followed by ASCII is exactly one Native grapheme.
-            let length = if *p < 0x80 && *p.add(1) < 0x80 {
-                1
-            } else {
-                super::retired::utfc_ptr2len(p) as usize
-            };
-            p = p.add(length);
-        }
-        let escaped = crate::completion::reovim_vim_strsave_fnameescape(
-            home,
-            0,
-            &raw const super::retired::REOVIM_OPTION_HOST.0,
-        );
-        super::retired::reovim_allocation_host.free(home.cast());
-        escaped
+
+pub(super) fn ses_get_fname(
+    buffer: LiveBuffer<'_>,
+    is_session: bool,
+    ssop_flags: u32,
+    autochdir: bool,
+) -> Option<reovim_base::option_text::OptionTextRef> {
+    let short = buffer.read_cstr(buf::SFNAME);
+    if should_use_short_name(
+        short.is_some(),
+        is_session,
+        ssop_flags,
+        autochdir,
+        super::retired::did_lcd(),
+    ) {
+        short
+    } else {
+        buffer.read_cstr(buf::FULL_NAME)
     }
 }
-/// # Safety
-/// File and Native filename services are valid for session writing.
-pub unsafe extern "C-unwind" fn reovim_ses_put_fname(
-    file: *mut c_void,
-    name: *const u8,
-    flags: *const u32,
-) -> i32 {
-    unsafe {
-        let escaped = reovim_ses_escape_fname(name, flags);
-        let result = i32::from(fputs(escaped, file) >= 0);
-        super::retired::reovim_allocation_host.free(escaped.cast());
-        result
-    }
+
+pub(super) fn ses_escape_fname(name: Option<&CStr>) -> Option<CString> {
+    let mut home = crate::environment::home_replaced(name.unwrap_or_default().to_bytes());
+    normalize_backslashes(&mut home);
+    let arabic = reovim_base::live_state::arabic_shaping();
+    CString::new(fnameescape_bytes(&home, arabic)).ok()
 }
-/// # Safety
-/// Native file/buffer/flags follow ses_fname's original contract.
-pub unsafe extern "C-unwind" fn reovim_ses_fname(
-    file: *mut c_void,
-    buffer: *const c_void,
-    flags: *const u32,
+
+pub(super) fn ses_put_fname(out: &mut impl Write, name: Option<&CStr>) -> bool {
+    let Some(escaped) = ses_escape_fname(name) else {
+        return false;
+    };
+    out.write_all(escaped.to_bytes()).is_ok()
+}
+
+pub(super) fn ses_fname(
+    out: &mut impl Write,
+    buffer: LiveBuffer<'_>,
+    is_session: bool,
+    ssop_flags: u32,
+    autochdir: bool,
     eol: bool,
-) -> i32 {
-    unsafe {
-        let name = reovim_ses_get_fname(buffer, flags);
-        if reovim_ses_put_fname(file, name, flags) == 0
-            || (eol && fprintf(file, c"\n".as_ptr().cast()) < 0)
-        {
-            0
-        } else {
-            1
-        }
-    }
+) -> bool {
+    let name = ses_get_fname(buffer, is_session, ssop_flags, autochdir);
+    ses_put_fname(out, name.as_deref()) && (!eol || out.write_all(b"\n").is_ok())
 }
-/// # Safety
-/// Mutable Native argument array and FILE/filename services follow ses_arglist.
-pub unsafe extern "C-unwind" fn reovim_ses_arglist(
-    file: *mut c_void,
-    command: *const u8,
-    array: *const GArray,
+
+pub(super) fn ses_arglist(
+    out: &mut impl Write,
+    command: &str,
+    args: Option<&ArgList>,
     full: bool,
-    flags: *const u32,
-) -> i32 {
-    unsafe {
-        let allocation = &raw const super::retired::reovim_allocation_host;
-        let mut buffer = ptr::null_mut::<u8>();
-        if fprintf(
-            file,
-            c"%s\n%s\n".as_ptr().cast(),
-            command,
-            c"%argdel".as_ptr(),
-        ) < 0
+) -> bool {
+    if writeln!(out, "{command}\n%argdel").is_err() {
+        return false;
+    }
+    let Some(args) = args else {
+        return true;
+    };
+    for argument in args.arguments().iter() {
+        let name = argument.shown_name();
+        let full_name = full.then(|| crate::paths::native::full_name_text(&name, false));
+        let name = full_name.as_deref().unwrap_or(&name);
+        let Some(escaped) = ses_escape_fname(Some(name)) else {
+            return false;
+        };
+        if out.write_all(b"$argadd ").is_err()
+            || out.write_all(escaped.to_bytes()).is_err()
+            || out.write_all(b"\n").is_err()
         {
-            return 0;
+            return false;
         }
-        let mut index = 0;
-        while index < (*array).len {
-            let entry = (*array).data.add(index as usize * AENTRY_SIZE).cast();
-            let mut name = super::retired::reovim_session_entry(entry);
-            if !name.is_null() {
-                if full {
-                    buffer = reovim_xmalloc(MAXPATHL, allocation).cast();
-                    super::retired::reovim_session_full_name(name, buffer, MAXPATHL, false);
-                    name = buffer;
-                }
-                let escaped = reovim_ses_escape_fname(name, flags);
-                if fprintf(file, c"$argadd %s\n".as_ptr().cast(), escaped) < 0 {
-                    (*allocation).free(escaped.cast());
-                    (*allocation).free(buffer.cast());
-                    return 0;
-                }
-                (*allocation).free(escaped.cast());
-                (*allocation).free(buffer.cast());
-            }
-            index += 1;
-        }
-        1
     }
+    true
 }
-// Platform metadata is immutable, so Unix separator checks can be selected
-// outside both loops. The slice contains initialized filename bytes only.
-unsafe fn encode_view_name<const UNIX: bool>(
-    name: &[u8],
-    mut output: *mut u8,
-    flags: u32,
-) -> *mut u8 {
-    unsafe {
-        for &byte in name {
-            if byte == b'=' {
-                *output = b'=';
-                *output.add(1) = b'=';
-                output = output.add(2);
-            } else if if UNIX {
-                byte == b'/'
-            } else {
-                crate::paths::reovim_path_separator(i32::from(byte), flags, false)
-            } {
-                *output = b'=';
-                *output.add(1) = if !UNIX && flags & 2 != 0 && byte == b':' {
-                    b'-'
+fn count_view_name_extra<const UNIX: bool>(name: &[u8], flags: u32) -> usize {
+    name.iter()
+        .filter(|&&byte| {
+            byte == b'='
+                || if UNIX {
+                    byte == b'/'
                 } else {
-                    b'+'
-                };
-                output = output.add(2);
+                    crate::paths::reovim_path_separator(i32::from(byte), flags, false)
+                }
+        })
+        .count()
+}
+
+// Platform metadata is immutable, so Unix separator checks can be selected
+// outside both loops. Writes the encoded view name into `output` and returns bytes written.
+fn encode_view_name<const UNIX: bool>(name: &[u8], output: &mut [u8], flags: u32) -> usize {
+    let mut written = 0;
+    for &byte in name {
+        if byte == b'=' {
+            output[written] = b'=';
+            output[written + 1] = b'=';
+            written += 2;
+        } else if if UNIX {
+            byte == b'/'
+        } else {
+            crate::paths::reovim_path_separator(i32::from(byte), flags, false)
+        } {
+            output[written] = b'=';
+            output[written + 1] = if !UNIX && flags & 2 != 0 && byte == b':' {
+                b'-'
             } else {
-                *output = byte;
-                output = output.add(1);
-            }
+                b'+'
+            };
+            written += 2;
+        } else {
+            output[written] = byte;
+            written += 1;
         }
-        output
+    }
+    written
+}
+fn build_view_file(
+    view_dir: &[u8],
+    name: &[u8],
+    character: u8,
+    flags: u32,
+    separator_byte: u8,
+) -> Option<CString> {
+    let unix = flags & 1 != 0;
+    let extra = if unix {
+        count_view_name_extra::<true>(name, flags)
+    } else {
+        count_view_name_extra::<false>(name, flags)
+    };
+    let dir_len = view_dir.len();
+    let needs_sep =
+        dir_len != 0 && !crate::paths::native::is_after_pathsep_slice(view_dir, dir_len);
+    let add_sep = needs_sep && dir_len + 2 <= MAXPATHL;
+    let encoded_cap = name.len() + extra;
+    let suffix_len = if character != 0 { 6 } else { 1 };
+    let mut out = vec![0u8; dir_len + usize::from(add_sep) + encoded_cap + suffix_len];
+    out[..dir_len].copy_from_slice(view_dir);
+    let mut pos = dir_len;
+    if add_sep {
+        out[pos] = separator_byte;
+        pos += 1;
+    }
+    let written = if unix {
+        encode_view_name::<true>(name, &mut out[pos..pos + encoded_cap], flags)
+    } else {
+        encode_view_name::<false>(name, &mut out[pos..pos + encoded_cap], flags)
+    };
+    pos += written;
+    out[pos] = b'=';
+    pos += 1;
+    if character != 0 {
+        out[pos] = character;
+        out[pos + 1..pos + 5].copy_from_slice(b".vim");
+        pos += 5;
+    }
+    out.truncate(pos);
+    CString::new(out).ok()
+}
+
+pub(super) fn get_view_file(character: u8) -> Option<CString> {
+    let Some(full) = crate::value::window::host::curbuf_live()
+        .and_then(|buffer| buffer.read_cstr(buf::FULL_NAME))
+    else {
+        let _ = super::retired::emsg_cstr(c"E32: No file name");
+        return None;
+    };
+    let home_bytes = crate::environment::home_replaced(full.to_bytes());
+    build_view_file(
+        reovim_base::option_values::VIEWDIR.read().to_bytes(),
+        &home_bytes,
+        character,
+        PATH_FLAGS,
+        crate::paths::native::separator_byte(),
+    )
+}
+
+pub(super) fn ex_loadview(character: u8) {
+    let Some(name) = get_view_file(character) else {
+        return;
+    };
+    let ok = super::retired::do_source(&name, false, super::retired::DOSO_NONE);
+    if ok == 0 {
+        let _ = crate::message::semsg_fmt(
+            c"E484: Can't open file %s",
+            &[crate::message::FormatArg::Str(&name)],
+        );
     }
 }
-/// # Safety
-/// Current buffer name/viewdir are valid Native storage and callbacks preserve
-/// the source/target lifetimes used by get_view_file.
-pub unsafe extern "C-unwind" fn reovim_get_view_file(character: u8) -> *mut u8 {
-    unsafe {
-        let allocation = &raw const super::retired::reovim_allocation_host;
-        let current_buffer =
-            *(&raw const crate::startup::globals_retired::curbuf).cast::<*const c_void>();
-        let full = buffer_name(current_buffer, 1);
-        if full.is_null() {
-            super::retired::reovim_session_path_error(0, ptr::null());
-            return ptr::null_mut();
-        }
-        let home = super::retired::reovim_session_home(full);
-        let name = bytes(home);
-        let flags = PATH_FLAGS;
-        let unix = flags & 1 != 0;
-        let extra = if unix {
-            name.iter()
-                .filter(|&&byte| matches!(byte, b'=' | b'/'))
-                .count()
-        } else {
-            name.iter()
-                .filter(|&&byte| {
-                    byte == b'='
-                        || crate::paths::reovim_path_separator(i32::from(byte), flags, false)
-                })
-                .count()
-        };
-        let name_length = name.len();
-        let view_dir = *(&raw const crate::startup::globals_retired::p_vdir).cast::<*const u8>();
-        let dir_length = bytes(view_dir).len();
-        let result = reovim_xmalloc(name_length + extra + dir_length + 9, allocation).cast::<u8>();
-        ptr::copy_nonoverlapping(view_dir, result, dir_length + 1);
-        // add_pathsep reports success both when adding and when already present.
-        // Its only possible mutation is one separator plus NUL; retain MAXPATHL
-        // failure behavior and reuse the directory copy length after the call.
-        let needs_separator = dir_length != 0
-            && crate::paths::reovim_path_after_separator(
-                result,
-                result.add(dir_length),
-                PATH_FLAGS,
-            ) == 0;
-        let added = super::retired::add_pathsep(result) && needs_separator;
-        let mut output = result.add(dir_length + usize::from(added));
-        output = if unix {
-            encode_view_name::<true>(name, output, flags)
-        } else {
-            encode_view_name::<false>(name, output, flags)
-        };
-        *output = b'=';
-        *output.add(1) = character;
-        ptr::copy_nonoverlapping(c".vim".as_ptr().cast::<u8>(), output.add(2), 5);
-        (*allocation).free(home.cast());
-        result
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encode_view_name_unix_escapes_slashes_and_equals() {
+        let input = b"~/src/a=b/file.rs";
+        let extra = count_view_name_extra::<true>(input, 1);
+        assert_eq!(extra, 4);
+        let mut out = vec![0u8; input.len() + extra];
+        let written = encode_view_name::<true>(input, &mut out, 1);
+        assert_eq!(written, input.len() + extra);
+        assert_eq!(&out[..written], b"~=+src=+a==b=+file.rs");
     }
-}
-/// # Safety
-/// View character and Native source/error services follow ex_loadview's contract.
-pub unsafe extern "C-unwind" fn reovim_ex_loadview(character: u8) {
-    unsafe {
-        let name = reovim_get_view_file(character);
-        if name.is_null() {
-            return;
-        }
-        if super::retired::reovim_session_source(name) == 0 {
-            super::retired::reovim_session_path_error(1, name);
-        }
-        super::retired::reovim_allocation_host.free(name.cast());
+
+    #[test]
+    fn encode_view_name_windows_escapes_colon_and_backslashes() {
+        let input = br"C:\work\a=b\foo.txt";
+        let flags = 2 | 4;
+        let extra = count_view_name_extra::<false>(input, flags);
+        let mut out = vec![0u8; input.len() + extra];
+        let written = encode_view_name::<false>(input, &mut out, flags);
+        assert_eq!(written, input.len() + extra);
+        assert_eq!(&out[..written], b"C=-=+work=+a==b=+foo.txt");
+    }
+
+    #[test]
+    fn should_use_short_name_checks_all_session_preconditions() {
+        assert!(should_use_short_name(true, true, 2048, false, false));
+        assert!(should_use_short_name(true, true, 4096, false, false));
+        assert!(!should_use_short_name(false, true, 2048, false, false));
+        assert!(!should_use_short_name(true, false, 2048, false, false));
+        assert!(!should_use_short_name(true, true, 0, false, false));
+        assert!(!should_use_short_name(true, true, 2048, true, false));
+        assert!(!should_use_short_name(true, true, 2048, false, true));
+    }
+
+    #[test]
+    fn normalize_backslashes_and_build_view_file_handle_separators_and_default_view() {
+        let mut buf = br"C:\a\b".to_vec();
+        normalize_backslashes(&mut buf);
+        assert_eq!(&buf, b"C:/a/b");
+
+        assert_eq!(
+            build_view_file(b"/tmp/view", b"~/a/b.rs", b'1', 1, b'/')
+                .unwrap()
+                .as_bytes(),
+            b"/tmp/view/~=+a=+b.rs=1.vim"
+        );
+        assert_eq!(
+            build_view_file(b"/tmp/view/", b"~/a/b.rs", 0, 1, b'/')
+                .unwrap()
+                .as_bytes(),
+            b"/tmp/view/~=+a=+b.rs="
+        );
     }
 }

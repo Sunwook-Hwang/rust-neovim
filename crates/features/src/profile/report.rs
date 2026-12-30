@@ -1,317 +1,513 @@
 //! Profile reports traverse Native script/function objects without C control loops.
 use super::*;
 use crate::profile_retired::{
-    IOSIZE, ex_breakadd, expand_env_save_opt, func_tbl_get, get_scriptname, hash_removed,
-    message_buffer, os_fopen, os_hrtime, profile_fname, reovim_profile_error,
-    reovim_profile_not_open, reovim_profile_set_flag, reovim_profile_wait_time, script_items,
-    vim_fgets, xfree, xmalloc,
+    IOSIZE, add_profile_wait_time, ex_breakadd, os_hrtime, profile_fname, reovim_profile_error,
+    reovim_profile_not_open, reovim_profile_set_flag, set_profile_fname, set_profile_wait_time,
 };
-use crate::value::abi_types::ExCommand;
-use core::{ffi::CStr, mem::offset_of, ptr};
+use crate::value::abi_types::Exarg;
+use crate::value::function as functions;
+use core::{ffi::CStr, mem::offset_of};
+use std::io::{BufRead, BufReader, Write as _};
 
-use crate::ffi::libc_ext::{fclose, fprintf, qsort};
-unsafe fn message(time: u64) -> *const u8 {
-    unsafe { reovim_profile_msg(time, (&raw mut message_buffer).cast(), 50) }
+/// Typed `:profile` subcommand parsed from command arguments.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ProfileCommand<'a> {
+    Start(&'a [u8]),
+    Stop,
+    Pause,
+    Continue,
+    Dump,
+    BreakAdd,
 }
-/// # Safety
-/// File and Native timing pointers are live for report emission.
-pub unsafe extern "C" fn reovim_profile_report_line(
-    file: *mut c_void,
+
+impl<'a> ProfileCommand<'a> {
+    /// Parses the `:profile` argument byte slice into a typed subcommand.
+    pub(crate) fn parse(arg: &'a [u8]) -> Self {
+        let word_end = arg
+            .iter()
+            .position(|&b| matches!(b, b' ' | b'\t'))
+            .unwrap_or(arg.len());
+        let word = &arg[..word_end];
+        let mut tail_start = word_end;
+        while tail_start < arg.len() && matches!(arg[tail_start], b' ' | b'\t') {
+            tail_start += 1;
+        }
+        let tail = &arg[tail_start..];
+        if word == b"start" && !tail.is_empty() {
+            return Self::Start(tail);
+        }
+        match arg {
+            b"stop" => Self::Stop,
+            b"pause" => Self::Pause,
+            b"continue" => Self::Continue,
+            b"dump" => Self::Dump,
+            _ => Self::BreakAdd,
+        }
+    }
+}
+
+/// Pure Safe Rust formatter for the 28-column profile count/total/self prefix.
+pub(crate) fn format_profile_report_prefix(
     count: i32,
-    total: *const u64,
-    own: *const u64,
+    total: u64,
+    own: u64,
     prefer_self: bool,
-) {
-    unsafe {
-        if count > 0 {
-            fprintf(file, c"%5d ".as_ptr().cast(), count);
-            if prefer_self && *total == *own {
-                fprintf(file, c"           ".as_ptr().cast());
-            } else {
-                fprintf(file, c"%s ".as_ptr().cast(), message(*total));
-            }
-            if !prefer_self && *total == *own {
-                fprintf(file, c"           ".as_ptr().cast());
-            } else {
-                fprintf(file, c"%s ".as_ptr().cast(), message(*own));
-            }
-        } else {
-            fprintf(file, c"                            ".as_ptr().cast());
-        }
-    }
+) -> Vec<u8> {
+    let mut out = Vec::with_capacity(32);
+    append_profile_report_prefix(count, total, own, prefer_self, &mut out);
+    out
 }
-/// # Safety
-/// Sort table contains length valid Native function pointers.
-pub unsafe extern "C" fn reovim_profile_report_sorted(
-    file: *mut c_void,
-    table: *const *mut Function,
-    length: i32,
-    title: *const u8,
+
+fn append_profile_report_prefix(
+    count: i32,
+    total: u64,
+    own: u64,
     prefer_self: bool,
+    out: &mut Vec<u8>,
 ) {
-    unsafe {
-        fprintf(
-            file,
-            c"FUNCTIONS SORTED ON %s TIME\n".as_ptr().cast(),
-            title,
+    if count <= 0 {
+        out.extend_from_slice(b"                            ");
+        return;
+    }
+    let _ = write!(out, "{count:5} ");
+    let mut tbuf = [0u8; 50];
+    if prefer_self && total == own {
+        out.extend_from_slice(b"           ");
+    } else {
+        let len = format_profile_time(total, &mut tbuf);
+        out.extend_from_slice(&tbuf[..len]);
+        out.push(b' ');
+    }
+    if !prefer_self && total == own {
+        out.extend_from_slice(b"           ");
+    } else {
+        let len = format_profile_time(own, &mut tbuf);
+        out.extend_from_slice(&tbuf[..len]);
+        out.push(b' ');
+    }
+}
+
+/// Appends a formatted Vim function name (`<SNR>...()` or `name()`) to `out`.
+pub(crate) fn append_func_display_name(raw: &[u8], out: &mut Vec<u8>) {
+    if raw.first() == Some(&128) && raw.len() >= 3 {
+        out.extend_from_slice(b"<SNR>");
+        out.extend_from_slice(&raw[3..]);
+    } else {
+        out.extend_from_slice(raw);
+    }
+    out.extend_from_slice(b"()");
+}
+
+/// Appends a single function's full profile report block to `out`.
+pub(crate) fn format_function_section(
+    raw_name: &[u8],
+    defined: Option<(&[u8], i32)>,
+    time_count: i32,
+    time_total: u64,
+    time_self: u64,
+    lines: &[(i32, u64, u64, &[u8])],
+    out: &mut Vec<u8>,
+) {
+    out.extend_from_slice(b"FUNCTION  ");
+    append_func_display_name(raw_name, out);
+    out.push(b'\n');
+    if let Some((script_name, line)) = defined {
+        out.extend_from_slice(b"    Defined: ");
+        out.extend_from_slice(script_name);
+        let _ = writeln!(out, ":{line}");
+    }
+    if time_count == 1 {
+        out.extend_from_slice(b"Called 1 time\n");
+    } else {
+        let _ = writeln!(out, "Called {time_count} times");
+    }
+    let mut tbuf = [0u8; 50];
+    let total_len = format_profile_time(time_total, &mut tbuf);
+    out.extend_from_slice(b"Total time: ");
+    out.extend_from_slice(&tbuf[..total_len]);
+    out.push(b'\n');
+    let self_len = format_profile_time(time_self, &mut tbuf);
+    out.extend_from_slice(b" Self time: ");
+    out.extend_from_slice(&tbuf[..self_len]);
+    out.extend_from_slice(b"\n\ncount  total (s)   self (s)\n");
+    for &(cnt, tot, own, text) in lines {
+        append_profile_report_prefix(cnt, tot, own, true, out);
+        out.extend_from_slice(text);
+        out.push(b'\n');
+    }
+    out.push(b'\n');
+}
+
+/// Appends the `FUNCTIONS SORTED ON {title} TIME` summary table (top 20 entries) to `out`.
+pub(crate) fn format_sorted_table(
+    title: &str,
+    rows: &[(i32, u64, u64, &[u8])],
+    prefer_self: bool,
+    out: &mut Vec<u8>,
+) {
+    let _ = writeln!(out, "FUNCTIONS SORTED ON {title} TIME");
+    out.extend_from_slice(b"count  total (s)   self (s)  function\n");
+    for &(cnt, tot, own, raw_name) in rows.iter().take(20) {
+        append_profile_report_prefix(cnt, tot, own, prefer_self, out);
+        out.push(b' ');
+        append_func_display_name(raw_name, out);
+        out.push(b'\n');
+    }
+    out.push(b'\n');
+}
+
+/// Appends the `SCRIPT ...` profile report header to `out`.
+pub(crate) fn format_script_header(
+    name: &[u8],
+    count: i32,
+    total: u64,
+    own: u64,
+    out: &mut Vec<u8>,
+) {
+    out.extend_from_slice(b"SCRIPT  ");
+    out.extend_from_slice(name);
+    out.push(b'\n');
+    if count == 1 {
+        out.extend_from_slice(b"Sourced 1 time\n");
+    } else {
+        let _ = writeln!(out, "Sourced {count} times");
+    }
+    let mut tbuf = [0u8; 50];
+    let total_len = format_profile_time(total, &mut tbuf);
+    out.extend_from_slice(b"Total time: ");
+    out.extend_from_slice(&tbuf[..total_len]);
+    out.push(b'\n');
+    let self_len = format_profile_time(own, &mut tbuf);
+    out.extend_from_slice(b" Self time: ");
+    out.extend_from_slice(&tbuf[..self_len]);
+    out.extend_from_slice(b"\n\ncount  total (s)   self (s)\n");
+}
+
+/// Pure Safe Rust UTF-8-aware line-tail truncation for fixed `IOSIZE` script-line buffers.
+pub(crate) fn truncate_utf8_io_line(buf: &mut [u8]) {
+    if buf.len() < 2 {
+        return;
+    }
+    let mut n = buf.len() - 2;
+    if buf[n] != 0 && buf[n] != b'\n' {
+        while n > 0 && (buf[n] & 0xc0) == 0x80 {
+            n -= 1;
+        }
+        buf[n] = b'\n';
+        buf[n + 1] = 0;
+    }
+}
+
+fn create_profile_output(path: &CStr) -> std::io::Result<std::fs::File> {
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt as _;
+        std::path::Path::new(std::ffi::OsStr::from_bytes(path.to_bytes()))
+    };
+    #[cfg(not(unix))]
+    let owned = String::from_utf8_lossy(path.to_bytes());
+    #[cfg(not(unix))]
+    let path = std::path::Path::new(owned.as_ref());
+    std::fs::File::create(path)
+}
+
+struct FuncSummary<'a> {
+    name: &'a [u8],
+    time_count: i32,
+    time_total: u64,
+    time_self: u64,
+}
+
+fn append_sorted_summaries(summaries: &mut [FuncSummary<'_>], out: &mut Vec<u8>) {
+    if summaries.is_empty() {
+        return;
+    }
+    summaries.sort_by(|a, b| reovim_profile_cmp(a.time_total, b.time_total).cmp(&0));
+    let total_rows: Vec<(i32, u64, u64, &[u8])> = summaries
+        .iter()
+        .take(20)
+        .map(|f| (f.time_count, f.time_total, f.time_self, f.name))
+        .collect();
+    format_sorted_table("TOTAL", &total_rows, false, out);
+
+    summaries.sort_by(|a, b| reovim_profile_cmp(a.time_self, b.time_self).cmp(&0));
+    let self_rows: Vec<(i32, u64, u64, &[u8])> = summaries
+        .iter()
+        .take(20)
+        .map(|f| (f.time_count, f.time_total, f.time_self, f.name))
+        .collect();
+    format_sorted_table("SELF", &self_rows, true, out);
+}
+
+fn append_profile_report_functions(out: &mut Vec<u8>) {
+    let functions: Vec<_> = functions::all().collect();
+    let mut summaries: Vec<FuncSummary<'_>> = Vec::with_capacity(functions.len());
+    for fp in &functions {
+        let counters = fp.profile.borrow();
+        if counters.profile_initialized == 0 {
+            continue;
+        }
+        let raw_name = fp.name().to_bytes();
+        summaries.push(FuncSummary {
+            name: raw_name,
+            time_count: counters.time_count,
+            time_total: counters.time_total,
+            time_self: counters.time_self,
+        });
+        let script = (fp.script.id != 0).then(|| script_table::shown_name(fp.script));
+        let defined = script
+            .as_deref()
+            .map(|name| (name.to_bytes(), fp.script.line));
+        let line_rows: Vec<_> = fp
+            .lines
+            .iter()
+            .zip(&counters.line_profile)
+            .filter_map(|(line, profile)| {
+                let text = line.as_ref()?.to_bytes();
+                Some((profile.count, profile.total, profile.own, text))
+            })
+            .collect();
+        format_function_section(
+            raw_name,
+            defined,
+            counters.time_count,
+            counters.time_total,
+            counters.time_self,
+            &line_rows,
+            out,
         );
-        fprintf(
-            file,
-            c"count  total (s)   self (s)  function\n".as_ptr().cast(),
+    }
+    append_sorted_summaries(&mut summaries, out);
+}
+
+/// A line of a script as `vim_fgets()` leaves it in `buf`: cut to fit, with a NUL after it. `false`
+/// at the end.
+fn read_report_line(source: &mut impl BufRead, line: &mut Vec<u8>, buf: &mut [u8]) -> bool {
+    line.clear();
+    // What was read before an error is shown.
+    let _ = source.read_until(b'\n', line);
+    if cfg!(windows) && line.ends_with(b"\r\n") {
+        line.remove(line.len() - 2);
+    }
+    let kept = line.len().min(buf.len() - 1);
+    buf[IOSIZE as usize - 2] = 0;
+    buf[..kept].copy_from_slice(&line[..kept]);
+    buf[kept] = 0;
+    kept > 0
+}
+
+fn append_profile_report_scripts(out: &mut Vec<u8>) {
+    let mut io_buf = vec![0u8; IOSIZE as usize];
+    let mut text = Vec::new();
+    for script in script_table::all() {
+        let si = script.profile.borrow();
+        let Some(name) = script.name.as_deref().filter(|_| si.profiling) else {
+            continue;
+        };
+        format_script_header(name.to_bytes(), si.count, si.total, si.own, out);
+        if let Ok(source) = std::fs::File::open(reovim_base::text_file::path_of(name)) {
+            let mut source = BufReader::new(source);
+            let mut counted = si.lines.iter();
+            while read_report_line(&mut source, &mut text, &mut io_buf) {
+                truncate_utf8_io_line(&mut io_buf);
+                let (cnt, tot, own) = counted
+                    .next()
+                    .map_or((0, 0, 0), |l| (l.count, l.total, l.own));
+                append_profile_report_prefix(cnt, tot, own, true, out);
+                let line_bytes =
+                    CStr::from_bytes_until_nul(&io_buf).map_or(&io_buf[..], |c| c.to_bytes());
+                out.extend_from_slice(line_bytes);
+            }
+        } else {
+            out.extend_from_slice(b"Cannot open file!\n");
+        }
+        out.push(b'\n');
+    }
+}
+
+/// Dumps collected script and function profiling reports to the configured output file.
+pub extern "C" fn reovim_profile_dump() {
+    let Some(fname) = profile_fname() else {
+        return;
+    };
+    let Ok(mut file) = create_profile_output(&fname) else {
+        reovim_profile_not_open(&fname);
+        return;
+    };
+    let mut out = Vec::with_capacity(4096);
+    append_profile_report_scripts(&mut out);
+    append_profile_report_functions(&mut out);
+    let _ = file.write_all(&out);
+}
+/// Runs `:profile`; `pause` holds when the profiling was paused.
+pub(crate) fn reovim_profile_command(
+    command: &mut crate::ex_command::ExCommand<'_>,
+    pause: &mut u64,
+) {
+    let arg = command.arg_cstr();
+    let arg_bytes = arg.to_bytes();
+    let parsed = ProfileCommand::parse(arg_bytes);
+    if let ProfileCommand::Start(tail) = parsed {
+        let tail_offset = arg_bytes.len() - tail.len();
+        let name = crate::environment::expand::expand_env_file_name(&arg[tail_offset..]);
+        set_profile_fname(std::ffi::CString::new(name).ok());
+        reovim_base::editor_globals::set_do_profiling(1);
+        set_profile_wait_time(0);
+        reovim_profile_set_flag(1);
+    } else if reovim_base::editor_globals::do_profiling() == 0 {
+        reovim_profile_error(c"E750: First use \":profile start {fname}\"");
+    } else {
+        match parsed {
+            ProfileCommand::Stop => {
+                reovim_profile_dump();
+                reovim_base::editor_globals::set_do_profiling(0);
+                reovim_profile_set_flag(0);
+                reovim_profile_reset();
+            }
+            ProfileCommand::Pause => {
+                if reovim_base::editor_globals::do_profiling() == 1 {
+                    *pause = os_hrtime();
+                }
+                reovim_base::editor_globals::set_do_profiling(2);
+            }
+            ProfileCommand::Continue => {
+                if reovim_base::editor_globals::do_profiling() == 2 {
+                    *pause = os_hrtime().wrapping_sub(*pause);
+                    add_profile_wait_time(*pause);
+                }
+                reovim_base::editor_globals::set_do_profiling(1);
+            }
+            ProfileCommand::Dump => reovim_profile_dump(),
+            ProfileCommand::Start(_) | ProfileCommand::BreakAdd => ex_breakadd(command),
+        }
+    }
+}
+
+#[cfg(test)]
+mod profile_report_safe_tests {
+    use super::{
+        FuncSummary, ProfileCommand, append_func_display_name, append_sorted_summaries,
+        format_function_section, format_profile_report_prefix, format_script_header,
+        format_sorted_table, truncate_utf8_io_line,
+    };
+
+    #[test]
+    fn format_profile_report_prefix_handles_zero_equal_and_distinct_times() {
+        assert_eq!(
+            format_profile_report_prefix(0, 100, 100, true),
+            b"                            "
         );
-        for i in 0..length.min(20) {
-            let fp = *table.add(i as usize);
-            reovim_profile_report_line(
-                file,
-                (*fp).time_count,
-                ptr::addr_of!((*fp).time_total),
-                ptr::addr_of!((*fp).time_self),
-                prefer_self,
-            );
-            let name = ptr::addr_of!((*fp).name).cast::<u8>();
-            if *name == 128 {
-                fprintf(file, c" <SNR>%s()\n".as_ptr().cast(), name.add(3));
-            } else {
-                fprintf(file, c" %s()\n".as_ptr().cast(), name);
-            }
-        }
-        fprintf(file, c"\n".as_ptr().cast());
+        let equal_self = format_profile_report_prefix(3, 1_000_000_000, 1_000_000_000, true);
+        assert_eq!(equal_self, b"    3              1.000000 ");
+        let equal_total = format_profile_report_prefix(3, 1_000_000_000, 1_000_000_000, false);
+        assert_eq!(equal_total, b"    3   1.000000            ");
     }
-}
-/// # Safety
-/// Hash table and function arrays are the Native profiling objects for this thread.
-pub unsafe extern "C" fn reovim_profile_report_functions(file: *mut c_void) {
-    unsafe {
-        let table = func_tbl_get();
-        let mut length = 0i32;
-        let mut todo = (*table).used as i32;
-        if todo == 0 {
-            return;
-        }
-        let sorted = xmalloc(size_of::<*mut Function>() * todo as usize).cast::<*mut Function>();
-        let mut item = (*table).array;
-        while todo > 0 {
-            let key = (*item).key;
-            if !key.is_null() && key != &raw const hash_removed {
-                todo -= 1;
-                let fp = key
-                    .sub(offset_of!(Function, name))
-                    .cast_mut()
-                    .cast::<Function>();
-                if (*fp).profile_initialized != 0 {
-                    *sorted.add(length as usize) = fp;
-                    length += 1;
-                    let name = ptr::addr_of!((*fp).name).cast::<u8>();
-                    if *name == 128 {
-                        fprintf(file, c"FUNCTION  <SNR>%s()\n".as_ptr().cast(), name.add(3));
-                    } else {
-                        fprintf(file, c"FUNCTION  %s()\n".as_ptr().cast(), name);
-                    }
-                    if (*fp).script.id != 0 {
-                        let mut owned = false;
-                        let name = get_scriptname((*fp).script, &mut owned);
-                        fprintf(
-                            file,
-                            c"    Defined: %s:%d\n".as_ptr().cast(),
-                            name,
-                            (*fp).script.line,
-                        );
-                        if owned {
-                            xfree(name.cast());
-                        }
-                    }
-                    if (*fp).time_count == 1 {
-                        fprintf(file, c"Called 1 time\n".as_ptr().cast());
-                    } else {
-                        fprintf(file, c"Called %d times\n".as_ptr().cast(), (*fp).time_count);
-                    }
-                    fprintf(
-                        file,
-                        c"Total time: %s\n".as_ptr().cast(),
-                        message((*fp).time_total),
-                    );
-                    fprintf(
-                        file,
-                        c" Self time: %s\n".as_ptr().cast(),
-                        message((*fp).time_self),
-                    );
-                    fprintf(file, c"\n".as_ptr().cast());
-                    fprintf(file, c"count  total (s)   self (s)\n".as_ptr().cast());
-                    let mut i = 0;
-                    while i < (*fp).lines.len {
-                        let text = *(*fp).lines.data.cast::<*mut u8>().add(i as usize);
-                        if !text.is_null() {
-                            reovim_profile_report_line(
-                                file,
-                                *(*fp).line_count.add(i as usize),
-                                (*fp).line_total.add(i as usize),
-                                (*fp).line_self.add(i as usize),
-                                true,
-                            );
-                            fprintf(file, c"%s\n".as_ptr().cast(), text);
-                        }
-                        i += 1;
-                    }
-                    fprintf(file, c"\n".as_ptr().cast());
-                }
-            }
-            item = item.add(1);
-        }
-        if length > 0 {
-            qsort(
-                sorted.cast(),
-                length as usize,
-                size_of::<*mut Function>(),
-                reovim_profile_total_compare,
-            );
-            reovim_profile_report_sorted(file, sorted, length, c"TOTAL".as_ptr().cast(), false);
-            qsort(
-                sorted.cast(),
-                length as usize,
-                size_of::<*mut Function>(),
-                reovim_profile_self_compare,
-            );
-            reovim_profile_report_sorted(file, sorted, length, c"SELF".as_ptr().cast(), true);
-        }
-        xfree(sorted.cast());
+
+    #[test]
+    fn truncate_utf8_io_line_backs_up_to_char_boundary() {
+        let mut buf = [b'a', b'b', 0xe2, 0x82, 0xac, 0];
+        // Index 4 is continuation byte 0xac; backing up lands on 0xe2 at index 2.
+        truncate_utf8_io_line(&mut buf);
+        assert_eq!(&buf[..4], &[b'a', b'b', b'\n', 0]);
     }
-}
-/// # Safety
-/// Script line arrays and the shared Native I/O buffer remain valid while reporting.
-pub unsafe extern "C" fn reovim_profile_report_scripts(file: *mut c_void) {
-    unsafe {
-        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
-        let mut id = 1i32;
-        while id <= script_items.len {
-            let si = *script_items.data.cast::<*mut Script>().add(id as usize - 1);
-            if (*si).profiling {
-                fprintf(file, c"SCRIPT  %s\n".as_ptr().cast(), (*si).name);
-                if (*si).count == 1 {
-                    fprintf(file, c"Sourced 1 time\n".as_ptr().cast());
-                } else {
-                    fprintf(file, c"Sourced %d times\n".as_ptr().cast(), (*si).count);
-                }
-                fprintf(
-                    file,
-                    c"Total time: %s\n".as_ptr().cast(),
-                    message((*si).total),
-                );
-                fprintf(
-                    file,
-                    c" Self time: %s\n".as_ptr().cast(),
-                    message((*si).own),
-                );
-                fprintf(file, c"\n".as_ptr().cast());
-                fprintf(file, c"count  total (s)   self (s)\n".as_ptr().cast());
-                let source = os_fopen((*si).name, c"r".as_ptr().cast());
-                if source.is_null() {
-                    fprintf(file, c"Cannot open file!\n".as_ptr().cast());
-                } else {
-                    let mut i = 0i32;
-                    loop {
-                        if vim_fgets(io, IOSIZE, source) {
-                            break;
-                        }
-                        let mut n = IOSIZE as usize - 2;
-                        if *io.add(n) != 0 && *io.add(n) != 10 {
-                            while n > 0 && *io.add(n) & 0xc0 == 0x80 {
-                                n -= 1;
-                            }
-                            *io.add(n) = 10;
-                            *io.add(n + 1) = 0;
-                        }
-                        if i < (*si).lines.len {
-                            let line = &*(*si).lines.data.cast::<ScriptLine>().add(i as usize);
-                            if line.count > 0 {
-                                fprintf(file, c"%5d ".as_ptr().cast(), line.count);
-                                if line.total == line.own {
-                                    fprintf(file, c"           ".as_ptr().cast());
-                                } else {
-                                    fprintf(file, c"%s ".as_ptr().cast(), message(line.total));
-                                }
-                                fprintf(file, c"%s ".as_ptr().cast(), message(line.own));
-                            } else {
-                                fprintf(file, c"                            ".as_ptr().cast());
-                            }
-                        } else {
-                            fprintf(file, c"                            ".as_ptr().cast());
-                        }
-                        fprintf(file, c"%s".as_ptr().cast(), io);
-                        i = i.wrapping_add(1);
-                    }
-                    fclose(source);
-                }
-                fprintf(file, c"\n".as_ptr().cast());
-            }
-            id += 1;
-        }
+
+    #[test]
+    fn profile_command_parses_all_variants() {
+        assert_eq!(
+            ProfileCommand::parse(b"start /tmp/p.log"),
+            ProfileCommand::Start(b"/tmp/p.log")
+        );
+        assert_eq!(
+            ProfileCommand::parse(b"start\t  out.txt"),
+            ProfileCommand::Start(b"out.txt")
+        );
+        assert_eq!(ProfileCommand::parse(b"start"), ProfileCommand::BreakAdd);
+        assert_eq!(ProfileCommand::parse(b"stop"), ProfileCommand::Stop);
+        assert_eq!(ProfileCommand::parse(b"pause"), ProfileCommand::Pause);
+        assert_eq!(ProfileCommand::parse(b"continue"), ProfileCommand::Continue);
+        assert_eq!(ProfileCommand::parse(b"dump"), ProfileCommand::Dump);
+        assert_eq!(ProfileCommand::parse(b"func *"), ProfileCommand::BreakAdd);
     }
-}
-/// # Safety
-/// Native filename and report callbacks preserve the profile stream ownership.
-pub unsafe extern "C" fn reovim_profile_dump() {
-    unsafe {
-        if profile_fname.is_null() {
-            return;
-        }
-        let file = os_fopen(profile_fname, c"w".as_ptr().cast());
-        if file.is_null() {
-            reovim_profile_not_open(profile_fname);
-        } else {
-            reovim_profile_report_scripts(file);
-            reovim_profile_report_functions(file);
-            fclose(file);
-        }
+
+    #[test]
+    fn format_function_and_sorted_and_script_reports_match_neovim_layout() {
+        let mut name = Vec::new();
+        append_func_display_name(b"MyFunc", &mut name);
+        assert_eq!(name, b"MyFunc()");
+
+        name.clear();
+        append_func_display_name(&[128, 253, 82, b'7', b'_', b'f'], &mut name);
+        assert_eq!(name, b"<SNR>7_f()");
+
+        let mut func_out = Vec::new();
+        format_function_section(
+            b"Foo",
+            Some((b"init.vim", 12)),
+            1,
+            2_000_000_000,
+            500_000_000,
+            &[(1, 2_000_000_000, 500_000_000, b"let x = 1")],
+            &mut func_out,
+        );
+        let text = String::from_utf8(func_out).unwrap();
+        assert!(text.contains("FUNCTION  Foo()\n    Defined: init.vim:12\nCalled 1 time\n"));
+        assert!(text.contains("Total time:   2.000000\n Self time:   0.500000\n"));
+        assert!(text.contains("    1   2.000000   0.500000 let x = 1\n\n"));
+
+        let mut table_out = Vec::new();
+        format_sorted_table(
+            "TOTAL",
+            &[(2, 1_000_000_000, 1_000_000_000, b"Bar")],
+            false,
+            &mut table_out,
+        );
+        let table = String::from_utf8(table_out).unwrap();
+        assert!(table.contains("FUNCTIONS SORTED ON TOTAL TIME\n"));
+        assert!(table.contains("    2   1.000000             Bar()\n\n"));
+
+        let mut script_out = Vec::new();
+        format_script_header(
+            b"/tmp/s.vim",
+            2,
+            1_000_000_000,
+            250_000_000,
+            &mut script_out,
+        );
+        let script = String::from_utf8(script_out).unwrap();
+        assert!(script.contains("SCRIPT  /tmp/s.vim\nSourced 2 times\n"));
+        assert!(script.contains("Total time:   1.000000\n Self time:   0.250000\n"));
     }
-}
-/// # Safety
-/// Command and pause timer follow Native Ex and profiling-state layouts.
-pub unsafe extern "C" fn reovim_profile_command(command: *mut ExCommand, pause: *mut u64) {
-    unsafe {
-        let arg = (*command).arg;
-        let end = crate::text::reovim_text_skiptowhite(arg);
-        let length = end.offset_from(arg) as usize;
-        let tail = crate::text::reovim_text_skipwhite(end);
-        if length == 5 && core::slice::from_raw_parts(arg, 5) == b"start" && *tail != 0 {
-            xfree(profile_fname.cast());
-            profile_fname = expand_env_save_opt(tail, true);
-            (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 1;
-            reovim_profile_wait_time = 0;
-            reovim_profile_set_flag(1);
-        } else if (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) == 0 {
-            reovim_profile_error(
-                c"E750: First use \":profile start {fname}\""
-                    .as_ptr()
-                    .cast(),
-            );
-        } else {
-            match CStr::from_ptr(arg.cast()).to_bytes() {
-                b"stop" => {
-                    reovim_profile_dump();
-                    (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 0;
-                    reovim_profile_set_flag(0);
-                    reovim_profile_reset();
-                }
-                b"pause" => {
-                    if (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>())
-                        == 1
-                    {
-                        *pause = os_hrtime();
-                    }
-                    (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 2;
-                }
-                b"continue" => {
-                    if (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>())
-                        == 2
-                    {
-                        *pause = os_hrtime().wrapping_sub(*pause);
-                        reovim_profile_wait_time = reovim_profile_wait_time.wrapping_add(*pause);
-                    }
-                    (*(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>()) = 1;
-                }
-                b"dump" => reovim_profile_dump(),
-                _ => ex_breakadd(command),
-            }
-        }
+
+    #[test]
+    fn append_sorted_summaries_orders_total_and_self_descending() {
+        let mut summaries = vec![
+            FuncSummary {
+                name: b"LowTotalHighSelf",
+                time_count: 1,
+                time_total: 1_000_000_000,
+                time_self: 900_000_000,
+            },
+            FuncSummary {
+                name: b"HighTotalLowSelf",
+                time_count: 2,
+                time_total: 3_000_000_000,
+                time_self: 100_000_000,
+            },
+        ];
+        let mut out = Vec::new();
+        append_sorted_summaries(&mut summaries, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        let total_pos = text.find("FUNCTIONS SORTED ON TOTAL TIME").unwrap();
+        let self_pos = text.find("FUNCTIONS SORTED ON SELF TIME").unwrap();
+        let total_section = &text[total_pos..self_pos];
+        let self_section = &text[self_pos..];
+        assert!(
+            total_section.find("HighTotalLowSelf()").unwrap()
+                < total_section.find("LowTotalHighSelf()").unwrap()
+        );
+        assert!(
+            self_section.find("LowTotalHighSelf()").unwrap()
+                < self_section.find("HighTotalLowSelf()").unwrap()
+        );
     }
 }

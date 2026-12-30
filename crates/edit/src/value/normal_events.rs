@@ -1,106 +1,81 @@
 //! Change notifications delivered before redrawing in Normal mode.
-use super::{mbyte::Position, normal_mode::NormalHost, window};
+use super::{mbyte::Position, window};
 use crate::autocmd::dispatch;
 use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::{buf, win};
 
 #[repr(C)]
 pub struct NormalEvents {
-    normal: *const NormalHost,
-    dispatch: *const dispatch::DispatchHost,
-    windows: *const window::WindowHost,
-    last_window: *mut *mut c_void,
-    last_cursor: *mut Position,
-    changedtick: usize,
-    last_tick: usize,
-    modified_pending: usize,
-    cursor_moved: i32,
-    text_changed: i32,
-    modified_set: i32,
+    pub(crate) cursor_moved: i32,
+    pub(crate) text_changed: i32,
+    pub(crate) modified_set: i32,
 }
 
 impl NormalEvents {
-    unsafe fn watching(&self, event: i32) -> bool {
-        unsafe {
-            !*(*self.normal).finish_op() && dispatch::reovim_autocmd_has_event(event, self.dispatch)
+    fn watching(&self, event: i32) -> bool {
+        !reovim_base::editor_globals::finish_op() && dispatch::reovim_autocmd_has_event(event)
+    }
+
+    fn notify(&self, event: i32) {
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(event));
+    }
+
+    fn cursor_moved(&self) {
+        if !self.watching(self.cursor_moved) {
+            return;
+        }
+        let win = crate::value::window::host::curwin_live().expect("live curwin");
+        let cursor = win.read(win::CURSOR);
+        let last = reovim_base::editor_globals::LAST_CURSORMOVED.get();
+        let prev_win = reovim_base::live_state::last_cursormoved_window_ptr();
+        if win.as_ptr() != prev_win
+            || (cursor.line, cursor.col, cursor.extra) != (last.line, last.col, last.extra)
+        {
+            self.notify(self.cursor_moved);
+            // The handler can switch windows or move the cursor again.
+            let win = crate::value::window::host::curwin_live().expect("live curwin");
+            reovim_base::live_state::note_cursormoved_window(Some(win));
+            let pos = win.read(win::CURSOR);
+            reovim_base::editor_globals::LAST_CURSORMOVED.set(Position {
+                line: pos.line,
+                col: pos.col,
+                extra: pos.extra,
+            });
         }
     }
 
-    unsafe fn notify(&self, event: i32) {
-        unsafe {
-            dispatch::reovim_autocmd_apply(
-                event,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                *(*self.normal).current_buf(),
-                self.dispatch,
-            );
+    fn text_changed(&self) {
+        if !self.watching(self.text_changed) {
+            return;
+        }
+        let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
+        if buf.read(buf::LAST_TICK) != buf.read(buf::CHANGEDTICK) {
+            self.notify(self.text_changed);
+            let mut buf = crate::value::window::host::curbuf_live_mut().expect("live curbuf");
+            let tick = buf.read(buf::CHANGEDTICK);
+            buf.write(buf::LAST_TICK, tick);
         }
     }
 
-    unsafe fn cursor_moved(&self) {
-        unsafe {
-            if !self.watching(self.cursor_moved) {
-                return;
-            }
-            let normal = &*self.normal;
-            let win = *normal.current_win();
-            let cursor = *win.byte_add(136_usize).cast::<Position>();
-            let last = *self.last_cursor;
-            if win != *self.last_window
-                || (cursor.line, cursor.col, cursor.extra) != (last.line, last.col, last.extra)
-            {
-                self.notify(self.cursor_moved);
-                // The handler can switch windows or move the cursor again.
-                let win = *normal.current_win();
-                *self.last_window = win;
-                *self.last_cursor = *win.byte_add(136_usize).cast();
-            }
+    fn buffer_modified(&self) {
+        if !self.watching(self.modified_set) {
+            return;
         }
-    }
-
-    unsafe fn text_changed(&self) {
-        unsafe {
-            if !self.watching(self.text_changed) {
-                return;
-            }
-            let normal = &*self.normal;
-            let buf = *normal.current_buf();
-            if *buf.byte_add(self.last_tick).cast::<i64>()
-                != *buf.byte_add(self.changedtick).cast::<i64>()
-            {
-                self.notify(self.text_changed);
-                let buf = *normal.current_buf();
-                *buf.byte_add(self.last_tick).cast::<i64>() =
-                    *buf.byte_add(self.changedtick).cast::<i64>();
-            }
-        }
-    }
-
-    unsafe fn buffer_modified(&self) {
-        unsafe {
-            if self.watching(self.modified_set) {
-                let current = (*self.normal).current_buf();
-                if *(*current).byte_add(self.modified_pending).cast::<bool>() {
-                    self.notify(self.modified_set);
-                    *(*current).byte_add(self.modified_pending).cast::<bool>() = false;
-                }
-            }
+        let buf = crate::value::window::host::curbuf_live().expect("live curbuf");
+        if buf.read(buf::CHANGED_INVALID) {
+            self.notify(self.modified_set);
+            let mut buf = crate::value::window::host::curbuf_live_mut().expect("live curbuf");
+            buf.write(buf::CHANGED_INVALID, false);
         }
     }
 }
 
-/// # Safety
-/// The host describes live editor globals and the field offsets from normal.c.
-/// Window and buffer pointers must be read again after each autocommand.
-pub unsafe extern "C-unwind" fn reovim_normal_check_change_events(host: *const NormalEvents) {
-    unsafe {
-        let h = &*host;
-        h.cursor_moved();
-        h.text_changed();
-        if !*(*h.normal).finish_op() {
-            window::reovim_may_trigger_win_scrolled_resized(h.windows);
-        }
-        h.buffer_modified();
+/// Check and dispatch `CursorMoved`, `TextChanged`, `WinScrolled`/`WinResized`, and `BufModifiedSet`.
+pub fn reovim_normal_check_change_events(host: &NormalEvents) {
+    host.cursor_moved();
+    host.text_changed();
+    if !reovim_base::editor_globals::finish_op() {
+        window::reovim_may_trigger_win_scrolled_resized();
     }
+    host.buffer_modified();
 }

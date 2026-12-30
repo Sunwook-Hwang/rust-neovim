@@ -1,336 +1,422 @@
 //! File naming, write dispatch and buffer transition policy live in Rust.
 use super::{
     buffer_commands::{reovim_cmd_autowrite, reovim_cmd_dialog_changed},
-    operations::cursor,
-    ranges::{Exarg, lines},
+    ranges::lines,
 };
-use crate::allocation::reovim_xfree;
-use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct WriteHost(pub u8);
-unsafe fn write_error(kind: i32, name: *const u8) {
-    unsafe {
-        match kind {
-            0 => {
-                crate::message::emsg(
-                    c"E12: Command not allowed in secure mode in current dir or tag search"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            1 => {
-                crate::message::emsg(c"E48: Not allowed in sandbox".as_ptr().cast());
-            }
-            2 => {
-                crate::message::semsg_fmt(
-                    c"E503: \"%s\" is not a file or writable device"
-                        .as_ptr()
-                        .cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            3 => {
-                crate::message::emsg(
-                    c"E142: File not written: Writing is disabled by 'write' option"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            4 => {
-                crate::message::semsg_fmt(
-                    c"E143: Autocommands unexpectedly deleted new buffer %s"
-                        .as_ptr()
-                        .cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            _ => {
-                crate::message::emsg(c"E474: Invalid argument".as_ptr().cast());
-            }
-        }
-    }
+use core::{ffi::CStr, ptr};
+use reovim_base::buffer_store::{self, BufferNumber};
+use reovim_base::option_text::OptionText;
+use reovim_base::typed_refs::WhichName;
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
+
+enum WriteError<'a> {
+    SecureMode,
+    Sandbox,
+    NotWritable(&'a [u8]),
+    WriteDisabled,
+    BufferDeleted(&'a [u8]),
+    InvalidArgument,
 }
-unsafe fn id(h: &WriteHost, i: usize) -> i32 {
-    unsafe { *h.ids().add(i) }
+
+fn format_write_error_slice(dst: &mut [u8], prefix: &[u8], arg: &[u8], suffix: &[u8]) -> usize {
+    super::shell_controller::bounded_write_slice(dst, &[prefix, arg, suffix])
 }
-unsafe fn slot<T>(p: *mut c_void, i: usize, h: &WriteHost) -> *mut T {
-    unsafe { p.cast::<u8>().add(*h.offsets().add(i)).cast() }
-}
-unsafe fn buf(h: &WriteHost) -> *mut c_void {
-    unsafe { *(*h.range()).buffer() }
-}
-unsafe fn win(h: &WriteHost) -> *mut c_void {
-    unsafe { *(*h.range()).window() }
-}
-unsafe fn free(p: *mut u8, h: &WriteHost) {
-    unsafe {
-        reovim_xfree(
-            p.cast(),
-            (*(*(*h.range()).lookup()).arguments()).allocation(),
-        )
-    }
-}
-/// # Safety
-/// Host globals and callbacks must retain Native lifetimes across error reporting.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_secure(host: *const WriteHost) -> bool {
-    unsafe {
-        let h = &*host;
-        if *h.secure() != 0 {
-            *h.secure() = 2;
-            write_error(0, ptr::null());
-            return true;
-        }
-        if *h.sandbox() != 0 {
-            write_error(1, ptr::null());
-            return true;
-        }
-        false
-    }
-}
-/// # Safety
-/// Name is a terminated Native path, borrowed by the filesystem and message services.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_writable(
-    name: *const u8,
-    host: *const WriteHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        if crate::filesystem::executable::reovim_os_nodetype(name) == id(h, 0) {
-            write_error(2, name);
-            0
-        } else {
-            1
-        }
-    }
-}
-/// # Safety
-/// Host refers to live writing options and error services.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_disabled(host: *const WriteHost) -> bool {
-    unsafe {
-        let h = &*host;
-        if *(*h.buffers()).write() != 0 {
-            return false;
-        }
-        write_error(3, ptr::null());
-        true
-    }
-}
-/// # Safety
-/// Name is owned by the Native allocator and consumed exactly once.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_deleted(name: *mut u8, host: *const WriteHost) {
-    unsafe {
-        let h = &*host;
-        write_error(
-            4,
-            if name.is_null() {
-                c"".as_ptr().cast()
-            } else {
-                name
-            },
-        );
-        free(name, h);
-        (*h.new_buffer()).buffer = ptr::null_mut();
-        (*h.new_buffer()).free_count = 0;
-    }
-}
-/// # Safety
-/// Exarg and name are valid for the synchronous filesystem callback.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_mkdir(
-    e: *mut Exarg,
-    name: *mut u8,
-    host: *const WriteHost,
-) -> i32 {
-    unsafe {
-        let _ = host;
-        i32::from(
-            (*e).mkdir_p == 0 || crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0,
-        )
-    }
-}
-/// # Safety
-/// Buffer fields are re-read after Native services that may reenter the editor.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_update(e: *mut Exarg, host: *const WriteHost) {
-    unsafe {
-        let h = &*host;
-        let undo = (*crate::host_tables::storage_change()).undo();
-        if crate::storage::undo::reovim_undo_current_changed(undo)
-            || (!crate::value::window::bt_nofilename(&*crate::host_tables::window(), buf(h))
-                && !(*slot::<*mut u8>(buf(h), 0, h)).is_null()
-                && !crate::filesystem::os_path_exists(*slot::<*mut u8>(buf(h), 0, h)))
-        {
-            super::write_controller::reovim_do_write(e);
-        }
-    }
-}
-/// # Safety
-/// Exarg is mutable and all line counts come from the live current buffer.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_write(e: *mut Exarg, host: *const WriteHost) {
-    unsafe {
-        let h = &*host;
-        if (*e).cmdidx == id(h, 1) {
-            (*e).line1 = 1;
-            (*e).line2 = lines(&*h.range());
-        }
-        if (*e).usefilter != 0 {
-            super::shell_controller::reovim_do_bang(1, e, false, true, false);
-        } else {
-            super::write_controller::reovim_do_write(e);
-        }
-    }
-}
-/// # Safety
-/// Command has a second character, as required by the Native command table.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_wnext(e: *mut Exarg, host: *const WriteHost) {
-    unsafe {
-        let h = &*host;
-        let index = *slot::<i32>(win(h), 4, h);
-        let next = if *(*e).cmd.add(1) == b'n' {
-            index.wrapping_add((*e).line2)
-        } else {
-            index.wrapping_sub((*e).line2)
-        };
-        (*e).line1 = 1;
-        (*e).line2 = lines(&*h.range());
-        if super::write_controller::reovim_do_write(e) != 0 {
-            super::ex_cmds_retired::do_argfile(e, next);
-        }
-    }
-}
-/// # Safety
-/// Name and buffer ownership follow Native setfname/autocommand reentry contracts.
-pub unsafe extern "C-unwind" fn reovim_write_rename(name: *mut u8, host: *const WriteHost) -> i32 {
-    unsafe {
-        let h = &*host;
-        let original = buf(h);
-        crate::autocmd::apply_autocmds(id(h, 2), ptr::null(), ptr::null(), false, buf(h));
-        if original != buf(h) || crate::ex_eval::aborting() {
-            return 0;
-        }
-        let full = *slot::<*mut u8>(buf(h), 0, h);
-        let short = *slot::<*mut u8>(buf(h), 1, h);
-        let display = *slot::<*mut u8>(buf(h), 2, h);
-        *slot::<*mut u8>(buf(h), 0, h) = ptr::null_mut();
-        *slot::<*mut u8>(buf(h), 1, h) = ptr::null_mut();
-        if crate::value::window::frame::direct::setfname(buf(h), name, ptr::null_mut(), true) == 0 {
-            *slot::<*mut u8>(buf(h), 0, h) = full;
-            *slot::<*mut u8>(buf(h), 1, h) = short;
-            return 0;
-        }
-        *slot::<i32>(buf(h), 3, h) |= id(h, 4);
-        if !display.is_null() && *display != 0 {
-            let old = crate::value::window::frame::direct::buflist_new(
-                full,
-                display,
-                (*cursor(&*h.operations())).line,
-                0,
-            );
-            if !old.is_null() && *(*h.buffers()).modifier_flags() & id(h, 5) == 0 {
-                *slot::<i32>(win(h), 5, h) = *slot::<i32>(old, 6, h);
-            }
-        }
-        free(full, h);
-        free(short, h);
-        crate::autocmd::apply_autocmds(id(h, 3), ptr::null(), ptr::null(), false, buf(h));
-        crate::value::window::frame::direct::do_autochdir();
-        1
-    }
-}
-/// # Safety
-/// Exarg strings and live current buffer fields retain Native command lifetimes.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_file(e: *mut Exarg, host: *const WriteHost) {
-    unsafe {
-        let h = &*host;
-        if (*e).addr_count > 0 && (*(*e).arg != 0 || (*e).line2 > 0 || (*e).addr_count > 1) {
-            write_error(5, ptr::null());
+
+fn write_error(err: WriteError<'_>) {
+    use crate::message::emsg_cstr;
+    let (prefix, arg, suffix) = match err {
+        WriteError::SecureMode => {
+            emsg_cstr(c"E12: Command not allowed in secure mode in current dir or tag search");
             return;
         }
-        if *(*e).arg != 0 || (*e).addr_count == 1 {
-            if reovim_write_rename((*e).arg, host) == 0 {
-                return;
-            }
-            *h.redraw_tabline() = true;
+        WriteError::Sandbox => {
+            emsg_cstr(c"E48: Not allowed in sandbox");
+            return;
         }
-        if *(*e).arg == 0 || !super::ex_cmds_retired::shortmess(id(h, 6)) {
-            super::ex_cmds_retired::fileinfo(0, 0, (*e).forceit != 0);
+        WriteError::NotWritable(name) => (
+            b"E503: \"".as_slice(),
+            name,
+            b"\" is not a file or writable device".as_slice(),
+        ),
+        WriteError::WriteDisabled => {
+            emsg_cstr(c"E142: File not written: Writing is disabled by 'write' option");
+            return;
         }
+        WriteError::BufferDeleted(name) => (
+            b"E143: Autocommands unexpectedly deleted new buffer ".as_slice(),
+            name,
+            b"".as_slice(),
+        ),
+        WriteError::InvalidArgument => {
+            emsg_cstr(c"E474: Invalid argument");
+            return;
+        }
+    };
+    let mut buf = [0u8; 1025];
+    format_write_error_slice(&mut buf, prefix, arg, suffix);
+    if let Ok(cstr) = CStr::from_bytes_until_nul(&buf) {
+        emsg_cstr(cstr);
     }
 }
+
+fn id(i: usize) -> i32 {
+    super::ex_cmds_retired::reovim_write_ids[i]
+}
+
+#[inline(always)]
+fn curbuf_live<'a>() -> LiveBuffer<'a> {
+    crate::value::window::host::curbuf_live().expect("curbuf is non-null")
+}
+
+#[inline(always)]
+fn curbuf_live_mut<'a>() -> LiveBufferMut<'a> {
+    crate::value::window::host::curbuf_live_mut().expect("curbuf is non-null")
+}
+
+#[inline(always)]
+fn curwin_live<'a>() -> LiveWindow<'a> {
+    crate::value::window::host::curwin_live().expect("curwin is non-null")
+}
+
+#[inline(always)]
+fn curwin_live_mut<'a>() -> LiveWindowMut<'a> {
+    crate::value::window::host::curwin_live_mut().expect("curwin is non-null")
+}
+
+#[inline(always)]
+fn set_current_cursor_line(line: i32) {
+    let mut pos = curwin_live().read(win::CURSOR);
+    pos.line = line;
+    curwin_live_mut().write(win::CURSOR, pos);
+}
+
+fn wnext_target_index(cmd: &[u8], arg_index: i32, line2: i32) -> i32 {
+    if cmd.get(1) == Some(&b'n') {
+        arg_index.wrapping_add(line2)
+    } else {
+        arg_index.wrapping_sub(line2)
+    }
+}
+
+fn is_invalid_ex_file_args(has_arg: bool, addr_count: i32, line2: i32) -> bool {
+    addr_count > 0 && (has_arg || line2 > 0 || addr_count > 1)
+}
+
+fn getfile_ecmd_flags(hide: bool, force: bool) -> i32 {
+    let mut flags = 0;
+    if hide {
+        flags += id(12);
+    }
+    if force {
+        flags += id(13);
+    }
+    flags
+}
+
 /// # Safety
-/// Expanded filenames are owned by the Native allocator and editor callbacks may replace buffer/window.
-pub(crate) unsafe extern "C-unwind" fn reovim_write_getfile(
+/// Host globals and callbacks must retain Native lifetimes across error reporting.
+pub extern "C-unwind" fn reovim_write_secure() -> bool {
+    let err = if reovim_base::editor_globals::secure() != 0 {
+        reovim_base::editor_globals::set_secure(2);
+        Some(WriteError::SecureMode)
+    } else if reovim_base::editor_globals::sandbox() != 0 {
+        Some(WriteError::Sandbox)
+    } else {
+        None
+    };
+    if let Some(err) = err {
+        write_error(err);
+        return true;
+    }
+    false
+}
+
+/// Whether `name` is something that can be written to; the user knows when it is not.
+pub(crate) fn reovim_write_writable(name: &CStr) -> bool {
+    use crate::filesystem::executable::{NodeType, os_nodetype};
+    let writable = os_nodetype(name) != NodeType::Other;
+    if !writable {
+        write_error(WriteError::NotWritable(name.to_bytes()));
+    }
+    writable
+}
+
+/// # Safety
+/// Host refers to live writing options and error services.
+pub(crate) fn reovim_write_disabled() -> bool {
+    let enabled = reovim_base::option_values::WRITE.get();
+    if enabled {
+        return false;
+    }
+    write_error(WriteError::WriteDisabled);
+    true
+}
+
+/// Autocommands deleted the buffer `name` that was about to be entered.
+pub(crate) fn reovim_write_deleted(name: &CStr) {
+    write_error(WriteError::BufferDeleted(name.to_bytes()));
+    buffer_store::set_entering(BufferNumber::NONE);
+}
+
+/// Makes the directory of `name` when the command has "++p"; false when that fails.
+pub(crate) fn make_parent_dir(e: &ExCommand<'_>, name: &CStr) -> bool {
+    e.mkdir_p == 0 || crate::filesystem::operations::os_file_mkdir(name, 0o755) >= 0
+}
+
+/// # Safety
+/// Buffer fields are re-read after Native services that may reenter the editor.
+pub(crate) fn reovim_ex_update(e: &mut ExCommand<'_>) {
+    let cur = curbuf_live();
+    let changed = crate::value::window::host::is_buffer_changed(cur);
+    if changed
+        || (!crate::value::window::bt_nofilename(Some(cur))
+            && cur
+                .read_cstr(buf::FULL_NAME)
+                .is_some_and(|name| !crate::filesystem::os_path_exists(&name)))
+    {
+        super::write_controller::reovim_do_write(e);
+    }
+}
+
+pub(crate) fn reovim_ex_write(e: &mut ExCommand<'_>) {
+    if e.cmdidx == id(1) {
+        e.set_line1(1);
+        e.set_line2(lines());
+    }
+    if e.usefilter != 0 {
+        super::shell_controller::reovim_do_bang(1, e, false, true, false);
+    } else {
+        super::write_controller::reovim_do_write(e);
+    }
+}
+
+pub(crate) fn reovim_ex_wnext(e: &mut ExCommand<'_>) {
+    let next = wnext_target_index(e.cmd(), curwin_live().read(win::ARG_INDEX), e.line2);
+    e.set_line1(1);
+    e.set_line2(lines());
+    if super::write_controller::reovim_do_write(e) != 0 {
+        super::ex_cmds_retired::do_argfile(e, next);
+    }
+}
+
+/// `:file {name}`: gives the current buffer the name `name`; 0 when that failed.
+pub fn reovim_write_rename(name: &core::ffi::CStr) -> i32 {
+    let original = curbuf_live().as_ptr();
+    crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+        id(2),
+        BufferNumber::of(curbuf_live()),
+    ));
+    if original != curbuf_live().as_ptr() || crate::ex_eval::aborting() {
+        return 0;
+    }
+    let renamed = BufferNumber::of(curbuf_live());
+    // While the name is looked for, the buffer has no full name that could match, and still shows
+    // the old one.
+    let mut cur = curbuf_live_mut();
+    let which = cur.as_ref().shown_name();
+    let display = cur.read_cstr(buf::FNAME);
+    let [full, short] = cur.take_names();
+    if let Some(display) = &display {
+        cur.set_text(buf::SFNAME, Some(OptionText::copy_of(display.to_bytes())));
+        cur.show_name(WhichName::Short);
+    }
+    if crate::value::window::frame::direct::setfname(
+        crate::value::window::host::curbuf_live_mut(),
+        Some(name),
+        None,
+        true,
+    ) == 0
+    {
+        // Wiping out an old buffer with the new name can wipe out this one as well.
+        if let Some(mut renamed) = renamed.get_mut() {
+            renamed.set_text(buf::FULL_NAME, full);
+            renamed.set_text(buf::SFNAME, short);
+            renamed.show_name(which);
+        }
+        return 0;
+    }
+    {
+        let mut cur = curbuf_live_mut();
+        let flags = cur.read(buf::FLAGS);
+        cur.write(buf::FLAGS, flags | id(4));
+    }
+    if let Some(display) = display.filter(|display| !display.is_empty()) {
+        let old = crate::value::window::frame::direct::buflist_new(
+            full.as_deref(),
+            Some(&display),
+            curwin_live().read(win::CURSOR).line,
+            0,
+        );
+        if let Some(old_buf) = old.map(|b| b.into_ref())
+            && super::buffer_commands::modifier_flags() & id(5) == 0
+        {
+            let alt_num = old_buf.number();
+            curwin_live_mut().write(win::ALT_FNUM, alt_num);
+        }
+    }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(3)));
+    crate::value::window::frame::direct::do_autochdir();
+    1
+}
+
+pub(crate) fn reovim_ex_file(e: &mut ExCommand<'_>) {
+    let named = !e.arg().is_empty();
+    if is_invalid_ex_file_args(named, e.addr_count, e.line2) {
+        write_error(WriteError::InvalidArgument);
+        return;
+    }
+    if named || e.addr_count == 1 {
+        if reovim_write_rename(e.arg_cstr()) == 0 {
+            return;
+        }
+        reovim_base::editor_globals::set_redraw_tabline(true);
+    }
+    if !named || !reovim_base::option_values::shortmess(b'F') {
+        super::ex_cmds_retired::fileinfo(0, 0, e.forceit != 0);
+    }
+}
+
+/// `getfile()`: goes to the buffer `number`, or to the file `name` when that is 0. Editor callbacks may
+/// replace the buffer and the window.
+pub(crate) fn getfile(
     number: i32,
-    mut full: *mut u8,
-    mut short: *mut u8,
+    name: Option<&CStr>,
     set_mark: bool,
     line: i32,
     force: bool,
-    host: *const WriteHost,
 ) -> i32 {
-    unsafe {
-        let h = &*host;
-        if !super::ex_cmds_retired::check_can_set_curbuf_forceit(i32::from(force))
-            || (*crate::host_tables::window()).text_locked()
-            || super::ex_cmds_retired::curbuf_locked()
+    // SAFETY: main-thread lock predicates for `:edit`/getfile.
+    if !crate::value::window::reovim_check_can_set_curbuf_forceit(i32::from(force))
+        || reovim_features::upcall_exports::reovim_upcall_feat_cmp_text_locked()
+        || reovim_features::upcall_exports::reovim_upcall_feat_cmp_curbuf_locked()
+    {
+        return id(7);
+    }
+    let names = name
+        .filter(|_| number == 0)
+        .map(|name| super::ex_cmds_retired::fname_expand(Some(curbuf_live()), name, None));
+    let (full, short) = match &names {
+        Some([full, short]) => (Some(full.as_c_str()), Some(short.as_c_str())),
+        None => (name, None),
+    };
+    let other = if number == 0 {
+        crate::storage::buffer_retired::otherfile(full)
+    } else {
+        number != curbuf_live().number()
+    };
+    if other {
+        reovim_base::editor_globals::adjust_no_wait_return(1);
+    }
+    if other
+        && !force
+        && curbuf_live().read(buf::WINDOWS) == 1
+        && !super::ex_cmds_retired::buf_hide(Some(curbuf_live()))
+        && crate::value::window::host::is_buffer_changed(curbuf_live())
+        && reovim_cmd_autowrite(curbuf_live(), force) == 0
+    {
+        if reovim_base::option_values::CONFIRM.get() && reovim_base::option_values::WRITE.get() {
+            reovim_cmd_dialog_changed(curbuf_live(), false);
+        }
+        if crate::value::window::host::is_buffer_changed(curbuf_live()) {
+            reovim_base::editor_globals::adjust_no_wait_return(-1);
+            super::ex_cmds_retired::no_write_message();
+            return id(8);
+        }
+    }
+    if other {
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+    }
+    if set_mark {
+        crate::command::ex_docmd_retired::setpcmark();
+    }
+    if !other {
+        if line != 0 {
+            set_current_cursor_line(line);
+        }
+        super::ex_cmds_retired::check_cursor_lnum(curwin_live());
+        crate::command::ex_docmd_retired::beginline(id(11));
+        id(9)
+    } else {
+        let flags =
+            getfile_ecmd_flags(super::ex_cmds_retired::buf_hide(Some(curbuf_live())), force);
+        if super::file_edit::do_ecmd(number, full, short, None, line, flags, Some(curwin_live()))
+            == 1
         {
-            return id(h, 7);
-        }
-        let mut owned = ptr::null_mut();
-        let other = if number == 0 {
-            super::ex_cmds_retired::fname_expand(buf(h), &mut full, &mut short);
-            owned = full;
-            crate::storage::buffer_retired::otherfile(full)
+            id(10)
         } else {
-            number != *slot::<i32>(buf(h), 6, h)
-        };
-        if other {
-            *(*h.buffers()).no_wait() += 1;
+            id(7)
         }
-        let undo = (*crate::host_tables::storage_change()).undo();
-        if other
-            && !force
-            && *slot::<i32>(buf(h), 7, h) == 1
-            && !super::ex_cmds_retired::buf_hide(buf(h))
-            && crate::storage::undo::reovim_undo_current_changed(undo)
-            && reovim_cmd_autowrite(buf(h), force, h.buffers()) == 0
-        {
-            if *(*h.buffers()).confirm() != 0 && *(*h.buffers()).write() != 0 {
-                reovim_cmd_dialog_changed(buf(h), false, h.buffers());
-            }
-            if crate::storage::undo::reovim_undo_current_changed(undo) {
-                *(*h.buffers()).no_wait() -= 1;
-                super::ex_cmds_retired::no_write_message();
-                free(owned, h);
-                return id(h, 8);
-            }
-        }
-        if other {
-            *(*h.buffers()).no_wait() -= 1;
-        }
-        if set_mark {
-            crate::command::ex_docmd_retired::setpcmark();
-        }
-        let result = if !other {
-            if line != 0 {
-                (*cursor(&*h.operations())).line = line;
-            }
-            super::ex_cmds_retired::check_cursor_lnum(win(h));
-            crate::command::ex_docmd_retired::beginline(id(h, 11));
-            id(h, 9)
-        } else {
-            let flags = if super::ex_cmds_retired::buf_hide(buf(h)) {
-                id(h, 12)
-            } else {
-                0
-            } + if force { id(h, 13) } else { 0 };
-            if super::file_edit::do_ecmd(number, full, short, ptr::null_mut(), line, flags, win(h))
-                == 1
-            {
-                id(h, 10)
-            } else {
-                id(h, 7)
-            }
-        };
-        free(owned, h);
-        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        format_write_error_slice, getfile_ecmd_flags, is_invalid_ex_file_args, wnext_target_index,
+    };
+
+    #[test]
+    fn format_write_error_slice_handles_empty_normal_and_truncated_names() {
+        let mut buf = [0u8; 64];
+        let full = format_write_error_slice(
+            &mut buf,
+            b"E503: \"",
+            b"dir",
+            b"\" is not a file or writable device",
+        );
+        let msg = core::ffi::CStr::from_bytes_until_nul(&buf).expect("NUL-terminated");
+        assert_eq!(
+            msg.to_bytes(),
+            b"E503: \"dir\" is not a file or writable device"
+        );
+        assert_eq!(full, msg.to_bytes().len());
+
+        let mut deleted_buf = [0u8; 64];
+        format_write_error_slice(
+            &mut deleted_buf,
+            b"E143: Autocommands unexpectedly deleted new buffer ",
+            b"",
+            b"",
+        );
+        let deleted = core::ffi::CStr::from_bytes_until_nul(&deleted_buf).expect("NUL-terminated");
+        assert_eq!(
+            deleted.to_bytes(),
+            b"E143: Autocommands unexpectedly deleted new buffer "
+        );
+
+        let mut small = [0u8; 10];
+        let untruncated = format_write_error_slice(&mut small, b"E503: \"", b"abcdef", b"\"");
+        assert_eq!(untruncated, 14);
+        assert_eq!(small[9], 0);
+        assert_eq!(&small[..9], b"E503: \"ab");
+    }
+
+    #[test]
+    fn wnext_target_index_checks_second_command_byte_and_wraps() {
+        assert_eq!(wnext_target_index(b"wnext", 2, 3), 5);
+        assert_eq!(wnext_target_index(b"wn", 2, 1), 3);
+        assert_eq!(wnext_target_index(b"wprevious", 5, 2), 3);
+        assert_eq!(wnext_target_index(b"wNext", 5, 2), 3);
+        assert_eq!(wnext_target_index(b"", 5, 2), 3);
+        assert_eq!(wnext_target_index(b"wn", i32::MAX, 1), i32::MIN);
+    }
+
+    #[test]
+    fn is_invalid_ex_file_args_matches_addr_and_arg_rules() {
+        assert!(!is_invalid_ex_file_args(false, 0, 0));
+        assert!(!is_invalid_ex_file_args(true, 0, 0));
+        assert!(!is_invalid_ex_file_args(false, 1, 0));
+        assert!(is_invalid_ex_file_args(true, 1, 0));
+        assert!(is_invalid_ex_file_args(false, 1, 1));
+        assert!(is_invalid_ex_file_args(false, 2, 0));
+    }
+
+    #[test]
+    fn getfile_ecmd_flags_combines_hide_and_force_bits() {
+        assert_eq!(getfile_ecmd_flags(false, false), 0);
+        assert_eq!(getfile_ecmd_flags(true, false), 1);
+        assert_eq!(getfile_ecmd_flags(false, true), 8);
+        assert_eq!(getfile_ecmd_flags(true, true), 9);
     }
 }

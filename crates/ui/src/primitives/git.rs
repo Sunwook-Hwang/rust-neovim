@@ -99,41 +99,6 @@ pub fn parse_blame(output: &[u8]) -> Blame<'_> {
     result
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn label(raw: &[u8]) -> String {
-        status_text(parse_status(raw))
-    }
-    #[test]
-    fn parsed_status_retains_fields_for_a_custom_formatter() {
-        let raw = b"# branch.oid 9159cfa0\x00# branch.head (detached)\x001 M. other fields\0";
-        let status = parse_status(raw);
-        assert_eq!(status.branch, Some(b"(detached)".as_slice()));
-        assert_eq!(status.oid, Some(b"9159cfa0".as_slice()));
-        assert_eq!(status.xy, Some(b"M.".as_slice()));
-        assert_eq!(status_text(status), "[HEAD@9159cfa M.]");
-    }
-
-    #[test]
-    fn matches_clean_dirty_and_detached_status_text() {
-        assert_eq!(
-            label(b"# branch.oid 9159cfa0\0# branch.head trunk\0"),
-            "[trunk]"
-        );
-        assert_eq!(
-            label(b"# branch.oid 9159cfa0\0# branch.head (detached)\0? new\0"),
-            "[HEAD@9159cfa ??]"
-        );
-        assert_eq!(
-            label(b"# branch.oid (initial)\0# branch.head main\x001 .M other fields\0"),
-            "[main .M]"
-        );
-        assert_eq!(label(b"unrecognized\0"), "");
-    }
-}
-
 use std::{
     ffi::OsStr,
     fs::{self, File},
@@ -200,4 +165,39 @@ pub fn index_stamp(
         stamp.extend_from_slice(b":missing");
     }
     Some(stamp)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn label(raw: &[u8]) -> String {
+        status_text(parse_status(raw))
+    }
+    #[test]
+    fn parsed_status_retains_fields_for_a_custom_formatter() {
+        let raw = b"# branch.oid 9159cfa0\x00# branch.head (detached)\x001 M. other fields\0";
+        let status = parse_status(raw);
+        assert_eq!(status.branch, Some(b"(detached)".as_slice()));
+        assert_eq!(status.oid, Some(b"9159cfa0".as_slice()));
+        assert_eq!(status.xy, Some(b"M.".as_slice()));
+        assert_eq!(status_text(status), "[HEAD@9159cfa M.]");
+    }
+
+    #[test]
+    fn matches_clean_dirty_and_detached_status_text() {
+        assert_eq!(
+            label(b"# branch.oid 9159cfa0\0# branch.head trunk\0"),
+            "[trunk]"
+        );
+        assert_eq!(
+            label(b"# branch.oid 9159cfa0\0# branch.head (detached)\0? new\0"),
+            "[HEAD@9159cfa ??]"
+        );
+        assert_eq!(
+            label(b"# branch.oid (initial)\0# branch.head main\x001 .M other fields\0"),
+            "[main .M]"
+        );
+        assert_eq!(label(b"unrecognized\0"), "");
+    }
 }

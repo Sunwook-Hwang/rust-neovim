@@ -8,9 +8,7 @@
 //! - `live` -> live native handle count
 
 use core::cell::RefCell;
-use std::panic::{AssertUnwindSafe, catch_unwind};
 
-use crate::ffi::luajit::{State, lua_error, lua_pushlstring, lua_tolstring};
 use crate::script::native::{self, NativeAttach, NativeEvent, NativeResult};
 use crate::script::{BufUpdateEvent, ScriptFn};
 
@@ -58,7 +56,8 @@ fn recorder(panics: bool) -> native::NativeRef {
     })
 }
 
-fn run(cmd: &str) -> Result<String, String> {
+/// Executes one `vim._rvi_selftest(cmd)` command.
+pub fn run_command(cmd: &str) -> Result<String, String> {
     let words: Vec<&str> = cmd.split_whitespace().collect();
     match words.as_slice() {
         [
@@ -89,36 +88,5 @@ fn run(cmd: &str) -> Result<String, String> {
         ["log"] => Ok(LOG.with_borrow_mut(core::mem::take).join("\n")),
         ["live"] => Ok(native::live_count().to_string()),
         _ => Err(format!("unknown selftest command: {cmd}")),
-    }
-}
-
-/// `vim._rvi_selftest(cmd)`.
-///
-/// # Safety
-/// Called by Lua with a valid state.
-pub(crate) unsafe extern "C-unwind" fn nlua_rvi_selftest(l: *mut State) -> i32 {
-    let mut n = 0usize;
-    // SAFETY: argument 1 is read as a string and copied before any Lua call.
-    let cmd = unsafe {
-        let s = lua_tolstring(l, 1, &mut n);
-        if s.is_null() {
-            String::new()
-        } else {
-            String::from_utf8_lossy(core::slice::from_raw_parts(s, n)).into_owned()
-        }
-    };
-    let (ok, text) = match catch_unwind(AssertUnwindSafe(|| run(&cmd))) {
-        Ok(Ok(text)) => (true, text),
-        Ok(Err(text)) => (false, text),
-        Err(_) => (false, "selftest panicked".to_owned()),
-    };
-    // SAFETY: Lua copies the bytes; `text` is dropped before a possible `lua_error`.
-    unsafe { lua_pushlstring(l, text.as_ptr(), text.len()) };
-    drop(text);
-    if ok {
-        1
-    } else {
-        // SAFETY: no Rust value with a destructor is live in this frame.
-        unsafe { lua_error(l) }
     }
 }

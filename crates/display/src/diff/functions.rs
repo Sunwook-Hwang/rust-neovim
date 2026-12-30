@@ -1,17 +1,13 @@
 //! Vimscript access to diff filler counts and highlight IDs.
 use super::{
     inline::reovim_diff_find_change,
-    retired::diff_tabs,
-    status::{
-        Change, DiffLine, reovim_diff_change_parse, reovim_diff_check_fill,
-        reovim_diff_check_with_linestatus,
-    },
+    status::{line_state, reovim_diff_check_with_linestatus},
 };
-use crate::{
-    options::{field, load},
-    value::{Value, control::reovim_value_number, typval_retired::reovim_value_control_host},
-};
-use core::{ffi::c_void, ptr};
+use crate::value::{Value, ValueRef};
+use reovim_base::diff_store::DiffLine;
+use reovim_base::live_state::current_window;
+use reovim_base::typed_refs::LiveBuffer;
+use std::sync::Mutex;
 
 #[repr(C)]
 pub(super) struct Highlights {
@@ -21,6 +17,7 @@ pub(super) struct Highlights {
     pub(super) added_text: i32,
 }
 
+#[derive(Clone, Copy)]
 struct Cache {
     line: i32,
     tick: i64,
@@ -31,9 +28,7 @@ struct Cache {
     id: i32,
 }
 
-// Neovim evaluates these builtins on the editor thread. Access fields only
-// between calls into the editor, since a callback can invoke the builtin again.
-static mut CACHE: Cache = Cache {
+static CACHE: Mutex<Cache> = Mutex::new(Cache {
     line: 0,
     tick: 0,
     buffer: 0,
@@ -41,55 +36,57 @@ static mut CACHE: Cache = Cache {
     start: 0,
     end: 0,
     id: 0,
-};
+});
 
-unsafe fn tick(buf: *mut c_void) -> i64 {
-    unsafe {
-        (*field::<Value>(buf, crate::value::window::BUFFER_TICK_VALUE))
-            .data
-            .number
+/// The filler lines above `line` in the current window, with the block of the line lined up.
+fn filler_lines(line: i32) -> i32 {
+    if reovim_base::diff_state::diff_flags() & 1 == 0 {
+        return 0;
     }
+    current_window().map_or(0, |win| line_state(win, line, false).settled_fill)
 }
 
-pub(super) unsafe fn reovim_f_diff_filler(args: *const Value, ret: *mut Value) {
-    unsafe {
-        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args);
-        (*ret).data.number =
-            i64::from(reovim_diff_check_fill(*diff_tabs().windows().current_win(), line).max(0));
-    }
+/// nvim's `MAX` asks its whole question twice: the answer is from after the first one lined the
+/// block up, and an argument that is no line number is reported twice.
+pub fn f_diff_filler(args: &[Value], ret: &mut Value) {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]);
+    let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]);
+    ret.set_number(i64::from(filler_lines(line)));
 }
 
-pub(super) unsafe fn reovim_f_diff_hl_id(
-    args: *const Value,
-    ret: *mut Value,
-    hl: &Highlights,
-    simple: *mut Change,
-) {
-    unsafe {
-        let tabs = diff_tabs();
-        let w = tabs.windows();
-        let cached = *tabs.flags & (0x8000 | 0x10000) == 0;
-        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
-        let mut result: DiffLine = core::mem::zeroed();
-        let c = &raw mut CACHE;
+pub(super) fn reovim_f_diff_hl_id(args: &[Value], ret: &mut Value, hl: &Highlights) {
+    {
+        let flags = reovim_base::diff_state::diff_flags();
+        let cached = flags & (0x8000 | 0x10000) == 0;
+        let line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]).max(0);
+        let mut result = DiffLine::default();
+        let mut c = *CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cur_buf = crate::value::window::host::curbuf_live();
+        let cur_tick = cur_buf.map_or(0, LiveBuffer::changedtick);
+        let cur_num = cur_buf.map_or(0, LiveBuffer::number);
         if !cached
-            || line != (*c).line
-            || tick(*w.current_buf()) != (*c).tick
-            || load::<i32>(*w.current_buf(), crate::value::window::BUF_NUMBER) != (*c).buffer
-            || *tabs.flags != (*c).flags
+            || line != c.line
+            || cur_tick != c.tick
+            || cur_num != c.buffer
+            || flags != c.flags
         {
-            let mut status = 0;
-            reovim_diff_check_with_linestatus(*w.current_win(), line, &mut status);
-            (*c).id = match status {
+            let status = crate::value::window::host::curwin_live()
+                .map_or(0, |win| reovim_diff_check_with_linestatus(win, line).1);
+            c.id = match status {
                 -1 => {
-                    (*c).start = i32::MAX;
-                    (*c).end = -1;
-                    if reovim_diff_find_change(*w.current_win(), line, &mut result, simple) {
+                    c.start = i32::MAX;
+                    c.end = -1;
+                    if let Some(win) = crate::value::window::host::curwin_live() {
+                        result = reovim_diff_find_change(win, line);
+                    }
+                    if result.added {
                         hl.added
                     } else {
-                        if cached && result.count > 0 {
-                            (*c).start = (*result.changes).start[result.slot as usize];
-                            (*c).end = (*result.changes).end[result.slot as usize];
+                        if cached && let Some(change) = result.changes().first() {
+                            c.start = change.start[result.slot];
+                            c.end = change.end[result.slot];
                         }
                         hl.changed
                     }
@@ -98,43 +95,39 @@ pub(super) unsafe fn reovim_f_diff_hl_id(
                 _ => 0,
             };
             if cached {
-                (*c).line = line;
-                (*c).tick = tick(*w.current_buf());
-                (*c).buffer = load(*w.current_buf(), crate::value::window::BUF_NUMBER);
-                (*c).flags = *tabs.flags;
+                c.line = line;
+                c.tick = cur_tick;
+                c.buffer = cur_num;
+                c.flags = flags;
             }
         }
-        if (*c).id == hl.changed || (*c).id == hl.text {
-            let col = (reovim_value_number(&raw const reovim_value_control_host, args.add(1))
-                as i32)
-                .wrapping_sub(1);
+        if c.id == hl.changed || c.id == hl.text {
+            let col = (ValueRef::from_value(&args[1]).number_or_zero() as i32).wrapping_sub(1);
             if cached {
-                (*c).id = if col >= (*c).start && col < (*c).end {
+                c.id = if col >= c.start && col < c.end {
                     hl.text
                 } else {
                     hl.changed
                 };
             } else {
-                (*c).id = hl.changed;
-                for i in 0..result.count as usize {
-                    let change = &*result.changes.add(i);
-                    let added = reovim_diff_change_parse(
-                        &result,
-                        change,
-                        &raw mut (*c).start,
-                        &raw mut (*c).end,
-                        ptr::eq(change, simple),
-                    );
-                    if col >= (*c).start && col < (*c).end {
-                        (*c).id = if added { hl.added_text } else { hl.text };
+                c.id = hl.changed;
+                for change in result.changes() {
+                    let bounds = result.bounds(change);
+                    c.start = bounds.start;
+                    c.end = bounds.end;
+                    if col >= c.start && col < c.end {
+                        c.id = if bounds.added { hl.added_text } else { hl.text };
                         break;
                     }
-                    if col < (*c).start {
+                    if col < c.start {
                         break;
                     }
                 }
             }
         }
-        (*ret).data.number = i64::from((*c).id);
+        *CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = c;
+        ret.set_number(i64::from(c.id));
     }
 }

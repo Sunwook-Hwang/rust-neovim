@@ -6,7 +6,13 @@
 
 #![allow(dead_code)]
 
+pub mod api_build;
+pub mod api_node;
 pub mod api_object;
+pub mod api_own;
+pub mod api_value;
+pub mod bridge_value;
+pub mod keyset;
 pub mod lua_abi;
 pub mod native;
 
@@ -14,6 +20,7 @@ use core::fmt;
 
 #[cfg_attr(test, allow(unused_imports))]
 use crate::upcalls as lua;
+pub use api_own::lua_call::{Call, Keep, LUA_NOREF, LuaCallback, LuaCommand, RestoredScript};
 #[allow(unused_imports)]
 pub use native::{
     AutocmdEvent, BufUpdateEvent, NativeAttach, NativeEvent, NativeRef, NativeResult,
@@ -32,22 +39,6 @@ pub const CALLBACK_LUA: i32 = 3;
 pub const CALLBACK_NATIVE: i32 = 5;
 
 impl ScriptEngine {
-    /// The engine of a script `Callback` kind (3, 5).
-    pub fn from_callback_kind(kind: i32) -> Option<Self> {
-        match kind {
-            CALLBACK_LUA => Some(Self::Lua),
-            CALLBACK_NATIVE => Some(Self::Native),
-            _ => None,
-        }
-    }
-
-    pub fn callback_kind(self) -> i32 {
-        match self {
-            Self::Lua => CALLBACK_LUA,
-            Self::Native => CALLBACK_NATIVE,
-        }
-    }
-
     /// Message prefix for errors raised by callbacks of this engine.
     pub fn callback_prefix(self) -> &'static str {
         match self {
@@ -264,14 +255,11 @@ mod lua_refs {
     use super::{Object, ScriptError, lua};
 
     pub fn copy(id: i32) -> i32 {
-        // SAFETY: Lua refs are registry indices of the editor's global state; copying
-        // pushes and re-references the same value.
-        unsafe { lua::api_new_luaref(id) }
+        lua::api_new_luaref(id)
     }
 
     pub fn free(id: i32) {
-        // SAFETY: as `copy`; `luaL_unref` ignores the `LUA_NOREF`/`LUA_REFNIL` sentinels.
-        unsafe { lua::api_free_luaref(id) }
+        lua::api_free_luaref(id);
     }
 
     pub fn call(id: i32, args: &[Object]) -> Result<Object, ScriptError> {
@@ -297,9 +285,7 @@ mod lua_refs {
 /// Whether deferred-unsafe work may run now: false inside any fast callback (Lua luv,
 /// native uv). Same rule as `vim.in_fast_event()`.
 pub fn is_deferred_safe() -> bool {
-    // SAFETY: the counter is a main-thread global only touched through `FastCallbackGuard`
-    // and Lua's own `fast_call`.
-    unsafe { (&raw const lua_abi::in_fast_callback).read() == 0 }
+    lua_abi::in_fast_callback.load(core::sync::atomic::Ordering::Relaxed) == 0
 }
 
 /// Marks a fast (uv) callback for its lifetime: raises the counter Lua's `fast_call`
@@ -310,11 +296,7 @@ pub struct FastCallbackGuard {
 
 impl FastCallbackGuard {
     pub fn enter() -> Self {
-        // SAFETY: main-thread global; paired with the decrement in `drop`.
-        unsafe {
-            let counter = &raw mut lua_abi::in_fast_callback;
-            *counter = (*counter).wrapping_add(1);
-        }
+        lua_abi::in_fast_callback.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
         Self {
             _not_send: core::marker::PhantomData,
         }
@@ -323,11 +305,7 @@ impl FastCallbackGuard {
 
 impl Drop for FastCallbackGuard {
     fn drop(&mut self) {
-        // SAFETY: undoes the increment of `enter`.
-        unsafe {
-            let counter = &raw mut lua_abi::in_fast_callback;
-            *counter = (*counter).wrapping_sub(1);
-        }
+        lua_abi::in_fast_callback.fetch_sub(1, core::sync::atomic::Ordering::Relaxed);
     }
 }
 
@@ -368,10 +346,10 @@ pub fn queue_error(prefix: &str, message: &str) {
 
 #[cfg(not(test))]
 fn emit_error(text: String) {
-    // SAFETY: the message core copies `text` into its own buffer before returning.
-    unsafe {
-        crate::message::semsg_multiline_bytes(c"lua_error".as_ptr().cast(), text.as_bytes());
-    }
+    crate::message::semsg_multiline_bytes(
+        reovim_base::message_kind::MessageKind::LuaError,
+        text.as_bytes(),
+    );
 }
 
 // Unit tests cannot link the message core; they collect reports instead.
@@ -387,32 +365,12 @@ fn queue_main(text: String) {
 
 #[cfg(not(test))]
 fn queue_main(text: String) {
-    let text = Box::new(text);
-    let mut argv = [core::ptr::null_mut::<core::ffi::c_void>(); 10];
-    argv[0] = Box::into_raw(text).cast();
-    let event = crate::event::multiqueue::Event {
-        handler: Some(queued_error_event),
-        argv,
-    };
-    // SAFETY: `main_loop.events` is the main queue, initialised before any callback can
-    // run; the event owns the boxed text and `queued_error_event` frees it.
-    unsafe {
-        let events = *(&raw const crate::startup::globals_retired::main_loop)
-            .cast::<u8>()
-            .add(crate::event::runtime::LOOP_EVENTS)
-            .cast::<*mut crate::event::multiqueue::Queue>();
-        crate::event::multiqueue::entry_multiqueue_put_event(events, event);
-    }
-}
-
-#[cfg(not(test))]
-unsafe extern "C" fn queued_error_event(argv: *mut *mut core::ffi::c_void) {
-    // SAFETY: argv[0] is the `Box<String>` leaked by `queue_error`; it is taken once.
-    let text = unsafe { Box::from_raw((*argv).cast::<String>()) };
-    // SAFETY: as `report_error`.
-    unsafe {
-        crate::message::semsg_multiline_bytes(c"lua_error".as_ptr().cast(), text.as_bytes());
-    }
+    crate::event::loop_state::queue(move || {
+        crate::message::semsg_multiline_bytes(
+            reovim_base::message_kind::MessageKind::LuaError,
+            text.as_bytes(),
+        );
+    });
 }
 
 /// Serializes unit tests that read or mutate the process-global `in_fast_callback` counter.

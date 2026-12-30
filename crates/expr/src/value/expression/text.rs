@@ -2,483 +2,453 @@
 use super::*;
 #[path = "text_retired.rs"]
 pub mod retired;
-use crate::ffi::libc_ext::{strnlen, strrchr, strtoimax};
-use crate::unicode::reovim_utf_char2bytes as char_bytes;
-use crate::utf8::{reovim_utf_ptr2char as code, reovim_utf_ptr2len as char_len};
-#[repr(C)]
-pub struct StringBuilder {
-    size: usize,
-    capacity: usize,
-    items: *mut u8,
-}
-#[repr(C)]
-pub struct TextHost(pub u8);
-impl TextHost {
-    #[inline(always)]
-    fn expression(&self) -> *const ExpressionHost {
-        &raw const crate::value::expression::reovim_expression_host
-    }
-    #[inline(always)]
-    pub fn chartab(&self) -> *mut u8 {
-        (&raw mut retired::G_CHARTAB).cast()
-    }
-    #[inline(always)]
-    pub fn initialized(&self) -> *mut bool {
-        &raw mut retired::CHARTAB_INITIALIZED
-    }
-    #[inline(always)]
-    pub fn translate_buf(&self) -> *mut u8 {
-        (&raw mut retired::TRANSCHAR_CHARBUF).cast()
-    }
-}
-struct TextFrame<'a> {
-    host: &'a TextHost,
-    expression: ExpressionFrame<'a>,
-}
-impl std::ops::Deref for TextFrame<'_> {
-    type Target = TextHost;
-    fn deref(&self) -> &TextHost {
-        self.host
-    }
-}
-impl TextFrame<'_> {
+use crate::ffi::libc_ext::strtoimax;
+use crate::format::format_type_bytes;
+use crate::message::{FormatArg, semsg_fmt};
+use crate::unicode::{CHARTAB, CharTable};
+pub use host::*;
+use reovim_base::typed_refs::{LiveBuffer, buffer_file_format};
+pub mod host {
+    use super::*;
+
     #[inline]
-    unsafe fn values(&self) -> &ValueHost {
-        unsafe { values(&self.expression) }
+    pub(crate) fn display_width(a0: i32, a1: &core::ffi::CStr) -> i32 {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(a0, a1)
     }
-    #[inline(always)]
-    unsafe fn translation_step(&self, p: *const u8) -> (usize, i32) {
-        // The caller supplies a nonempty terminated string. Reuse the first
-        // decode for cluster traversal and the subsequent printability test.
-        unsafe {
-            if *p < 128 && *p.add(1) < 128 && !(*p == b'\r' && *p.add(1) == b'\n') {
-                return (1, i32::from(*p));
-            }
-            if *p >= 128 && !(0xc0..=0xfd).contains(&*p) {
-                return (1, i32::from(*p));
-            }
-            self.translation_cluster(p)
-        }
-    }
-    #[inline(never)]
-    unsafe fn translation_cluster(&self, p: *const u8) -> (usize, i32) {
-        unsafe {
-            let first = crate::render::decode_bounded(p, usize::MAX).unwrap();
-            let len = crate::grapheme::decoded_cluster::<false>(
-                p,
-                usize::MAX,
-                first,
-                crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-                *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-                    && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
-            );
-            (len, first.1)
-        }
-    }
-    #[inline]
-    unsafe fn step(&self, p: *const u8, combining: bool) -> usize {
-        unsafe {
-            if combining {
-                cluster(&self.expression, p)
-            } else {
-                char_len(p) as usize
-            }
-        }
-    }
-}
-macro_rules! text {
-    ($name:ident, ($e:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments, unused_variables)]
-        unsafe fn $name($e: &TextFrame<'_>, $($arg: $ty),*) -> $ret $body
-    };
 }
 
-text!(concat_str, (e, a: *const u8, b: *const u8) -> *mut u8, {
-    unsafe {
-        let n = garray::string_len(a);
-        let m = garray::string_len(b);
-        let out = crate::allocation::xmalloc(n + m + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(a, out, n);
-        ptr::copy_nonoverlapping(b, out.add(n), m + 1);
-        out
+#[inline(always)]
+fn translation_step(bytes: &[u8]) -> (usize, i32) {
+    let first = bytes[0];
+    if first < 128 {
+        if bytes.len() == 1 || (bytes[1] < 128 && !(first == b'\r' && bytes[1] == b'\n')) {
+            return (1, i32::from(first));
+        }
+    } else if !(0xc0..=0xfd).contains(&first) {
+        return (1, i32::from(first));
     }
-});
-text!(strcase_save, (e, source: *const u8, upper: bool) -> *mut u8, {
-    unsafe {
-        let mut capacity = garray::string_len(source);
-        let mut out = crate::allocation::xmalloc(capacity + 1).cast::<u8>();
-        let mut p = source;
-        let mut used = 0;
-        while *p != 0 {
-            let (step, c) = crate::utf8::decode_with_length(p);
-            let c = if upper { retired::mb_toupper(c) } else { retired::mb_tolower(c) };
-            let n = match c {
-                ..=0x7f => 1,
-                0x80..=0x7ff => 2,
-                0x800..=0xffff => 3,
-                0x1_0000..=0x1f_ffff => 4,
-                0x20_0000..=0x3ff_ffff => 5,
-                _ => 6,
-            };
-            if used + n > capacity {
-                capacity = (used + n).max(capacity.saturating_add(capacity / 2));
-                out = crate::value::expression::evaluator::retired::hosts::xrealloc(out.cast(), capacity + 1).cast();
-            }
-            char_bytes(c, out.add(used));
-            used += n;
-            p = p.add(step);
-        }
-        *out.add(used) = 0;
-        out
+    translation_cluster(bytes)
+}
+
+#[inline(never)]
+fn translation_cluster(bytes: &[u8]) -> (usize, i32) {
+    let Some(first) = crate::render::decode_bounded_slice(bytes) else {
+        return (1, i32::from(bytes[0]));
+    };
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let len = crate::grapheme::cluster_len(bytes, arabic);
+    (len, first.1)
+}
+
+#[inline]
+fn step_slice(bytes: &[u8], combining: bool) -> usize {
+    if bytes.is_empty() {
+        return 0;
     }
-});
-text!(tv_nr, (e, args: *mut Value, index: *mut i32) -> i64, {
-    unsafe {
-        let tv = args.offset((*index - 1) as isize);
-        if (*tv).kind == UNKNOWN {
-            (crate::value::typval_retired::reovim_value_message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
-            return 0;
-        }
-        *index += 1;
-        let mut error = false;
-        let n = value_number(e.values(), tv, &mut error);
-        if error { 0 } else { n }
+    if combining {
+        translation_step(bytes).0
+    } else {
+        scanned_codepoint_length_bytes(bytes)
     }
-});
-text!(tv_str, (e, args: *mut Value, index: *mut i32, owned: *mut *mut u8) -> *const u8, {
-    unsafe {
-        let tv = args.offset((*index - 1) as isize);
-        if (*tv).kind == UNKNOWN {
-            (crate::value::typval_retired::reovim_value_message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
-            return ptr::null();
-        }
-        *index += 1;
-        if matches!((*tv).kind, STRING | NUMBER) {
-            *owned = ptr::null_mut();
-            retired::tv_get_string_chk(tv)
-        } else {
-            *owned = retired::encode_tv2echo(tv, ptr::null_mut());
-            *owned
-        }
+}
+
+#[inline]
+fn alloc_nul_terminated(bytes: &[u8]) -> *mut u8 {
+    reovim_base::c_memory::text(bytes)
+}
+
+/// Pure Safe Rust encoded byte length of a Vim/UTF-8 codepoint (`utf_char2len`).
+#[inline]
+pub fn utf8_char_byte_len(c: i32) -> usize {
+    match c {
+        ..=0x7f => 1,
+        0x80..=0x7ff => 2,
+        0x800..=0xffff => 3,
+        0x1_0000..=0x1f_ffff => 4,
+        0x20_0000..=0x3ff_ffff => 5,
+        _ => 6,
     }
-});
-text!(tv_ptr, (e, args: *const Value, index: *mut i32) -> *const c_void, {
-    unsafe {
-        let tv = args.offset((*index - 1) as isize);
-        if (*tv).kind == UNKNOWN {
-            (crate::value::typval_retired::reovim_value_message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
-            return ptr::null();
-        }
-        *index += 1;
-        (*tv).data.pointer
+}
+
+/// Appends `c`, which mostly has two bytes: then they are stored without a copy of unknown length.
+#[inline]
+fn push_letter(out: &mut Vec<u8>, c: i32) {
+    if let 0x80..0x800 = c {
+        out.extend_from_slice(&[0xc0 | (c >> 6) as u8, 0x80 | (c & 0x3f) as u8]);
+    } else {
+        out.extend_from_slice(super::safe_tv::encode_utf_char(c, &mut [0; 7]));
     }
-});
-text!(tv_float, (e, args: *const Value, index: *mut i32) -> f64, {
-    unsafe {
-        let tv = args.offset((*index - 1) as isize);
-        if (*tv).kind == UNKNOWN {
-            (crate::value::typval_retired::reovim_value_message)(c"E766: Insufficient arguments for printf()".as_ptr().cast());
-            return 0.0;
-        }
-        *index += 1;
-        match (*tv).kind {
-            FLOAT => (*tv).data.float,
-            NUMBER => (*tv).data.number as f64,
-            _ => {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E807: Expected Float argument for printf()"
-                        .as_ptr()
-                        .cast(),
-                );
-                0.0
-            }
-        }
-    }
-});
-text!(format_typename, (e, spec: *const u8) -> *mut u8, {
-    unsafe {
-        let kind = crate::format::reovim_text_format_type(spec);
-        retired::text_gettext(*retired::TYPE_NAMES.as_ptr().cast::<*const u8>().offset((kind + 1) as isize))
-    }
-});
-text!(adjust_types, (e, types: *mut *mut *const u8, arg: i32, count: *mut i32, spec: *const u8) -> i32, {
-    unsafe {
-        if arg <= 0 {
-            retired::text_format_error(0, arg, spec, ptr::null());
-            return 0;
-        }
-        if (*types).is_null() || *count < arg {
-            let n = arg as usize * size_of::<*const u8>();
-            let new = if (*types).is_null() {
-                crate::allocation::xcalloc(arg as usize, size_of::<*const u8>())
+}
+
+/// `strcase_save()`, for tolower() and toupper().
+pub fn strcase_bytes(source: &[u8], upper: bool) -> Vec<u8> {
+    /// 'casemap' has "internal": letters behind ASCII do not depend on the locale.
+    const CMP_INTERNAL: u32 = 1;
+    /// 'casemap' has "keepascii": ASCII letters do not depend on the locale.
+    const CMP_KEEP_ASCII: u32 = 2;
+    let flags = reovim_base::editor_globals::CMP_FLAGS.get();
+    let internal = flags & CMP_INTERNAL != 0;
+    let map_char = |c: i32| match (internal && c >= 0x80, upper) {
+        (true, true) => reovim_base::utf8proc::toupper(c),
+        (true, false) => reovim_base::utf8proc::tolower(c),
+        (false, true) => retired::mb_toupper(c),
+        (false, false) => retired::mb_tolower(c),
+    };
+    let keep_ascii = flags & CMP_KEEP_ASCII != 0;
+    let mut out = Vec::with_capacity(source.len());
+    // `source[copied..at]` is the same in the result and not in `out` yet.
+    let (mut copied, mut at) = (0, 0);
+    while at < source.len() {
+        let rest = &source[at..];
+        if keep_ascii && rest[0].is_ascii() {
+            let run = crate::text_unicode::ascii_run_bytes(rest);
+            at += run;
+            out.extend_from_slice(&source[copied..at]);
+            copied = at;
+            let start = out.len() - run;
+            if upper {
+                out[start..].make_ascii_uppercase();
             } else {
-                crate::value::expression::evaluator::retired::hosts::xrealloc((*types).cast(), n)
+                out[start..].make_ascii_lowercase();
             }
-            .cast::<*const u8>();
-            if !(*types).is_null() {
-                for i in *count..arg {
-                    *new.add(i as usize) = ptr::null();
-                }
-            }
-            *types = new;
-            *count = arg;
+            continue;
         }
-        let old = *(*types).add((arg - 1) as usize);
-        if !old.is_null() {
-            if *old == b'*' || *spec == b'*' {
-                let p = if *spec == b'*' { old } else { spec };
-                if !matches!(*p, b'*' | b'd' | b'i') {
-                    retired::text_format_error(1, arg, format_typename(e, old), format_typename(e, spec));
-                    return 0;
-                }
-            } else if crate::format::reovim_text_format_type(old) != crate::format::reovim_text_format_type(spec) {
-                retired::text_format_error(2, arg, format_typename(e, spec), format_typename(e, old));
-                return 0;
+        if internal && matches!(rest, [0xc2..=0xdf, 0x80..=0xbf, ..]) {
+            out.extend_from_slice(&source[copied..at]);
+            while let Some(&[lead @ 0xc2..=0xdf, next @ 0x80..=0xbf]) = source[at..].first_chunk() {
+                let c = i32::from(lead & 0x1f) << 6 | i32::from(next & 0x3f);
+                push_letter(&mut out, map_char(c));
+                at += 2;
             }
+            copied = at;
+            continue;
         }
-        *(*types).add((arg - 1) as usize) = spec;
-        1
+        let (step, c) = crate::utf8::decode_with_length_slice(rest);
+        let mapped = map_char(c);
+        // A single byte can be an illegal one, and a longer form than needed gets short.
+        if mapped != c || step == 1 || step != reovim_base::unicode::char_encoded_len(c) {
+            let mut buf = [0u8; 7];
+            out.extend_from_slice(&source[copied..at]);
+            out.extend_from_slice(super::safe_tv::encode_utf_char(mapped, &mut buf));
+            copied = at + step;
+        }
+        at += step;
     }
-});
-text!(format_overflow_error, (e, start: *const u8) -> (), {
-    unsafe {
-        let mut p = start;
-        while (*p).is_ascii_digit() {
-            p = p.add(1);
-        }
-        retired::text_format_error(3, p.offset_from(start) as i32, start, ptr::null());
+    out.extend_from_slice(&source[copied..]);
+    out
+}
+
+const FMT_TYPE_NAMES: [&core::ffi::CStr; 14] = [
+    c"unknown",
+    c"int",
+    c"long int",
+    c"long long int",
+    c"signed size_t",
+    c"unsigned int",
+    c"unsigned long int",
+    c"unsigned long long int",
+    c"size_t",
+    c"pointer",
+    c"percent",
+    c"char",
+    c"string",
+    c"float",
+];
+
+fn format_typename(kind: i32) -> &'static core::ffi::CStr {
+    let idx = usize::try_from(kind + 1)
+        .unwrap_or(0)
+        .min(FMT_TYPE_NAMES.len() - 1);
+    FMT_TYPE_NAMES[idx]
+}
+
+#[inline]
+fn leading_ascii_digits(bytes: &[u8]) -> usize {
+    bytes.iter().take_while(|b| b.is_ascii_digit()).count()
+}
+
+/// Reports a `printf()` width, precision or position that is too large; `at` starts with its digits.
+pub(super) fn printf_width_error(at: &[u8]) {
+    semsg_fmt(
+        c"E1510: Value too large: %s",
+        &[FormatArg::Bytes(&at[..leading_ascii_digits(at)])],
+    );
+}
+pub use reovim_base::text::strrep_bytes;
+
+/// Pure Safe Rust byte-index lookup for `byteidx()` / `byteidxcomp()`.
+fn byteidx_bytes(
+    bytes: &[u8],
+    mut idx: i64,
+    utf16: bool,
+    count_combining: bool,
+    step_cluster: impl Fn(&[u8]) -> usize,
+) -> i64 {
+    if idx < 0 {
+        return -1;
     }
-});
-text!(strrep, (e, source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8, {
-    unsafe {
-        let n = garray::string_len(needle);
-        let first = strstr(source, needle);
-        if first.is_null() {
-            return ptr::null_mut();
-        }
-        let m = garray::string_len(replacement);
-        if n == 1 && m == 1 {
-            let len = garray::string_len(source);
-            let out = duplicate(e.values(), source, len);
-            let offset = first.offset_from(source) as usize;
-            *out.add(offset) = *replacement;
-            crate::text::reovim_text_memsub(out.add(offset + 1), *needle as _, *replacement as _, len - offset - 1);
-            return out;
-        }
-        let mut p = first.add(n).cast_const();
-        let mut count = 1usize;
-        loop {
-            p = strstr(p, needle);
-            if p.is_null() {
-                break;
-            }
-            count += 1;
-            p = p.add(n);
-        }
-        let source_len = garray::string_len(source);
-        let len = source_len.wrapping_add(count.wrapping_mul(m.wrapping_sub(n)));
-        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        let mut d = out;
-        p = source;
-        loop {
-            let found = strstr(p, needle);
-            if found.is_null() {
-                break;
-            }
-            let prefix = found.offset_from(p) as usize;
-            ptr::copy_nonoverlapping(p, d, prefix);
-            d = d.add(prefix);
-            ptr::copy_nonoverlapping(replacement, d, m + 1);
-            d = d.add(m);
-            p = found.add(n);
-        }
-        ptr::copy_nonoverlapping(p, d, source_len - p.offset_from(source) as usize + 1);
-        out
+    let mut pos = 0usize;
+    if count_combining && idx >= 32 && bytes.first().is_some_and(|&b| b < 128) {
+        let limit = usize::try_from(idx).unwrap_or(usize::MAX).min(bytes.len());
+        let ascii = crate::text_unicode::ascii_run_bytes(&bytes[..limit]);
+        pos += ascii;
+        idx -= ascii as i64;
     }
-});
-text!(byteidx_common, (e, args: *mut Value, ret: *mut Value, count_combining: bool) -> (), {
-    unsafe {
-        (*ret).data.number = -1;
-        let s = retired::tv_get_string_chk(args);
-        let mut idx = value_number(e.values(), args.add(1), ptr::null_mut());
-        if s.is_null() || idx < 0 {
-            return;
-        }
-        let mut utf16 = 0;
-        if (*args.add(2)).kind != UNKNOWN {
-            let mut error = false;
-            utf16 = retired::tv_get_bool_chk(args.add(2), &mut error);
-            if error {
-                return;
+    if idx > 8 && utf16 && count_combining && bytes.get(pos).is_some_and(|&b| b < 0xf0) {
+        while idx > 0 {
+            let rest = &bytes[pos..];
+            if rest.is_empty() {
+                return -1;
             }
-            if !(0..=1).contains(&utf16) {
-                (crate::value::typval_retired::reovim_value_number_error)(
-                    c"E1023: Using a Number as a Bool: %d".as_ptr().cast(),
-                    utf16,
-                );
-                return;
-            }
-        }
-        let mut p = s;
-        if count_combining && idx >= 32 && *p < 128 {
-            let available = strnlen(p.cast(), usize::try_from(idx).unwrap_or(usize::MAX));
-            let ascii = crate::text_unicode::ascii_run(p, available);
-            p = p.add(ascii);
-            idx -= ascii as i64;
-        }
-        if idx > 8 && utf16 != 0 && count_combining && *p < 0xf0 {
-            while idx > 0 {
-                if *p == 0 {
-                    return;
-                }
-                let len = char_len(p) as usize;
-                if *p >= 0xf0 && code(p) > 0xffff {
-                    idx -= 1;
-                }
-                if idx > 0 {
-                    p = p.add(len);
-                }
+            let (len, ch) = crate::utf8::decode_with_length_slice(rest);
+            if rest[0] >= 0xf0 && ch > 0xffff {
                 idx -= 1;
             }
-            (*ret).data.number = p.offset_from(s) as i64;
-            return;
-        }
-        while idx > 0 {
-            if *p == 0 {
-                return;
-            }
-            let len = e.step(p, !count_combining);
-            if utf16 != 0 {
-                if code(p) > 0xffff {
-                    idx -= 1;
-                }
-                if idx > 0 {
-                    p = p.add(len);
-                }
-            } else {
-                p = p.add(len);
+            if idx > 0 {
+                pos += len;
             }
             idx -= 1;
         }
-        (*ret).data.number = p.offset_from(s) as i64;
+        return pos as i64;
     }
-});
-text!(f_charidx, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        (*ret).data.number = -1;
-        let ex = &e.expression;
-        if tv_check_for_string_arg(ex, args, 0) == 0
-            || tv_check_for_number_arg(ex, args, 1) == 0
-            || tv_check_for_opt_bool_arg(ex, args, 2) == 0
-            || ((*args.add(2)).kind != UNKNOWN && tv_check_for_opt_bool_arg(ex, args, 3) == 0)
-        {
-            return;
+    while idx > 0 {
+        let rest = &bytes[pos..];
+        if rest.is_empty() {
+            return -1;
         }
-        let s = retired::tv_get_string_chk(args);
-        let mut idx = value_number(e.values(), args.add(1), ptr::null_mut());
-        if s.is_null() || idx < 0 {
-            return;
-        }
-        let countcc =
-            (*args.add(2)).kind != UNKNOWN && retired::tv_get_bool_chk(args.add(2), ptr::null_mut()) != 0;
-        let utf16 = (*args.add(2)).kind != UNKNOWN
-            && (*args.add(3)).kind != UNKNOWN
-            && retired::tv_get_bool_chk(args.add(3), ptr::null_mut()) != 0;
-        if utf16 && countcc {
-            let mut p = s;
-            let mut count = 0i32;
-            while idx >= 0 {
-                if *p == 0 {
-                    if idx == 0 {
-                        (*ret).data.number = i64::from(count);
-                    }
-                    return;
-                }
-                let (len, character) = if *p < 0xe0 {
-                    crate::utf8::decode_with_length(p)
-                } else {
-                    (char_len(p) as usize, code(p))
-                };
-                idx -= 1 + i64::from(character > 0xffff);
-                p = p.add(len);
-                count = count.wrapping_add(1);
-            }
-            (*ret).data.number = i64::from(if count > 0 { count - 1 } else { 0 });
-            return;
-        }
-        let mut p = s;
-        let mut count = 0i32;
-        while if utf16 {
-            idx >= 0
+        let len = if count_combining {
+            scanned_codepoint_length_bytes(rest)
         } else {
-            p.offset_from(s) as i64 <= idx
-        } {
-            if *p == 0 {
-                if if utf16 {
-                    idx == 0
-                } else {
-                    p.offset_from(s) as i64 == idx
-                } {
-                    (*ret).data.number = i64::from(count);
-                }
-                return;
-            }
-            let len = e.step(p, !countcc);
-            if utf16 {
+            step_cluster(rest)
+        };
+        if utf16 {
+            let (_, ch) = crate::utf8::decode_with_length_slice(rest);
+            if ch > 0xffff {
                 idx -= 1;
-                if code(p) > 0xffff {
-                    idx -= 1;
-                }
             }
-            p = p.add(len);
+            if idx > 0 {
+                pos += len;
+            }
+        } else {
+            pos += len;
+        }
+        idx -= 1;
+    }
+    pos as i64
+}
+
+pub fn reovim_byteidx_common(args: &mut [Value], ret: &mut Value, count_combining: bool) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    let text = args.first().and_then(safe_tv::get_string_checked);
+    let index = args.get(1).map(safe_tv::number_or_minus_one);
+    let (Some(s), Some(idx)) = (text, index) else {
+        return;
+    };
+    if idx < 0 {
+        return;
+    }
+    let mut utf16 = false;
+    if let Some(arg2) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
+        let (val, error) = safe_tv::get_bool_checked(arg2);
+        if error {
+            return;
+        }
+        if !(0..=1).contains(&val) {
+            safe_tv::emit_number_error(c"E1023: Using a Number as a Bool: %d", val);
+            return;
+        }
+        utf16 = val != 0;
+    }
+    safe_tv::set_number(
+        ret,
+        byteidx_bytes(s.to_bytes(), idx, utf16, count_combining, |rest| {
+            step_slice(rest, true)
+        }),
+    );
+}
+
+/// Pure Safe Rust `charidx(expr, idx[, countcc[, utf16]])`.
+fn charidx_bytes(
+    bytes: &[u8],
+    mut idx: i64,
+    countcc: bool,
+    utf16: bool,
+    step_cluster: impl Fn(&[u8]) -> usize,
+) -> i64 {
+    if idx < 0 {
+        return -1;
+    }
+    if utf16 && countcc {
+        let mut pos = 0usize;
+        let mut count = 0i32;
+        while idx >= 0 {
+            if pos >= bytes.len() {
+                return if idx == 0 { i64::from(count) } else { -1 };
+            }
+            let (len, ch) = crate::utf8::decode_with_length_slice(&bytes[pos..]);
+            idx -= 1 + i64::from(ch > 0xffff);
+            pos += len;
             count = count.wrapping_add(1);
         }
-        (*ret).data.number = i64::from(if count > 0 { count - 1 } else { 0 });
+        return i64::from(if count > 0 { count - 1 } else { 0 });
     }
-});
-text!(f_str2nr, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let mut base = 10;
-        let mut flags = 0;
-        if (*args.add(1)).kind != UNKNOWN {
-            base = value_number(e.values(), args.add(1), ptr::null_mut()) as i32;
-            if !matches!(base, 2 | 8 | 10 | 16) {
-                (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());
-                return;
-            }
-            if (*args.add(2)).kind != UNKNOWN && retired::tv_get_bool_chk(args.add(2), ptr::null_mut()) != 0 {
-                flags |= 16;
-            }
+    let mut pos = 0usize;
+    let mut count = 0i32;
+    while if utf16 { idx >= 0 } else { (pos as i64) <= idx } {
+        if pos >= bytes.len() {
+            let at_end = if utf16 { idx == 0 } else { (pos as i64) == idx };
+            return if at_end { i64::from(count) } else { -1 };
         }
-        let mut p = crate::text::reovim_text_skipwhite(retired::tv_get_string(args));
-        let negative = *p == b'-';
-        if matches!(*p, b'+' | b'-') {
-            p = crate::text::reovim_text_skipwhite(p.add(1));
-        }
-        flags |= match base {
-            2 => 129,
-            8 => 138,
-            16 => 132,
-            _ => 0,
+        let rest = &bytes[pos..];
+        let len = if countcc {
+            scanned_codepoint_length_bytes(rest)
+        } else {
+            step_cluster(rest)
         };
-        let mut n = 0;
-        crate::text::reovim_text_str2nr(
-            p,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            flags,
-            &mut n,
-            ptr::null_mut(),
-            0,
-            false,
-            ptr::null_mut(),
-        );
-        (*ret).data.number = if negative { n.wrapping_neg() } else { n };
+        if utf16 {
+            let (_, ch) = crate::utf8::decode_with_length_slice(rest);
+            idx -= 1 + i64::from(ch > 0xffff);
+        }
+        pos += len;
+        count = count.wrapping_add(1);
     }
-});
-// The caller has already checked NUL; only codepoint bytes, never composing marks.
+    i64::from(if count > 0 { count - 1 } else { 0 })
+}
+
+pub fn reovim_f_charidx(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    if !safe_tv::check_string_arg(args, 0)
+        || !safe_tv::check_number_arg(args, 1)
+        || !safe_tv::check_opt_bool_arg(args, 2)
+        || (args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+            && !safe_tv::check_opt_bool_arg(args, 3))
+    {
+        return;
+    }
+    let Some(s) = safe_tv::get_string_checked(&args[0]) else {
+        return;
+    };
+    let idx = safe_tv::number_or_minus_one(&args[1]);
+    if idx < 0 {
+        return;
+    }
+    let countcc = args
+        .get(2)
+        .filter(|v| v.kind() != UNKNOWN)
+        .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
+    let utf16 = args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+        && args
+            .get(3)
+            .filter(|v| v.kind() != UNKNOWN)
+            .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
+    safe_tv::set_number(
+        ret,
+        charidx_bytes(s.to_bytes(), idx, countcc, utf16, |rest| {
+            step_slice(rest, true)
+        }),
+    );
+}
+
 #[inline]
-unsafe fn scanned_codepoint_length(p: *const u8) -> usize {
+fn skip_ascii_ws(bytes: &[u8]) -> &[u8] {
+    let i = bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len());
+    &bytes[i..]
+}
+
+#[inline]
+fn str2nr_digit(c: u8, base: u64) -> Option<u64> {
+    let digit = c.wrapping_sub(b'0');
+    if base <= 10 {
+        return (u64::from(digit) < base).then_some(u64::from(digit));
+    }
+    if digit < 10 {
+        return Some(u64::from(digit));
+    }
+    let alpha = (c | 32).wrapping_sub(b'a');
+    (alpha < 6).then_some(u64::from(alpha) + 10)
+}
+
+/// Pure Safe Rust `str2nr(expr[, base[, quote]])` matching `reovim_text_str2nr` semantics.
+fn str2nr_eval_bytes(bytes: &[u8], base: i32, quotes: bool) -> i64 {
+    let mut rest = skip_ascii_ws(bytes);
+    let outer_negative = rest.first() == Some(&b'-');
+    if rest.first().is_some_and(|&b| matches!(b, b'+' | b'-')) {
+        rest = skip_ascii_ws(&rest[1..]);
+    }
+    let inner_negative = rest.first() == Some(&b'-');
+    let mut offset = usize::from(inner_negative);
+    let radix = u64::try_from(base).unwrap_or(10);
+    let prefix_letter = match base {
+        2 => Some(b'b'),
+        8 => Some(b'o'),
+        16 => Some(b'x'),
+        _ => None,
+    };
+    if let Some(letter) = prefix_letter
+        && offset + 2 < rest.len()
+        && rest[offset] == b'0'
+        && rest[offset + 1].to_ascii_lowercase() == letter
+        && str2nr_digit(rest[offset + 2], radix).is_some()
+    {
+        offset += 2;
+    }
+    let initial = offset;
+    let mut value = 0u64;
+    while offset < rest.len() {
+        if quotes
+            && offset > initial
+            && rest[offset] == b'\''
+            && offset + 1 < rest.len()
+            && str2nr_digit(rest[offset + 1], radix).is_some()
+        {
+            offset += 1;
+            continue;
+        }
+        let Some(d) = str2nr_digit(rest[offset], radix) else {
+            break;
+        };
+        value = value
+            .checked_mul(radix)
+            .and_then(|v| v.checked_add(d))
+            .unwrap_or(u64::MAX);
+        offset += 1;
+    }
+    let n = if value > i64::MAX as u64 {
+        if inner_negative { i64::MIN } else { i64::MAX }
+    } else if inner_negative {
+        -(value as i64)
+    } else {
+        value as i64
+    };
+    if outer_negative { n.wrapping_neg() } else { n }
+}
+
+pub fn reovim_f_str2nr(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut base = 10i32;
+    let mut quotes = false;
+    if let Some(arg1) = args.get(1).filter(|v| v.kind() != UNKNOWN) {
+        base = safe_tv::number_or_zero(arg1) as i32;
+        if !matches!(base, 2 | 8 | 10 | 16) {
+            safe_tv::emit_error(c"E474: Invalid argument");
+            return;
+        }
+        quotes = args
+            .get(2)
+            .filter(|v| v.kind() != UNKNOWN)
+            .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
+    }
+    let s = safe_tv::get_string(&args[0]);
+    safe_tv::set_number(ret, str2nr_eval_bytes(s.to_bytes(), base, quotes));
+}
+/// Pure Safe Rust UTF-8 codepoint byte-length scanner (only codepoint bytes, never composing marks).
+#[inline]
+pub fn scanned_codepoint_length_bytes(bytes: &[u8]) -> usize {
     const LENGTH: [u8; 256] = {
         let mut table = [1; 256];
         let mut byte = 0xc0usize;
@@ -494,1497 +464,2668 @@ unsafe fn scanned_codepoint_length(p: *const u8) -> usize {
         }
         table
     };
-    unsafe {
-        let len = LENGTH[*p as usize] as usize;
-        if len == 1 {
-            return 1;
-        }
-        if *p.add(1) & 0xc0 != 0x80 {
-            return 1;
-        }
-        if len >= 3 {
-            if *p.add(2) & 0xc0 != 0x80 {
-                return 1;
-            }
-            if len >= 4 {
-                if *p.add(3) & 0xc0 != 0x80 {
-                    return 1;
-                }
-                if len >= 5 {
-                    if *p.add(4) & 0xc0 != 0x80 {
-                        return 1;
-                    }
-                    if len == 6 && *p.add(5) & 0xc0 != 0x80 {
-                        return 1;
-                    }
-                }
-            }
-        }
+    let Some(&lead) = bytes.first() else {
+        return 1;
+    };
+    let len = LENGTH[lead as usize] as usize;
+    if len == 1 || bytes.len() < len {
+        return 1;
+    }
+    if bytes[1..len].iter().all(|&b| b & 0xc0 == 0x80) {
         len
+    } else {
+        1
     }
 }
-text!(f_strgetchar, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        (*ret).data.number = -1;
-        let s = retired::tv_get_string_chk(args);
-        if s.is_null() {
-            return;
+
+/// Pure Safe Rust `strgetchar(str, index)` on byte slices.
+fn strgetchar_bytes(bytes: &[u8], mut idx: i64) -> i64 {
+    if idx < 0 {
+        return -1;
+    }
+    let mut byte = 0usize;
+    if idx >= 32 {
+        let limit = usize::try_from(idx).unwrap_or(usize::MAX).min(bytes.len());
+        byte = crate::text_unicode::ascii_run_bytes(&bytes[..limit]);
+        idx -= byte as i64;
+    }
+    while idx > 0 && byte < bytes.len() {
+        let first = bytes[byte];
+        byte += if !(0xc0..=0xfd).contains(&first) {
+            1
+        } else {
+            scanned_codepoint_length_bytes(&bytes[byte..])
+        };
+        idx -= 1;
+    }
+    if idx == 0 && byte < bytes.len() {
+        i64::from(crate::utf8::decode_with_length_slice(&bytes[byte..]).1)
+    } else {
+        -1
+    }
+}
+
+pub fn reovim_f_strgetchar(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    let Some(s) = args.first().and_then(safe_tv::get_string_checked) else {
+        return;
+    };
+    let Some(arg1) = args.get(1) else {
+        return;
+    };
+    let (idx, error) = safe_tv::get_number_checked(arg1);
+    if error {
+        return;
+    }
+    safe_tv::set_number(ret, strgetchar_bytes(s.to_bytes(), idx));
+}
+/// Pure Safe Rust `stridx(haystack, needle[, start])` on byte slices.
+pub fn stridx_bytes(haystack: &[u8], needle: &[u8], start: Option<i64>) -> i64 {
+    let offset = match start {
+        Some(s) if s >= 0 => {
+            let Ok(u) = usize::try_from(s) else {
+                return -1;
+            };
+            if u >= haystack.len() {
+                return -1;
+            }
+            u
         }
-        let mut error = false;
-        let mut idx = value_number(e.values(), args.add(1), &mut error);
+        _ => 0,
+    };
+    if needle.is_empty() {
+        return offset as i64;
+    }
+    memchr::memmem::find(&haystack[offset..], needle).map_or(-1, |pos| (offset + pos) as i64)
+}
+
+pub fn reovim_f_stridx(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    let mut buf = [0u8; 65];
+    // Both are converted first: each one of a wrong type reports its error.
+    let needle = args.get(1).and_then(safe_tv::get_string_checked);
+    let haystack = safe_tv::get_string_buf(&args[0], &mut buf);
+    let (Some(needle), Some(haystack)) = (needle, haystack) else {
+        return;
+    };
+    let start = if let Some(arg2) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
+        let (n, error) = safe_tv::get_number_checked(arg2);
         if error {
             return;
         }
-        let mut byte = 0;
-        if idx >= 32 {
-            let bound = usize::try_from(idx).unwrap_or(usize::MAX);
-            let available = strnlen(s.cast(), bound);
-            byte = crate::text_unicode::ascii_run(s, available);
-            idx -= byte as i64;
-        }
-        while idx > 0 && *s.add(byte) != 0 {
-            let first = *s.add(byte);
-            byte += if !(0xc0..=0xfd).contains(&first) {
-                1
-            } else {
-                scanned_codepoint_length(s.add(byte))
-            };
-            idx -= 1;
-        }
-        if idx == 0 && *s.add(byte) != 0 {
-            (*ret).data.number = i64::from(code(s.add(byte)));
-        }
-    }
-});
-text!(f_stridx, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        (*ret).data.number = -1;
-        let needle = retired::tv_get_string_chk(args.add(1));
-        let mut buf = [0u8; 65];
-        let s = value_string(e.values(), args, buf.as_mut_ptr());
-        if s.is_null() || needle.is_null() {
-            return;
-        }
-        let mut p = s;
-        if (*args.add(2)).kind != UNKNOWN {
-            let mut error = false;
-            let start = value_number(e.values(), args.add(2), &mut error);
-            if error {
-                return;
-            }
-            if start >= 0 {
-                let Ok(start) = usize::try_from(start) else { return };
-                if start >= strnlen(s.cast(), start.saturating_add(1)) {
-                    return;
-                }
-                p = p.add(start);
-            }
-        }
-        let found = strstr(p, needle);
-        if !found.is_null() {
-            (*ret).data.number = found.offset_from(s) as i64;
-        }
-    }
-});
-#[inline]
-unsafe fn ascii_leading_count<const UTF16: bool, const COMBINING: bool>(
-    e: &TextFrame<'_>,
-    p: *const u8,
-) -> Option<i64> {
-    unsafe {
-        if *p == 0 {
-            return Some(0);
-        }
-        if *p >= 128 || *p.add(1) >= 128 {
-            return None;
-        }
-        let len = garray::string_len(p);
-        let (mut offset, mut count) = (0usize, 0i64);
-        while offset < len {
-            let q = p.add(offset);
-            if *q < 128 {
-                let n = crate::text_unicode::ascii_run(q, len - offset);
-                // Leave the last ASCII base for grapheme processing when a
-                // non-ASCII character follows; it might be a combining mark.
-                let take = if COMBINING && offset + n < len {
-                    n - 1
-                } else {
-                    n
-                };
-                if take != 0 {
-                    offset += take;
-                    count += take as i64;
-                    continue;
-                }
-            }
-            let (n, c) = if COMBINING {
-                e.translation_step(q)
-            } else {
-                crate::utf8::decode_with_length(q)
-            };
-            count += if UTF16 && c > 0xffff { 2 } else { 1 };
-            offset += n;
-        }
-        Some(count)
-    }
+        Some(n)
+    } else {
+        None
+    };
+    safe_tv::set_number(
+        ret,
+        stridx_bytes(haystack.to_bytes(), needle.to_bytes(), start),
+    );
 }
-text!(strchar_common, (e, args: *mut Value, ret: *mut Value, skipcc: bool) -> (), {
-    unsafe {
-        let mut p = retired::tv_get_string(args);
-        if let Some(count) = if skipcc { ascii_leading_count::<false, true>(e, p) } else { ascii_leading_count::<false, false>(e, p) } {
-            (*ret).data.number = count;
+/// Pure Safe Rust fast-path character/UTF-16 counter for ASCII-leading byte slices.
+/// Returns `None` when the slice starts with a non-ASCII byte (or second byte is non-ASCII),
+/// signaling the caller to fall back to the general scanner.
+#[inline]
+fn ascii_leading_count_bytes<const UTF16: bool, const COMBINING: bool>(
+    bytes: &[u8],
+    ascii_run_fn: impl Fn(&[u8]) -> usize,
+    decode_step: impl Fn(&[u8]) -> (usize, i32),
+) -> Option<i64> {
+    if bytes.is_empty() {
+        return Some(0);
+    }
+    if bytes[0] >= 128 || bytes.get(1).copied().unwrap_or(0) >= 128 {
+        return None;
+    }
+    let len = bytes.len();
+    let (mut offset, mut count) = (0usize, 0i64);
+    while offset < len {
+        let rest = &bytes[offset..];
+        if rest[0] < 128 {
+            let n = ascii_run_fn(rest);
+            // Leave the last ASCII base for grapheme processing when a
+            // non-ASCII character follows; it might be a combining mark.
+            let take = if COMBINING && offset + n < len {
+                n - 1
+            } else {
+                n
+            };
+            if take != 0 {
+                offset += take;
+                count += take as i64;
+                continue;
+            }
+        }
+        let (n, c) = decode_step(rest);
+        count += if UTF16 && c > 0xffff { 2 } else { 1 };
+        offset += n.max(1).min(len - offset);
+    }
+    Some(count)
+}
+pub fn reovim_strchar_common(args: &mut [Value], ret: &mut Value, skipcc: bool) {
+    use super::safe_tv;
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
+    if bytes.is_empty() || (bytes[0] < 128 && bytes.get(1).copied().unwrap_or(0) < 128) {
+        let fast = if skipcc {
+            ascii_leading_count_bytes::<false, true>(
+                bytes,
+                crate::text_unicode::ascii_run_bytes,
+                translation_step,
+            )
+        } else {
+            ascii_leading_count_bytes::<false, false>(
+                bytes,
+                crate::text_unicode::ascii_run_bytes,
+                crate::utf8::decode_with_length_slice,
+            )
+        };
+        if let Some(count) = fast {
+            safe_tv::set_number(ret, count);
             return;
         }
-        let mut count = 0i64;
-        if skipcc {
-            while *p != 0 {
-                p = p.add(e.translation_step(p).0);
-                count += 1;
+    }
+    let mut count = 0i64;
+    if skipcc {
+        let mut rest = bytes;
+        while !rest.is_empty() {
+            rest = &rest[translation_step(rest).0..];
+            count += 1;
+        }
+    } else {
+        let mut offset = 0usize;
+        while offset < bytes.len() {
+            offset += scanned_codepoint_length_bytes(&bytes[offset..]);
+            count += 1;
+        }
+    }
+    safe_tv::set_number(ret, count);
+}
+
+pub fn reovim_f_strchars(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut skip = 0;
+    if let Some(arg1) = args.get(1).filter(|v| v.kind() != UNKNOWN) {
+        let (val, error) = safe_tv::get_bool_checked(arg1);
+        if error {
+            return;
+        }
+        if !(0..=1).contains(&val) {
+            safe_tv::emit_number_error(c"E1023: Using a Number as a Bool: %d", val);
+            return;
+        }
+        skip = val;
+    }
+    reovim_strchar_common(args, ret, skip != 0);
+}
+
+pub fn reovim_f_strutf16len(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    if !safe_tv::check_string_arg(args, 0) || !safe_tv::check_opt_bool_arg(args, 1) {
+        return;
+    }
+    let countcc = args
+        .get(1)
+        .filter(|v| v.kind() != UNKNOWN)
+        .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
+    if bytes.is_empty() || (bytes[0] < 128 && bytes.get(1).copied().unwrap_or(0) < 128) {
+        let fast = if countcc {
+            ascii_leading_count_bytes::<true, false>(
+                bytes,
+                crate::text_unicode::ascii_run_bytes,
+                crate::utf8::decode_with_length_slice,
+            )
+        } else {
+            ascii_leading_count_bytes::<true, true>(
+                bytes,
+                crate::text_unicode::ascii_run_bytes,
+                translation_step,
+            )
+        };
+        if let Some(count) = fast {
+            safe_tv::set_number(ret, count);
+            return;
+        }
+    }
+    let mut count = 0i64;
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let (n, c) = if countcc {
+            crate::render::decode_bounded_or_byte_slice(rest)
+        } else {
+            translation_step(rest)
+        };
+        count += if c > 0xffff { 2 } else { 1 };
+        rest = &rest[n..];
+    }
+    safe_tv::set_number(ret, count);
+}
+pub fn reovim_f_strdisplaywidth(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let s = safe_tv::get_string(&args[0]);
+    let col = args
+        .get(1)
+        .filter(|v| v.kind() != UNKNOWN)
+        .map_or(0, |v| safe_tv::number_or_zero(v) as i32);
+    safe_tv::set_number(
+        ret,
+        i64::from(host::display_width(col, &s).wrapping_sub(col)),
+    );
+}
+/// Pure Safe Rust bounded character or byte slicing for `strcharpart`/`strpart` fast paths.
+#[inline]
+fn bounded_slice_bytes(
+    bytes: &[u8],
+    start: usize,
+    length: usize,
+    characters: bool,
+    char_len_fn: impl Fn(&[u8]) -> usize,
+) -> &[u8] {
+    if !characters {
+        let begin = start.min(bytes.len());
+        let end = begin.saturating_add(length).min(bytes.len());
+        return &bytes[begin..end];
+    }
+    let mut begin = 0usize;
+    for _ in 0..start {
+        if begin >= bytes.len() {
+            break;
+        }
+        begin = (begin + char_len_fn(&bytes[begin..]).max(1)).min(bytes.len());
+    }
+    let mut end = begin;
+    for _ in 0..length {
+        if end >= bytes.len() {
+            break;
+        }
+        end = (end + char_len_fn(&bytes[end..]).max(1)).min(bytes.len());
+    }
+    &bytes[begin..end]
+}
+/// Pure Safe Rust `strcharpart(src, start[, len[, skipcc]])` on byte slices.
+fn strcharpart_bytes(
+    bytes: &[u8],
+    chars: i64,
+    chars_error: bool,
+    len_chars: Option<i64>,
+    skip: bool,
+    step_cluster: impl Fn(&[u8], bool) -> usize,
+) -> &[u8] {
+    let slen = bytes.len();
+    let mut byte = 0i32;
+    if !chars_error {
+        if chars > 0 {
+            let mut rem = chars;
+            while rem > 0 && (byte as usize) < slen {
+                byte += step_cluster(&bytes[byte as usize..], skip) as i32;
+                rem -= 1;
             }
         } else {
-            while *p != 0 {
-                p = p.add(scanned_codepoint_length(p));
-                count += 1;
+            byte = chars as i32;
+        }
+    }
+    let mut len = 0i32;
+    if let Some(count) = len_chars {
+        let mut rem = count as i32;
+        while rem > 0 && byte + len < slen as i32 {
+            let off = byte + len;
+            len += if off < 0 {
+                1
+            } else {
+                step_cluster(&bytes[off as usize..], skip) as i32
+            };
+            rem -= 1;
+        }
+    } else {
+        len = slen as i32 - byte;
+    }
+    if byte < 0 {
+        len += byte;
+        byte = 0;
+    } else if byte as usize > slen {
+        byte = slen as i32;
+    }
+    len = len.max(0).min(slen as i32 - byte);
+    let start = byte as usize;
+    let end = start + len as usize;
+    &bytes[start..end]
+}
+
+pub fn reovim_f_strcharpart(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
+    if args[0].kind() == STRING
+        && args.get(1).is_some_and(|v| v.kind() == NUMBER)
+        && args.get(2).is_some_and(|v| v.kind() == NUMBER)
+        && args.get(3).is_none_or(|v| v.kind() == UNKNOWN)
+    {
+        let start = safe_tv::number_or_zero(&args[1]);
+        let length = safe_tv::number_or_zero(&args[2]);
+        if (0..=64).contains(&start) && (0..=64).contains(&length) {
+            let start = start as usize;
+            let length = length as usize;
+            let available = ((start + length + 1) * 6).min(bytes.len());
+            let slice = bounded_slice_bytes(
+                &bytes[..available],
+                start,
+                length,
+                true,
+                scanned_codepoint_length_bytes,
+            );
+            safe_tv::set_string_bytes(ret, slice);
+            return;
+        }
+    }
+    let (chars, error) = safe_tv::get_number_checked(&args[1]);
+    let mut skip = false;
+    if !error
+        && args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+        && let Some(arg3) = args.get(3).filter(|v| v.kind() != UNKNOWN)
+    {
+        let (val, err) = safe_tv::get_bool_checked(arg3);
+        if err {
+            return;
+        }
+        if !(0..=1).contains(&val) {
+            safe_tv::emit_number_error(c"E1023: Using a Number as a Bool: %d", val);
+            return;
+        }
+        skip = val != 0;
+    }
+    let len_chars = args
+        .get(2)
+        .filter(|v| v.kind() != UNKNOWN)
+        .map(safe_tv::number_or_zero);
+    let slice = strcharpart_bytes(bytes, chars, error, len_chars, skip, step_slice);
+    safe_tv::set_string_bytes(ret, slice);
+}
+
+/// Pure Safe Rust `strpart(src, start[, len[, letchars]])` on byte slices.
+fn strpart_bytes(
+    bytes: &[u8],
+    mut n: i64,
+    n_error: bool,
+    len_arg: Option<i64>,
+    count_clusters: bool,
+    step_cluster: impl Fn(&[u8]) -> usize,
+) -> &[u8] {
+    let slen = bytes.len() as i64;
+    let mut len = if n_error {
+        0
+    } else if let Some(l) = len_arg {
+        l
+    } else {
+        slen.wrapping_sub(n)
+    };
+    if n < 0 {
+        len = len.wrapping_add(n);
+        n = 0;
+    } else if n > slen {
+        n = slen;
+    }
+    len = len.max(0).min(slen - n);
+    if count_clusters {
+        let mut off = n;
+        while off < slen && len > 0 {
+            off += step_cluster(&bytes[off as usize..]) as i64;
+            len -= 1;
+        }
+        len = off - n;
+    }
+    let start = n as usize;
+    let end = start + len as usize;
+    &bytes[start..end]
+}
+
+pub fn reovim_f_strpart(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
+    if args[0].kind() == STRING
+        && args.get(1).is_some_and(|v| v.kind() == NUMBER)
+        && args.get(2).is_some_and(|v| v.kind() == NUMBER)
+        && args.get(3).is_none_or(|v| v.kind() == UNKNOWN)
+    {
+        let start = safe_tv::number_or_zero(&args[1]);
+        let length = safe_tv::number_or_zero(&args[2]);
+        if start >= 0 && length >= 0 {
+            let start = usize::try_from(start).unwrap_or(usize::MAX);
+            let length = usize::try_from(length).unwrap_or(usize::MAX);
+            let slice = bounded_slice_bytes(bytes, start, length, false, |_| 1);
+            safe_tv::set_string_bytes(ret, slice);
+            return;
+        }
+    }
+    let (n, error) = safe_tv::get_number_checked(&args[1]);
+    // The length is not looked at when the start has a wrong type.
+    let len_arg = args
+        .get(2)
+        .filter(|v| !error && v.kind() != UNKNOWN)
+        .map(safe_tv::number_or_zero);
+    let count_clusters = args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+        && args.get(3).is_some_and(|v| v.kind() != UNKNOWN);
+    let slice = strpart_bytes(bytes, n, error, len_arg, count_clusters, |rest| {
+        step_slice(rest, true)
+    });
+    safe_tv::set_string_bytes(ret, slice);
+}
+/// The last place of `needle`, which is not empty, in `haystack`. Its first byte finds the places to
+/// compare, many bytes at a time; where that byte is frequent the search in linear time takes over.
+fn rfind_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    let mut starts = (haystack.len() + 1).checked_sub(needle.len())?;
+    for _ in 0..32 {
+        starts = memchr::memrchr(needle[0], &haystack[..starts])?;
+        if haystack[starts..].starts_with(needle) {
+            return Some(starts);
+        }
+    }
+    memchr::memmem::rfind(&haystack[..starts + needle.len() - 1], needle)
+}
+
+/// Pure Safe Rust `strridx(haystack, needle[, end])` on byte slices.
+pub fn strridx_bytes(haystack: &[u8], needle: &[u8], end: Option<i64>) -> i64 {
+    let limit = match end {
+        Some(e) if e < 0 => return -1,
+        Some(e) => e,
+        None => haystack.len() as i64,
+    };
+    if needle.is_empty() {
+        return limit;
+    }
+    if needle.len() > haystack.len() {
+        return -1;
+    }
+    let max_start = usize::try_from(limit)
+        .unwrap_or(usize::MAX)
+        .min(haystack.len() - needle.len());
+    rfind_bytes(&haystack[..max_start + needle.len()], needle).map_or(-1, |pos| pos as i64)
+}
+
+pub fn reovim_f_strridx(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    let mut buf = [0u8; 65];
+    // Both are converted first: each one of a wrong type reports its error.
+    let needle = args.get(1).and_then(safe_tv::get_string_checked);
+    let haystack = safe_tv::get_string_buf(&args[0], &mut buf);
+    let (Some(needle), Some(haystack)) = (needle, haystack) else {
+        return;
+    };
+    let end = args
+        .get(2)
+        .filter(|v| v.kind() != UNKNOWN)
+        .map(safe_tv::number_or_minus_one);
+    safe_tv::set_number(
+        ret,
+        strridx_bytes(haystack.to_bytes(), needle.to_bytes(), end),
+    );
+}
+#[inline(never)]
+fn utf16_index_bytes<const INVALID_BYTES: bool>(bytes: &[u8], mut idx: i64, charidx: bool) -> i64 {
+    let mut pos = 0usize;
+    let mut len = 0i32;
+    let mut previous = 0;
+    while if charidx {
+        idx >= 0
+    } else {
+        (pos as i64) <= idx
+    } {
+        let Some(&first) = bytes.get(pos) else {
+            return if if charidx {
+                idx == 0
+            } else {
+                (pos as i64) == idx
+            } {
+                i64::from(len)
+            } else {
+                -1
+            };
+        };
+        previous = len;
+        let (n, c) = if first < 128 || (INVALID_BYTES && !(0xc0..=0xfd).contains(&first)) {
+            (1, i32::from(first))
+        } else {
+            crate::render::decode_bounded_slice(&bytes[pos..]).unwrap_or((1, i32::from(first)))
+        };
+        if c > 0xffff {
+            len += 1;
+        }
+        pos += n;
+        if charidx {
+            idx -= 1;
+        }
+        len += 1;
+    }
+    i64::from(previous)
+}
+fn utf16idx_cluster_bytes(
+    bytes: &[u8],
+    mut idx: i64,
+    charidx: bool,
+    step_cluster: impl Fn(&[u8]) -> (usize, i32),
+) -> i64 {
+    let mut pos = 0usize;
+    let mut len = 0i32;
+    let mut previous = 0i32;
+    while if charidx {
+        idx >= 0
+    } else {
+        (pos as i64) <= idx
+    } {
+        if pos >= bytes.len() {
+            let at_end = if charidx {
+                idx == 0
+            } else {
+                (pos as i64) == idx
+            };
+            return if at_end { i64::from(len) } else { -1 };
+        }
+        previous = len;
+        let (n, c) = step_cluster(&bytes[pos..]);
+        if c > 0xffff {
+            len += 1;
+        }
+        pos += n.max(1);
+        if charidx {
+            idx -= 1;
+        }
+        len += 1;
+    }
+    i64::from(previous)
+}
+
+pub fn reovim_f_utf16idx(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, -1);
+    if !safe_tv::check_string_arg(args, 0)
+        || (args.get(1).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_number_arg(args, 1))
+        || !safe_tv::check_opt_bool_arg(args, 2)
+        || (args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+            && !safe_tv::check_opt_bool_arg(args, 3))
+    {
+        return;
+    }
+    let Some(s) = safe_tv::get_string_checked(&args[0]) else {
+        return;
+    };
+    let idx = safe_tv::number_or_minus_one(&args[1]);
+    if idx < 0 {
+        return;
+    }
+    let countcc = args
+        .get(2)
+        .filter(|v| v.kind() != UNKNOWN)
+        .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
+    let charidx = args.get(2).is_some_and(|v| v.kind() != UNKNOWN)
+        && args
+            .get(3)
+            .filter(|v| v.kind() != UNKNOWN)
+            .is_some_and(|v| safe_tv::get_bool_checked(v).0 != 0);
+    let bytes = s.to_bytes();
+    let result = if countcc && bytes.first().is_some_and(|&b| b < 128) {
+        utf16_index_bytes::<false>(bytes, idx, charidx)
+    } else if countcc && bytes.first().is_some_and(|&b| !(0xc0..=0xfd).contains(&b)) {
+        utf16_index_bytes::<true>(bytes, idx, charidx)
+    } else if countcc {
+        utf16idx_cluster_bytes(
+            bytes,
+            idx,
+            charidx,
+            crate::render::decode_bounded_or_byte_slice,
+        )
+    } else {
+        utf16idx_cluster_bytes(bytes, idx, charidx, translation_step)
+    };
+    safe_tv::set_number(ret, result);
+}
+
+pub fn reovim_f_tr(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let source = safe_tv::get_string(&args[0]);
+    let mut one = [0u8; 65];
+    let mut two = [0u8; 65];
+    ret.set_empty_string();
+    let (Some(from), Some(to)) = (
+        args.get(1)
+            .and_then(|v| safe_tv::get_string_buf(v, &mut one)),
+        args.get(2)
+            .and_then(|v| safe_tv::get_string_buf(v, &mut two)),
+    ) else {
+        return;
+    };
+    let source_bytes = source.to_bytes();
+    let from_bytes = from.to_bytes();
+    let to_bytes = to.to_bytes();
+    if source_bytes.len() >= 16
+        && from_bytes.len() == to_bytes.len()
+        && from_bytes.is_ascii()
+        && to_bytes.is_ascii()
+        && source_bytes.is_ascii()
+    {
+        let mut mapping = core::array::from_fn::<_, 128, _>(|i| i as u8);
+        for (&f, &t) in from_bytes.iter().zip(to_bytes.iter()).rev() {
+            mapping[f as usize] = t;
+        }
+        let out: Vec<u8> = source_bytes.iter().map(|&b| mapping[b as usize]).collect();
+        safe_tv::set_string_bytes(ret, &out);
+        return;
+    }
+    let Some(translated) =
+        translate_bytes(source_bytes, from_bytes, to_bytes, |s| step_slice(s, true))
+    else {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", from);
+        return;
+    };
+    safe_tv::set_string_bytes(ret, &translated);
+}
+
+fn split_clusters<'a>(mut s: &'a [u8], step: &impl Fn(&[u8]) -> usize) -> Vec<&'a [u8]> {
+    let mut out = Vec::new();
+    while !s.is_empty() {
+        let n = step(s).clamp(1, s.len());
+        out.push(&s[..n]);
+        s = &s[n..];
+    }
+    out
+}
+
+fn translate_bytes(
+    source: &[u8],
+    from: &[u8],
+    to: &[u8],
+    step: impl Fn(&[u8]) -> usize,
+) -> Option<Vec<u8>> {
+    let from_clusters = split_clusters(from, &step);
+    let to_clusters = split_clusters(to, &step);
+    let mut out = Vec::with_capacity(source.len());
+    let mut first_unmatched = true;
+    let mut rest = source;
+    while !rest.is_empty() {
+        let n = step(rest).clamp(1, rest.len());
+        let ch = &rest[..n];
+        if let Some(idx) = from_clusters.iter().position(|&c| c == ch) {
+            let replacement = to_clusters.get(idx)?;
+            out.extend_from_slice(replacement);
+        } else {
+            if first_unmatched {
+                first_unmatched = false;
+                if from_clusters.len() != to_clusters.len() {
+                    return None;
+                }
+            }
+            out.extend_from_slice(ch);
+        }
+        rest = &rest[n..];
+    }
+    Some(out)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TrimDir {
+    Both,
+    Start,
+    End,
+}
+
+impl TrimDir {
+    fn from_i32(v: i32) -> Option<Self> {
+        match v {
+            0 => Some(Self::Both),
+            1 => Some(Self::Start),
+            2 => Some(Self::End),
+            _ => None,
+        }
+    }
+}
+
+fn trim_bytes<'a>(
+    input: &'a [u8],
+    mask: Option<&[u8]>,
+    dir: TrimDir,
+    code_fn: impl Fn(&[u8]) -> i32,
+    step_fn: impl Fn(&[u8]) -> usize,
+    prev_head_off: impl Fn(&[u8], usize) -> usize,
+) -> &'a [u8] {
+    let mask_codes: Vec<i32> = match mask {
+        Some(m) => {
+            let mut codes = Vec::new();
+            let mut rest = m;
+            while !rest.is_empty() {
+                codes.push(code_fn(rest));
+                let n = step_fn(rest).clamp(1, rest.len());
+                rest = &rest[n..];
+            }
+            codes
+        }
+        None => Vec::new(),
+    };
+    let matches = |s: &[u8]| -> bool {
+        let c = code_fn(s);
+        if mask.is_none() {
+            c <= 32 || c == 160
+        } else {
+            mask_codes.contains(&c)
+        }
+    };
+    let mut start = 0usize;
+    if matches!(dir, TrimDir::Both | TrimDir::Start) {
+        while start < input.len() && matches(&input[start..]) {
+            if mask.is_none() && input[start] <= 32 && input.get(start + 1).is_none_or(|&b| b < 128)
+            {
+                start += 1;
+            } else {
+                start += step_fn(&input[start..]).clamp(1, input.len() - start);
             }
         }
-        (*ret).data.number = count;
     }
-});
-text!(f_strchars, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let mut skip = 0;
-        if (*args.add(1)).kind != UNKNOWN {
-            let mut error = false;
-            skip = retired::tv_get_bool_chk(args.add(1), &mut error);
+    let mut end = input.len();
+    if matches!(dir, TrimDir::Both | TrimDir::End) {
+        while end > start {
+            if mask.is_none() && input[end - 1] < 128 {
+                if input[end - 1] > 32 {
+                    break;
+                }
+                end -= 1;
+                continue;
+            }
+            let prev = (end - 1).saturating_sub(prev_head_off(&input[start..], end - 1 - start));
+            let prev = prev.max(start);
+            if !matches(&input[prev..]) {
+                break;
+            }
+            end = prev;
+        }
+    }
+    &input[start..end]
+}
+pub fn reovim_f_trim(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut one = [0u8; 65];
+    let mut two = [0u8; 65];
+    ret.set_empty_string();
+    let Some(head) = safe_tv::get_string_buf(&args[0], &mut one) else {
+        return;
+    };
+    if args.get(1).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_string_arg(args, 1) {
+        return;
+    }
+    let mut mask_bytes: Option<&[u8]> = None;
+    let mut dir = 0i32;
+    if let Some(arg1) = args.get(1).filter(|v| v.kind() == STRING) {
+        if let Some(mask) = safe_tv::get_string_buf(arg1, &mut two)
+            && !mask.to_bytes().is_empty()
+        {
+            mask_bytes = Some(mask.to_bytes());
+        }
+        if let Some(arg2) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
+            let (n, error) = safe_tv::get_number_checked(arg2);
             if error {
                 return;
             }
-            if !(0..=1).contains(&skip) {
-                (crate::value::typval_retired::reovim_value_number_error)(
-                    c"E1023: Using a Number as a Bool: %d".as_ptr().cast(),
-                    skip,
+            dir = n as i32;
+            if !(0..=2).contains(&dir) {
+                safe_tv::emit_string_error(
+                    c"E475: Invalid argument: %s",
+                    safe_tv::get_string(arg2),
                 );
                 return;
             }
         }
-        strchar_common(e, args, ret, skip != 0);
     }
-});
-text!(f_strutf16len, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        (*ret).data.number = -1;
-        if tv_check_for_string_arg(&e.expression, args, 0) == 0
-            || tv_check_for_opt_bool_arg(&e.expression, args, 1) == 0
+    let Some(trim_dir) = TrimDir::from_i32(dir) else {
+        return;
+    };
+    let trimmed = trim_bytes(
+        head.to_bytes(),
+        mask_bytes,
+        trim_dir,
+        |s| crate::utf8::decode_with_length_slice(s).1,
+        |s| step_slice(s, true),
+        crate::value::mbyte::utf_head_off_slice,
+    );
+    safe_tv::set_string_bytes(ret, trimmed);
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ShellEscapeOptions {
+    csh: bool,
+    fish: bool,
+    windows: bool,
+    special: bool,
+    newline: bool,
+}
+
+/// Pure Safe Rust single-pass shell-escaping builder (`vim_strsave_shellescape`).
+fn shellescape_bytes(
+    source: &[u8],
+    opts: ShellEscapeOptions,
+    cmdline_var_len: impl Fn(&[u8]) -> Option<usize>,
+    step_len: impl Fn(&[u8]) -> usize,
+) -> Vec<u8> {
+    let quote = if opts.windows { b'"' } else { b'\'' };
+    let mut out = Vec::with_capacity(source.len().saturating_add(4));
+    out.push(quote);
+    let mut i = 0usize;
+    while i < source.len() {
+        let b = source[i];
+        if opts.windows && b == b'"' {
+            out.extend_from_slice(b"\"\"");
+            i += 1;
+            continue;
+        }
+        if !opts.windows && b == b'\'' {
+            out.extend_from_slice(b"'\\''");
+            i += 1;
+            continue;
+        }
+        if (b == b'\n' && (opts.csh || opts.newline)) || (b == b'!' && (opts.csh || opts.special)) {
+            out.push(b'\\');
+            if opts.csh && opts.special {
+                out.push(b'\\');
+            }
+            out.push(b);
+            i += 1;
+            continue;
+        }
+        if opts.special
+            && matches!(b, b'%' | b'#' | b'<')
+            && let Some(n) = cmdline_var_len(&source[i..])
         {
-            return;
+            let take = n.min(source.len() - i);
+            out.push(b'\\');
+            out.extend_from_slice(&source[i..i + take]);
+            i += take;
+            continue;
         }
-        let countcc =
-            (*args.add(1)).kind != UNKNOWN && retired::tv_get_bool_chk(args.add(1), ptr::null_mut()) != 0;
-        let mut p = retired::tv_get_string(args);
-        if let Some(count) = if countcc { ascii_leading_count::<true, false>(e, p) } else { ascii_leading_count::<true, true>(e, p) } {
-            (*ret).data.number = count;
-            return;
+        if b == b'\\' && opts.fish {
+            out.extend_from_slice(b"\\\\");
+            i += 1;
+            continue;
         }
-        let mut count = 0i64;
-        if countcc && *p >= 128 && crate::utf8::lead_length(*p) == 1 {
-            while *p != 0 {
-                let (n, c) = crate::utf8::decode_with_length(p);
-                count += if c > 0xffff { 2 } else { 1 };
-                p = p.add(n);
-            }
-        } else if countcc {
-            while *p != 0 {
-                let (n, c) = crate::render::decode_bounded(p, usize::MAX).unwrap();
-                count += if c > 0xffff { 2 } else { 1 };
-                p = p.add(n);
-            }
-        } else {
-            while *p != 0 {
-                let (n, c) = e.translation_step(p);
-                count += if c > 0xffff { 2 } else { 1 };
-                p = p.add(n);
-            }
-        }
-        (*ret).data.number = count;
+        let n = step_len(&source[i..]).max(1).min(source.len() - i);
+        out.extend_from_slice(&source[i..i + n]);
+        i += n;
     }
-});
-text!(f_strdisplaywidth, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let s = retired::tv_get_string(args);
-        let col = if (*args.add(1)).kind != UNKNOWN {
-            value_number(e.values(), args.add(1), ptr::null_mut()) as i32
-        } else {
-            0
-        };
-        (*ret).data.number = i64::from(e.display_width(col, s).wrapping_sub(col));
-    }
-});
-// Typed, bounded slices need only their prefix. Coercion/negative/omitted
-// and combining-option paths keep the original controller below.
+    out.push(quote);
+    out
+}
+
+/// `vim_strsave_shellescape()`: `text` as one word of the command line of the shell.
+pub fn shellescape(text: &[u8], special: bool, newline: bool) -> Vec<u8> {
+    let opts = ShellEscapeOptions {
+        csh: retired::text_shell_kind(0),
+        fish: retired::text_shell_kind(1),
+        windows: retired::text_windows_quote(),
+        special,
+        newline,
+    };
+    shellescape_bytes(
+        text,
+        opts,
+        crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_find_cmdline_var,
+        |rest| step_slice(rest, true),
+    )
+}
 #[inline]
-unsafe fn bounded_explicit_slice(
-    e: &TextFrame<'_>,
-    args: *mut Value,
-    ret: *mut Value,
-    s: *const u8,
-    characters: bool,
-) -> bool {
-    unsafe {
-        if (*args.add(2)).kind != NUMBER
-            || (*args.add(3)).kind != UNKNOWN
-            || (*args.add(1)).kind != NUMBER
-            || (*args).kind != STRING
-        {
-            return false;
-        }
-        let start = (*args.add(1)).data.number;
-        let length = (*args.add(2)).data.number;
-        if start < 0 || length < 0 || (characters && (start > 64 || length > 64)) {
-            return false;
-        }
-        let (begin, bytes) = if characters {
-            let mut begin = s;
-            for _ in 0..start {
-                if *begin == 0 {
-                    break;
-                }
-                begin = begin.add(char_len(begin) as usize);
-            }
-            let mut end = begin;
-            for _ in 0..length {
-                if *end == 0 {
-                    break;
-                }
-                end = end.add(char_len(end) as usize);
-            }
-            (begin, end.offset_from(begin) as usize)
+pub fn chartab_generation() -> u64 {
+    crate::unicode::chartab_generation()
+}
+
+fn init_global_chartab(chartab: &mut [u8; 256], uhex: bool) {
+    let unprint = if uhex { 4 } else { 2 };
+    for (c, slot) in chartab.iter_mut().enumerate() {
+        *slot = if (32..=126).contains(&c) {
+            17
+        } else if c >= 160 {
+            81
         } else {
-            let start = usize::try_from(start).unwrap_or(usize::MAX);
-            let length = usize::try_from(length).unwrap_or(usize::MAX);
-            let available = strnlen(s.cast(), start.saturating_add(length));
-            let begin = start.min(available);
-            (s.add(begin), available - begin)
+            unprint
         };
-        (*ret).kind = STRING;
-        (*ret).data.string = duplicate(e.values(), begin, bytes);
-        true
     }
 }
-text!(f_strcharpart, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let s = retired::tv_get_string(args);
-        if bounded_explicit_slice(e, args, ret, s, true) {
-            return;
+
+fn parse_isopt_entries_default(slice: &[u8]) -> (Vec<IsOptEntry>, bool) {
+    parse_isopt_bytes(slice, |rest| {
+        (
+            crate::utf8::decode_with_length_slice(rest).1,
+            step_slice(rest, true),
+        )
+    })
+}
+
+struct ChartabInitOpts<'a> {
+    lisp: bool,
+    global: bool,
+    uhex: bool,
+    global_opts: [&'a [u8]; 3],
+    buf_isk: &'a [u8],
+}
+
+fn init_chartab_tables(
+    chartab: &mut [u8; 256],
+    keyword: &mut [u64; 4],
+    opts: &ChartabInitOpts<'_>,
+    letters: impl Fn() -> [u64; 4],
+) -> bool {
+    if opts.global {
+        init_global_chartab(chartab, opts.uhex);
+    }
+    *keyword = [0; 4];
+    if opts.lisp {
+        keyword[0] |= 1u64 << 45;
+    }
+    let targets = [
+        (IsOptTarget::Ident, opts.global_opts[0]),
+        (IsOptTarget::Print, opts.global_opts[1]),
+        (IsOptTarget::Fname, opts.global_opts[2]),
+        (IsOptTarget::Keyword, opts.buf_isk),
+    ];
+    let start = if opts.global { 0 } else { 3 };
+    for &(target, opt_bytes) in &targets[start..] {
+        let (entries, valid) = parse_isopt_entries_default(opt_bytes);
+        let kw = (target == IsOptTarget::Keyword).then_some(&mut *keyword);
+        apply_isopt_entries(&entries, target, chartab, kw, opts.uhex, &letters);
+        if !valid {
+            return false;
         }
-        let slen = garray::string_len(s);
-        let mut byte = 0i32;
-        let mut skip = 0;
-        let mut error = false;
-        let mut chars = value_number(e.values(), args.add(1), &mut error);
-        if !error {
-            if (*args.add(2)).kind != UNKNOWN && (*args.add(3)).kind != UNKNOWN {
-                skip = retired::tv_get_bool_chk(args.add(3), &mut error);
-                if error {
-                    return;
-                }
-                if !(0..=1).contains(&skip) {
-                    (crate::value::typval_retired::reovim_value_number_error)(
-                        c"E1023: Using a Number as a Bool: %d".as_ptr().cast(),
-                        skip,
-                    );
-                    return;
+    }
+    true
+}
+
+/// The characters below 256 with a lower or an upper case partner, a bit for each: what "@" in
+/// 'iskeyword' stands for.
+fn letters() -> [u64; 4] {
+    /// The letters with the default 'casemap'.
+    static LETTERS: std::sync::OnceLock<[u64; 4]> = std::sync::OnceLock::new();
+    const INTERNAL_KEEPASCII: u32 = 3;
+    let ask = || {
+        let mut letters = [0; 4];
+        for c in (0..256).filter(|&c| retired::mb_islower(c) || retired::mb_isupper(c)) {
+            letters[c as usize / 64] |= 1 << (c % 64);
+        }
+        letters
+    };
+    if reovim_base::editor_globals::CMP_FLAGS.get() & INTERNAL_KEEPASCII == INTERNAL_KEEPASCII {
+        *LETTERS.get_or_init(ask)
+    } else {
+        // The C library answers, and its answer depends on the locale.
+        ask()
+    }
+}
+
+/// What the global table was made from.
+#[derive(PartialEq, Eq)]
+struct ChartabSource {
+    uhex: bool,
+    options: [Vec<u8>; 3],
+    letters: [u64; 4],
+}
+
+impl ChartabSource {
+    fn is(&self, uhex: bool, options: &[&[u8]; 3], letters: &[u64; 4]) -> bool {
+        self.uhex == uhex && self.letters == *letters && self.options.iter().eq(options)
+    }
+}
+
+thread_local! {
+    /// The source of `CHARTAB` as it is; none while an option that is not valid cut it short.
+    static CHARTAB_SOURCE: core::cell::RefCell<Option<ChartabSource>> =
+        const { core::cell::RefCell::new(None) };
+}
+
+fn init_buf_chartab(
+    live_buf: &mut crate::typed_refs::LiveBufferMut<'_>,
+    global: bool,
+    uhex: bool,
+    global_opts: [&[u8]; 3],
+) -> bool {
+    use crate::typed_refs::buf;
+    let letters = letters();
+    // 'iskeyword' comes here with `global` too: the table stays when it would be the same one.
+    let global = global
+        && !CHARTAB_SOURCE.with_borrow(|source| {
+            source
+                .as_ref()
+                .is_some_and(|source| source.is(uhex, &global_opts, &letters))
+        });
+    let lisp = live_buf.read(buf::LISP) != 0;
+    let mut keyword = [0; 4];
+    let opts = ChartabInitOpts {
+        lisp,
+        global,
+        uhex,
+        global_opts,
+        buf_isk: &live_buf.read_cstr_bytes(buf::ISKEYWORD),
+    };
+    let mut bytes = [0; 256];
+    let ok = init_chartab_tables(&mut bytes, &mut keyword, &opts, || letters);
+    if global {
+        crate::unicode::bump_chartab_generation();
+        // Also when an option is not valid: those before it count.
+        CHARTAB.store(&bytes);
+        CHARTAB_SOURCE.set(ok.then(|| ChartabSource {
+            uhex,
+            options: global_opts.map(<[u8]>::to_vec),
+            letters,
+        }));
+    }
+    live_buf.write(buf::CHARTAB, keyword);
+    if ok {
+        CHARTAB.mark_filled();
+    }
+    ok
+}
+/// Fills the table of keyword characters of `buffer` from its 'iskeyword', and with `global` also
+/// the table of the other three options. False when one of them is not valid.
+pub fn buf_init_chartab(buffer: &mut crate::typed_refs::LiveBufferMut<'_>, global: bool) -> bool {
+    let uhex = retired::text_uhex();
+    let texts = [0, 1, 2].map(retired::text_option);
+    init_buf_chartab(
+        buffer,
+        global,
+        uhex,
+        texts.each_ref().map(|text| text.to_bytes()),
+    )
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct IsOptEntry {
+    start: i32,
+    end: i32,
+    exclude: bool,
+    alpha: bool,
+}
+
+/// Pure Safe Rust parser for Vim `'iskeyword'`/`'isident'`/`'isprint'`/`'isfname'` option strings:
+/// the entries up to the first that is not valid, and whether all are valid. nvim fills its table
+/// while it reads, and `:syntax iskeyword` keeps what came before the mistake.
+fn parse_isopt_bytes(
+    option: &[u8],
+    decode_char: impl Fn(&[u8]) -> (i32, usize),
+) -> (Vec<IsOptEntry>, bool) {
+    let mut entries = Vec::new();
+    let valid = parse_isopt_into(option, decode_char, &mut entries).is_some();
+    (entries, valid)
+}
+fn parse_isopt_into(
+    option: &[u8],
+    decode_char: impl Fn(&[u8]) -> (i32, usize),
+    entries: &mut Vec<IsOptEntry>,
+) -> Option<()> {
+    let parse_atom = |slice: &[u8]| -> Option<(i32, usize)> {
+        if slice.first().is_some_and(u8::is_ascii_digit) {
+            let (val, consumed, overflow) = parse_decimal_i64(slice)?;
+            if overflow {
+                return None;
+            }
+            Some((i32::try_from(val).ok()?, consumed))
+        } else {
+            let (c, step) = decode_char(slice);
+            Some((c, step.max(1).min(slice.len())))
+        }
+    };
+
+    let mut i = 0usize;
+    while i < option.len() {
+        let mut exclude = false;
+        if option[i] == b'^' && i + 1 < option.len() {
+            exclude = true;
+            i += 1;
+        }
+        let (c, step) = parse_atom(&option[i..])?;
+        i += step;
+        let mut end = -1i32;
+        if i < option.len() && option[i] == b'-' && i + 1 < option.len() {
+            i += 1;
+            let (e_val, e_step) = parse_atom(&option[i..])?;
+            end = e_val;
+            i += e_step;
+        }
+        if c <= 0
+            || c >= 256
+            || (end < c && end != -1)
+            || end >= 256
+            || (i < option.len() && option[i] != b',')
+        {
+            return None;
+        }
+        let comma = i < option.len() && option[i] == b',';
+        i += reovim_base::text::skip_to_option_part_offset(&option[i..]);
+        if comma && i >= option.len() {
+            return None;
+        }
+        let alpha = end == -1 && c == 64;
+        let (start, range_end) = if end == -1 {
+            if alpha { (1, 255) } else { (c, c) }
+        } else {
+            (c, end)
+        };
+        entries.push(IsOptEntry {
+            start,
+            end: range_end,
+            exclude,
+            alpha,
+        });
+    }
+    Some(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum IsOptTarget {
+    Ident,
+    Print,
+    Fname,
+    Keyword,
+}
+
+impl IsOptEntry {
+    /// The characters of the entry, a bit for each. `letters` is what "@" stands for.
+    fn characters(self, letters: impl Fn() -> [u64; 4]) -> [u64; 4] {
+        let set = if self.alpha { letters() } else { [u64::MAX; 4] };
+        core::array::from_fn(|word| {
+            let first = word as i32 * 64;
+            let from = (self.start - first).clamp(0, 64) as u32;
+            let past = (self.end + 1 - first).clamp(0, 64) as u32;
+            let below = |bit| 1u64.checked_shl(bit).unwrap_or(0).wrapping_sub(1);
+            set[word] & below(past) & !below(from)
+        })
+    }
+}
+
+fn apply_isopt_entries(
+    entries: &[IsOptEntry],
+    target: IsOptTarget,
+    chartab: &mut [u8; 256],
+    keyword: Option<&mut [u64; 4]>,
+    uhex: bool,
+    letters: impl Fn() -> [u64; 4],
+) {
+    let sets = entries
+        .iter()
+        .map(|entry| (entry.characters(&letters), entry.exclude));
+    if target == IsOptTarget::Keyword {
+        if let Some(table) = keyword {
+            for (set, exclude) in sets {
+                for (word, bits) in table.iter_mut().zip(set) {
+                    *word = if exclude { *word & !bits } else { *word | bits };
                 }
             }
-            if chars > 0 {
-                while chars > 0 && (byte as usize) < slen {
-                    byte += e.step(s.add(byte as usize), skip != 0) as i32;
-                    chars -= 1;
+        }
+        return;
+    }
+    for (mut set, exclude) in sets {
+        // The bits to clear in the slot of a character, and those to set after that.
+        let (clear, add) = match target {
+            IsOptTarget::Ident => (32, if exclude { 0 } else { 32 }),
+            IsOptTarget::Fname => (64, if exclude { 0 } else { 64 }),
+            _ => {
+                // The printable characters of ASCII stay printable.
+                set[0] &= (1 << 32) - 1;
+                set[1] &= 1 << 63;
+                let unprintable = if uhex { 4 } else { 2 };
+                (7 | 16, if exclude { unprintable } else { 1 | 16 })
+            }
+        };
+        for (slots, bits) in chartab.as_chunks_mut::<64>().0.iter_mut().zip(set) {
+            for (bit, slot) in slots.iter_mut().enumerate() {
+                if bits >> bit & 1 != 0 {
+                    *slot = *slot & !clear | add;
                 }
+            }
+        }
+    }
+}
+/// Whether `text` is a list of characters in the format of 'isident' and 'iskeyword'.
+pub fn valid_isopt(text: &[u8]) -> bool {
+    parse_isopt_entries_default(text).1
+}
+
+/// Pure Safe Rust in-place control/non-printable character translator (`trans_characters`).
+fn trans_characters_slice(
+    buf: &mut [u8],
+    slen: usize,
+    step_cluster: impl Fn(&[u8]) -> usize,
+    mut translate_byte: impl FnMut(u8, &mut [u8; 11]) -> usize,
+) {
+    let mut room = buf.len() as isize - slen as isize;
+    let mut pos = 0usize;
+    let mut rem_with_nul = slen;
+    while pos < buf.len() && buf[pos] != 0 {
+        let n = step_cluster(&buf[pos..]).max(1);
+        if n > 1 {
+            rem_with_nul = rem_with_nul.saturating_sub(n);
+            pos += n;
+        } else {
+            let mut tbuf = [0u8; 11];
+            let tn = translate_byte(buf[pos], &mut tbuf);
+            if tn > 1 {
+                room -= (tn as isize) - 1;
+                if room <= 0 {
+                    return;
+                }
+                buf.copy_within(pos + 1..pos + 1 + rem_with_nul, pos + tn);
+            }
+            buf[pos..pos + tn].copy_from_slice(&tbuf[..tn]);
+            rem_with_nul = rem_with_nul.saturating_sub(1);
+            pos += tn;
+        }
+    }
+}
+
+/// `trans_characters()`: shows the characters that cannot be printed, as far as the NUL-terminated text
+/// in `buf` has room to grow.
+pub fn trans_characters(buf: &mut [u8]) {
+    let slen = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let uhex = retired::text_uhex();
+    let ff = retired::curbuf_fileformat();
+    trans_characters_slice(
+        buf,
+        slen,
+        |rest| {
+            let nul = rest.iter().position(|&b| b == 0).unwrap_or(rest.len());
+            step_slice(&rest[..nul], true)
+        },
+        |byte, out| translate_byte_pure(byte, &CHARTAB, ff, uhex, out),
+    );
+}
+
+#[inline]
+fn format_hexchar(out: &mut [u8; 9], c: i32) -> &[u8] {
+    let digits = if c > 0xffff {
+        6
+    } else if c > 255 {
+        4
+    } else {
+        2
+    };
+    out[0] = b'<';
+    for i in 0..digits {
+        out[i + 1] = b"0123456789abcdef"[((c as u32 >> ((digits - 1 - i) * 4)) & 15) as usize];
+    }
+    out[digits + 1] = b'>';
+    &out[..digits + 2]
+}
+
+/// Pure Safe Rust translated-string length calculation (`transstr_len`).
+fn transstr_len_bytes(
+    source: &[u8],
+    untab: bool,
+    chartab: &CharTable,
+    is_print: impl Fn(i32) -> bool,
+    step_cluster: impl Fn(&[u8]) -> (usize, i32),
+) -> usize {
+    let mut pos = 0usize;
+    let mut len = 0usize;
+    while pos < source.len() {
+        let rest = &source[pos..];
+        let (n, first) = step_cluster(rest);
+        let n = n.clamp(1, rest.len());
+        if n > 1 {
+            if is_print(first) {
+                len += n;
             } else {
-                byte = chars as i32;
-            }
-        }
-        let mut len = 0i32;
-        if (*args.add(2)).kind != UNKNOWN {
-            let mut chars = value_number(e.values(), args.add(2), ptr::null_mut()) as i32;
-            while chars > 0 && byte + len < slen as i32 {
-                let off = byte + len;
-                len += if off < 0 {
-                    1
-                } else {
-                    e.step(s.add(off as usize), skip != 0) as i32
-                };
-                chars -= 1;
-            }
-        } else {
-            len = slen as i32 - byte;
-        }
-        if byte < 0 {
-            len += byte;
-            byte = 0;
-        } else if byte as usize > slen {
-            byte = slen as i32;
-        }
-        len = len.max(0).min(slen as i32 - byte);
-        (*ret).kind = STRING;
-        (*ret).data.string = duplicate(e.values(), s.add(byte as usize), len as usize);
-    }
-});
-text!(f_strpart, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let s = retired::tv_get_string(args);
-        if bounded_explicit_slice(e, args, ret, s, false) {
-            return;
-        }
-        let slen = garray::string_len(s) as i64;
-        let mut error = false;
-        let mut n = value_number(e.values(), args.add(1), &mut error);
-        let mut len = if error {
-            0
-        } else if (*args.add(2)).kind != UNKNOWN {
-            value_number(e.values(), args.add(2), ptr::null_mut())
-        } else {
-            slen.wrapping_sub(n)
-        };
-        if n < 0 {
-            len = len.wrapping_add(n);
-            n = 0;
-        } else if n > slen {
-            n = slen;
-        }
-        len = len.max(0).min(slen - n);
-        if (*args.add(2)).kind != UNKNOWN && (*args.add(3)).kind != UNKNOWN {
-            let mut off = n;
-            while off < slen && len > 0 {
-                off += e.step(s.add(off as usize), true) as i64;
-                len -= 1;
-            }
-            len = off - n;
-        }
-        (*ret).kind = STRING;
-        (*ret).data.string = duplicate(e.values(), s.add(n as usize), len as usize);
-    }
-});
-text!(f_strridx, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let needle = retired::tv_get_string_chk(args.add(1));
-        let mut buf = [0u8; 65];
-        let s = value_string(e.values(), args, buf.as_mut_ptr());
-        (*ret).data.number = -1;
-        if needle.is_null() || s.is_null() {
-            return;
-        }
-        let explicit_end = (*args.add(2)).kind != UNKNOWN;
-        if !explicit_end && *needle != 0 && *needle.add(1) == 0 {
-            let len = garray::string_len(s);
-            if len != 0 && *s.add(len - 1) == *needle {
-                (*ret).data.number = (len - 1) as i64;
-                return;
-            }
-            let found = strrchr(s, i32::from(*needle));
-            if !found.is_null() {
-                (*ret).data.number = found.offset_from(s) as i64;
-            }
-            return;
-        }
-        let end = if explicit_end {
-            value_number(e.values(), args.add(2), ptr::null_mut())
-        } else {
-            garray::string_len(s) as i64
-        };
-        if end < 0 {
-            return;
-        }
-        if *needle == 0 {
-            (*ret).data.number = end;
-            return;
-        }
-        let mut p = s;
-        let mut matches = 0;
-        while *p != 0 {
-            p = strstr(p, needle);
-            if p.is_null() {
-                break;
-            }
-            let idx = p.offset_from(s) as i64;
-            if idx > end {
-                break;
-            }
-            (*ret).data.number = idx;
-            matches += 1;
-            if matches == 8 {
-                let n = garray::string_len(needle);
-                if n <= 32 {
-                    let length = if explicit_end {
-                        garray::string_len(s)
+                let mut off = 0usize;
+                while off < n {
+                    let (step, c) = crate::utf8::decode_with_length_slice(&rest[off..]);
+                    let digits = if c > 0xffff {
+                        6
+                    } else if c > 255 {
+                        4
                     } else {
-                        end as usize
+                        2
                     };
-                    // Eight matches prove n <= length. Try a small suffix
-                    // window once; absent/long-tail matches retain strstr.
-                    let last = (end as usize).min(length - n);
-                    let first = (idx as usize + 1).max(last.saturating_sub(31));
-                    let pattern = core::slice::from_raw_parts(needle, n);
-                    for offset in (first..=last).rev() {
-                        let candidate = s.add(offset);
-                        if *candidate == *needle
-                            && core::slice::from_raw_parts(candidate, n) == pattern
-                        {
-                            (*ret).data.number = offset as i64;
-                            return;
-                        }
-                    }
+                    len += digits + 2;
+                    off += step.max(1);
                 }
             }
-            p = p.add(1);
+            pos += n;
+        } else if rest[0] == b'\t' && !untab {
+            len += 1;
+            pos += 1;
+        } else {
+            // byte2cells returns zero for a standalone non-ASCII byte.
+            let cells = chartab.byte_cells(rest[0].into());
+            len += if cells > 0 { cells as usize } else { 4 };
+            pos += 1;
         }
     }
-});
-#[inline(never)]
-unsafe fn utf16_index_ascii<const INVALID_BYTES: bool>(
-    _e: &TextFrame<'_>,
-    mut p: *const u8,
-    s: *const u8,
-    mut idx: i64,
-    charidx: bool,
-) -> i64 {
-    unsafe {
-        let mut len = 0i32;
-        let mut previous = 0;
-        while if charidx {
-            idx >= 0
-        } else {
-            p.offset_from(s) as i64 <= idx
-        } {
-            if *p == 0 {
-                return if if charidx {
-                    idx == 0
-                } else {
-                    p.offset_from(s) as i64 == idx
-                } {
-                    i64::from(len)
-                } else {
-                    -1
-                };
-            }
-            previous = len;
-            let (n, c) = if *p < 128 || (INVALID_BYTES && !(0xc0..=0xfd).contains(&*p)) {
-                (1, i32::from(*p))
-            } else {
-                crate::render::decode_bounded(p, usize::MAX).unwrap()
-            };
-            if c > 0xffff {
-                len += 1;
-            }
-            p = p.add(n);
-            if charidx {
-                idx -= 1;
-            }
-            len += 1;
-        }
-        i64::from(previous)
+    len
+}
+
+#[inline]
+fn translate_byte_pure(
+    byte: u8,
+    chartab: &CharTable,
+    ff: reovim_base::text::FileFormat,
+    uhex: bool,
+    out: &mut [u8; 11],
+) -> usize {
+    let c = i32::from(byte);
+    if byte < 128 && chartab.is_shown(c) {
+        out[0] = byte;
+        1
+    } else {
+        let mut shown = [0u8; 11];
+        reovim_base::text::nonprint_bytes(&mut shown, c, ff, uhex);
+        let len = shown.iter().position(|&b| b == 0).unwrap_or(shown.len());
+        out[..len].copy_from_slice(&shown[..len]);
+        len
     }
 }
-text!(f_utf16idx, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        (*ret).data.number = -1;
-        let ex = &e.expression;
-        if tv_check_for_string_arg(ex, args, 0) == 0
-            || ((*args.add(1)).kind != UNKNOWN && tv_check_for_number_arg(ex, args, 1) == 0)
-            || tv_check_for_opt_bool_arg(ex, args, 2) == 0
-            || ((*args.add(2)).kind != UNKNOWN && tv_check_for_opt_bool_arg(ex, args, 3) == 0)
-        {
-            return;
-        }
-        let s = retired::tv_get_string_chk(args);
-        let mut idx = value_number(e.values(), args.add(1), ptr::null_mut());
-        if s.is_null() || idx < 0 {
-            return;
-        }
-        let countcc =
-            (*args.add(2)).kind != UNKNOWN && retired::tv_get_bool_chk(args.add(2), ptr::null_mut()) != 0;
-        let charidx = (*args.add(2)).kind != UNKNOWN
-            && (*args.add(3)).kind != UNKNOWN
-            && retired::tv_get_bool_chk(args.add(3), ptr::null_mut()) != 0;
-        if countcc && *s < 128 {
-            (*ret).data.number = utf16_index_ascii::<false>(e, s, s, idx, charidx);
-            return;
-        }
-        if countcc && !(0xc0..=0xfd).contains(&*s) {
-            (*ret).data.number = utf16_index_ascii::<true>(e, s, s, idx, charidx);
-            return;
-        }
-        let mut p = s;
-        let mut len = 0i32;
-        let mut previous = 0;
-        while if charidx {
-            idx >= 0
-        } else {
-            p.offset_from(s) as i64 <= idx
-        } {
-            if *p == 0 {
-                if if charidx {
-                    idx == 0
-                } else {
-                    p.offset_from(s) as i64 == idx
-                } {
-                    (*ret).data.number = i64::from(len);
-                }
-                return;
-            }
-            previous = len;
-            let (n, c) = if countcc {
-                crate::render::decode_bounded(p, usize::MAX).unwrap()
-            } else {
-                e.translation_step(p)
-            };
-            if c > 0xffff {
-                len += 1;
-            }
-            p = p.add(n);
-            if charidx {
-                idx -= 1;
-            }
-            len += 1;
-        }
-        (*ret).data.number = i64::from(previous);
+
+/// `bytes` with the unprintable characters translated, tabs too with `untab`.
+pub fn transstr_vec(bytes: &[u8], untab: bool) -> Vec<u8> {
+    let uhex = retired::text_uhex();
+    let ff = retired::curbuf_fileformat();
+    let len = transstr_len_bytes(
+        bytes,
+        untab,
+        &CHARTAB,
+        |c| CHARTAB.is_printable(c),
+        translation_step,
+    );
+    let mut out = vec![0u8; len + 1];
+    let written = transstr_buf_bytes(
+        bytes,
+        None,
+        &mut out,
+        untab,
+        |c| CHARTAB.is_printable(c),
+        translation_step,
+        |byte, buf| translate_byte_pure(byte, &CHARTAB, ff, uhex, buf),
+    );
+    out.truncate(written);
+    out
+}
+
+/// Pure Safe Rust translated-string buffer writer (`transstr_buf`).
+fn transstr_buf_bytes(
+    source: &[u8],
+    limit: Option<usize>,
+    out: &mut [u8],
+    untab: bool,
+    is_print: impl Fn(i32) -> bool,
+    step_cluster: impl Fn(&[u8]) -> (usize, i32),
+    mut translate_byte: impl FnMut(u8, &mut [u8; 11]) -> usize,
+) -> usize {
+    if out.is_empty() {
+        return 0;
     }
-});
-text!(f_tr, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let mut source = retired::tv_get_string(args);
-        let mut one = [0u8; 65];
-        let mut two = [0u8; 65];
-        let from = value_string(e.values(), args.add(1), one.as_mut_ptr());
-        let to = value_string(e.values(), args.add(2), two.as_mut_ptr());
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        if from.is_null() || to.is_null() {
-            return;
-        }
-        let from_len = garray::string_len(from);
-        let source_len = garray::string_len(source);
-        if source_len >= 16 && from_len == garray::string_len(to)
-            && crate::text_unicode::ascii_run(from, from_len) == from_len
-            && crate::text_unicode::ascii_run(to, from_len) == from_len
-            && crate::text_unicode::ascii_run(source, source_len) == source_len
-        {
-            let mut mapping = core::array::from_fn::<_, 128, _>(|i| i as u8);
-            for i in (0..from_len).rev() {
-                mapping[*from.add(i) as usize] = *to.add(i);
-            }
-            let result = crate::allocation::xmalloc(source_len + 1).cast::<u8>();
-            for i in 0..source_len {
-                *result.add(i) = mapping[*source.add(i) as usize];
-            }
-            *result.add(source_len) = 0;
-            (*ret).data.string = result;
-            return;
-        }
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 80,
-            data: ptr::null_mut(),
-        };
-        let mut first = true;
-        while *source != 0 {
-            let n = e.step(source, true);
-            let mut copy = source;
-            let mut copy_len = n;
-            let mut idx = 0i32;
-            let mut p = from;
-            let mut error = false;
-            while *p != 0 {
-                let len = e.step(p, true);
-                if len == n
-                    && core::slice::from_raw_parts(source, n) == core::slice::from_raw_parts(p, len)
-                {
-                    p = to;
-                    while *p != 0 {
-                        let len = e.step(p, true);
-                        let old = idx;
-                        idx -= 1;
-                        if old == 0 {
-                            copy = p;
-                            copy_len = len;
-                            break;
-                        }
-                        p = p.add(len);
-                    }
-                    if *p == 0 {
-                        error = true;
-                    }
-                    break;
-                }
-                idx += 1;
-                p = p.add(len);
-            }
-            if first && copy == source {
-                first = false;
-                p = to;
-                while *p != 0 {
-                    idx -= 1;
-                    p = p.add(e.step(p, true));
-                }
-                if idx != 0 {
-                    error = true;
-                }
-            }
-            if error {
-                (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), from);
-                garray::clear(e.values().array(), &mut array);
-                return;
-            }
-            garray::grow(e.values().array(), &mut array, copy_len as i32);
-            ptr::copy(copy, array.data.add(array.len as usize), copy_len);
-            array.len += copy_len as i32;
-            source = source.add(n);
-        }
-        garray::grow(e.values().array(), &mut array, 1);
-        *array.data.add(array.len as usize) = 0;
-        array.len += 1;
-        (*ret).data.string = array.data;
-    }
-});
-text!(f_trim, (e, args: *mut Value, ret: *mut Value) -> (), {
-    unsafe {
-        let mut one = [0u8; 65];
-        let mut two = [0u8; 65];
-        let mut head = value_string(e.values(), args, one.as_mut_ptr());
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        if head.is_null() {
-            return;
-        }
-        if (*args.add(1)).kind != UNKNOWN && tv_check_for_string_arg(&e.expression, args, 1) == 0 {
-            return;
-        }
-        let mut mask = ptr::null();
-        let mut dir = 0;
-        if (*args.add(1)).kind == STRING {
-            mask = value_string(e.values(), args.add(1), two.as_mut_ptr());
-            if *mask == 0 {
-                mask = ptr::null();
-            }
-            if (*args.add(2)).kind != UNKNOWN {
-                let mut error = false;
-                dir = value_number(e.values(), args.add(2), &mut error) as i32;
-                if error {
-                    return;
-                }
-                if !(0..=2).contains(&dir) {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E475: Invalid argument: %s".as_ptr().cast(),
-                        retired::tv_get_string(args.add(2)),
-                    );
-                    return;
-                }
-            }
-        }
-        let matches = |p: *const u8| {
-            let c = code(p);
-            if mask.is_null() {
-                c <= 32 || c == 160
-            } else {
-                let mut m = mask;
-                while *m != 0 {
-                    if code(m) == c {
-                        return true;
-                    }
-                    m = m.add(e.step(m, true));
-                }
-                false
-            }
-        };
-        if dir == 0 || dir == 1 {
-            while *head != 0 && matches(head) {
-                if mask.is_null() && *head <= 32 && *head.add(1) < 128 {
-                    head = head.add(1);
-                } else {
-                    head = head.add(e.step(head, true));
-                }
-            }
-        }
-        let mut tail = head.add(garray::string_len(head));
-        if dir == 0 || dir == 2 {
-            while tail > head {
-                if mask.is_null() && *tail.sub(1) < 128 {
-                    if *tail.sub(1) > 32 { break; }
-                    tail = tail.sub(1);
-                    continue;
-                }
-                let prev = tail
-                    .sub(1)
-                    .sub(crate::value::expression::evaluator::retired::hosts::utf_head_off(head, tail.sub(1)) as usize);
-                if !matches(prev) {
-                    break;
-                }
-                tail = prev;
-            }
-        }
-        (*ret).data.string = duplicate(e.values(), head, tail.offset_from(head) as usize);
-    }
-});
-text!(vim_strsave_shellescape, (e, source: *const u8, special: bool, newline: bool) -> *mut u8, {
-    unsafe {
-        let csh = retired::text_shell_kind(0);
-        let fish = retired::text_shell_kind(1);
-        let windows = retired::text_windows_quote();
-        let mut len = garray::string_len(source) + 3;
-        let mut p = source;
-        while *p != 0 {
-            if windows {
-                if *p == b'"' {
-                    len += 1;
-                }
-            } else if *p == b'\'' {
-                len += 3;
-            }
-            if (*p == b'\n' && (csh || newline)) || (*p == b'!' && (csh || special)) {
-                len += 1 + usize::from(csh && special);
-            }
-            let mut n = 0;
-            if special && matches!(*p, b'%' | b'#' | b'<') && retired::text_cmdline_var(p, &mut n) >= 0 {
-                len += 1;
-                p = p.add(n - 1);
-            }
-            if *p == b'\\' && fish {
-                len += 1;
-            }
-            p = p.add(e.step(p, true));
-        }
-        let out = crate::allocation::xmalloc(len).cast::<u8>();
-        let mut d = out;
-        *d = if windows { b'"' } else { b'\'' };
-        d = d.add(1);
-        p = source;
-        while *p != 0 {
-            if windows && *p == b'"' {
-                *d = b'"';
-                *d.add(1) = b'"';
-                d = d.add(2);
-                p = p.add(1);
-                continue;
-            }
-            if !windows && *p == b'\'' {
-                ptr::copy_nonoverlapping(b"'\\''".as_ptr(), d, 4);
-                d = d.add(4);
-                p = p.add(1);
-                continue;
-            }
-            if (*p == b'\n' && (csh || newline)) || (*p == b'!' && (csh || special)) {
-                *d = b'\\';
-                d = d.add(1);
-                if csh && special {
-                    *d = b'\\';
-                    d = d.add(1);
-                }
-                *d = *p;
-                d = d.add(1);
-                p = p.add(1);
-                continue;
-            }
-            let mut n = 0;
-            if special && matches!(*p, b'%' | b'#' | b'<') && retired::text_cmdline_var(p, &mut n) >= 0 {
-                *d = b'\\';
-                d = d.add(1);
-                ptr::copy_nonoverlapping(p, d, n);
-                d = d.add(n);
-                p = p.add(n);
-                continue;
-            }
-            if *p == b'\\' && fish {
-                *d = b'\\';
-                *d.add(1) = *p;
-                d = d.add(2);
-                p = p.add(1);
-                continue;
-            }
-            let n = e.step(p, true);
-            ptr::copy_nonoverlapping(p, d, n);
-            p = p.add(n);
-            d = d.add(n);
-        }
-        *d = if windows { b'"' } else { b'\'' };
-        *d.add(1) = 0;
-        out
-    }
-});
-text!(buf_init_chartab, (e, buffer: *mut c_void, global: bool) -> i32, {
-    unsafe {
-        if global {
-            let unprint = if retired::text_uhex() { 4 } else { 2 };
-            for c in 0..256 {
-                *e.chartab().add(c) = if (32..=126).contains(&c) {
-                    17
-                } else if c >= 160 {
-                    81
-                } else {
-                    unprint
-                };
-            }
-        }
-        let table = retired::text_buffer_table(buffer);
-        ptr::write_bytes(table, 0, 4);
-        if retired::text_buffer_lisp(buffer) {
-            *table |= 1u64 << 45;
-        }
-        for i in if global { 0 } else { 3 }..=3 {
-            let option = if i == 3 {
-                retired::text_buffer_keyword(buffer)
-            } else {
-                retired::text_option(i)
-            };
-            if parse_isopt(e, option, buffer, false) == 0 {
-                return 0;
-            }
-        }
-        *e.initialized() = true;
-        1
-    }
-});
-text!(parse_isopt, (e, option: *const u8, buffer: *mut c_void, check_only: bool) -> i32, {
-    unsafe {
-        let mut p = option;
-        while *p != 0 {
-            let mut exclude = false;
-            if *p == b'^' && *p.add(1) != 0 {
-                exclude = true;
-                p = p.add(1);
-            }
-            let mut c;
-            if (*p).is_ascii_digit() {
-                let mut cursor = p.cast_mut();
-                c = getdigits_int(e, &mut cursor, true, 0);
-                p = cursor;
-            } else {
-                c = code(p);
-                p = p.add(e.step(p, true));
-            }
-            let mut end = -1;
-            if *p == b'-' && *p.add(1) != 0 {
-                p = p.add(1);
-                if (*p).is_ascii_digit() {
-                    let mut cursor = p.cast_mut();
-                    end = getdigits_int(e, &mut cursor, true, 0);
-                    p = cursor;
-                } else {
-                    end = code(p);
-                    p = p.add(e.step(p, true));
-                }
-            }
-            if c <= 0 || c >= 256 || (end < c && end != -1) || end >= 256 || !matches!(*p, 0 | b',')
-            {
-                return 0;
-            }
-            let comma = *p == b',';
-            p = retired::skip_to_option_part(p);
-            if comma && *p == 0 {
-                return 0;
-            }
-            if check_only {
-                continue;
-            }
-            let alpha = end == -1 && c == 64;
-            if end == -1 {
-                if alpha {
-                    c = 1;
-                    end = 255;
-                } else {
-                    end = c;
-                }
-            }
-            let option_kind = if option == retired::text_option(0) {
-                0
-            } else if option == retired::text_option(1) {
-                1
-            } else if option == retired::text_option(2) {
-                2
-            } else {
-                3
-            };
-            let keyword = if option_kind == 3 { retired::text_buffer_table(buffer) } else { ptr::null_mut() };
-            while c <= end {
-                if !alpha || retired::mb_islower(c) || retired::mb_isupper(c) {
-                    let slot = e.chartab().add(c as usize);
-                    if option_kind == 0 {
-                        if exclude {
-                            *slot &= !32;
-                        } else {
-                            *slot |= 32;
-                        }
-                    } else if option_kind == 1 {
-                        if !(32..=126).contains(&c) {
-                            *slot = (*slot & !7)
-                                + if exclude {
-                                    if retired::text_uhex() { 4 } else { 2 }
-                                } else {
-                                    1
-                                };
-                            if exclude {
-                                *slot &= !16;
-                            } else {
-                                *slot |= 16;
-                            }
-                        }
-                    } else if option_kind == 2 {
-                        if exclude {
-                            *slot &= !64;
-                        } else {
-                            *slot |= 64;
-                        }
-                    } else {
-                        let table = keyword.add((c as usize) >> 6);
-                        let bit = 1u64 << (c & 63);
-                        if exclude {
-                            *table &= !bit;
-                        } else {
-                            *table |= bit;
-                        }
-                    }
-                }
-                c += 1;
-            }
-        }
-        1
-    }
-});
-text!(trans_characters, (e, buffer: *mut u8, size: i32) -> (), {
-    unsafe {
-        let mut p = buffer;
-        let mut len = garray::string_len(buffer) as i32;
-        let mut room = size - len;
-        while *p != 0 {
-            let mut n = e.step(p, true) as i32;
-            if n > 1 {
-                len -= n;
-            } else {
-                let translated = transchar_byte_buf(e, ptr::null(), i32::from(*p));
-                n = garray::string_len(translated) as i32;
-                if n > 1 {
-                    room -= n - 1;
-                    if room <= 0 {
-                        return;
-                    }
-                    ptr::copy(p.add(1), p.add(n as usize), len as usize);
-                }
-                ptr::copy(translated, p, n as usize);
-                len -= 1;
-            }
-            p = p.add(n as usize);
-        }
-    }
-});
-text!(transstr_len, (e, source: *const u8, untab: bool) -> usize, {
-    unsafe {
-        let mut p = source;
-        let mut len = 0;
-        while *p != 0 {
-            let (n, first) = e.translation_step(p);
-            if n > 1 {
-                if retired::entry_vim_isprintc(first) {
-                    len += n;
-                } else {
-                    let mut off = 0;
-                    while off < n {
-                        let mut hex = [0u8; 9];
-                        len += crate::text::reovim_text_hexchar(hex.as_mut_ptr(), code(p.add(off)));
-                        off += char_len(p.add(off)) as usize;
-                    }
-                }
-                p = p.add(n);
-            } else if *p == b'\t' && !untab {
-                len += 1;
-                p = p.add(1);
-            } else {
-                // byte2cells returns zero for a standalone non-ASCII byte.
-                let cells = if *p >= 128 { 0 } else { *e.chartab().add(*p as usize) & 7 };
-                len += if cells > 0 { usize::from(cells) } else { 4 };
-                p = p.add(1);
-            }
-        }
-        len
-    }
-});
-text!(transstr_buf, (e, source: *const u8, limit: isize, buffer: *mut u8, capacity: usize, untab: bool) -> usize, {
-    unsafe {
-        let mut p = source;
-        let mut used = 0;
-        let end = capacity - 1;
-        while (limit < 0 || p.offset_from(source) < limit) && *p != 0 && used < end {
-            let (n, first) = e.translation_step(p);
-            if n > 1 {
-                if used + n > end {
-                    break;
-                }
-                if retired::entry_vim_isprintc(first) {
-                    ptr::copy(p, buffer.add(used), n);
-                    used += n;
-                } else {
-                    let mut off = 0;
-                    while off < n {
-                        let mut hex = [0u8; 9];
-                        let bytes =
-                            crate::text::reovim_text_hexchar(hex.as_mut_ptr(), code(p.add(off)));
-                        if used + bytes > end {
-                            break;
-                        }
-                        ptr::copy(hex.as_ptr(), buffer.add(used), bytes);
-                        used += bytes;
-                        off += char_len(p.add(off)) as usize;
-                    }
-                }
-                p = p.add(n);
-            } else if *p == b'\t' && !untab {
-                *buffer.add(used) = *p;
-                used += 1;
-                p = p.add(1);
-            } else {
-                let byte = *p;
-                p = p.add(1);
-                let translated = if byte >= 128 {
-                    retired::entry_transchar_nonprint(ptr::null(), e.translate_buf(), i32::from(byte));
-                    e.translate_buf()
-                } else {
-                    if *e.initialized() && *e.chartab().add(byte as usize) & 16 != 0 {
-                        // Preserve transchar_buf's shared buffer and printable output.
-                        *e.translate_buf() = byte;
-                        *e.translate_buf().add(1) = 0;
-                        *buffer.add(used) = byte;
-                        used += 1;
-                        continue;
-                    }
-                    retired::entry_transchar_buf(ptr::null(), i32::from(byte))
-                };
-                let n = garray::string_len(translated);
-                if used + n > end {
-                    break;
-                }
-                ptr::copy(translated, buffer.add(used), n);
-                used += n;
-            }
-        }
-        *buffer.add(used) = 0;
-        used
-    }
-});
-text!(transstr, (e, source: *const u8, untab: bool) -> *mut u8, {
-    unsafe {
-        let capacity = transstr_len(e, source, untab) + 1;
-        let out = crate::allocation::xmalloc(capacity).cast();
-        transstr_buf(e, source, -1, out, capacity, untab);
-        out
-    }
-});
-text!(kv_transstr, (e, builder: *mut StringBuilder, source: *const u8, untab: bool) -> usize, {
-    unsafe {
-        if source.is_null() {
-            return 0;
-        }
-        let len = transstr_len(e, source, untab);
-        let required = (*builder).size + len + 1;
-        if (*builder).capacity < required {
-            let mut capacity = required - 1;
-            capacity |= capacity >> 1;
-            capacity |= capacity >> 2;
-            capacity |= capacity >> 4;
-            capacity |= capacity >> 8;
-            capacity |= capacity >> 16;
-            capacity += 1;
-            (*builder).capacity = capacity;
-            (*builder).items = crate::value::expression::evaluator::retired::hosts::xrealloc((*builder).items.cast(), capacity).cast();
-        }
-        transstr_buf(
-            e,
-            source,
-            -1,
-            (*builder).items.add((*builder).size),
-            len + 1,
-            untab,
-        );
-        (*builder).size += len;
-        len
-    }
-});
-text!(str_foldcase, (e, source: *const u8, original_len: i32, buffer: *mut u8, capacity: i32) -> *mut u8, {
-    unsafe {
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 10,
-            data: ptr::null_mut(),
-        };
-        let mut len = original_len;
-        let allocated = buffer.is_null();
-        let mut out = buffer;
-        if allocated {
-            garray::grow(e.values().array(), &mut array, len + 1);
-            out = array.data;
-            array.len = len;
-        } else if len >= capacity {
-            len = capacity - 1;
-        }
-        ptr::copy(source, out, len as usize);
-        *out.add(len as usize) = 0;
-        let mut i = 0;
-        while *out.add(i) != 0 {
-            let p = out.add(i);
-            let c = code(p);
-            let old = char_len(p);
-            let mut lower = retired::mb_tolower(c);
-            if (c < 128 || old > 1) && c != lower {
-                let mut bytes = [0u8; 6];
-                let mut new = char_bytes(lower, bytes.as_mut_ptr());
-                if old != new {
-                    if new > old {
-                        if allocated {
-                            garray::grow(e.values().array(), &mut array, new - old + 1);
-                            out = array.data;
-                        } else if len + new - old >= capacity {
-                            lower = c;
-                            new = old;
-                        }
-                    }
-                    if old != new {
-                        let p = out.add(i);
-                        let tail = garray::string_len(p.add(old as usize)) + 1;
-                        ptr::copy(p.add(old as usize), p.add(new as usize), tail);
-                        if allocated {
-                            array.len += new - old;
-                        } else {
-                            len += new - old;
-                        }
-                    }
-                }
-                char_bytes(lower, out.add(i));
-            }
-            i += e.step(out.add(i), true);
-        }
-        out
-    }
-});
-text!(transchar_byte_buf, (e, buffer: *const c_void, c: i32) -> *mut u8, {
-    unsafe {
-        if c >= 128 {
-            retired::entry_transchar_nonprint(buffer, e.translate_buf(), c);
-            e.translate_buf()
-        } else {
-            retired::entry_transchar_buf(buffer, c)
-        }
-    }
-});
-text!(char2cells, (e, c: i32) -> i32, {
-    unsafe {
-        if c < 0 {
-            char2cells(e, (-c) & 255) + 2
-        } else if c >= 128 {
-            retired::utf_char2cells(c)
-        } else {
-            i32::from(*e.chartab().add((c & 255) as usize) & 7)
-        }
-    }
-});
-text!(ptr2cells, (e, p: *const u8) -> i32, {
-    unsafe {
-        if *p >= 128 {
-            retired::utf_ptr2cells(p)
-        } else {
-            i32::from(*e.chartab().add(*p as usize) & 7)
-        }
-    }
-});
-text!(vim_iswordp_buf, (e, p: *const u8, buffer: *mut c_void) -> bool, {
-    unsafe {
-        let c = if crate::utf8::lead_length(*p) > 1 {
-            code(p)
-        } else {
-            i32::from(*p)
-        };
-        retired::entry_vim_iswordc_buf(c, buffer)
-    }
-});
-text!(vim_isfilec_or_wc, (e, c: i32) -> bool, {
-    unsafe {
-        let b = [c as u8, 0];
-        crate::text::reovim_text_chartab(c, e.chartab(), 64, true) || c == 93 || retired::path_has_wildcard(b.as_ptr())
-    }
-});
-text!(try_getdigits, (e, cursor: *mut *mut u8, number: *mut i64) -> bool, {
-    unsafe {
-        let errno = retired::text_errno();
-        *errno = 0;
-        let original = *cursor;
-        let mut p = original;
-        while retired::isspace(i32::from(*p)) != 0 {
-            p = p.add(1);
-        }
-        let negative = *p == b'-';
-        if matches!(*p, b'+' | b'-') {
-            p = p.add(1);
-        }
-        let start = p;
-        // Both signed limits share a decimal quotient; only the last digit
-        // differs. Check against it without division at every input byte.
-        let cutoff = i64::MAX as u64 / 10;
-        let last = 7 + u64::from(negative);
-        let mut n = 0u64;
-        let mut overflow = false;
-        while (*p).is_ascii_digit() {
-            let digit = u64::from(*p - b'0');
-            if n > cutoff || (n == cutoff && digit > last) {
-                overflow = true;
-                // strtoimax consumes the full digit run even on overflow.
-                while (*p).is_ascii_digit() {
-                    p = p.add(1);
-                }
+    let cap = limit.map_or(source.len(), |lim| lim.min(source.len()));
+    let end = out.len() - 1;
+    let mut pos = 0usize;
+    let mut used = 0usize;
+    while pos < cap && used < end {
+        let rest = &source[pos..];
+        let (n, first) = step_cluster(rest);
+        let n = n.clamp(1, rest.len());
+        if n > 1 {
+            if used + n > end {
                 break;
             }
-            n = n * 10 + digit;
-            p = p.add(1);
-        }
-        if p == start {
-            // Native libc differs across platforms on no-conversion errno
-            // (Darwin sets EINVAL). Preserve that original C side effect.
-            *number = strtoimax(original.cast(), cursor.cast(), 10);
-            return true;
-        }
-        *cursor = p;
-        if overflow {
-            *errno = retired::ERANGE_VAL;
-            *number = if negative { i64::MIN } else { i64::MAX };
-            return false;
-        }
-        *number = if negative {
-            (n as i64).wrapping_neg()
+            if is_print(first) {
+                out[used..used + n].copy_from_slice(&rest[..n]);
+                used += n;
+            } else {
+                let mut off = 0usize;
+                while off < n {
+                    let (step, c) = crate::utf8::decode_with_length_slice(&rest[off..]);
+                    let mut hex = [0u8; 9];
+                    let formatted = format_hexchar(&mut hex, c);
+                    if used + formatted.len() > end {
+                        break;
+                    }
+                    out[used..used + formatted.len()].copy_from_slice(formatted);
+                    used += formatted.len();
+                    off += step.max(1);
+                }
+            }
+            pos += n;
+        } else if rest[0] == b'\t' && !untab {
+            out[used] = rest[0];
+            used += 1;
+            pos += 1;
         } else {
-            n as i64
-        };
-        true
-    }
-});
-text!(getdigits, (e, cursor: *mut *mut u8, strict: bool, default: i64) -> i64, {
-    unsafe {
-        let mut n = 0;
-        let valid = try_getdigits(e, cursor, &mut n);
-        if strict && !valid {
-            std::process::abort();
-        }
-        if valid { n } else { default }
-    }
-});
-text!(getdigits_int, (e, cursor: *mut *mut u8, strict: bool, default: i32) -> i32, {
-    unsafe {
-        let n = getdigits(e, cursor, strict, i64::from(default));
-        if strict {
-            debug_assert!(i32::try_from(n).is_ok());
-        } else if i32::try_from(n).is_err() {
-            return default;
-        }
-        n as i32
-    }
-});
-text!(getdigits_int32, (e, cursor: *mut *mut u8, strict: bool, default: i32) -> i32, {
-    unsafe {
-        let n = getdigits(e, cursor, strict, i64::from(default));
-        if strict {
-            debug_assert!(i32::try_from(n).is_ok());
-        } else if i32::try_from(n).is_err() {
-            return default;
-        }
-        n as i32
-    }
-});
-text!(rem_backslash, (e, p: *const u8) -> bool, {
-    unsafe {
-        *p == b'\\'
-            && *p.add(1) != 0
-            && (!cfg!(windows)
-                || (*p.add(1) < 128
-                    && (*p.add(1) == b' '
-                        || (!matches!(*p.add(1), b'*' | b'?')
-                            && !crate::text::reovim_text_chartab(i32::from(*p.add(1)), e.chartab(), 64, true)))))
-    }
-});
-
-macro_rules! text_export {
-    ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Arguments obey the original C buffer, value and allocator contracts.
-        pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
-            // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
-            unsafe {
-                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression(), variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
-                $name(&frame,$($arg),*)
+            let byte = rest[0];
+            pos += 1;
+            let mut buf = [0u8; 11];
+            let tlen = translate_byte(byte, &mut buf);
+            if used + tlen > end {
+                break;
             }
+            out[used..used + tlen].copy_from_slice(&buf[..tlen]);
+            used += tlen;
         }
-    };
+    }
+    out[used] = 0;
+    used
 }
-text_export!(concat_str, reovim_concat_str, (a: *const u8, b: *const u8) -> *mut u8);
-text_export!(strcase_save, reovim_strcase_save, (source: *const u8, upper: bool) -> *mut u8);
-text_export!(tv_nr, reovim_tv_nr, (args: *mut Value, index: *mut i32) -> i64);
-text_export!(tv_str, reovim_tv_str, (args: *mut Value, index: *mut i32, owned: *mut *mut u8) -> *const u8);
-text_export!(tv_ptr, reovim_tv_ptr, (args: *const Value, index: *mut i32) -> *const c_void);
-text_export!(tv_float, reovim_tv_float, (args: *const Value, index: *mut i32) -> f64);
-text_export!(format_typename, reovim_format_typename, (spec: *const u8) -> *mut u8);
-text_export!(adjust_types, reovim_adjust_types, (types: *mut *mut *const u8, arg: i32, count: *mut i32, spec: *const u8) -> i32);
-text_export!(format_overflow_error, reovim_format_overflow_error, (start: *const u8) -> ());
-text_export!(strrep, reovim_strrep, (source: *const u8, needle: *const u8, replacement: *const u8) -> *mut u8);
-text_export!(byteidx_common, reovim_byteidx_common, (args: *mut Value, ret: *mut Value, count_combining: bool) -> ());
-text_export!(f_charidx, reovim_f_charidx, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_str2nr, reovim_f_str2nr, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_strgetchar, reovim_f_strgetchar, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_stridx, reovim_f_stridx, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(strchar_common, reovim_strchar_common, (args: *mut Value, ret: *mut Value, skipcc: bool) -> ());
-text_export!(f_strchars, reovim_f_strchars, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_strutf16len, reovim_f_strutf16len, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_strdisplaywidth, reovim_f_strdisplaywidth, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_strcharpart, reovim_f_strcharpart, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_strpart, reovim_f_strpart, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_strridx, reovim_f_strridx, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_utf16idx, reovim_f_utf16idx, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_tr, reovim_f_tr, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(f_trim, reovim_f_trim, (args: *mut Value, ret: *mut Value) -> ());
-text_export!(vim_strsave_shellescape, reovim_vim_strsave_shellescape, (source: *const u8, special: bool, newline: bool) -> *mut u8);
-macro_rules! text_internal {
-    ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Arguments obey the original C buffer, value and allocator contracts.
-        pub unsafe extern "C" fn $export(host: *const TextHost, $($arg: $ty),*) -> $ret {
-            // SAFETY: immutable service tables outlive the call; mutable storage stays raw.
-            unsafe {
-                let frame=TextFrame { host: &*host, expression: ExpressionFrame { host: &*(*host).expression(), variables: [std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())] } };
-                $name(&frame,$($arg),*)
-            }
-        }
-    };
-}
-text_internal!(buf_init_chartab, reovim_buf_init_chartab, (buffer: *mut c_void, global: bool) -> i32);
-text_internal!(parse_isopt, reovim_parse_isopt, (option: *const u8, buffer: *mut c_void, check_only: bool) -> i32);
-text_internal!(trans_characters, reovim_trans_characters, (buffer: *mut u8, size: i32) -> ());
-text_internal!(transstr_len, reovim_transstr_len, (source: *const u8, untab: bool) -> usize);
-text_internal!(transstr_buf, reovim_transstr_buf, (source: *const u8, limit: isize, buffer: *mut u8, capacity: usize, untab: bool) -> usize);
-text_internal!(transstr, reovim_transstr, (source: *const u8, untab: bool) -> *mut u8);
-text_internal!(kv_transstr, reovim_kv_transstr, (builder: *mut StringBuilder, source: *const u8, untab: bool) -> usize);
-text_internal!(str_foldcase, reovim_str_foldcase, (source: *const u8, original_len: i32, buffer: *mut u8, capacity: i32) -> *mut u8);
-text_internal!(transchar_byte_buf, reovim_transchar_byte_buf, (buffer: *const c_void, c: i32) -> *mut u8);
-text_internal!(char2cells, reovim_char2cells, (c: i32) -> i32);
-text_internal!(ptr2cells, reovim_ptr2cells, (p: *const u8) -> i32);
-text_internal!(vim_iswordp_buf, reovim_vim_iswordp_buf, (p: *const u8, buffer: *mut c_void) -> bool);
-text_internal!(vim_isfilec_or_wc, reovim_vim_isfilec_or_wc, (c: i32) -> bool);
-text_internal!(try_getdigits, reovim_try_getdigits, (cursor: *mut *mut u8, number: *mut i64) -> bool);
-text_internal!(getdigits, reovim_getdigits, (cursor: *mut *mut u8, strict: bool, default: i64) -> i64);
-text_internal!(getdigits_int, reovim_getdigits_int, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
-text_internal!(getdigits_int32, reovim_getdigits_int32, (cursor: *mut *mut u8, strict: bool, default: i32) -> i32);
-text_internal!(rem_backslash, reovim_rem_backslash, (p: *const u8) -> bool);
 
-unsafe fn format_unsigned(
-    e: &TextFrame<'_>,
-    start: *const u8,
-    cursor: *mut *const u8,
-    value: *mut u32,
-    errors: bool,
+/// `transstr_buf` over a byte slice: translates at most `limit` bytes of `bytes` into `out`
+/// (NUL-terminated, truncated to fit) and returns the translated length.
+pub fn transstr_buf_host(bytes: &[u8], limit: Option<usize>, out: &mut [u8], untab: bool) -> usize {
+    let uhex = retired::text_uhex();
+    let ff = retired::curbuf_fileformat();
+    transstr_buf_bytes(
+        bytes,
+        limit,
+        out,
+        untab,
+        |c| CHARTAB.is_printable(c),
+        translation_step,
+        |byte, buf| translate_byte_pure(byte, &CHARTAB, ff, uhex, buf),
+    )
+}
+
+/// Pure Safe Rust single-pass O(N) case-folding builder (`str_foldcase`).
+/// Respects an optional `max_len` byte cap (excluding NUL) by keeping the original
+/// codepoint when lowercasing would expand the total length past `max_len`.
+fn foldcase_bytes(
+    source: &[u8],
+    max_len: Option<usize>,
+    decode_char: impl Fn(&[u8]) -> (i32, usize),
+    to_lower: impl Fn(i32) -> i32,
+    encode_char: impl Fn(i32, &mut [u8; 6]) -> usize,
+    step_cluster: impl Fn(&[u8]) -> usize,
+) -> Vec<u8> {
+    let nul_pos = source.iter().position(|&b| b == 0).unwrap_or(source.len());
+    let input = &source[..nul_pos];
+    let mut out = Vec::with_capacity(input.len());
+    let mut i = 0usize;
+    while i < input.len() {
+        let rest = &input[i..];
+        let (c, old_raw) = decode_char(rest);
+        let old = old_raw.max(1).min(rest.len());
+        let cluster = step_cluster(rest).max(old).min(rest.len());
+        let lower = to_lower(c);
+        if (c < 128 || old > 1) && c != lower {
+            let mut bytes = [0u8; 6];
+            let new = encode_char(lower, &mut bytes);
+            let remaining_after_old = input.len() - i - old;
+            let fits = max_len.is_none_or(|cap| out.len() + new + remaining_after_old <= cap);
+            if fits {
+                out.extend_from_slice(&bytes[..new]);
+                out.extend_from_slice(&rest[old..cluster]);
+            } else {
+                out.extend_from_slice(&rest[..cluster]);
+            }
+        } else {
+            out.extend_from_slice(&rest[..cluster]);
+        }
+        i += cluster;
+    }
+    out
+}
+
+/// Case-folds `input` (`str_foldcase()`), stopping before the result exceeds `max_len` bytes.
+pub fn str_foldcase(input: &[u8], max_len: Option<usize>) -> Vec<u8> {
+    foldcase_bytes(
+        input,
+        max_len,
+        |rest| {
+            let (step, c) = crate::utf8::decode_with_length_slice(rest);
+            (c, step)
+        },
+        |c| retired::mb_tolower(c),
+        |c, buf| crate::unicode::char2bytes_slice(c, buf),
+        |rest| step_slice(rest, true),
+    )
+}
+
+/// The text shown for `c` with the options of now, up to its NUL (C `transchar_buf`).
+pub fn transchar(c: i32, ff: reovim_base::text::FileFormat) -> [u8; 11] {
+    crate::text::translate_char(c, &CHARTAB, ff, retired::text_uhex())
+}
+
+#[unsafe(export_name = "char2cells")]
+pub extern "C" fn reovim_char2cells(c: i32) -> i32 {
+    let (bias, code) = if c < 0 { (2, (-c) & 255) } else { (0, c) };
+    let cells = if code >= 128 {
+        retired::utf_char2cells(code)
+    } else {
+        CHARTAB.cells(code as u8)
+    };
+    cells + bias
+}
+
+/// `vim_iswordc()`: a keyword character of the current buffer.
+pub fn is_word_char(c: i32) -> bool {
+    isword_in_buf(c, crate::value::window::host::curbuf_live())
+}
+
+/// `getwhitecols_curline()`: the leading blanks of the cursor line.
+pub fn cursor_line_white_columns() -> isize {
+    use crate::value::window::host::{curbuf_live, curwin_live};
+    let (Some(window), Some(buffer)) = (curwin_live(), curbuf_live()) else {
+        return 0;
+    };
+    let line = window.read(reovim_base::typed_refs::win::CURSOR).line;
+    crate::storage::memline::with_buf_line(buffer, line, |text| {
+        text.iter()
+            .take_while(|byte| matches!(byte, b' ' | b'\t'))
+            .count() as isize
+    })
+}
+
+fn isword_in_buf(c: i32, live_buf: Option<crate::typed_refs::LiveBuffer<'_>>) -> bool {
+    let table = live_buf.map_or([0; 4], |b| b.read(crate::typed_refs::buf::CHARTAB));
+    crate::unicode::iswordc_tab(c, &table)
+}
+
+/// `vim_iswordp_buf()`: whether `text` starts with a character that is in the 'iskeyword' of `buffer`.
+pub fn starts_with_word_char(
+    text: &[u8],
+    buffer: Option<crate::typed_refs::LiveBuffer<'_>>,
 ) -> bool {
-    unsafe {
-        if crate::format::reovim_text_format_uint(cursor, value, 1048576, errors) == 0 {
-            format_overflow_error(e, start);
+    !text.is_empty() && isword_in_buf(crate::utf8::decode_with_length_slice(text).1, buffer)
+}
+
+pub extern "C" fn reovim_vim_isfilec_or_wc(c: i32) -> bool {
+    if CHARTAB.has(c, CharTable::FNAME, true) || c == 93 {
+        return true;
+    }
+    let byte = c as u8;
+    let slice = if byte == 0 {
+        &[][..]
+    } else {
+        core::slice::from_ref(&byte)
+    };
+    crate::paths::wild_bytes(slice, crate::paths::HOST_PATH_FLAGS, 0)
+}
+
+/// Pure Safe Rust signed base-10 integer parser matching `strtoimax(..., 10)` overflow
+/// and full-digit-run consumption rules. Returns `None` when no digits are present after
+/// optional sign.
+pub use reovim_base::text::parse_decimal_i64;
+
+const MAX_PRINTF_WIDTH: u32 = 1_048_576;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PrintfParseError {
+    PositionalArg,
+    Overflow { start: usize },
+    MixedOrInvalid,
+    TypeMismatch,
+}
+
+/// Pure Safe Rust unsigned width/position parser matching `reovim_text_format_uint`.
+fn parse_printf_uint(bytes: &[u8], max: u32) -> Option<(u32, usize)> {
+    let mut v = u32::from(bytes[0].wrapping_sub(b'0'));
+    let mut consumed = 1usize;
+    while consumed < bytes.len() && bytes[consumed].is_ascii_digit() && v < max {
+        v = v
+            .wrapping_mul(10)
+            .wrapping_add(u32::from(bytes[consumed] - b'0'));
+        consumed += 1;
+    }
+    (v <= max).then_some((v, consumed))
+}
+
+/// Pure Safe Rust printf format specifier parser (`parse_fmt_types`).
+/// Invokes `on_positional(arg_index, spec_offset)` whenever a positional argument
+/// reference (`%N$`, `*%N$`, `.*%N$`) is encountered.
+fn parse_printf_format_bytes(
+    format: &[u8],
+    mut on_positional: impl FnMut(i32, usize) -> bool,
+) -> Result<(), PrintfParseError> {
+    let mut i = 0usize;
+    let mut positional = false;
+    let mut ordinary = false;
+    let check_mixed = |positional: bool, ordinary: bool| -> Result<(), PrintfParseError> {
+        if positional && ordinary {
+            Err(PrintfParseError::MixedOrInvalid)
+        } else {
+            Ok(())
+        }
+    };
+    let parse_u = |start: usize, cursor: &mut usize| -> Result<u32, PrintfParseError> {
+        let (n, consumed) = parse_printf_uint(&format[*cursor..], MAX_PRINTF_WIDTH)
+            .ok_or(PrintfParseError::Overflow { start })?;
+        *cursor += consumed;
+        Ok(n)
+    };
+
+    while i < format.len() {
+        if format[i] != b'%' {
+            i += 1;
+            while i < format.len() && format[i] != b'%' {
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+        let start = i;
+        let mut position = -1i32;
+        let mut spec = i;
+        while spec < format.len() && format[spec].is_ascii_digit() {
+            spec += 1;
+        }
+        if format.get(spec) == Some(&b'$') {
+            if format.get(i) == Some(&b'0') {
+                return Err(PrintfParseError::PositionalArg);
+            }
+            let number = parse_u(start, &mut i)?;
+            position = number as i32;
+            positional = true;
+            check_mixed(positional, ordinary)?;
+            i += 1;
+        }
+        while format
+            .get(i)
+            .is_some_and(|b| matches!(b, b'0' | b'-' | b'+' | b' ' | b'#' | b'\''))
+        {
+            i += 1;
+        }
+        let mut argument = i;
+        if format.get(argument) == Some(&b'*') {
+            i += 1;
+            if format.get(i).is_some_and(u8::is_ascii_digit) {
+                let number = parse_u(argument + 1, &mut i)?;
+                if format.get(i) != Some(&b'$') {
+                    return Err(PrintfParseError::PositionalArg);
+                }
+                i += 1;
+                positional = true;
+                check_mixed(positional, ordinary)?;
+                if !on_positional(number as i32, argument) {
+                    return Err(PrintfParseError::TypeMismatch);
+                }
+            } else {
+                ordinary = true;
+                check_mixed(positional, ordinary)?;
+            }
+        } else if format.get(i).is_some_and(u8::is_ascii_digit) {
+            let num_start = i;
+            let _ = parse_u(num_start, &mut i)?;
+            if format.get(i) == Some(&b'$') {
+                return Err(PrintfParseError::PositionalArg);
+            }
+        }
+        if format.get(i) == Some(&b'.') {
+            i += 1;
+            argument = i;
+            if format.get(argument) == Some(&b'*') {
+                i += 1;
+                if format.get(i).is_some_and(u8::is_ascii_digit) {
+                    let number = parse_u(argument + 1, &mut i)?;
+                    if format.get(i) != Some(&b'$') {
+                        return Err(PrintfParseError::PositionalArg);
+                    }
+                    positional = true;
+                    check_mixed(positional, ordinary)?;
+                    i += 1;
+                    if !on_positional(number as i32, argument) {
+                        return Err(PrintfParseError::TypeMismatch);
+                    }
+                } else {
+                    ordinary = true;
+                    check_mixed(positional, ordinary)?;
+                }
+            } else if format.get(i).is_some_and(u8::is_ascii_digit) {
+                let num_start = i;
+                let _ = parse_u(num_start, &mut i)?;
+                if format.get(i) == Some(&b'$') {
+                    return Err(PrintfParseError::PositionalArg);
+                }
+            }
+        }
+        if position != -1 {
+            positional = true;
+            check_mixed(positional, ordinary)?;
+            spec = i;
+        }
+        if let Some(&modifier) = format.get(i).filter(|b| matches!(b, b'h' | b'l' | b'z')) {
+            i += 1;
+            if modifier == b'l' && format.get(i) == Some(&b'l') {
+                i += 1;
+            }
+        }
+        if format.get(i).is_some_and(|b| {
+            matches!(
+                b,
+                b'i' | b'*'
+                    | b'd'
+                    | b'u'
+                    | b'o'
+                    | b'D'
+                    | b'U'
+                    | b'O'
+                    | b'x'
+                    | b'X'
+                    | b'b'
+                    | b'B'
+                    | b'c'
+                    | b's'
+                    | b'S'
+                    | b'p'
+                    | b'f'
+                    | b'F'
+                    | b'e'
+                    | b'E'
+                    | b'g'
+                    | b'G'
+            )
+        }) {
+            if position != -1 {
+                if !on_positional(position, spec) {
+                    return Err(PrintfParseError::TypeMismatch);
+                }
+            } else {
+                ordinary = true;
+                check_mixed(positional, ordinary)?;
+            }
+        } else if position != -1 {
+            return Err(PrintfParseError::MixedOrInvalid);
+        }
+        if i < format.len() {
+            i += 1;
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FmtValidateError {
+    PositionalArg {
+        spec_off: usize,
+    },
+    WidthReuseMismatch {
+        arg: i32,
+        old_kind: i32,
+        spec_kind: i32,
+    },
+    TypeMismatch {
+        arg: i32,
+        spec_kind: i32,
+        old_kind: i32,
+    },
+    Overflow {
+        start: usize,
+    },
+    MixedOrInvalid,
+    UnusedArg {
+        arg: i32,
+    },
+    MissingValue {
+        arg: i32,
+    },
+}
+
+fn validate_fmt_slots_bytes(
+    format: &[u8],
+    has_value: impl Fn(usize) -> bool,
+) -> Result<Vec<usize>, FmtValidateError> {
+    let mut slots: Vec<Option<usize>> = Vec::new();
+    let mut slot_err: Option<FmtValidateError> = None;
+    let res = parse_printf_format_bytes(format, |arg, spec_off| {
+        if arg <= 0 {
+            slot_err = Some(FmtValidateError::PositionalArg { spec_off });
             return false;
         }
+        let idx = (arg - 1) as usize;
+        if slots.len() <= idx {
+            slots.resize(idx + 1, None);
+        }
+        if let Some(old_off) = slots[idx] {
+            let old_byte = format.get(old_off).copied().unwrap_or(0);
+            let spec_byte = format.get(spec_off).copied().unwrap_or(0);
+            if old_byte == b'*' || spec_byte == b'*' {
+                let p_byte = if spec_byte == b'*' {
+                    old_byte
+                } else {
+                    spec_byte
+                };
+                if !matches!(p_byte, b'*' | b'd' | b'i') {
+                    slot_err = Some(FmtValidateError::WidthReuseMismatch {
+                        arg,
+                        old_kind: format_type_bytes(&format[old_off..]),
+                        spec_kind: format_type_bytes(&format[spec_off..]),
+                    });
+                    return false;
+                }
+            } else {
+                let old_kind = format_type_bytes(&format[old_off..]);
+                let spec_kind = format_type_bytes(&format[spec_off..]);
+                if old_kind != spec_kind {
+                    slot_err = Some(FmtValidateError::TypeMismatch {
+                        arg,
+                        spec_kind,
+                        old_kind,
+                    });
+                    return false;
+                }
+            }
+        }
+        slots[idx] = Some(spec_off);
         true
+    });
+    match res {
+        Ok(()) => {}
+        Err(PrintfParseError::PositionalArg) => {
+            return Err(FmtValidateError::PositionalArg { spec_off: 0 });
+        }
+        Err(PrintfParseError::Overflow { start }) => {
+            return Err(FmtValidateError::Overflow { start });
+        }
+        Err(PrintfParseError::MixedOrInvalid) => {
+            return Err(FmtValidateError::MixedOrInvalid);
+        }
+        Err(PrintfParseError::TypeMismatch) => {
+            return Err(slot_err.unwrap_or(FmtValidateError::MixedOrInvalid));
+        }
+    }
+    let mut out = Vec::with_capacity(slots.len());
+    for (index, slot) in slots.into_iter().enumerate() {
+        let Some(off) = slot else {
+            return Err(FmtValidateError::UnusedArg {
+                arg: (index + 1) as i32,
+            });
+        };
+        if !has_value(index) {
+            return Err(FmtValidateError::MissingValue {
+                arg: (index + 1) as i32,
+            });
+        }
+        out.push(off);
+    }
+    Ok(out)
+}
+
+/// Checks the `%N$` positions of a `printf()` format against the number of values that are `given`.
+/// Returns how many positions it names, 0 for a format that takes its values in order.
+pub(super) fn check_printf_format(format: &core::ffi::CStr, given: usize) -> Option<usize> {
+    let bytes = format.to_bytes();
+    let error = match validate_fmt_slots_bytes(bytes, |index| index < given) {
+        Ok(slots) => return Some(slots.len()),
+        Err(error) => error,
+    };
+    let number = |arg: i32| FormatArg::Signed(i64::from(arg));
+    let kind = |kind: i32| FormatArg::Str(format_typename(kind));
+    let whole = FormatArg::Str(format);
+    match error {
+        FmtValidateError::PositionalArg { spec_off } => semsg_fmt(
+            c"E1505: Invalid format specifier: %s",
+            &[FormatArg::Bytes(&bytes[spec_off..])],
+        ),
+        FmtValidateError::WidthReuseMismatch {
+            arg,
+            old_kind,
+            spec_kind,
+        } => semsg_fmt(
+            c"E1502: Positional argument %d used as field width reused as different type: %s/%s",
+            &[number(arg), kind(old_kind), kind(spec_kind)],
+        ),
+        FmtValidateError::TypeMismatch {
+            arg,
+            spec_kind,
+            old_kind,
+        } => semsg_fmt(
+            c"E1504: Positional argument %d type used inconsistently: %s/%s",
+            &[number(arg), kind(spec_kind), kind(old_kind)],
+        ),
+        FmtValidateError::Overflow { start } => {
+            printf_width_error(&bytes[start..]);
+            true
+        }
+        FmtValidateError::MixedOrInvalid => semsg_fmt(
+            c"E1500: Cannot mix positional and non-positional arguments: %s",
+            &[whole],
+        ),
+        FmtValidateError::UnusedArg { arg } => semsg_fmt(
+            c"E1501: format argument %d unused in $-style format: %s",
+            &[number(arg), whole],
+        ),
+        FmtValidateError::MissingValue { arg } => semsg_fmt(
+            c"E1503: Positional argument %d out of bounds: %s",
+            &[number(arg), whole],
+        ),
+    };
+    None
+}
+
+pub fn reovim_f_str2list(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut list = safe_tv::ListOut::alloc_ret(ret, -1);
+    let text = safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
+    let mut rest = bytes;
+    while !rest.is_empty() {
+        let (step, ch) = crate::utf8::decode_with_length_slice(rest);
+        list.push_number(i64::from(ch));
+        rest = &rest[step.max(1).min(rest.len())..];
     }
 }
-text!(parse_fmt_types,(e,types:*mut *mut *const u8,count:*mut i32,format:*const u8,values:*mut Value)->i32,{
-    unsafe {
-        let parse=||->bool {
-            if format.is_null() {return true;}let mut p=format;let mut positional=false;let mut ordinary=false;
-            let mixed=|positional:bool,ordinary:bool| {if positional && ordinary {retired::text_format_error(4,0,format,ptr::null());true} else {false}};
-            while *p!=0 {
-                if *p!=b'%' {p=p.add(1);while !matches!(*p,0|b'%') {p=p.add(1);}continue;}
-                p=p.add(1);let start=p;let mut position=-1;let mut spec=p;while (*spec).is_ascii_digit() {spec=spec.add(1);}
-                if *spec==b'$' {
-                    if *p==b'0' {retired::text_format_error(0,0,format,ptr::null());return false;}
-                    let mut number=0;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}position=number as i32;positional=true;if mixed(positional,ordinary) {return false;}p=p.add(1);
-                }
-                while matches!(*p,b'0'|b'-'|b'+'|b' '|b'#'|b'\'') {p=p.add(1);}
-                let mut argument=p;
-                if *argument==b'*' {
-                    p=p.add(1);
-                    if (*p).is_ascii_digit() {let mut number=0;if !format_unsigned(e,argument.add(1),&mut p,&mut number,!values.is_null()) {return false;}
-                        if *p!=b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}p=p.add(1);positional=true;if mixed(positional,ordinary) {return false;}
-if adjust_types(e,types,number as i32,count,argument)==0 {return false;}
-                    }else {ordinary=true;if mixed(positional,ordinary) {return false;}}
-                }else if (*p).is_ascii_digit() {let mut number=0;let start=p;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}
-if *p==b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}}
-                if *p==b'.' {
-                    p=p.add(1);argument=p;
-                    if *argument==b'*' {
-                        p=p.add(1);
-                        if (*p).is_ascii_digit() {let mut number=0;if !format_unsigned(e,argument.add(1),&mut p,&mut number,!values.is_null()) {return false;}
-                            if *p!=b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}positional=true;if mixed(positional,ordinary) {return false;}p=p.add(1);if adjust_types(e,types,number as i32,count,argument)==0 {return false;}
-                        }else {ordinary=true;if mixed(positional,ordinary) {return false;}}
-                    }else if (*p).is_ascii_digit() {let start=p;let mut number=0;if !format_unsigned(e,start,&mut p,&mut number,!values.is_null()) {return false;}
-if *p==b'$' {retired::text_format_error(0,0,format,ptr::null());return false;}}
-                }
-                if position!=-1 {positional=true;if mixed(positional,ordinary) {return false;}spec=p;}
-                if matches!(*p,b'h'|b'l'|b'z') {let modifier=*p;p=p.add(1);if modifier==b'l' && *p==b'l' {p=p.add(1);}}
-                if matches!(*p,b'i'|b'*'|b'd'|b'u'|b'o'|b'D'|b'U'|b'O'|b'x'|b'X'|b'b'|b'B'|b'c'|b's'|b'S'|b'p'|b'f'|b'F'|b'e'|b'E'|b'g'|b'G') {
-                    if position!=-1 {if adjust_types(e,types,position,count,spec)==0 {return false;}}
-                    else {ordinary=true;if mixed(positional,ordinary) {return false;}}
-                }else if position!=-1 {retired::text_format_error(4,0,format,ptr::null());return false;}
-                if *p!=0 {p=p.add(1);}
-            }
-            for index in 0..*count {
-                if (*(*types).add(index as usize)).is_null() {retired::text_format_error(5,index+1,format,ptr::null());return false;}
-                if !values.is_null() && (*values.add(index as usize)).kind==UNKNOWN {retired::text_format_error(6,index+1,format,ptr::null());return false;}
-            }true
-        };
-        if parse() {1} else {crate::allocation::xfree((*types).cast());*types=ptr::null_mut();*count=0;0}
-    }
-});
-text_export!(parse_fmt_types,reovim_parse_fmt_types,(types:*mut *mut *const u8,count:*mut i32,format:*const u8,values:*mut Value)->i32);
-text!(getdigits_long,(e,cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long,{
-    unsafe {let number=getdigits(e,cursor,strict,default as i64);if core::mem::size_of::<core::ffi::c_long>()<core::mem::size_of::<i64>() {
-        let valid=core::ffi::c_long::try_from(number).is_ok();
-if strict {debug_assert!(valid);}else if !valid {return default;}
-    }number as core::ffi::c_long}
-});
-text_internal!(getdigits_long,reovim_getdigits_long,(cursor:*mut *mut u8,strict:bool,default:core::ffi::c_long)->core::ffi::c_long);
-text!(f_str2list,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {let values=e.values();let list=super::super::reovim_tv_list_alloc_ret(values,ret,-1);let mut p=retired::tv_get_string(args);
-        while *p!=0 {super::super::reovim_tv_list_append_number(values,list,code(p) as i64);p=p.add(char_len(p) as usize);}
-    }
-});
-text!(f_strlen,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).data.number=garray::string_len(retired::tv_get_string(args)) as i64;}
-});
-text!(f_strtrans,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).kind=STRING;(*ret).data.string=transstr(e,retired::tv_get_string(args),true);}
-});
-text!(f_tolower,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).kind=STRING;(*ret).data.string=strcase_save(e,retired::tv_get_string(args),false);}
-});
-text!(f_toupper,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).kind=STRING;(*ret).data.string=strcase_save(e,retired::tv_get_string(args),true);}
-});
-text!(f_charclass,(e,args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->(),{
-    unsafe {if super::tv_check_for_string_arg(&e.expression,args,0)==0 || (*args).data.string.is_null() {return;}(*ret).data.number=crate::unicode::reovim_mb_class((*args).data.string,table,property) as i64;}
-});
-text!(f_strwidth,(e,args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->(),{
-    unsafe {(*ret).data.number=crate::unicode::reovim_string_cells(retired::tv_get_string(args),0,false,options,property,breaks,arabic) as i64;}
-});
-text_export!(f_str2list,reovim_f_str2list,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_strlen,reovim_f_strlen,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_strtrans,reovim_f_strtrans,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_tolower,reovim_f_tolower,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_toupper,reovim_f_toupper,(args:*mut Value,ret:*mut Value)->());
-text_export!(f_charclass,reovim_f_charclass,(args:*mut Value,ret:*mut Value,table:*const u64,property:crate::unicode::Property)->());
-text_export!(f_strwidth,reovim_f_strwidth,(args:*mut Value,ret:*mut Value,options:*const crate::unicode::WidthOptions,property:crate::unicode::Property,breaks:crate::grapheme::Break,arabic:bool)->());
 
-impl TextHost {
-    #[inline]
-    pub(crate) unsafe fn display_width(&self, a0: i32, a1: *const u8) -> i32 {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_linetabsize_col(a0, a1.cast_mut()) }
+pub fn reovim_f_strlen(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    safe_tv::set_number(ret, safe_tv::get_string(&args[0]).to_bytes().len() as i64);
+}
+
+pub fn reovim_f_strtrans(args: &mut [Value], ret: &mut Value) {
+    let s = super::safe_tv::get_string(&args[0]);
+    super::safe_tv::set_string_bytes(ret, &transstr_vec(s.to_bytes(), true));
+}
+
+pub fn reovim_f_tolower(args: &mut [Value], ret: &mut Value) {
+    let text = super::safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
+    super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, false));
+}
+
+pub fn reovim_f_toupper(args: &mut [Value], ret: &mut Value) {
+    let text = super::safe_tv::get_string(&args[0]);
+    let bytes = text.to_bytes();
+    super::safe_tv::set_string_bytes(ret, &strcase_bytes(bytes, true));
+}
+
+/// `charclass()`.
+pub fn reovim_f_charclass(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    if !safe_tv::check_string_arg(args, 0) {
+        return;
+    }
+    let Some(bytes) =
+        reovim_features::safe_facade::TypvalRef::from_ref(&args[0]).as_nonnull_str_bytes()
+    else {
+        return;
+    };
+    let table = crate::value::window::host::curbuf_live().map_or([0; 4], |buffer| {
+        buffer.read(crate::typed_refs::buf::CHARTAB)
+    });
+    let class =
+        crate::unicode::mb_class_slice(bytes, &table, reovim_base::utf8proc::unicode_property_bits);
+    safe_tv::set_number(ret, i64::from(class));
+}
+
+/// `strwidth()`.
+pub fn reovim_f_strwidth(args: &mut [Value], ret: &mut Value) {
+    let text_val = super::safe_tv::get_string(&args[0]);
+    let text = text_val.to_bytes();
+    let width = reovim_base::cells::string_cells(text);
+    super::safe_tv::set_number(ret, width as i64);
+}
+
+#[cfg(test)]
+mod text_safe_tests {
+    use super::{
+        FmtValidateError, IsOptEntry, IsOptTarget, PrintfParseError, ShellEscapeOptions, TrimDir,
+        apply_isopt_entries, ascii_leading_count_bytes, bounded_slice_bytes, byteidx_bytes,
+        charidx_bytes, foldcase_bytes, init_chartab_tables, leading_ascii_digits,
+        parse_decimal_i64, parse_isopt_bytes, parse_printf_format_bytes, parse_printf_uint,
+        scanned_codepoint_length_bytes, shellescape_bytes, str2nr_eval_bytes, strcase_bytes,
+        strcharpart_bytes, strgetchar_bytes, strpart_bytes, trans_characters_slice,
+        translate_byte_pure, translate_bytes, transstr_buf_bytes, transstr_len_bytes, trim_bytes,
+        utf16_index_bytes, utf16idx_cluster_bytes, validate_fmt_slots_bytes,
+    };
+
+    #[test]
+    fn scanned_codepoint_length_handles_valid_and_truncated_utf8() {
+        assert_eq!(scanned_codepoint_length_bytes(b"a"), 1);
+        assert_eq!(scanned_codepoint_length_bytes("é".as_bytes()), 2);
+        assert_eq!(scanned_codepoint_length_bytes("한".as_bytes()), 3);
+        assert_eq!(scanned_codepoint_length_bytes("😀".as_bytes()), 4);
+        assert_eq!(scanned_codepoint_length_bytes(&[0xe3, 0x81]), 1);
+        assert_eq!(scanned_codepoint_length_bytes(&[0xf0, 0x9f, b'x', 0x80]), 1);
+    }
+
+    #[test]
+    fn parse_decimal_i64_handles_signs_boundaries_and_overflow() {
+        assert_eq!(parse_decimal_i64(b"0abc"), Some((0, 1, false)));
+        assert_eq!(parse_decimal_i64(b"+42x"), Some((42, 3, false)));
+        assert_eq!(parse_decimal_i64(b"-42"), Some((-42, 3, false)));
+        assert_eq!(
+            parse_decimal_i64(b"9223372036854775807"),
+            Some((i64::MAX, 19, false))
+        );
+        assert_eq!(
+            parse_decimal_i64(b"-9223372036854775808"),
+            Some((i64::MIN, 20, false))
+        );
+        assert_eq!(
+            parse_decimal_i64(b"922337203685477580899x"),
+            Some((i64::MAX, 21, true))
+        );
+        assert_eq!(
+            parse_decimal_i64(b"-922337203685477580900"),
+            Some((i64::MIN, 22, true))
+        );
+        assert_eq!(parse_decimal_i64(b"+abc"), None);
+        assert_eq!(parse_decimal_i64(b""), None);
+    }
+
+    #[test]
+    fn utf16_index_bytes_handles_ascii_bmp_surrogates_and_invalid_bytes() {
+        let s = "aé😀z".as_bytes();
+        // Byte indices: a=0(1), é=1..3(2), 😀=3..7(4, 2 UTF-16 units), z=7(1), end=8
+        assert_eq!(utf16_index_bytes::<false>(s, 0, false), 0);
+        assert_eq!(utf16_index_bytes::<false>(s, 1, false), 1);
+        assert_eq!(utf16_index_bytes::<false>(s, 3, false), 2);
+        assert_eq!(utf16_index_bytes::<false>(s, 7, false), 4);
+        assert_eq!(utf16_index_bytes::<false>(s, 8, false), 5);
+        assert_eq!(utf16_index_bytes::<false>(s, 9, false), -1);
+        // Char indices: 0='a'->0, 1='é'->1, 2='😀'->2, 3='z'->4, 4=end->5, 5=oob->-1
+        assert_eq!(utf16_index_bytes::<false>(s, 0, true), 0);
+        assert_eq!(utf16_index_bytes::<false>(s, 2, true), 2);
+        assert_eq!(utf16_index_bytes::<false>(s, 3, true), 4);
+        assert_eq!(utf16_index_bytes::<false>(s, 4, true), 5);
+        assert_eq!(utf16_index_bytes::<false>(s, 5, true), -1);
+        // Invalid lead/continuation bytes treated as 1 unit each when INVALID_BYTES=true
+        let raw = &[0x80u8, b'a', 0xff];
+        assert_eq!(utf16_index_bytes::<true>(raw, 0, true), 0);
+        assert_eq!(utf16_index_bytes::<true>(raw, 2, true), 2);
+        assert_eq!(utf16_index_bytes::<true>(raw, 3, true), 3);
+    }
+
+    #[test]
+    fn translate_bytes_handles_utf8_and_length_mismatch() {
+        let utf8_step = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        assert_eq!(
+            translate_bytes(
+                "héllo".as_bytes(),
+                "élo".as_bytes(),
+                "eLO".as_bytes(),
+                utf8_step
+            ),
+            Some(b"heLLO".to_vec())
+        );
+        assert_eq!(translate_bytes(b"abc", b"ab", b"x", utf8_step), None);
+        assert_eq!(
+            translate_bytes(b"", b"ab", b"x", utf8_step),
+            Some(Vec::new())
+        );
+    }
+
+    #[test]
+    fn trim_bytes_handles_default_whitespace_nbsp_mask_and_directions() {
+        let utf8_code = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or_else(|| i32::from(s[0]), |c| c as i32)
+        };
+        let utf8_step = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let utf8_prev_off = |base: &[u8], offset: usize| {
+            let mut i = offset;
+            while i > 0 && (base[i] & 0xC0) == 0x80 {
+                i -= 1;
+            }
+            offset - i
+        };
+        assert_eq!(
+            trim_bytes(
+                " \u{00a0}hi\t ".as_bytes(),
+                None,
+                TrimDir::Both,
+                utf8_code,
+                utf8_step,
+                utf8_prev_off
+            ),
+            b"hi"
+        );
+        assert_eq!(
+            trim_bytes(
+                b"xxhiyy",
+                Some(b"xy"),
+                TrimDir::Start,
+                utf8_code,
+                utf8_step,
+                utf8_prev_off
+            ),
+            b"hiyy"
+        );
+        assert_eq!(
+            trim_bytes(
+                b"xxhiyy",
+                Some(b"xy"),
+                TrimDir::End,
+                utf8_code,
+                utf8_step,
+                utf8_prev_off
+            ),
+            b"xxhi"
+        );
+    }
+
+    #[test]
+    fn ascii_leading_count_bytes_handles_ascii_utf8_and_surrogates() {
+        let ascii_run = |s: &[u8]| s.iter().take_while(|&&b| b < 128).count();
+        let utf8_decode = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or((1, i32::from(s[0])), |c| (c.len_utf8(), c as i32))
+        };
+        assert_eq!(
+            ascii_leading_count_bytes::<false, false>(b"", ascii_run, utf8_decode),
+            Some(0)
+        );
+        assert_eq!(
+            ascii_leading_count_bytes::<false, false>("éa".as_bytes(), ascii_run, utf8_decode),
+            None
+        );
+        assert_eq!(
+            ascii_leading_count_bytes::<false, false>("abé😀".as_bytes(), ascii_run, utf8_decode),
+            Some(4)
+        );
+        assert_eq!(
+            ascii_leading_count_bytes::<true, false>("abé😀".as_bytes(), ascii_run, utf8_decode),
+            Some(5)
+        );
+        assert_eq!(
+            ascii_leading_count_bytes::<true, true>("ab😀z".as_bytes(), ascii_run, utf8_decode),
+            Some(5)
+        );
+    }
+
+    #[test]
+    fn bounded_slice_bytes_handles_bytes_and_utf8_chars() {
+        let utf8_len = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let s = "aé😀z".as_bytes();
+        assert_eq!(
+            bounded_slice_bytes(s, 1, 2, true, utf8_len),
+            "é😀".as_bytes()
+        );
+        assert_eq!(bounded_slice_bytes(s, 10, 2, true, utf8_len), b"");
+        assert_eq!(
+            bounded_slice_bytes(b"abcdef", 2, 3, false, utf8_len),
+            b"cde"
+        );
+        assert_eq!(
+            bounded_slice_bytes(b"abcdef", 4, 10, false, utf8_len),
+            b"ef"
+        );
+    }
+
+    #[test]
+    fn shellescape_bytes_handles_posix_csh_fish_and_windows() {
+        let step1 = |_: &[u8]| 1usize;
+        let posix = ShellEscapeOptions {
+            csh: false,
+            fish: false,
+            windows: false,
+            special: false,
+            newline: false,
+        };
+        assert_eq!(
+            shellescape_bytes(b"a'b", posix, |_| None, step1),
+            b"'a'\\''b'"
+        );
+        let windows = ShellEscapeOptions {
+            windows: true,
+            ..posix
+        };
+        assert_eq!(
+            shellescape_bytes(b"a\"b", windows, |_| None, step1),
+            b"\"a\"\"b\""
+        );
+        let csh_special = ShellEscapeOptions {
+            csh: true,
+            special: true,
+            ..posix
+        };
+        assert_eq!(
+            shellescape_bytes(
+                b"a!\n%f",
+                csh_special,
+                |s| (s[0] == b'%').then_some(2),
+                step1
+            ),
+            b"'a\\\\!\\\\\n\\%f'"
+        );
+        let fish = ShellEscapeOptions {
+            fish: true,
+            ..posix
+        };
+        assert_eq!(
+            shellescape_bytes(b"a\\b", fish, |_| None, step1),
+            b"'a\\\\b'"
+        );
+    }
+
+    #[test]
+    fn parse_isopt_bytes_parses_ranges_exclusions_and_rejects_invalid() {
+        let decode_ascii = |s: &[u8]| (i32::from(s[0]), 1usize);
+        let (entries, valid) = parse_isopt_bytes(b"@,48-57,_,^a-c", decode_ascii);
+        assert!(valid);
+        assert_eq!(
+            entries,
+            vec![
+                IsOptEntry {
+                    start: 1,
+                    end: 255,
+                    exclude: false,
+                    alpha: true,
+                },
+                IsOptEntry {
+                    start: 48,
+                    end: 57,
+                    exclude: false,
+                    alpha: false,
+                },
+                IsOptEntry {
+                    start: i32::from(b'_'),
+                    end: i32::from(b'_'),
+                    exclude: false,
+                    alpha: false,
+                },
+                IsOptEntry {
+                    start: i32::from(b'a'),
+                    end: i32::from(b'c'),
+                    exclude: true,
+                    alpha: false,
+                },
+            ]
+        );
+        assert!(!parse_isopt_bytes(b"57-48", decode_ascii).1);
+        assert!(!parse_isopt_bytes(b"a,", decode_ascii).1);
+        assert!(!parse_isopt_bytes(b"256", decode_ascii).1);
+        assert!(!parse_isopt_bytes(b"0", decode_ascii).1);
+        let (entries, valid) = parse_isopt_bytes(b"@,,,", decode_ascii);
+        assert_eq!((entries.len(), valid), (1, false));
+    }
+
+    #[test]
+    fn foldcase_bytes_handles_ascii_expansion_and_capacity_cap() {
+        let decode = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or((i32::from(s[0]), 1), |c| (c as i32, c.len_utf8()))
+        };
+        let to_lower = |c: i32| {
+            // Simulate ASCII lowercase + U+0049 ('I') -> U+0131 ('ı', 2 bytes) expansion test
+            if c == i32::from(b'I') {
+                0x0131
+            } else if (c as u8).is_ascii_uppercase() && c < 128 {
+                c + 32
+            } else {
+                c
+            }
+        };
+        let encode = |c: i32, buf: &mut [u8; 6]| {
+            let ch = char::from_u32(c as u32).unwrap();
+            let s = ch.encode_utf8(buf);
+            s.len()
+        };
+        let step = |s: &[u8]| decode(s).1;
+        assert_eq!(
+            foldcase_bytes(b"HI!", None, decode, to_lower, encode, step),
+            "hı!".as_bytes()
+        );
+        // Capacity 3 cannot expand 1-byte 'I' into 2-byte 'ı', so 'I' stays unchanged.
+        assert_eq!(
+            foldcase_bytes(b"HI!", Some(3), decode, to_lower, encode, step),
+            b"hI!"
+        );
+    }
+
+    #[test]
+    fn parse_printf_format_bytes_handles_positional_ordinary_and_errors() {
+        assert_eq!(parse_printf_uint(b"123x", 1_048_576), Some((123, 3)));
+        assert_eq!(parse_printf_uint(b"2000000x", 1_048_576), None);
+
+        let mut recorded = Vec::new();
+        assert_eq!(
+            parse_printf_format_bytes(b"%2$*1$.*3$s", |arg, off| {
+                recorded.push((arg, off));
+                true
+            }),
+            Ok(())
+        );
+        assert_eq!(recorded, vec![(1, 3), (3, 7), (2, 10)]);
+
+        assert_eq!(
+            parse_printf_format_bytes(b"%0$s", |_, _| true),
+            Err(PrintfParseError::PositionalArg)
+        );
+        assert_eq!(
+            parse_printf_format_bytes(b"%1$s %s", |_, _| true),
+            Err(PrintfParseError::MixedOrInvalid)
+        );
+        assert_eq!(
+            parse_printf_format_bytes(b"%2000000s", |_, _| true),
+            Err(PrintfParseError::Overflow { start: 1 })
+        );
+    }
+
+    #[test]
+    fn byteidx_charidx_and_strgetchar_bytes_handle_utf8_and_utf16() {
+        let utf8_len = |s: &[u8]| scanned_codepoint_length_bytes(s);
+        let s = "aé😀z".as_bytes();
+        assert_eq!(byteidx_bytes(s, 0, false, false, utf8_len), 0);
+        assert_eq!(byteidx_bytes(s, 2, false, false, utf8_len), 3);
+        assert_eq!(byteidx_bytes(s, 4, false, false, utf8_len), 8);
+        assert_eq!(byteidx_bytes(s, 5, false, false, utf8_len), -1);
+        assert_eq!(byteidx_bytes(s, 3, true, true, utf8_len), 3);
+        assert_eq!(byteidx_bytes(s, 4, true, true, utf8_len), 7);
+
+        assert_eq!(charidx_bytes(s, 0, false, false, utf8_len), 0);
+        assert_eq!(charidx_bytes(s, 3, false, false, utf8_len), 2);
+        assert_eq!(charidx_bytes(s, 8, false, false, utf8_len), 4);
+        assert_eq!(charidx_bytes(s, 9, false, false, utf8_len), -1);
+        assert_eq!(charidx_bytes(s, 3, true, true, utf8_len), 2);
+        assert_eq!(charidx_bytes(s, 4, true, true, utf8_len), 3);
+
+        assert_eq!(strgetchar_bytes(s, 0), i64::from('a' as u32));
+        assert_eq!(strgetchar_bytes(s, 2), i64::from('😀' as u32));
+        assert_eq!(strgetchar_bytes(s, 4), -1);
+        assert_eq!(strgetchar_bytes(s, -1), -1);
+        assert_eq!(
+            utf16idx_cluster_bytes(s, 2, true, |r| (
+                utf8_len(r),
+                crate::utf8::decode_with_length_slice(r).1
+            )),
+            2
+        );
+    }
+
+    #[test]
+    fn strcharpart_strpart_and_strcase_bytes_handle_slices_and_negative_offsets() {
+        let s = "aé😀z".as_bytes();
+        let step = |r: &[u8], _: bool| scanned_codepoint_length_bytes(r);
+        assert_eq!(
+            strcharpart_bytes(s, 1, false, Some(2), false, step),
+            "é😀".as_bytes()
+        );
+        assert_eq!(strcharpart_bytes(s, -1, false, Some(2), false, step), b"a");
+        assert_eq!(
+            strcharpart_bytes(s, 0, true, Some(2), false, step),
+            "aé".as_bytes()
+        );
+        assert_eq!(
+            strpart_bytes(b"abcdef", -2, false, Some(4), false, |r| r.len().min(1)),
+            b"ab"
+        );
+        assert_eq!(
+            strpart_bytes(b"abcdef", 2, false, None, false, |r| r.len().min(1)),
+            b"cdef"
+        );
+        assert_eq!(
+            strpart_bytes(b"abcdef", 0, true, Some(2), false, |r| r.len().min(1)),
+            b""
+        );
+        assert_eq!(strcase_bytes(b"aBc", true), b"ABC");
+        assert_eq!(strcase_bytes(b"aBc", false), b"abc");
+    }
+
+    #[test]
+    fn isopt_entry_characters_are_the_range() {
+        let odd = [0xaaaa_aaaa_aaaa_aaaa; 4];
+        for (start, end) in [
+            (1, 1),
+            (1, 255),
+            (63, 64),
+            (64, 127),
+            (48, 57),
+            (192, 255),
+            (255, 255),
+        ] {
+            for alpha in [false, true] {
+                let entry = IsOptEntry {
+                    start,
+                    end,
+                    exclude: false,
+                    alpha,
+                };
+                let set = entry.characters(|| odd);
+                for c in 0..256 {
+                    let expected = (start..=end).contains(&c) && (!alpha || c % 2 == 1);
+                    assert_eq!(set[c as usize / 64] >> (c % 64) & 1 != 0, expected, "{c}");
+                }
+            }
+        }
+    }
+    #[test]
+    fn apply_isopt_entries_and_transstr_bytes_work_without_unsafe() {
+        let mut chartab = [0u8; 256];
+        let mut kw = [0u64; 4];
+        let entries = [
+            IsOptEntry {
+                start: i32::from(b'a'),
+                end: i32::from(b'c'),
+                exclude: false,
+                alpha: false,
+            },
+            IsOptEntry {
+                start: i32::from(b'b'),
+                end: i32::from(b'b'),
+                exclude: true,
+                alpha: false,
+            },
+        ];
+        apply_isopt_entries(
+            &entries,
+            IsOptTarget::Keyword,
+            &mut chartab,
+            Some(&mut kw),
+            false,
+            || [0; 4],
+        );
+        assert_ne!(kw[1] & (1u64 << (b'a' & 63)), 0);
+        assert_eq!(kw[1] & (1u64 << (b'b' & 63)), 0);
+        assert_ne!(kw[1] & (1u64 << (b'c' & 63)), 0);
+
+        chartab[b'a' as usize] = 17;
+        chartab[b'\t' as usize] = 2;
+        let chartab = crate::unicode::CharTable::from_bytes(chartab);
+        let len = transstr_len_bytes(b"a\t", false, &chartab, |_| true, |r| (1, i32::from(r[0])));
+        assert_eq!(len, 2);
+        let mut out = [0u8; 16];
+        let written = transstr_buf_bytes(
+            b"a\t",
+            None,
+            &mut out,
+            true,
+            |_| true,
+            |r| (1, i32::from(r[0])),
+            |b, buf| {
+                if b == b'\t' {
+                    buf[..2].copy_from_slice(b"^I");
+                    2
+                } else {
+                    buf[0] = b;
+                    1
+                }
+            },
+        );
+        assert_eq!(&out[..written], b"a^I");
+        assert_eq!(out[written], 0);
+
+        let mut in_place = *b"a\tb\0\0\0";
+        trans_characters_slice(
+            &mut in_place,
+            3,
+            |_| 1,
+            |b, buf| {
+                if b == b'\t' {
+                    buf[..2].copy_from_slice(b"^I");
+                    2
+                } else {
+                    buf[0] = b;
+                    1
+                }
+            },
+        );
+        assert_eq!(&in_place[..5], b"a^Ib\0");
+    }
+
+    #[test]
+    fn str2nr_eval_bytes_handles_bases_prefixes_quotes_and_overflow() {
+        assert_eq!(str2nr_eval_bytes(b"  -42abc", 10, false), -42);
+        assert_eq!(str2nr_eval_bytes(b"+ 99", 10, false), 99);
+        assert_eq!(str2nr_eval_bytes(b"--5", 10, false), 5);
+        assert_eq!(str2nr_eval_bytes(b"0xff", 10, false), 0);
+        assert_eq!(str2nr_eval_bytes(b"0xff", 16, false), 255);
+        assert_eq!(str2nr_eval_bytes(b"0x", 16, false), 0);
+        assert_eq!(str2nr_eval_bytes(b"0b1010", 2, false), 10);
+        assert_eq!(str2nr_eval_bytes(b"0o77", 8, false), 63);
+        assert_eq!(str2nr_eval_bytes(b"1'000'2", 10, true), 10002);
+        assert_eq!(str2nr_eval_bytes(b"1'000", 10, false), 1);
+        assert_eq!(
+            str2nr_eval_bytes(b"999999999999999999999", 10, false),
+            i64::MAX
+        );
+        assert_eq!(
+            str2nr_eval_bytes(b"-999999999999999999999", 10, false),
+            -i64::MAX
+        );
+    }
+
+    #[test]
+    fn validate_fmt_slots_bytes_handles_types_reuse_and_errors() {
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%2$*1$.*3$s", |_| true),
+            Ok(vec![3, 10, 7])
+        );
+        assert_eq!(validate_fmt_slots_bytes(b"%1$*1$d", |_| true), Ok(vec![6]));
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%1$*1$s", |_| true),
+            Err(FmtValidateError::WidthReuseMismatch {
+                arg: 1,
+                old_kind: 0,
+                spec_kind: 11,
+            })
+        );
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%1$d %1$s", |_| true),
+            Err(FmtValidateError::TypeMismatch {
+                arg: 1,
+                spec_kind: 11,
+                old_kind: 0,
+            })
+        );
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%2$s", |_| true),
+            Err(FmtValidateError::UnusedArg { arg: 1 })
+        );
+        assert_eq!(
+            validate_fmt_slots_bytes(b"%1$s", |_| false),
+            Err(FmtValidateError::MissingValue { arg: 1 })
+        );
+    }
+
+    #[test]
+    fn translate_byte_pure_and_chartab_helpers_match_rules() {
+        let mut chartab = [0u8; 256];
+        chartab[b'A' as usize] = 0x10;
+        chartab[0xa0] = 81;
+        let chartab = crate::unicode::CharTable::from_bytes(chartab);
+
+        let mut out = [0u8; 11];
+        assert_eq!(
+            translate_byte_pure(
+                b'A',
+                &chartab,
+                reovim_base::text::FileFormat::Unix,
+                false,
+                &mut out
+            ),
+            1
+        );
+        assert_eq!(out[0], b'A');
+        assert_eq!(
+            translate_byte_pure(
+                b'\t',
+                &chartab,
+                reovim_base::text::FileFormat::Unix,
+                false,
+                &mut out
+            ),
+            2
+        );
+        assert_eq!(&out[..2], b"^I");
+        assert_eq!(
+            translate_byte_pure(
+                b'\n',
+                &chartab,
+                reovim_base::text::FileFormat::Unix,
+                true,
+                &mut out
+            ),
+            4
+        );
+        assert_eq!(&out[..4], b"<00>");
+        assert_eq!(
+            translate_byte_pure(
+                0x80,
+                &chartab,
+                reovim_base::text::FileFormat::Unix,
+                false,
+                &mut out
+            ),
+            4
+        );
+        assert_eq!(&out[..4], b"<80>");
+        assert_eq!(
+            translate_byte_pure(
+                0xa0,
+                &chartab,
+                reovim_base::text::FileFormat::Unix,
+                false,
+                &mut out
+            ),
+            4
+        );
+        assert_eq!(&out[..4], b"<a0>");
+    }
+
+    #[test]
+    fn init_chartab_tables_and_try_getdigits_parsed_work_safely() {
+        let mut chartab = [0u8; 256];
+        let mut keyword = [u64::MAX; 4];
+        assert!(init_chartab_tables(
+            &mut chartab,
+            &mut keyword,
+            &super::ChartabInitOpts {
+                lisp: true,
+                global: true,
+                uhex: false,
+                global_opts: [b"a-z".as_slice(), b"160".as_slice(), b"48-57".as_slice()],
+                buf_isk: b"@,48-57,_",
+            },
+            || [0, 0x7ff_fffe << 32, 0, 0],
+        ));
+        assert_ne!(chartab[b'a' as usize] & 32, 0);
+        assert_ne!(chartab[160] & 16, 0);
+        assert_ne!(chartab[b'0' as usize] & 64, 0);
+        // Lisp mode sets bit 45 (`-`) in keyword table.
+        assert_ne!(keyword[0] & (1u64 << 45), 0);
+        assert_ne!(keyword[(b'_' as usize) >> 6] & (1u64 << (b'_' & 63)), 0);
+
+        // Invalid local `iskeyword` aborts and returns false.
+        assert!(!init_chartab_tables(
+            &mut chartab,
+            &mut keyword,
+            &super::ChartabInitOpts {
+                lisp: false,
+                global: false,
+                uhex: false,
+                global_opts: [b"".as_slice(), b"".as_slice(), b"".as_slice()],
+                buf_isk: b"57-48",
+            },
+            || [0; 4],
+        ));
+        assert_eq!(keyword, [0; 4]);
+
+        assert_eq!(leading_ascii_digits(b"12345abc"), 5);
     }
 }

@@ -1,48 +1,124 @@
 //! Screen builtin bounds and UTF-8 traversal are local Rust control.
 use super::*;
-use crate::value::abi_types::ScreenGrid as Grid;
-macro_rules! screen_builtin{
- ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Native grids and decoded cells follow the screen builtin contracts.
-  pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
- };
+use crate::value::ValueMut;
+use crate::value::expression::safe_tv;
+use core::ffi::CStr;
+use reovim_features::safe_facade::TypvalRef;
+
+fn coordinates(args: &[Value]) -> (i32, i32) {
+    (
+        (TypvalRef::from_ref(&args[0]).get_number_or_minus_one() as i32).wrapping_sub(1),
+        (TypvalRef::from_ref(&args[1]).get_number_or_minus_one() as i32).wrapping_sub(1),
+    )
 }
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
-unsafe fn coordinates(args: *mut Value) -> (i32, i32) {
-    unsafe {
-        let v = values();
-        (
-            (crate::value::reovim_tv_get_number_chk(v, args, ptr::null_mut()) as i32)
-                .wrapping_sub(1),
-            (crate::value::reovim_tv_get_number_chk(v, args.add(1), ptr::null_mut()) as i32)
-                .wrapping_sub(1),
-        )
+
+/// Pure Safe Rust UTF-8 first-codepoint decoder for `screenchar()`, matching Neovim's
+/// `utf_ptr2char` (`0` for empty, first Unicode scalar, or raw lead byte for invalid UTF-8).
+fn first_cell_codepoint(bytes: &[u8]) -> i64 {
+    match bytes.utf8_chunks().next() {
+        None => 0,
+        Some(chunk) => chunk.valid().chars().next().map_or_else(
+            || i64::from(chunk.invalid()[0]),
+            |ch| i64::from(u32::from(ch)),
+        ),
     }
 }
-unsafe fn valid(grid: *const Grid, row: i32, col: i32) -> bool {
-    unsafe { row >= 0 && row < (*grid).rows && col >= 0 && col < (*grid).cols }
+
+/// Pure Safe Rust UTF-8 codepoint decoder for `screenchars()`, matching Neovim's
+/// `utf_ptr2char`/`utf_ptr2len` loop (including `[0]` for an empty cell).
+fn decode_cell_codepoints(bytes: &[u8]) -> Vec<i64> {
+    if bytes.is_empty() {
+        return vec![0];
+    }
+    let mut out = Vec::new();
+    for chunk in bytes.utf8_chunks() {
+        for ch in chunk.valid().chars() {
+            out.push(i64::from(u32::from(ch)));
+        }
+        for &raw in chunk.invalid() {
+            out.push(i64::from(raw));
+        }
+    }
+    out
 }
-screen_builtin!(screenchar_adjust,reovim_screenchar_adjust,(h,grid:*mut *mut Grid,row:*mut i32,col:*mut i32)->(),{
- unsafe{funcs_retired::native::msg_scroll_flush();*grid=funcs_retired::native::ui_comp_get_grid_at_coord(*row,*col);*row-= (**grid).comp_row;*col-= (**grid).comp_col;}
-});
-screen_builtin!(f_screenattr,reovim_f_screenattr,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);(*ret).data.number=if !valid(grid,row,col){-1}else{i64::from(*(*grid).attrs.add(*(*grid).line_offset.add(row as usize)+col as usize))};}
-});
-screen_builtin!(f_screenchar,reovim_f_screenchar,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);(*ret).data.number=if !valid(grid,row,col){-1}else{let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));i64::from(crate::utf8::reovim_utf_ptr2char(buf.as_ptr()))};}
-});
-screen_builtin!(f_screenchars,reovim_f_screenchars,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values();let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);crate::value::reovim_tv_list_alloc_ret(v,ret,-3);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let mut i=0;loop{let p=buf.as_ptr().add(i);let ch=crate::utf8::reovim_utf_ptr2char(p);crate::value::reovim_tv_list_append_number(v,(*ret).data.list,i64::from(ch));i+=crate::utf8::reovim_utf_ptr2len(p) as usize;if buf[i]==0{break;}}}
-});
-screen_builtin!(f_screenstring,reovim_f_screenstring,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _v=values();(*ret).data.string=ptr::null_mut();(*ret).kind=STRING;let(mut row,mut col)=coordinates(args);let mut grid=ptr::null_mut();screenchar_adjust(&mut grid,&mut row,&mut col);if !valid(grid,row,col){return;}let mut buf=[0u8;33];funcs_retired::native::schar_get(buf.as_mut_ptr(),funcs_retired::native::grid_getchar(grid,row,col,ptr::null_mut()));let size=garray::string_len(buf.as_ptr())+1;let text=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;}
-});
-screen_builtin!(f_screencol,reovim_f_screencol,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=i64::from(funcs_retired::native::ui_current_col()+1)}});
-screen_builtin!(f_screenrow,reovim_f_screenrow,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=i64::from(funcs_retired::native::ui_current_row()+1)}});
+
+/// The character and the attribute that the screen shows at a place, none outside the screen.
+fn screen_cell(args: &[Value]) -> Option<(u32, i32)> {
+    let (row, col) = coordinates(args);
+    funcs_retired::native::msg_scroll_flush();
+    let grid = crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_get_grid_at_coord(row, col);
+    grid.cell(
+        row.checked_sub(grid.comp_row.get())?,
+        col.checked_sub(grid.comp_col.get())?,
+    )
+}
+
+/// The text of a screen character.
+fn cell_text(character: u32, buf: &mut [u8; 32]) -> &[u8] {
+    let length = funcs_retired::native::schar_text(character, buf);
+    &buf[..length]
+}
+
+pub fn reovim_f_screenattr(args: &mut [Value], ret: &mut Value) {
+    let attr = screen_cell(args).map_or(-1, |(_, attr)| attr);
+    safe_tv::set_number(ret, i64::from(attr));
+}
+
+pub fn reovim_f_screenchar(args: &mut [Value], ret: &mut Value) {
+    let ch = screen_cell(args).map_or(-1, |(ch, _)| {
+        first_cell_codepoint(cell_text(ch, &mut [0; 32]))
+    });
+    safe_tv::set_number(ret, ch);
+}
+
+pub fn reovim_f_screenchars(args: &mut [Value], ret: &mut Value) {
+    let cell = screen_cell(args);
+    let mut out = safe_tv::ListOut::alloc_ret(ret, -3);
+    let Some((ch, _)) = cell else {
+        return;
+    };
+    for cp in decode_cell_codepoints(cell_text(ch, &mut [0; 32])) {
+        out.push_number(cp);
+    }
+}
+
+pub fn reovim_f_screenstring(args: &mut [Value], ret: &mut Value) {
+    match screen_cell(args) {
+        Some((ch, _)) => safe_tv::set_string_bytes(ret, cell_text(ch, &mut [0; 32])),
+        None => {
+            ValueMut::from_value(ret).set_empty_string();
+        }
+    }
+}
+
+pub fn reovim_f_screencol(ret: &mut Value) {
+    let col = funcs_retired::native::ui_current_col();
+    safe_tv::set_number(ret, i64::from(col) + 1);
+}
+
+pub fn reovim_f_screenrow(ret: &mut Value) {
+    let row = funcs_retired::native::ui_current_row();
+    safe_tv::set_number(ret, i64::from(row) + 1);
+}
 
 #[path = "screen_builtins_funcs_retired.rs"]
 pub(crate) mod screen_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{decode_cell_codepoints, first_cell_codepoint};
+
+    #[test]
+    fn decode_cell_codepoints_handles_empty_ascii_and_combining() {
+        assert_eq!(first_cell_codepoint(b""), 0);
+        assert_eq!(first_cell_codepoint(b"A"), 65);
+        assert_eq!(first_cell_codepoint("e\u{0301}".as_bytes()), 0x65);
+        assert_eq!(first_cell_codepoint(&[0xff]), 0xff);
+        assert_eq!(decode_cell_codepoints(b""), vec![0]);
+        assert_eq!(decode_cell_codepoints(b"A"), vec![65]);
+        assert_eq!(
+            decode_cell_codepoints("e\u{0301}".as_bytes()),
+            vec![0x65, 0x0301]
+        );
+    }
+}

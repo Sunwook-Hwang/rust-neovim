@@ -19,471 +19,335 @@ pub mod properties;
 pub mod render;
 pub mod retired;
 pub mod setters;
+mod stacks;
 pub mod vimgrep;
 pub mod window_state;
-use crate::value::{self, Callback, Value, ValueHost};
-use core::{ffi::c_void, mem::size_of, ptr};
-#[repr(C)]
-pub struct Directory {
-    pub next: *mut Directory,
-    pub name: *mut u8,
-}
-#[repr(C)]
+use crate::value::{self, Callback, Value};
+use core::{
+    ffi::CStr,
+    ops::{Deref, DerefMut},
+    ptr,
+    sync::atomic::Ordering,
+};
+use reovim_state::typed_refs::{LiveWindowMut, win};
+use stacks::{EntryKey, EntryMark, ListHandle, Stack, StackKind};
+use std::ffi::CString;
+use std::rc::Rc;
+#[derive(Default)]
 pub struct Entry {
-    pub next: *mut Entry,
-    pub previous: *mut Entry,
     pub line: i32,
     pub end_line: i32,
     pub buffer: i32,
     pub column: i32,
     pub end_column: i32,
     pub number: i32,
-    pub module: *mut u8,
-    pub filename: *mut u8,
-    pub pattern: *mut u8,
-    pub text: *mut u8,
-    pub visual: i8,
-    pub cleared: i8,
-    pub kind: i8,
+    pub module: Option<CString>,
+    /// The name, when it is not the one of the buffer.
+    pub filename: Option<CString>,
+    pub pattern: Option<CString>,
+    pub text: CString,
     pub user: Value,
-    pub valid: i8,
+    pub visual: i8,
+    pub kind: i8,
+    /// Its line was deleted.
+    pub cleared: bool,
+    pub valid: bool,
 }
-#[repr(C)]
+/// A list of a stack, or an empty one. It is only the handle of its contents: a new list on a full
+/// stack gives the handles, not the lists, to the places before.
+#[derive(Default)]
 pub struct List {
+    contents: Box<ListContents>,
+}
+
+#[cfg(test)]
+impl From<ListContents> for List {
+    fn from(contents: ListContents) -> Self {
+        Self {
+            contents: Box::new(contents),
+        }
+    }
+}
+
+impl Deref for List {
+    type Target = ListContents;
+    fn deref(&self) -> &ListContents {
+        &self.contents
+    }
+}
+
+impl DerefMut for List {
+    fn deref_mut(&mut self) -> &mut ListContents {
+        &mut self.contents
+    }
+}
+
+pub struct ListContents {
     pub id: u32,
     pub kind: i32,
-    pub first: *mut Entry,
-    pub last: *mut Entry,
-    pub current: *mut Entry,
-    pub count: i32,
+    entries: Vec<Entry>,
+    /// The place of the current entry in `entries`.
+    pub current: usize,
+    /// The number of the current entry, 0 while no valid one was added.
     pub index: i32,
     pub none_valid: bool,
     pub has_user: bool,
-    pub title: *mut u8,
-    pub context: *mut Value,
+    title: Option<CString>,
+    pub context: Option<Value>,
     pub callback: Callback,
-    pub directories: *mut Directory,
-    pub directory: *mut u8,
-    pub files: *mut Directory,
-    pub filename: *mut u8,
+    pub directories: Vec<CString>,
+    pub files: Vec<CString>,
     pub multiline: bool,
     pub ignore: bool,
     pub scan: bool,
     pub changed: i32,
+    /// How often the entries of this list were freed.
+    freed: u32,
 }
-#[repr(C)]
-pub struct Stack {
-    pub refs: i32,
-    pub count: i32,
-    pub current: i32,
-    pub capacity: i32,
-    pub lists: *mut List,
-    pub kind: i32,
-    pub buffer: i32,
-}
-#[repr(C)]
-pub struct Delete {
-    pub next: *mut Delete,
-    pub stack: *mut Stack,
-}
-pub(crate) const OFF_WIN_LL: usize = 10928;
-pub(crate) const OFF_WIN_LL_REF: usize = 10936;
 
-#[repr(transparent)]
-pub struct Host(pub(super) u8);
-impl Host {
-    #[inline(always)]
-    pub(crate) fn values(&self) -> *const ValueHost {
-        &raw const retired::reovim_value_host
-    }
-    #[inline(always)]
-    pub(crate) fn actual(&self) -> *mut Stack {
-        (&raw mut retired::ql_info_actual).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn global(&self) -> *mut *mut Stack {
-        &raw mut retired::ql_info
-    }
-    #[inline(always)]
-    pub(crate) fn last_id(&self) -> *mut u32 {
-        &raw mut retired::last_qf_id
-    }
-    #[inline(always)]
-    pub(crate) fn busy(&self) -> *mut i32 {
-        &raw mut retired::quickfix_busy
-    }
-    #[inline(always)]
-    pub(crate) fn delete_queue(&self) -> *mut *mut Delete {
-        &raw mut retired::qf_delq_head
-    }
-    #[inline(always)]
-    pub(crate) const fn abort_on_internal(&self) -> bool {
-        false
-    }
-}
-pub(super) unsafe fn try_shorten_fname(path: *mut u8) -> *mut u8 {
-    unsafe {
-        let paths = crate::paths::native_paths();
-        let mut dir = [0u8; 4096];
-        let mut result = path;
-        if paths.cwd(dir.as_mut_ptr(), dir.len()) != 0 {
-            let suffix = paths.shorten(path, dir.as_mut_ptr());
-            if !suffix.is_null() && *suffix != 0 {
-                result = suffix;
-            }
-        }
-        result
-    }
-}
-unsafe fn clear_directory(_h: &Host, slot: *mut *mut Directory) {
-    unsafe {
-        while !(*slot).is_null() {
-            let d = *slot;
-            *slot = (*d).next;
-            crate::allocation::xfree((*d).name.cast());
-            crate::allocation::xfree(d.cast());
+impl Default for ListContents {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            kind: 0,
+            entries: Vec::new(),
+            current: 0,
+            index: 0,
+            none_valid: false,
+            has_user: false,
+            title: None,
+            context: None,
+            callback: Callback::None,
+            directories: Vec::new(),
+            files: Vec::new(),
+            multiline: false,
+            ignore: false,
+            scan: false,
+            changed: 0,
+            freed: 0,
         }
     }
 }
-unsafe fn free_items(h: &Host, list: *mut List) {
-    unsafe {
-        let mut stop = false;
-        while (*list).count != 0 && !(*list).first.is_null() {
-            let e = (*list).first;
-            let next = (*e).next;
-            if !stop {
-                let v = &*h.values();
-                crate::allocation::xfree((*e).filename.cast());
-                crate::allocation::xfree((*e).module.cast());
-                crate::allocation::xfree((*e).text.cast());
-                crate::allocation::xfree((*e).pattern.cast());
-                value::clear_value(v, &raw mut (*e).user);
-                stop = e == next;
-                crate::allocation::xfree(e.cast());
-                if stop {
-                    (*list).count = 1;
-                } else {
-                    (*list).first = next;
-                }
-            }
-            (*list).count -= 1;
-        }
-        (*list).first = ptr::null_mut();
-        (*list).current = ptr::null_mut();
-        (*list).index = 0;
-        (*list).last = ptr::null_mut();
-        (*list).none_valid = true;
-        clear_directory(h, &raw mut (*list).directories);
-        (*list).directory = ptr::null_mut();
-        clear_directory(h, &raw mut (*list).files);
-        (*list).filename = ptr::null_mut();
-        (*list).multiline = false;
-        (*list).ignore = false;
-        (*list).scan = false;
-    }
-}
-unsafe fn free_list(h: &Host, list: *mut List) {
-    unsafe {
-        free_items(h, list);
-        crate::allocation::xfree((*list).title.cast());
-        (*list).title = ptr::null_mut();
-        value::reovim_tv_free(h.values(), (*list).context);
-        (*list).context = ptr::null_mut();
-        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&raw mut (*list).callback);
-        (*list).id = 0;
-        (*list).changed = 0;
-    }
-}
-unsafe fn get_list(stack: *mut Stack, index: i32) -> *mut List {
-    unsafe { (*stack).lists.add(index as usize) }
-}
-unsafe fn free_stack_items(h: &Host, stack: *mut Stack) {
-    unsafe {
-        let mut i = 0;
-        while i < (*stack).count {
-            free_list(h, get_list(stack, i));
-            i += 1;
-        }
-    }
-}
-unsafe fn free_stack(h: &Host, stack: *mut Stack) {
-    unsafe {
-        free_stack_items(h, stack);
-        crate::allocation::xfree((*stack).lists.cast());
-        crate::allocation::xfree(stack.cast());
-    }
-}
-unsafe fn title(_h: &Host, list: *mut List, text: *const u8) {
-    unsafe {
-        crate::allocation::xfree((*list).title.cast());
-        (*list).title = ptr::null_mut();
-        if text.is_null() {
-            return;
-        }
-        let len = crate::text::length(text) + 1;
-        let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        *p.add(len) = 0;
-        (*list).title = p;
-        // The length includes the source terminator; keep the extra allocated NUL.
-        ptr::copy_nonoverlapping(text, p, len);
-    }
-}
-unsafe fn pop(h: &Host, stack: *mut Stack, adjust: bool) {
-    unsafe {
-        free_list(h, (*stack).lists);
-        ptr::copy(
-            (*stack).lists.add(1),
-            (*stack).lists,
-            ((*stack).count - 1) as usize,
-        );
-        ptr::write_bytes(get_list(stack, (*stack).count - 1), 0, 1);
-        if adjust {
-            (*stack).count -= 1;
-            (*stack).current = if (*stack).current == 0 {
-                (*stack).count - 1
-            } else {
-                (*stack).current - 1
-            };
-        }
-    }
-}
-unsafe fn new_list(h: &Host, stack: *mut Stack, text: *const u8) {
-    unsafe {
-        while (*stack).count > (*stack).current + 1 {
-            (*stack).count -= 1;
-            free_list(h, get_list(stack, (*stack).count));
-        }
-        if (*stack).count == (*stack).capacity {
-            pop(h, stack, false);
-            (*stack).current = (*stack).count - 1;
-        } else {
-            (*stack).current = (*stack).count;
-            (*stack).count += 1;
-        }
-        let list = get_list(stack, (*stack).current);
-        ptr::write_bytes(list, 0, 1);
-        title(h, list, text);
-        (*list).kind = (*stack).kind;
-        *h.last_id() = (*h.last_id()).wrapping_add(1);
-        (*list).id = *h.last_id();
-        (*list).has_user = false;
-    }
-}
-unsafe fn alloc_lists(_h: &Host, n: i32) -> *mut List {
-    unsafe { crate::allocation::xcalloc(n as usize, size_of::<List>()).cast() }
-}
-unsafe fn alloc_stack(h: &Host, kind: i32, n: i32) -> *mut Stack {
-    unsafe {
-        let stack = if kind == 0 {
-            h.actual()
-        } else {
-            let p = crate::allocation::xcalloc(1, size_of::<Stack>()).cast::<Stack>();
-            (*p).refs += 1;
-            p
-        };
-        (*stack).kind = kind;
-        (*stack).buffer = 0;
-        (*stack).lists = alloc_lists(h, n);
-        (*stack).capacity = n;
-        stack
-    }
-}
-unsafe fn resize(h: &Host, stack: *mut Stack, n: i32) {
-    unsafe {
-        if n == (*stack).capacity {
-            return;
-        }
-        if n < (*stack).capacity && n < (*stack).count {
-            let remove = (*stack).count - n;
-            for _ in 0..remove {
-                pop(h, stack, true);
-            }
-        }
-        let p = crate::allocation::xrealloc((*stack).lists.cast(), size_of::<List>() * n as usize)
-            .cast::<List>();
-        if n > (*stack).capacity {
-            ptr::write_bytes(
-                p.add((*stack).capacity as usize),
-                0,
-                (n - (*stack).capacity) as usize,
-            );
-        }
-        (*stack).lists = p;
-        (*stack).capacity = n;
-        buffer::reovim_qf_buffer_update_native(stack, ptr::null_mut());
-    }
-}
-unsafe fn queue_delete(h: &Host, stack: *mut Stack) {
-    unsafe {
-        let p = crate::allocation::xmalloc(size_of::<Delete>()).cast::<Delete>();
-        (*p).stack = stack;
-        (*p).next = *h.delete_queue();
-        *h.delete_queue() = p;
-    }
-}
-unsafe fn free_location(h: &Host, slot: *mut *mut Stack) {
-    unsafe {
-        let stack = *slot;
-        if stack.is_null() {
-            return;
-        }
-        *slot = ptr::null_mut();
-        if *h.busy() > 0 {
-            queue_delete(h, stack);
-            return;
-        }
-        (*stack).refs -= 1;
-        if (*stack).refs < 1 {
-            dummy::reovim_qf_dummy_wipe_stack_native(stack);
-            free_stack(h, stack);
-        }
-    }
-}
-unsafe fn decrement_busy(h: &Host) {
-    unsafe {
-        *h.busy() -= 1;
-        if *h.busy() == 0 {
-            while !(*h.delete_queue()).is_null() {
-                let p = *h.delete_queue();
-                *h.delete_queue() = (*p).next;
-                free_location(h, &raw mut (*p).stack);
-                crate::allocation::xfree(p.cast());
-            }
-        }
-        if h.abort_on_internal() && *h.busy() < 0 {
-            crate::message::emsg(c"quickfix_busy has become negative".as_ptr().cast());
-            std::process::abort();
-        }
-    }
-}
-unsafe fn id_index(stack: *const Stack, id: u32) -> i32 {
-    unsafe {
-        let mut i = 0;
-        while i < (*stack).count {
-            if (*(*stack).lists.add(i as usize)).id == id {
-                return i;
-            }
-            i += 1;
-        }
-        -1
-    }
-}
-unsafe fn restore(stack: *mut Stack, id: u32) -> i32 {
-    unsafe {
-        if (*get_list(stack, (*stack).current)).id == id {
-            return 1;
-        }
-        let i = id_index(stack, id);
-        if i < 0 {
-            return 0;
-        }
-        (*stack).current = i;
-        1
-    }
-}
-unsafe fn free_all(h: &Host, window: *mut c_void) {
-    unsafe {
-        let stack = *h.global();
-        if window.is_null() {
-            if !stack.is_null() {
-                free_stack_items(h, stack);
-            }
-        } else {
-            free_location(h, window.cast::<u8>().add(OFF_WIN_LL).cast());
-            free_location(h, window.cast::<u8>().add(OFF_WIN_LL_REF).cast());
-        }
-    }
-}
-macro_rules! export {($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Native quickfix structures and their owned fields obey the original lifetime/refcount contract.
-pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const Host)->$ret{unsafe{$inner(&*host,$($arg),*)}}
-};}
-export!(reovim_qf_clear_directory,clear_directory,(slot:*mut *mut Directory)->());
-export!(reovim_qf_free_items,free_items,(list:*mut List)->());
-export!(reovim_qf_free_list,free_list,(list:*mut List)->());
-export!(reovim_qf_free_stack_items,free_stack_items,(stack:*mut Stack)->());
-export!(reovim_qf_free_stack,free_stack,(stack:*mut Stack)->());
-export!(reovim_qf_title,title,(list:*mut List,text:*const u8)->());
-export!(reovim_qf_pop,pop,(stack:*mut Stack,adjust:bool)->());
-export!(reovim_qf_new_list,new_list,(stack:*mut Stack,text:*const u8)->());
-export!(reovim_qf_alloc_lists,alloc_lists,(n:i32)->*mut List);
-export!(reovim_qf_alloc_stack,alloc_stack,(kind:i32,n:i32)->*mut Stack);
-export!(reovim_qf_resize,resize,(stack:*mut Stack,n:i32)->());
-export!(reovim_qf_queue_delete,queue_delete,(stack:*mut Stack)->());
-export!(reovim_qf_free_location,free_location,(slot:*mut *mut Stack)->());
-export!(reovim_qf_decrement_busy,decrement_busy,()->());
-export!(reovim_qf_free_all,free_all,(window:*mut c_void)->());
 
-/// # Safety
-/// The optional stack is a live Native quickfix stack.
-pub unsafe extern "C" fn reovim_qf_stack_empty(stack: *const Stack) -> bool {
-    unsafe { stack.is_null() || (*stack).count <= 0 }
-}
-/// # Safety
-/// The optional list is a live Native quickfix list.
-pub unsafe extern "C" fn reovim_qf_list_empty(list: *const List) -> bool {
-    unsafe { list.is_null() || (*list).count <= 0 }
-}
-/// # Safety
-/// The optional list is a live Native quickfix list.
-pub unsafe extern "C" fn reovim_qf_list_valid(list: *const List) -> bool {
-    unsafe { !reovim_qf_list_empty(list) && !(*list).none_valid }
-}
-/// # Safety
-/// The index belongs to the stack's allocated history array.
-pub unsafe extern "C" fn reovim_qf_get_list(stack: *mut Stack, index: i32) -> *mut List {
-    unsafe { get_list(stack, index) }
-}
-/// # Safety
-/// The current index belongs to the stack's allocated history array.
-pub unsafe extern "C" fn reovim_qf_current_list(stack: *mut Stack) -> *mut List {
-    unsafe { get_list(stack, (*stack).current) }
-}
-/// # Safety
-/// The list remains live while its tick is updated.
-pub unsafe extern "C" fn reovim_qf_changed(list: *mut List) {
-    unsafe { (*list).changed = (*list).changed.wrapping_add(1) }
-}
-/// # Safety
-/// The initialized history array is live for the duration of the lookup.
-pub unsafe extern "C" fn reovim_qf_id_index(stack: *const Stack, id: u32) -> i32 {
-    unsafe { id_index(stack, id) }
-}
-/// # Safety
-/// The history's current index and initialized lists obey the Native contract.
-pub unsafe extern "C" fn reovim_qf_restore(stack: *mut Stack, id: u32) -> i32 {
-    unsafe { restore(stack, id) }
-}
-/// # Safety
-/// The editor owns the busy counter on its single thread.
-pub unsafe extern "C" fn reovim_qf_increment_busy(host: *const Host) {
-    unsafe { *(*host).busy() += 1 }
-}
-/// # Safety
-/// Initialization is called once using the validated 'chistory' capacity.
-pub unsafe extern "C" fn reovim_qf_init_stack(n: i32, host: *const Host) {
-    unsafe {
-        let h = &*host;
-        *h.global() = alloc_stack(h, 0, n)
+impl ListContents {
+    /// Returns `true` if the list contains no quickfix entries.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// How many entries it has.
+    #[inline]
+    pub fn count(&self) -> i32 {
+        self.entries.len() as i32
+    }
+
+    /// Its entries, in their order.
+    #[inline]
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// Makes the first entry the current one.
+    fn select_first(&mut self) {
+        self.current = 0;
+        self.index = 1;
+    }
+
+    /// Adds `entry` at the end. The first valid one becomes the current one.
+    fn push(&mut self, entry: Entry) {
+        if self.entries.is_empty() {
+            self.current = 0;
+            self.index = 0;
+        }
+        let valid = entry.valid;
+        self.entries.push(entry);
+        if self.index == 0 && valid {
+            self.current = self.entries.len() - 1;
+            self.index = self.count();
+        }
+    }
+
+    /// Returns `true` if the list has at least one valid quickfix entry.
+    #[inline]
+    pub fn is_valid(&self) -> bool {
+        !self.is_empty() && !self.none_valid
+    }
+
+    /// Bumps the quickfix list change counter (`changedtick`).
+    #[inline]
+    pub fn bump_changed(&mut self) {
+        self.changed = self.changed.wrapping_add(1);
+    }
+
+    /// Resets item-level list state after the entries have been freed.
+    #[inline]
+    pub fn reset_items_state(&mut self) {
+        self.current = 0;
+        self.index = 0;
+        self.none_valid = true;
+        self.directories.clear();
+        self.files.clear();
+        self.multiline = false;
+        self.ignore = false;
+        self.scan = false;
+    }
+
+    /// Frees all entries and resets item-level state.
+    pub(crate) fn free_items(&mut self) {
+        self.entries = Vec::new();
+        self.freed = self.freed.wrapping_add(1);
+        self.reset_items_state();
+    }
+
+    /// The title.
+    pub(crate) fn title(&self) -> Option<&CStr> {
+        self.title.as_deref()
+    }
+
+    /// Replaces this list's title with a copy of `text` (or clears it when `None`).
+    pub(crate) fn set_title(&mut self, text: Option<&CStr>) {
+        self.title = text.map(CStr::to_owned);
+    }
+
+    /// Frees all items, title, context, and callback owned by this quickfix list.
+    pub(crate) fn clear(&mut self) {
+        self.free_items();
+        self.title = None;
+        self.context = None;
+        if !matches!(self.callback, Callback::None) {
+            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(&mut self.callback);
+        }
+        self.id = 0;
+        self.changed = 0;
+    }
+
+    /// The directory that the last `%D` line entered.
+    #[inline]
+    pub fn current_directory(&self) -> Option<&CStr> {
+        self.directories.last().map(CString::as_c_str)
     }
 }
-/// # Safety
-/// The global quickfix stack has already been initialized.
-pub unsafe extern "C" fn reovim_qf_stack_buffer(host: *const Host) -> i32 {
-    unsafe {
-        let stack = *(*host).global();
-        assert!(!stack.is_null());
-        (*stack).buffer
+
+#[inline(always)]
+pub(crate) fn next_list_id() -> u32 {
+    retired::last_qf_id
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
+}
+
+#[inline]
+fn adjusted_current_after_pop(current: i32, new_count: i32) -> i32 {
+    if current == 0 {
+        new_count - 1
+    } else {
+        current - 1
     }
 }
-/// # Safety
-/// The initialized stack and validated capacity follow the Native resize contract.
-pub unsafe extern "C" fn reovim_qf_resize_global(n: i32, host: *const Host) {
-    unsafe {
-        let h = &*host;
-        let stack = *h.global();
-        assert!(!stack.is_null());
-        resize(h, stack, n)
+/// The part of `path` after the working directory, or all of it.
+pub(super) fn try_shorten_fname(path: &CStr) -> &CStr {
+    let mut dir = [0u8; 4096];
+    crate::runtime_rs::uv::os::current_dir(&mut dir)
+        .ok()
+        .and_then(|dir| crate::paths::native::text_in_directory(path, dir))
+        .filter(|suffix| !suffix.is_empty())
+        .unwrap_or(path)
+}
+
+/// Changes how many lists a stack can hold, and shows the change in its window.
+pub(crate) fn reovim_qf_resize(stack: &Stack, n: i32) {
+    if stack.resize(n) {
+        buffer::reovim_qf_buffer_update(stack, None);
+    }
+}
+
+/// The window lets go of its location stacks.
+pub(crate) fn free_window(window: &mut LiveWindowMut<'_>) {
+    stacks::let_go(window, stacks::WIN_LLIST);
+    stacks::let_go(window, win::LLIST_REF);
+}
+
+/// Frees the lists of the global stack.
+pub(crate) fn reovim_qf_free_global() {
+    if let Some(stack) = stacks::global_if_made() {
+        stack.clear_lists();
+    }
+}
+
+pub extern "C" fn reovim_qf_init_stack(n: i32) {
+    stacks::make_global(n);
+}
+
+pub extern "C" fn reovim_qf_stack_buffer() -> i32 {
+    stacks::global().buffer.get()
+}
+
+pub extern "C" fn reovim_qf_resize_global(n: i32) {
+    reovim_qf_resize(&stacks::global(), n);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Entry, List, ListContents};
+
+    fn make_list(id: u32, count: usize, none_valid: bool) -> List {
+        List::from(ListContents {
+            id,
+            entries: (0..count).map(|_| Entry::default()).collect(),
+            none_valid,
+            ..ListContents::default()
+        })
+    }
+
+    #[test]
+    fn list_state_and_changedtick_helpers() {
+        let mut empty = make_list(1, 0, false);
+        assert!(empty.is_empty());
+        assert!(!empty.is_valid());
+        assert!(empty.current_directory().is_none());
+
+        let invalid = make_list(2, 3, true);
+        assert!(!invalid.is_empty());
+        assert!(!invalid.is_valid());
+
+        let mut valid = make_list(3, 2, false);
+        assert!(!valid.is_empty());
+        assert!(valid.is_valid());
+
+        valid.changed = i32::MAX;
+        valid.bump_changed();
+        assert_eq!(valid.changed, i32::MIN);
+        empty.bump_changed();
+        assert_eq!(empty.changed, 1);
+    }
+
+    #[test]
+    fn adjusted_current_after_pop_clamps_and_wraps() {
+        assert_eq!(super::adjusted_current_after_pop(0, 3), 2);
+        assert_eq!(super::adjusted_current_after_pop(1, 3), 0);
+        assert_eq!(super::adjusted_current_after_pop(2, 3), 1);
+    }
+
+    #[test]
+    fn a_reset_list_has_no_state_of_the_parser() {
+        let mut list = List::from(ListContents {
+            id: 7,
+            index: 3,
+            none_valid: false,
+            directories: vec![c"dir".to_owned()],
+            files: vec![c"file".to_owned()],
+            multiline: true,
+            ignore: true,
+            scan: true,
+            ..ListContents::default()
+        });
+        list.reset_items_state();
+        assert_eq!(list.index, 0);
+        assert!(list.none_valid);
+        assert!(list.directories.is_empty());
+        assert!(list.files.is_empty());
+        assert!(!list.multiline);
+        assert!(!list.ignore);
+        assert!(!list.scan);
     }
 }

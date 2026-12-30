@@ -1,539 +1,371 @@
 //! Quickfix dictionary queries preserve key order, partial insertion and value owners.
-use super::{Entry, List, Stack, control, retired};
-use crate::value::{self, Dict, DictItem, List as Values, Value, ValueHost, window};
-use core::{ffi::c_void, ptr};
-unsafe fn values() -> *const ValueHost {
-    &raw const retired::reovim_value_host
+use super::{Entry, List, Stack, StackKind, control, input::Source, retired, stacks};
+use crate::safe_facade::{DictRef, TypvalRef};
+use crate::value::shared::{OwnedDict, OwnedList};
+use crate::value::{self, Dict, List as Values, window};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_state::typed_refs::LiveWindow;
+use std::{ffi::CString, rc::Rc};
+
+pub(super) fn ll_window(w: LiveWindow<'_>) -> bool {
+    retired::shows_qf_buf(w) && stacks::shown_in(w) != 0
 }
-unsafe fn find(d: *const Dict, key: &[u8]) -> *mut DictItem {
-    unsafe { value::reovim_tv_dict_find(values(), d, key.as_ptr(), (key.len() - 1) as isize) }
+
+/// The location stack that the window shows or has.
+pub(super) fn window_stack(w: LiveWindow<'_>) -> Option<Rc<Stack>> {
+    stacks::location(if ll_window(w) {
+        stacks::shown_in(w)
+    } else {
+        stacks::of_window(w)
+    })
 }
-unsafe fn number(d: *mut Dict, key: &[u8], n: i64) -> i32 {
-    unsafe { value::reovim_tv_dict_add_nr(values(), d, key.as_ptr(), key.len() - 1, n) }
+
+pub(super) fn stack_for_window(w: Option<LiveWindow<'_>>) -> Option<Rc<Stack>> {
+    w.map_or_else(|| Some(stacks::global()), window_stack)
 }
-unsafe fn string(d: *mut Dict, key: &[u8], s: *const u8) -> i32 {
-    unsafe { value::reovim_tv_dict_add_str_len(values(), d, key.as_ptr(), key.len() - 1, s, -1) }
+
+/// Whether `w` is the quickfix window of `s`.
+pub(super) fn reovim_qf_is_window(w: LiveWindow<'_>, s: &Stack) -> bool {
+    s.kind != StackKind::Scratch && retired::shows_qf_buf(w) && stacks::shown_in(w) == s.number
 }
-pub(super) unsafe fn ll_window(w: *const c_void) -> bool {
-    unsafe {
-        let b = *w
-            .cast::<u8>()
-            .add(crate::value::window::WIN_BUFFER)
-            .cast::<*mut c_void>();
-        crate::storage::buffer::reovim_buffer_type(b, 2, retired::storage_buffer_host())
-            && !(*w
-                .cast::<u8>()
-                .add(crate::quickfix::OFF_WIN_LL_REF)
-                .cast::<*mut Stack>())
-            .is_null()
-    }
+
+/// The quickfix window of `s` in the current tab page.
+pub(super) fn find_window<'a>(s: &Stack) -> Option<LiveWindow<'a>> {
+    window::host::windows_live_iter().find(|&w| reovim_qf_is_window(w, s))
 }
-unsafe fn stack(w: *const c_void) -> *mut Stack {
-    unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        if w.is_null() {
-            *owner.global()
-        } else {
-            *w.cast::<u8>()
-                .add(if ll_window(w) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                })
-                .cast::<*mut Stack>()
-        }
-    }
+
+/// The window in the current tab page that has the location stack `s` and shows a file.
+pub(super) fn find_file_window<'a>(s: &Stack) -> Option<LiveWindow<'a>> {
+    window::host::windows_live_iter().find(|&w| {
+        s.kind == StackKind::Location
+            && stacks::of_window(w) == s.number
+            && !retired::shows_qf_buf(w)
+    })
 }
-unsafe fn is_window(w: *const c_void, s: *const Stack) -> i32 {
-    unsafe {
-        let b = *w
-            .cast::<u8>()
-            .add(crate::value::window::WIN_BUFFER)
-            .cast::<*mut c_void>();
-        if window::reovim_buf_valid(b, retired::window_host() as *const _)
-            && crate::storage::buffer::reovim_buffer_type(b, 2, retired::storage_buffer_host())
-        {
-            let r = *w
-                .cast::<u8>()
-                .add(crate::quickfix::OFF_WIN_LL_REF)
-                .cast::<*const Stack>();
-            if ((*s).kind == 0 && r.is_null()) || ((*s).kind == 1 && r == s) {
-                return 1;
-            }
-        }
+
+fn winid(s: Option<&Stack>) -> i32 {
+    s.and_then(find_window).map_or(0, LiveWindow::handle)
+}
+
+fn buffer_number_val(s: Option<&Stack>) -> i32 {
+    let Some(stack) = s else {
+        return 0;
+    };
+    Some(stack.buffer.get())
+        .filter(|&buffer| BufferNumber::from(buffer).is_live())
+        .unwrap_or(0)
+}
+
+fn filewinid_val(w: Option<LiveWindow<'_>>, s: &Stack) -> i32 {
+    if w.is_some_and(ll_window) {
+        find_file_window(s).map_or(0, LiveWindow::handle)
+    } else {
         0
     }
 }
-unsafe fn first_window() -> *mut c_void {
-    unsafe { *retired::window_host().first_win() }
-}
-unsafe fn find_window(s: *const Stack) -> *mut c_void {
-    unsafe {
-        let mut w = first_window();
-        while !w.is_null() {
-            if is_window(w, s) != 0 {
-                return w;
-            }
-            w = *w
-                .cast::<u8>()
-                .add(crate::value::window::WIN_NEXT)
-                .cast::<*mut c_void>();
-        }
-        ptr::null_mut()
+
+/// Appends the dictionary that describes `ent` to `list`.
+fn entry(ent: &Entry, list: &Values) {
+    let buffer = if BufferNumber::from(ent.buffer).is_live() {
+        ent.buffer
+    } else {
+        0
+    };
+    let d = OwnedDict::new();
+    let complete = d.add_number(b"bufnr", i64::from(buffer))
+        && d.add_number(b"lnum", i64::from(ent.line))
+        && d.add_number(b"end_lnum", i64::from(ent.end_line))
+        && d.add_number(b"col", i64::from(ent.column))
+        && d.add_number(b"end_col", i64::from(ent.end_column))
+        && d.add_number(b"vcol", i64::from(ent.visual))
+        && d.add_number(b"nr", i64::from(ent.number))
+        && d.add_text(b"module", Some(ent.module.as_deref().unwrap_or(c"")))
+        && d.add_text(b"pattern", Some(ent.pattern.as_deref().unwrap_or(c"")))
+        && d.add_text(b"text", Some(&ent.text))
+        && d.add_bytes(b"type", &[ent.kind as u8])
+        && (ent.user.kind() == 0 || d.add_copy(b"user_data", &ent.user))
+        && d.add_number(b"valid", i64::from(ent.valid));
+    if !complete {
+        std::process::abort();
     }
+    list.append_dict(d);
 }
-unsafe fn find_file_window(s: *const Stack) -> *mut c_void {
-    unsafe {
-        let mut w = first_window();
-        while !w.is_null() {
-            if *w
-                .cast::<u8>()
-                .add(crate::quickfix::OFF_WIN_LL)
-                .cast::<*const Stack>()
-                == s
-                && !crate::storage::buffer::reovim_buffer_type(
-                    *w.cast::<u8>()
-                        .add(crate::value::window::WIN_BUFFER)
-                        .cast::<*mut c_void>(),
-                    2,
-                    retired::storage_buffer_host(),
-                )
-            {
-                return w;
-            }
-            w = *w
-                .cast::<u8>()
-                .add(crate::value::window::WIN_NEXT)
-                .cast::<*mut c_void>();
-        }
-        ptr::null_mut()
-    }
-}
-unsafe fn winid(s: *mut Stack) -> i32 {
-    unsafe {
-        if s.is_null() {
-            return 0;
-        }
-        let w = find_window(s);
-        if w.is_null() {
-            0
-        } else {
-            *w.cast::<u8>()
-                .add(crate::value::window::WIN_HANDLE)
-                .cast::<i32>()
-        }
-    }
-}
-unsafe fn entry(e: *mut Entry, list: *mut Values) -> i32 {
-    unsafe {
-        let mut n = (*e).buffer;
-        if n != 0 && window::reovim_buflist_findnr(n, retired::window_host() as *const _).is_null()
-        {
-            n = 0;
-        }
-        let d = value::reovim_tv_dict_alloc(values());
-        value::reovim_tv_list_append_dict(values(), list, d);
-        let numbers = [
-            (b"bufnr\0" as &[u8], n),
-            (b"lnum\0", (*e).line),
-            (b"end_lnum\0", (*e).end_line),
-            (b"col\0", (*e).column),
-            (b"end_col\0", (*e).end_column),
-            (b"vcol\0", (*e).visual as i32),
-            (b"nr\0", (*e).number),
-        ];
-        for (key, n) in numbers {
-            if number(d, key, n as i64) == 0 {
-                std::process::abort();
-            }
-        }
-        for (key, p) in [
-            (b"module\0" as &[u8], (*e).module),
-            (b"pattern\0", (*e).pattern),
-            (b"text\0", (*e).text),
-        ] {
-            if string(d, key, if p.is_null() { c"".as_ptr().cast() } else { p }) == 0 {
-                std::process::abort();
-            }
-        }
-        let kind = [(*e).kind as u8, 0];
-        if string(d, b"type\0", kind.as_ptr()) == 0 {
-            std::process::abort();
-        }
-        if (*e).user.kind != 0
-            && value::reovim_tv_dict_add_tv(
-                values(),
-                d,
-                c"user_data".as_ptr().cast(),
-                9,
-                &raw const (*e).user,
-            ) == 0
-        {
-            std::process::abort();
-        }
-        if number(d, b"valid\0", (*e).valid as i64) == 0 {
-            std::process::abort();
-        }
-        1
-    }
-}
-unsafe fn errors(
-    mut s: *mut Stack,
-    w: *mut c_void,
+
+pub(crate) fn reovim_qf_export_errors(
+    stack: &Stack,
     mut index: i32,
     selected: i32,
-    list: *mut Values,
+    list: &Values,
 ) -> i32 {
-    unsafe {
-        if s.is_null() {
-            s = stack(w);
-            if s.is_null() {
-                return 0;
-            }
-        }
-        if selected < 0 {
-            return 1;
-        }
-        if index == -1 {
-            index = (*s).current;
-        }
-        if index >= (*s).count {
-            return 0;
-        }
-        let l = super::reovim_qf_get_list(s, index);
-        if (*l).count <= 0 {
-            return 0;
-        }
-        if selected > (*l).count {
-            return 1;
-        }
-        if selected > (*l).count / 2 {
-            let mut e = (*l).last;
-            for i in (selected..=(*l).count).rev() {
-                if ptr::read_volatile(retired::got_int_ptr()) || e.is_null() {
-                    break;
-                }
-                if i == selected {
-                    return entry(e, list);
-                }
-                e = (*e).previous;
-            }
-            return 1;
-        }
-        let mut e = (*l).first;
-        let mut i = 1;
-        while !ptr::read_volatile(retired::got_int_ptr()) && i <= (*l).count && !e.is_null() {
-            if selected > 0 {
-                if selected == i {
-                    return entry(e, list);
-                }
-            } else if entry(e, list) == 0 {
-                return 0;
-            }
-            i += 1;
-            e = (*e).next;
-        }
-        1
+    if selected < 0 {
+        return 1;
     }
+    if index == -1 {
+        index = stack.current.get();
+    }
+    if index >= stack.count.get() {
+        return 0;
+    }
+    stack
+        .with_list(index, |l| export_entries(l, selected, list))
+        .unwrap_or(0)
 }
-unsafe fn lines(what: *mut Dict, di: *mut DictItem, out: *mut Dict) -> i32 {
-    unsafe {
-        if (*di).value.kind != 4 || (*di).value.data.list.is_null() {
-            return 0;
-        }
-        let mut format = *retired::p_efm_ptr();
-        let item = find(what, b"efm\0");
-        if !item.is_null() {
-            if (*item).value.kind != 2 || (*item).value.data.string.is_null() {
-                return 0;
-            }
-            format = (*item).value.data.string;
-        }
-        let list = value::reovim_tv_list_alloc(values(), -3);
-        let owner = &raw const retired::reovim_quickfix_host;
-        let s = super::reovim_qf_alloc_stack(2, 1, owner);
-        if control::reovim_qf_initialize(
-            s,
-            0,
-            ptr::null(),
-            ptr::null_mut(),
-            &raw mut (*di).value,
-            format,
-            true,
-            0,
-            0,
-            ptr::null(),
-            ptr::null_mut(),
-        ) > 0
+
+/// Adds entry `selected` of `l` to `list`, or with 0 all of them.
+fn export_entries(l: &List, selected: i32, list: &Values) -> i32 {
+    if l.is_empty() {
+        return 0;
+    }
+    if selected > 0 {
+        if let Some(e) = l.entries().get(selected as usize - 1)
+            && !reovim_base::editor_globals::got_int()
         {
-            errors(s, ptr::null_mut(), 0, 0, list);
-            super::reovim_qf_free_list((*s).lists, owner);
+            entry(e, list);
         }
-        super::reovim_qf_free_stack(s, owner);
-        value::reovim_tv_dict_add_list(values(), out, c"items".as_ptr().cast(), 5, list);
-        1
+        return 1;
     }
-}
-unsafe fn buffer_number(s: *const Stack, out: *mut Dict) -> i32 {
-    unsafe {
-        let n = if !s.is_null()
-            && !window::reovim_buflist_findnr((*s).buffer, retired::window_host() as *const _)
-                .is_null()
-        {
-            (*s).buffer
-        } else {
-            0
-        };
-        number(out, b"qfbufnr\0", n as i64)
+    for e in l.entries() {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        entry(e, list);
     }
+    1
 }
-const KEYS: [(&[u8], i32); 12] = [
-    (b"title\0", 1),
-    (b"nr\0", 4),
-    (b"winid\0", 8),
-    (b"context\0", 16),
-    (b"id\0", 32),
-    (b"items\0", 2),
-    (b"idx\0", 64),
-    (b"size\0", 128),
-    (b"changedtick\0", 256),
-    (b"filewinid\0", 512),
-    (b"qfbufnr\0", 1024),
-    (b"quickfixtextfunc\0", 2048),
+
+fn lines(what: &DictRef, given: TypvalRef<'_>, out: &Dict) -> i32 {
+    if given.as_list().is_none() {
+        return 0;
+    }
+    let format = match what.find("efm") {
+        Some(format) => match format.as_nonnull_str_bytes() {
+            Some(format) => Some(CString::new(format).unwrap_or_default()),
+            None => return 0,
+        },
+        None => None,
+    };
+    let list = OwnedList::with_capacity(-3);
+    let s = Stack::new_scratch();
+    if control::reovim_qf_initialize(
+        &s,
+        0,
+        true,
+        &control::Intake {
+            source: Source::Value(given.as_raw()),
+            format: format.as_deref(),
+            title: None,
+            encoding: None,
+        },
+    ) > 0
+    {
+        reovim_qf_export_errors(&s, 0, 0, &list);
+    }
+    s.clear_lists();
+    out.add_list(b"items", list);
+    1
+}
+
+const KEYS: [(&str, i32); 12] = [
+    ("title", 1),
+    ("nr", 4),
+    ("winid", 8),
+    ("context", 16),
+    ("id", 32),
+    ("items", 2),
+    ("idx", 64),
+    ("size", 128),
+    ("changedtick", 256),
+    ("filewinid", 512),
+    ("qfbufnr", 1024),
+    ("quickfixtextfunc", 2048),
 ];
-unsafe fn flags(what: *const Dict, local: bool) -> i32 {
-    unsafe {
-        let mut flags = 0;
-        if !find(what, b"all\0").is_null() {
-            flags = if local { 4095 } else { 4095 & !512 };
+
+const DEFAULT_KEYS: [(&str, i32); 12] = [
+    ("title", 1),
+    ("items", 2),
+    ("nr", 4),
+    ("winid", 8),
+    ("context", 16),
+    ("id", 32),
+    ("idx", 64),
+    ("size", 128),
+    ("changedtick", 256),
+    ("filewinid", 512),
+    ("qfbufnr", 1024),
+    ("quickfixtextfunc", 2048),
+];
+
+/// Pure Safe Rust query flag computation over `DictRef`.
+fn query_flags(what: &DictRef, local: bool) -> i32 {
+    let mut flags = if what.contains("all") {
+        if local { 4095 } else { 4095 & !512 }
+    } else {
+        0
+    };
+    for &(key, flag) in &KEYS {
+        if (flag != 512 || local) && what.contains(key) {
+            flags |= flag;
         }
-        for (key, flag) in KEYS {
-            if (flag != 512 || local) && !find(what, key).is_null() {
-                flags |= flag;
-            }
-        }
-        flags
     }
+    flags
 }
-unsafe fn index(s: *mut Stack, what: *mut Dict) -> i32 {
-    unsafe {
-        let mut result = (*s).current;
-        let n = find(what, b"nr\0");
-        if !n.is_null() {
-            if (*n).value.kind == 1 {
-                let v = (*n).value.data.number;
-                if v != 0 {
-                    result = (v as i32).wrapping_sub(1);
-                    if result < 0 || result >= (*s).count {
-                        result = -1;
-                    }
+
+/// Pure Safe Rust resolution of requested quickfix list index (`nr` / `id`) from `DictRef`.
+fn resolve_query_index(
+    current: i32,
+    count: i32,
+    what: &DictRef,
+    lookup_id: impl FnOnce(u32) -> i32,
+) -> i32 {
+    let mut result = current;
+    if let Some(nr) = what.find("nr") {
+        if let Some(v) = nr.as_number() {
+            if v != 0 {
+                result = (v as i32).wrapping_sub(1);
+                if result < 0 || result >= count {
+                    result = -1;
                 }
-            } else if (*n).value.kind == 2
-                // an empty string is stored as NULL
-                && !(*n).value.data.string.is_null()
-                && *(*n).value.data.string == b'$'
-                && *(*n).value.data.string.add(1) == 0
-            {
-                result = (*s).count.wrapping_sub(1);
-            } else {
-                result = -1;
             }
+        } else if nr.is_dollar_string() {
+            result = count.wrapping_sub(1);
+        } else {
+            result = -1;
         }
-        let id = find(what, b"id\0");
-        if !id.is_null() {
-            if (*id).value.kind == 1 {
-                if (*id).value.data.number != 0 {
-                    result = super::reovim_qf_id_index(s, (*id).value.data.number as u32);
+    }
+    if let Some(id) = what.find("id") {
+        if let Some(v) = id.as_number() {
+            if v != 0 {
+                result = lookup_id(v as u32);
+            }
+        } else {
+            result = -1;
+        }
+    }
+    result
+}
+
+/// Pure Safe Rust default-value population into `Dict`.
+fn write_defaults(
+    flags: i32,
+    local: bool,
+    out: &Dict,
+    mut get_winid: impl FnMut() -> i32,
+    mut get_bufnr: impl FnMut() -> i32,
+) -> i32 {
+    let mut ok = true;
+    for &(key, bit) in &DEFAULT_KEYS {
+        let key = key.as_bytes();
+        if ok && (flags & bit) != 0 && (bit != 512 || local) {
+            ok = match bit {
+                1 | 16 | 2048 => out.add_bytes(key, b""),
+                2 => out.add_list(key, OwnedList::with_capacity(-3)),
+                8 => out.add_number(key, get_winid() as i64),
+                1024 => out.add_number(key, get_bufnr() as i64),
+                _ => out.add_number(key, 0),
+            };
+        }
+    }
+    i32::from(ok)
+}
+
+/// Pure Safe Rust quickfix entry index calculation and insertion.
+fn write_entry_index(l: &List, selected: i32, out: &Dict) -> i32 {
+    let idx = if selected == 0 {
+        if l.is_empty() { 0 } else { l.index }
+    } else {
+        selected
+    };
+    i32::from(out.add_number(b"idx", idx as i64))
+}
+
+fn write_context(l: &List, out: &Dict) -> i32 {
+    let Some(context) = &l.context else {
+        return i32::from(out.add_bytes(b"context", b""));
+    };
+    i32::from(out.add_copy(b"context", context))
+}
+
+fn write_callback(l: &mut List, out: &Dict) -> i32 {
+    if l.callback.is_none() {
+        return i32::from(out.add_bytes(b"quickfixtextfunc", b""));
+    }
+    let callback = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(&l.callback);
+    i32::from(out.add_copy(b"quickfixtextfunc", &callback))
+}
+
+/// Queries quickfix/location-list properties requested in `what_ref` into `out`.
+pub(crate) fn reovim_qf_query_properties(
+    w: Option<LiveWindow<'_>>,
+    what_ref: &DictRef,
+    out: &Dict,
+) -> i32 {
+    if let Some(given) = what_ref.find("lines") {
+        return lines(what_ref, given, out);
+    }
+    let s = stack_for_window(w);
+    let local = w.is_some();
+    let mask = query_flags(what_ref, local);
+    let mut selected = -1;
+    let filled = s.as_deref().filter(|s| !s.is_empty());
+    if let Some(s) = filled {
+        selected = resolve_query_index(s.current.get(), s.count.get(), what_ref, |id| {
+            s.index_of_id(id).unwrap_or(-1)
+        });
+    }
+    let Some(stack) = filled.filter(|_| selected != -1) else {
+        return write_defaults(
+            mask,
+            local,
+            out,
+            || winid(s.as_deref()),
+            || buffer_number_val(s.as_deref()),
+        );
+    };
+    let mut eidx = 0;
+    if let Some(idx_val) = what_ref.find("idx") {
+        let Some(n) = idx_val.as_number() else {
+            return 0;
+        };
+        eidx = n as i32;
+    }
+    let mut status = 1;
+    for bit in [1, 4, 8, 2, 16, 32, 64, 128, 256, 512, 1024, 2048] {
+        if status == 1 && (mask & bit) != 0 && (bit != 512 || local) {
+            status = match bit {
+                4 => i32::from(out.add_number(b"nr", selected.wrapping_add(1) as i64)),
+                8 => i32::from(out.add_number(b"winid", winid(Some(stack)) as i64)),
+                2 => {
+                    let list = OwnedList::with_capacity(-3);
+                    reovim_qf_export_errors(stack, selected, eidx, &list);
+                    out.add_list(b"items", list);
+                    1
                 }
-            } else {
-                result = -1;
-            }
-        }
-        result
-    }
-}
-unsafe fn defaults(s: *mut Stack, flags: i32, local: i32, out: *mut Dict) -> i32 {
-    unsafe {
-        let mut status = 1;
-        for (key, bit) in [
-            (b"title\0" as &[u8], 1),
-            (b"items\0", 2),
-            (b"nr\0", 4),
-            (b"winid\0", 8),
-            (b"context\0", 16),
-            (b"id\0", 32),
-            (b"idx\0", 64),
-            (b"size\0", 128),
-            (b"changedtick\0", 256),
-            (b"filewinid\0", 512),
-            (b"qfbufnr\0", 1024),
-            (b"quickfixtextfunc\0", 2048),
-        ] {
-            if status == 1 && flags & bit != 0 && (bit != 512 || local != 0) {
-                status = match bit {
-                    1 | 16 | 2048 => string(out, key, c"".as_ptr().cast()),
-                    2 => {
-                        let l = value::reovim_tv_list_alloc(values(), -3);
-                        value::reovim_tv_dict_add_list(
-                            values(),
-                            out,
-                            key.as_ptr(),
-                            key.len() - 1,
-                            l,
-                        )
-                    }
-                    8 => number(out, key, winid(s) as i64),
-                    1024 => buffer_number(s, out),
-                    _ => number(out, key, 0),
-                };
-            }
-        }
-        status
-    }
-}
-unsafe fn title(l: *mut List, out: *mut Dict) -> i32 {
-    unsafe { string(out, b"title\0", (*l).title) }
-}
-unsafe fn filewinid(w: *const c_void, s: *const Stack, out: *mut Dict) -> i32 {
-    unsafe {
-        let mut id = 0;
-        if !w.is_null() && ll_window(w) {
-            let other = find_file_window(s);
-            if !other.is_null() {
-                id = *other
-                    .cast::<u8>()
-                    .add(crate::value::window::WIN_HANDLE)
-                    .cast::<i32>();
-            }
-        }
-        number(out, b"filewinid\0", id as i64)
-    }
-}
-unsafe fn items(s: *mut Stack, index: i32, selected: i32, out: *mut Dict) -> i32 {
-    unsafe {
-        let list = value::reovim_tv_list_alloc(values(), -3);
-        errors(s, ptr::null_mut(), index, selected, list);
-        value::reovim_tv_dict_add_list(values(), out, c"items".as_ptr().cast(), 5, list);
-        1
-    }
-}
-unsafe fn context(l: *mut List, out: *mut Dict) -> i32 {
-    unsafe {
-        if !(*l).context.is_null() {
-            let di = value::reovim_tv_dict_item_alloc_len(values(), c"context".as_ptr().cast(), 7);
-            value::reovim_tv_copy(values(), (*l).context, &raw mut (*di).value);
-            let status = value::reovim_tv_dict_add(values(), out, di);
-            if status == 0 {
-                value::reovim_tv_dict_item_free(values(), di);
-            }
-            status
-        } else {
-            string(out, b"context\0", c"".as_ptr().cast())
+                512 => i32::from(out.add_number(b"filewinid", filewinid_val(w, stack) as i64)),
+                1024 => {
+                    i32::from(out.add_number(b"qfbufnr", buffer_number_val(Some(stack)) as i64))
+                }
+                _ => {
+                    let written = stack.with_list(selected, |l| match bit {
+                        1 => i32::from(out.add_text(b"title", l.title())),
+                        16 => write_context(l, out),
+                        32 => i32::from(out.add_number(b"id", l.id as i64)),
+                        64 => write_entry_index(l, eidx, out),
+                        128 => i32::from(out.add_number(b"size", i64::from(l.count()))),
+                        256 => i32::from(out.add_number(b"changedtick", l.changed as i64)),
+                        2048 => write_callback(l, out),
+                        _ => unreachable!(),
+                    });
+                    let Some(written) = written else {
+                        break;
+                    };
+                    written
+                }
+            };
         }
     }
+    status
 }
-unsafe fn entry_index(l: *mut List, mut selected: i32, out: *mut Dict) -> i32 {
-    unsafe {
-        if selected == 0 {
-            selected = if (*l).count <= 0 { 0 } else { (*l).index };
-        }
-        number(out, b"idx\0", selected as i64)
-    }
-}
-unsafe fn callback(l: *mut List, out: *mut Dict) -> i32 {
-    unsafe {
-        if (*l).callback.kind != 0 {
-            let mut v = core::mem::MaybeUninit::<Value>::uninit();
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_put(
-                &raw mut (*l).callback,
-                v.as_mut_ptr(),
-            );
-            let status = value::reovim_tv_dict_add_tv(
-                values(),
-                out,
-                c"quickfixtextfunc".as_ptr().cast(),
-                16,
-                v.as_ptr(),
-            );
-            value::clear_value(&*values(), v.as_mut_ptr());
-            status
-        } else {
-            string(out, b"quickfixtextfunc\0", c"".as_ptr().cast())
-        }
-    }
-}
-unsafe fn properties(w: *mut c_void, what: *mut Dict, out: *mut Dict) -> i32 {
-    unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
-        assert!(!s.is_null());
-        let di = find(what, b"lines\0");
-        if !di.is_null() {
-            return lines(what, di, out);
-        }
-        if !w.is_null() {
-            s = stack(w);
-        }
-        let mask = flags(what, !w.is_null());
-        let mut selected = -1;
-        if !s.is_null() && (*s).count > 0 {
-            selected = index(s, what);
-        }
-        if s.is_null() || (*s).count <= 0 || selected == -1 {
-            return defaults(s, mask, i32::from(!w.is_null()), out);
-        }
-        let l = super::reovim_qf_get_list(s, selected);
-        let di = find(what, b"idx\0");
-        let mut eidx = 0;
-        if !di.is_null() {
-            if (*di).value.kind != 1 {
-                return 0;
-            }
-            eidx = (*di).value.data.number as i32;
-        }
-        let mut status = 1;
-        for bit in [1, 4, 8, 2, 16, 32, 64, 128, 256, 512, 1024, 2048] {
-            if status == 1 && mask & bit != 0 && (bit != 512 || !w.is_null()) {
-                status = match bit {
-                    1 => title(l, out),
-                    4 => number(out, b"nr\0", selected.wrapping_add(1) as i64),
-                    8 => number(out, b"winid\0", winid(s) as i64),
-                    2 => items(s, selected, eidx, out),
-                    16 => context(l, out),
-                    32 => number(out, b"id\0", (*l).id as i64),
-                    64 => entry_index(l, eidx, out),
-                    128 => number(out, b"size\0", (*l).count as i64),
-                    256 => number(out, b"changedtick\0", (*l).changed as i64),
-                    512 => filewinid(w, s, out),
-                    1024 => buffer_number(s, out),
-                    2048 => callback(l, out),
-                    _ => unreachable!(),
-                };
-            }
-        }
-        status
-    }
-}
-macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Borrowed Native state and arguments retain the original Quickfix query contract.
- pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-};}
-export!(reovim_qf_export_entry,entry,(e:*mut Entry,list:*mut Values)->i32);
-export!(reovim_qf_export_errors,errors,(s:*mut Stack,w:*mut c_void,index:i32,selected:i32,list:*mut Values)->i32);
-export!(reovim_qf_export_lines,lines,(what:*mut Dict,di:*mut DictItem,out:*mut Dict)->i32);
-export!(reovim_qf_query_winid,winid,(s:*mut Stack)->i32);
-export!(reovim_qf_query_buffer,buffer_number,(s:*const Stack,out:*mut Dict)->i32);
-export!(reovim_qf_query_flags,flags,(what:*const Dict,local:bool)->i32);
-export!(reovim_qf_query_index,index,(s:*mut Stack,what:*mut Dict)->i32);
-export!(reovim_qf_query_defaults,defaults,(s:*mut Stack,flags:i32,local:i32,out:*mut Dict)->i32);
-export!(reovim_qf_query_title,title,(l:*mut List,out:*mut Dict)->i32);
-export!(reovim_qf_query_filewinid,filewinid,(w:*const c_void,s:*const Stack,out:*mut Dict)->i32);
-export!(reovim_qf_query_items,items,(s:*mut Stack,index:i32,selected:i32,out:*mut Dict)->i32);
-export!(reovim_qf_query_context,context,(l:*mut List,out:*mut Dict)->i32);
-export!(reovim_qf_query_entry_index,entry_index,(l:*mut List,selected:i32,out:*mut Dict)->i32);
-export!(reovim_qf_query_callback,callback,(l:*mut List,out:*mut Dict)->i32);
-export!(reovim_qf_query_properties,properties,(w:*mut c_void,what:*mut Dict,out:*mut Dict)->i32);
-export!(reovim_qf_is_window,is_window,(w:*const c_void,s:*const Stack)->i32);
-export!(reovim_qf_find_window,find_window,(s:*const Stack)->*mut c_void);
-export!(reovim_qf_find_file_window,find_file_window,(s:*const Stack)->*mut c_void);

@@ -1,289 +1,312 @@
 //! Lua filesystem requests and directory userdata, following luv 1.52.1-0.
 
-use super::{Method, NOREF, REGISTRY, RawReq, ReqKind, context, req, stat, stream};
+use super::native::{self, Done, Text};
+use super::req::{ReqData, ReqPayload, Slot};
+use super::request::{Dirent, FsResult, Hook, OpenDirectory, Ready, Submitted};
+use super::{LuvStack, NOREF, REGISTRY, ReqKind, SafeMethod, context, req, stat, stream};
 use crate::{
-    ffi::{libc_ext as mem, luajit as lua},
     filesystem::operations::Owner,
-    lua::converter::State,
-    runtime_rs::uv::{error::UvError, fs::open_flags, luv_fs as uv, luv_stream::Buffer},
+    runtime_rs::uv::{error::UvError, fs::open_flags, luv_fs::kind},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
+use std::rc::Rc;
 
 const DIRECTORY: &CStr = c"uv_dir";
 const SCANDIR: &CStr = c"uv_fs_scandir";
 
-#[repr(C)]
-struct Directory {
-    handle: *mut c_void,
-    entries_ref: i32,
-    reading: bool,
-    close_on_read: bool,
+/// The directory of a `uv_dir_t`.
+enum Directory {
+    Open(OpenDirectory),
+    /// A readdir has it. `close` when the userdata is collected meanwhile.
+    Reading {
+        close: bool,
+    },
+    Closed,
 }
 
+/// The request of an operation. Lua sees the one that has a callback; its userdata is then on the
+/// top of the stack.
 #[inline(never)]
-unsafe fn allocate(l: *mut State, callback: i32) -> RawReq {
-    // SAFETY: the VM is live, callback is an optional argument, and the request metatable is set up.
-    unsafe { req::alloc(l, context(l), ReqKind::Fs, req::continuation(l, callback)) }
+fn allocate(s: LuvStack, callback: i32) -> Rc<ReqData> {
+    match req::continuation(s, callback) {
+        NOREF => ReqData::new(context(s), ReqKind::Fs, NOREF, NOREF),
+        callback => req::alloc(s, ReqKind::Fs, callback),
+    }
 }
 
-unsafe fn submit(
-    l: *mut State,
-    raw: RawReq,
-    operation: impl FnOnce(*mut c_void, RawReq, uv::Callback) -> i32,
+fn hook_of(data: &ReqData) -> Option<native::OnFs> {
+    (data.callback_ref.get() != NOREF).then_some(complete)
+}
+
+fn submit(
+    s: LuvStack,
+    callback: i32,
+    payload: ReqPayload,
+    operation: impl for<'r> FnOnce(native::Loop, Ready<'r>, Hook<'r, native::OnFs>) -> Submitted<'r>,
 ) -> i32 {
-    // SAFETY: raw is rooted in this VM. The operation initializes a uv_fs_t and consumes or
-    // copies the borrowed arguments before returning. Long-lived payloads are rooted in raw.
-    unsafe {
-        let data = req::data(raw);
-        let callback = completion_hook(data);
-        let status = operation((*(*data).ctx).loop_, raw, callback);
-        finish_submission(l, raw, data, callback.is_some(), status)
-    }
+    let data = allocate(s, callback);
+    data.set_payload(payload);
+    let loop_ = data.ctx().open_loop(s);
+    let status = (data.request).run(hook_of(&data), |r, hook| operation(loop_, r, hook));
+    finish_submission(s, &data, status)
 }
 
-unsafe fn completion_hook(data: *mut req::ReqData) -> uv::Callback {
-    // SAFETY: data is live metadata for a filesystem submission.
-    if unsafe { (*data).callback_ref } == NOREF {
-        None
-    } else {
-        Some(complete)
-    }
-}
-
+/// Push the result of the call that gave `data` to libuv, or the request when a callback comes.
 #[inline(never)]
-unsafe fn finish_submission(
-    l: *mut State,
-    raw: RawReq,
-    data: *mut req::ReqData,
-    asynchronous: bool,
-    status: i32,
-) -> i32 {
-    // SAFETY: the native submission initialized raw and its metadata remains rooted. For an
-    // accepted asynchronous request the callback owns cleanup; otherwise it belongs here.
-    unsafe {
-        let kind = uv::kind(raw);
-        if kind != uv::kind::ACCESS && status < 0 {
-            lua::lua_pushnil(l);
-            let error = push_error(l, raw, data, kind);
-            lua::lua_pushstring(l, error.name_ptr());
-            if kind != uv::kind::SCANDIR {
-                release_request(l, raw, data, kind);
-                req::cleanup(l, data);
-            }
-            return 3;
-        }
-        if asynchronous {
-            lua::lua_rawgeti(l, REGISTRY, (*data).req_ref);
-            return 1;
-        }
-        let count = push_result(l, raw, data, kind);
-        if kind != uv::kind::SCANDIR {
-            release_request(l, raw, data, kind);
-            req::cleanup(l, data);
-        }
-        count
+fn finish_submission(s: LuvStack, data: &Rc<ReqData>, status: i32) -> i32 {
+    let refused = status < 0;
+    let Some(result) = FsResult::open(&data.request) else {
+        s.raw_geti(REGISTRY, data.req_ref);
+        return 1;
+    };
+    if refused && result.kind() != kind::ACCESS {
+        s.push_nil();
+        let name = push_error(s, data, &result);
+        s.push_bytes(name.as_bytes());
+        release_request(s, None, data, result);
+        data.cleanup(s);
+        return 3;
     }
+    if hook_of(data).is_some() {
+        s.raw_geti(REGISTRY, data.req_ref);
+        return 1;
+    }
+    if result.kind() == kind::OPENDIR {
+        let count = data.entry_count();
+        return push_directory(s, result, count);
+    }
+    let count = push_result(s, &result);
+    release_request(s, None, data, result);
+    data.cleanup(s);
+    count
 }
 
+/// Free what libuv has for `result` and detach the request. A directory that it read can be read
+/// or closed again from here on.
 #[inline(never)]
-unsafe fn release_request(l: *mut State, raw: RawReq, data: *mut req::ReqData, kind: i32) {
-    // SAFETY: libuv has finished with raw. A readdir request roots its directory until the
-    // native entry names are released. Only then may another read or a close start.
-    unsafe {
-        uv::cleanup(raw);
-        req::detach(raw);
-        if kind == uv::kind::READDIR {
-            lua::lua_rawgeti(l, REGISTRY, (*data).data_ref);
-            let dir = lua::lua_touserdata(l, -1).cast::<Directory>();
-            (*dir).reading = false;
-            if (*dir).close_on_read {
-                uv::close_directory((*(*data).ctx).loop_, take_directory(l, dir));
-            }
-            lua::lua_settop(l, -2);
-            unref_data(l, data);
-        }
+fn release_request(
+    s: LuvStack,
+    ctx: Option<super::LuvCtx<'static>>,
+    data: &ReqData,
+    result: FsResult<'_>,
+) {
+    let is_readdir = result.kind() == kind::READDIR;
+    let dir = result.cleanup();
+    data.detach();
+    if !is_readdir {
+        return;
     }
-}
-
-unsafe extern "C-unwind" fn complete(raw: RawReq) {
-    // SAFETY: libuv provides the initialized request on its owning loop. Detached scandir
-    // metadata can be observed when a finalizer precedes loop shutdown.
-    unsafe {
-        let data = req::data(raw);
-        if data.is_null() {
-            return;
-        }
-        let l = (*(*data).ctx).state;
-        let kind = uv::kind(raw);
-        if kind == uv::kind::SCANDIR {
-            if (*data).callback_ref == NOREF {
-                // The wrapper finalized during shutdown while libuv still owned the request.
-                uv::cleanup(raw);
-                req::detach(raw);
-                req::cleanup(l, data);
-                return;
-            }
-            // Keep the wrapper alive through the protected call even on error, where it is
-            // absent from the arguments. Its GC owns both the native cleanup and metadata.
-            lua::lua_rawgeti(l, REGISTRY, (*data).data_ref);
-            unref_data(l, data);
-            let args = if uv::result(raw) < 0 {
-                push_error(l, raw, data, kind);
-                1
+    s.raw_geti(REGISTRY, data.single_ref());
+    let dir = dir.map_or(Directory::Closed, Directory::Open);
+    let closing = s
+        .inner()
+        .with_boxed_mut::<Directory, _>(-1, DIRECTORY, |place| {
+            if matches!(place, Directory::Reading { close: true }) {
+                *place = Directory::Closed;
+                Some(dir)
             } else {
-                lua::lua_pushnil(l);
-                lua::lua_pushvalue(l, -2);
-                2
-            };
-            req::fulfill(l, data, args);
-            lua::lua_settop(l, -2);
+                *place = dir;
+                None
+            }
+        })
+        .flatten();
+    if let Some(Directory::Open(dir)) = closing {
+        dir.close(ctx.unwrap_or_else(|| data.ctx()).open_loop(s));
+        drop(s.inner().take_boxed::<Directory>(-1, DIRECTORY));
+    }
+    s.pop(1);
+    data.unref_payload(s);
+}
+
+extern "C-unwind" fn complete(done: Done<'_>) {
+    let Some(data) = ReqData::finished(&done) else {
+        return;
+    };
+    let Some(result) = FsResult::open(&data.request) else {
+        return;
+    };
+    let ctx = data.ctx();
+    let s = ctx.state;
+    let failed = result.result() < 0;
+    if result.kind() == kind::SCANDIR {
+        if data.callback_ref.get() == NOREF {
+            // The wrapper finalized during shutdown while libuv still owned the request.
+            result.cleanup();
+            data.detach();
+            data.cleanup(s);
             return;
         }
-
-        let args = if kind != uv::kind::ACCESS && uv::result(raw) < 0 {
-            push_error(l, raw, data, kind);
+        // Keep the wrapper alive through the protected call even on error, where it is
+        // absent from the arguments. Its GC owns both the native cleanup and metadata.
+        s.raw_geti(REGISTRY, data.single_ref());
+        data.unref_payload(s);
+        let args = if failed {
+            push_error(s, &data, &result);
             1
         } else {
-            lua::lua_pushnil(l);
-            1 + push_result(l, raw, data, kind)
+            s.push_nil();
+            s.push_value(-2);
+            2
         };
-        // The request must be invalid inside the callback. In particular a readdir
-        // callback may close the directory as soon as its result has been copied.
-        release_request(l, raw, data, kind);
-        req::fulfill(l, data, args);
-        req::cleanup(l, data);
+        // The callback reads the entries.
+        drop(result);
+        data.fulfill_with(ctx, args);
+        s.pop(1);
+        return;
     }
-}
 
-unsafe fn unref_data(l: *mut State, data: *mut req::ReqData) {
-    // SAFETY: data has a single registry reference owned by this VM.
-    unsafe {
-        lua::luaL_unref(l, REGISTRY, (*data).data_ref);
-        (*data).data_ref = NOREF;
-    }
-}
-
-#[inline(never)]
-unsafe fn push_error(l: *mut State, raw: RawReq, data: *mut req::ReqData, kind: i32) -> UvError {
-    // SAFETY: the completed request owns its path and the metadata roots any destination string.
-    unsafe {
-        use uv::kind::{COPYFILE, LINK, RENAME, SYMLINK};
-        let error = UvError(uv::result(raw) as i32);
-        let name = error.name_ptr();
-        let message = error.message_ptr();
-        let path = uv::path(raw);
-        if matches!(kind, COPYFILE | LINK | RENAME | SYMLINK) {
-            lua::lua_rawgeti(l, REGISTRY, (*data).data_ref);
-            let dest = lua::lua_tolstring(l, -1, ptr::null_mut());
-            lua::lua_settop(l, -2);
-            lua::lua_pushfstring(
-                l,
-                c"%s: %s: %s -> %s".as_ptr().cast(),
-                name,
-                message,
-                path,
-                dest,
-            );
-        } else if path.is_null() {
-            lua::lua_pushfstring(l, c"%s: %s".as_ptr().cast(), name, message);
-        } else {
-            lua::lua_pushfstring(l, c"%s: %s: %s".as_ptr().cast(), name, message, path);
-        }
-        error
-    }
-}
-
-#[inline(never)]
-unsafe fn push_result(l: *mut State, raw: RawReq, data: *mut req::ReqData, kind: i32) -> i32 {
-    // SAFETY: libuv initialized the selected result. Any output pointers remain valid until
-    // request cleanup, and Lua copies the contents before that happens.
-    unsafe {
-        use uv::kind::*;
-        let result = uv::result(raw);
-        match kind {
-            ACCESS => lua::lua_pushboolean(l, i32::from(result >= 0)),
-            OPEN | SENDFILE | WRITE => lua::lua_pushinteger(l, result),
-            STAT | FSTAT | LSTAT => stat::push_stat(l, &*uv::statbuf(raw)),
-            STATFS => push_statfs(l, raw),
-            MKDTEMP => lua::lua_pushstring(l, uv::path(raw)),
-            MKSTEMP => {
-                lua::lua_pushinteger(l, result);
-                lua::lua_pushstring(l, uv::path(raw));
-                return 2;
-            }
-            READLINK | REALPATH => lua::lua_pushstring(l, uv::output(raw).cast()),
-            READ => lua::lua_pushlstring(l, (*data).data.cast(), result as usize),
-            OPENDIR => push_directory(l, raw, data),
-            READDIR => {
-                if result == 0 {
-                    lua::lua_pushnil(l);
-                } else {
-                    let dir = uv::output(raw);
-                    lua::lua_createtable(l, 0, 0);
-                    for index in 0..result as usize {
-                        push_dirent(l, uv::directory_entry(dir, index), true);
-                        lua::lua_rawseti(l, -2, index as i32 + 1);
-                    }
-                }
-            }
-            CLOSE | FTRUNCATE | UTIME | FUTIME | CHMOD | FCHMOD | FSYNC | FDATASYNC | UNLINK
-            | RMDIR | MKDIR | RENAME | LINK | SYMLINK | CHOWN | FCHOWN | COPYFILE | LCHOWN
-            | CLOSEDIR | LUTIME => lua::lua_pushboolean(l, 1),
-            _ => {
-                lua::lua_pushnil(l);
-                lua::lua_pushfstring(l, c"UNKNOWN FS TYPE %d\n".as_ptr().cast(), kind);
-                return 2;
-            }
-        }
+    // The request must be invalid inside the callback. In particular a readdir
+    // callback may close the directory as soon as its result has been copied.
+    let args = if failed && result.kind() != kind::ACCESS {
+        push_error(s, &data, &result);
+        release_request(s, Some(ctx), &data, result);
         1
+    } else {
+        s.push_nil();
+        if result.kind() == kind::OPENDIR {
+            let count = data.entry_count();
+            data.detach();
+            1 + push_directory(s, result, count)
+        } else {
+            let count = push_result(s, &result);
+            release_request(s, Some(ctx), &data, result);
+            1 + count
+        }
+    };
+    data.fulfill_with(ctx, args);
+    data.cleanup(s);
+}
+
+fn format_fs_error(name: &[u8], msg: &[u8], path: Option<&[u8]>, dest: Option<&[u8]>) -> Vec<u8> {
+    if let Some(dest) = dest {
+        let src = path.unwrap_or(b"(null)"); // as lua_pushfstring() writes it
+        [name, b": ", msg, b": ", src, b" -> ", dest].concat()
+    } else if let Some(src) = path {
+        [name, b": ", msg, b": ", src].concat()
+    } else {
+        [name, b": ", msg].concat()
     }
 }
 
-unsafe fn push_statfs(l: *mut State, raw: RawReq) {
+/// Push the message of a failed request and return the name of the error.
+#[inline(never)]
+fn push_error(
+    s: LuvStack,
+    data: &ReqData,
+    result: &FsResult<'_>,
+) -> std::borrow::Cow<'static, str> {
+    use kind::{
+        CLOSE, CLOSEDIR, FCHMOD, FCHOWN, FDATASYNC, FSTAT, FSYNC, FTRUNCATE, FUTIME, READ, READDIR,
+        SENDFILE, WRITE,
+    };
+    let (name, msg) = super::constants::uv_error_name_and_desc(result.result() as i32);
+    let dest = data.destination();
+    let has_path = !matches!(
+        result.kind(),
+        CLOSE
+            | CLOSEDIR
+            | FCHMOD
+            | FCHOWN
+            | FDATASYNC
+            | FSTAT
+            | FSYNC
+            | FTRUNCATE
+            | FUTIME
+            | READ
+            | READDIR
+            | SENDFILE
+            | WRITE
+    );
+    // Without a callback libuv has no copy of the path, which is the first argument still.
+    // It refuses the flags of a copy before it looks at the path; the request has no error then.
+    let refused = result.kind() == kind::COPYFILE && result.result() == 0;
+    let argument =
+        (has_path && !refused && data.callback_ref.get() == NOREF).then(|| s.c_bytes_at(1));
+    let path = result.path().or(argument);
+    let formatted = format_fs_error(name.as_bytes(), msg.as_bytes(), path, dest.as_deref());
+    s.push_bytes(&formatted);
+    name
+}
+
+#[inline(never)]
+fn push_result(s: LuvStack, req: &FsResult<'_>) -> i32 {
+    use kind::*;
+    let kind = req.kind();
+    let result = req.result();
+    if kind != ACCESS && result < 0 {
+        return 0;
+    }
+    match kind {
+        ACCESS => s.push_bool(result >= 0),
+        OPEN | SENDFILE | WRITE => s.push_integer(result),
+        STAT | FSTAT | LSTAT => stat::push_stat(s, req.stat()),
+        STATFS => push_statfs(s, req.statfs()),
+        MKDTEMP => {
+            s.push_bytes(req.path().unwrap_or_default());
+        }
+        MKSTEMP => {
+            s.push_integer(result);
+            s.push_bytes(req.path().unwrap_or_default());
+            return 2;
+        }
+        READLINK | REALPATH => s.push_bytes(req.target()),
+        READ => req.bytes(result as usize, |bytes| s.push_bytes(bytes)),
+        READDIR => {
+            if result == 0 {
+                s.push_nil();
+            } else {
+                s.create_table(0, 0);
+                req.entries(|index, entry| {
+                    push_dirent(s, entry, true);
+                    s.raw_seti(-2, index as i32 + 1);
+                });
+            }
+        }
+        CLOSE | FTRUNCATE | UTIME | FUTIME | CHMOD | FCHMOD | FSYNC | FDATASYNC | UNLINK
+        | RMDIR | MKDIR | RENAME | LINK | SYMLINK | CHOWN | FCHOWN | COPYFILE | LCHOWN
+        | CLOSEDIR | LUTIME => s.push_bool(true),
+        _ => {
+            s.push_nil();
+            s.push_bytes(format!("UNKNOWN FS TYPE {kind}\n").as_bytes());
+            return 2;
+        }
+    }
+    1
+}
+
+fn push_statfs(s: LuvStack, fields: [u64; 8]) {
     const FIELDS: [&CStr; 8] = [
         c"type", c"bsize", c"blocks", c"bfree", c"bavail", c"files", c"ffree", c"frsize",
     ];
-    // SAFETY: raw is a successful statfs request and l is its live Lua stack.
-    unsafe {
-        lua::lua_createtable(l, 0, FIELDS.len() as i32);
-        for (name, value) in FIELDS.into_iter().zip(uv::statfs_fields(raw)) {
-            lua::lua_pushinteger(l, value as isize);
-            lua::lua_setfield(l, -2, name.as_ptr().cast());
+    s.create_table(0, FIELDS.len() as i32);
+    for (name, value) in FIELDS.into_iter().zip(fields) {
+        s.set_int_field(name, value as isize);
+    }
+}
+
+/// Push the directory that opendir opened, for reads of `count` entries.
+fn push_directory(s: LuvStack, result: FsResult<'_>, count: usize) -> i32 {
+    /// The most bytes that Lua gives to a userdata, where luv has the entries.
+    const MAX_USERDATA: usize = 0x7fff_ff00;
+    let size = count.checked_mul(size_of::<Dirent<'_>>());
+    if size.is_none_or(|size| size > MAX_USERDATA) {
+        if let Some(dir) = result.into_directory(0) {
+            dir.close(context(s).get().open_loop(s));
         }
+        // Lua raises its error for this size, after the directory was opened as in luv.
+        s.inner().new_userdata(usize::MAX);
+        return 0;
     }
+    let Some(dir) = result.into_directory(count) else {
+        return 0;
+    };
+    s.inner().push_boxed(Directory::Open(dir), DIRECTORY);
+    1
 }
 
-unsafe fn push_directory(l: *mut State, raw: RawReq, data: *mut req::ReqData) {
-    // SAFETY: a successful opendir transfers the native directory to this Lua userdata.
-    // The count is the argument previously validated in opendir.
-    unsafe {
-        lua::lua_rawgeti(l, REGISTRY, (*data).data_ref);
-        let count = lua::lua_tointeger(l, -1) as usize;
-        lua::lua_settop(l, -2);
-        unref_data(l, data);
-        let handle = uv::output(raw);
-        let dir = lua::lua_newuserdata(l, size_of::<Directory>()).cast::<Directory>();
-        dir.write(Directory {
-            handle,
-            entries_ref: NOREF,
-            reading: false,
-            close_on_read: false,
-        });
-        lua::lua_getfield(l, REGISTRY, DIRECTORY.as_ptr().cast());
-        lua::lua_setmetatable(l, -2);
-        // C passes the size_t product to Lua after opening the directory. Lua reports
-        // userdata length overflow for an out-of-range count on a successful open.
-        let entries = lua::lua_newuserdata(l, uv::DIRENT_SIZE.wrapping_mul(count));
-        (*dir).entries_ref = lua::luaL_ref(l, REGISTRY);
-        uv::directory_entries(handle, entries, count);
-    }
-}
-
-unsafe fn push_dirent(l: *mut State, entry: uv::Dirent, table: bool) -> i32 {
-    let kind = match entry.kind {
+/// Pure Safe Rust mapping from libuv dirent type integer to `luv` entry type name.
+pub(crate) fn dirent_kind_name(kind: i32) -> Option<&'static CStr> {
+    match kind {
         0 => None,
         1 => Some(c"file"),
         2 => Some(c"directory"),
@@ -293,552 +316,451 @@ unsafe fn push_dirent(l: *mut State, entry: uv::Dirent, table: bool) -> i32 {
         6 => Some(c"char"),
         7 => Some(c"block"),
         _ => Some(c"unknown"),
+    }
+}
+
+fn push_dirent(s: LuvStack, entry: Dirent<'_>, table: bool) -> i32 {
+    let kind_name = dirent_kind_name(entry.kind);
+    if table {
+        s.create_table(0, 0);
+    }
+    s.push_bytes(entry.name());
+    if table {
+        s.set_field(-2, c"name");
+    }
+    if let Some(kind_name) = kind_name {
+        s.push_cstr(kind_name);
+        if table {
+            s.set_field(-2, c"type");
+        } else {
+            return 2;
+        }
+    }
+    1
+}
+
+fn path<'a>(s: &'a LuvStack<'_>, index: i32) -> Text<'a> {
+    s.check_cstr(index).into()
+}
+
+/// The second path of an operation, for its error.
+fn second_path(s: LuvStack) -> ReqPayload {
+    ReqPayload::Destination(s.c_bytes_at(2).to_vec())
+}
+
+fn directory_size(s: LuvStack) -> ReqPayload {
+    ReqPayload::Entries(optional_integer(s, 3, 1) as i32 as usize)
+}
+
+fn optional_integer(s: LuvStack, index: i32, default: isize) -> isize {
+    if s.type_at(index) <= 0 {
+        default
+    } else {
+        s.check_integer(index)
+    }
+}
+
+fn callable(s: LuvStack, index: i32) -> bool {
+    if s.get_metafield(index, c"__call") {
+        let is_function = s.type_at(-1) == 6;
+        s.pop(1);
+        is_function
+    } else {
+        s.type_at(index) == 6
+    }
+}
+
+fn offset_and_callback(s: LuvStack) -> (i64, i32) {
+    if callable(s, 3) && s.type_at(4) <= 0 {
+        (-1, 3)
+    } else {
+        (optional_integer(s, 3, -1) as i64, 4)
+    }
+}
+
+fn checked_open_flags(s: LuvStack) -> i32 {
+    if s.is_number(2) {
+        return s.to_integer(2) as i32;
+    }
+    if !s.is_string(2) {
+        s.arg_error(2, c"Expected string or integer for file open mode");
+    }
+    let bytes = s.c_bytes_at(2);
+    if let Ok(flags) = core::str::from_utf8(bytes)
+        && !(cfg!(windows) && matches!(flags, "rs" | "sr" | "rs+" | "sr+"))
+        && let Some(value) = open_flags(flags)
+    {
+        return value;
+    }
+    s.raise_error([b"Unknown file open flag '", bytes, b"'"].concat())
+}
+
+fn access_mode(s: LuvStack, index: i32) -> i32 {
+    if s.is_number(index) {
+        return s.to_integer(index) as i32;
+    }
+    if !s.is_string(index) {
+        s.arg_error(
+            index,
+            c"Expected string or integer for file access mode check",
+        );
+    }
+    parse_access_mode(s.c_bytes_at(index))
+        .unwrap_or_else(|| s.arg_error(index, c"Unknown character in access mode string"))
+}
+
+/// Pure Safe Rust parser for `uv.fs_access` mode strings (`r`/`w`/`x`, case-insensitive).
+pub fn parse_access_mode(bytes: &[u8]) -> Option<i32> {
+    let mut mode = 0;
+    for &byte in bytes {
+        mode |= match byte {
+            b'r' | b'R' => 4,
+            b'w' | b'W' => 2,
+            b'x' | b'X' => 1,
+            _ => return None,
+        };
+    }
+    Some(mode)
+}
+
+/// Pure Safe Rust parser for `uv.fs_utime` symbolic time strings (`"now"` or `"omit"`).
+pub(crate) fn parse_modification_time_str(bytes: &[u8]) -> Option<f64> {
+    match bytes {
+        b"now" => Some(f64::INFINITY),
+        b"omit" => Some(f64::NAN),
+        _ => None,
+    }
+}
+
+fn modification_time(s: LuvStack, index: i32) -> f64 {
+    if s.type_at(index) <= 0 {
+        return f64::NAN;
+    }
+    if s.is_number(index) {
+        return s.to_number(index);
+    }
+    let name = s.check_c_bytes(index);
+    parse_modification_time_str(name)
+        .unwrap_or_else(|| s.arg_error_bytes(index, &[b"invalid option '", name, b"'"]))
+}
+
+fn destination_flags(s: LuvStack, fields: &[(&CStr, i32)]) -> (i32, i32) {
+    if callable(s, 3) && s.type_at(4) < 0 {
+        return (0, 3);
+    }
+    let kind = s.type_at(3);
+    let mut flags = 0;
+    match kind {
+        ..=0 => {}
+        3 => flags = s.to_integer(3) as i32,
+        5 => {
+            for &(name, value) in fields {
+                s.get_field(3, name);
+                if s.to_bool(-1) {
+                    flags |= value;
+                }
+                s.pop(1);
+            }
+        }
+        _ => s.arg_type_error(3, "table, integer, or nil expected"),
+    }
+    (flags, 4)
+}
+
+/// The libuv calls under the names that they have in Lua.
+mod calls {
+    pub(super) use super::super::native::{
+        uv_fs_access as access, uv_fs_chmod as chmod, uv_fs_chown as chown, uv_fs_close as close,
+        uv_fs_copyfile as copyfile, uv_fs_fchmod as fchmod, uv_fs_fchown as fchown,
+        uv_fs_fdatasync as fdatasync, uv_fs_fstat as fstat, uv_fs_fsync as fsync,
+        uv_fs_ftruncate as ftruncate, uv_fs_futime as futime, uv_fs_lchown as lchown,
+        uv_fs_link as link, uv_fs_lstat as lstat, uv_fs_lutime as lutime, uv_fs_mkdir as mkdir,
+        uv_fs_mkdtemp as mkdtemp, uv_fs_mkstemp as mkstemp, uv_fs_open as open,
+        uv_fs_opendir as opendir, uv_fs_readlink as readlink, uv_fs_realpath as realpath,
+        uv_fs_rename as rename, uv_fs_rmdir as rmdir, uv_fs_sendfile as sendfile,
+        uv_fs_stat as stat, uv_fs_statfs as statfs, uv_fs_symlink as symlink,
+        uv_fs_unlink as unlink, uv_fs_utime as utime,
     };
-    // SAFETY: the native request keeps entry.name live while Lua copies it.
-    unsafe {
-        if table {
-            lua::lua_createtable(l, 0, 0);
-        }
-        lua::lua_pushstring(l, entry.name);
-        if table {
-            lua::lua_setfield(l, -2, c"name".as_ptr().cast());
-        }
-        if let Some(kind) = kind {
-            lua::lua_pushstring(l, kind.as_ptr().cast());
-            if table {
-                lua::lua_setfield(l, -2, c"type".as_ptr().cast());
-            } else {
-                return 2;
-            }
-        }
-        1
-    }
-}
-
-unsafe fn path(l: *mut State, index: i32) -> *const u8 {
-    // SAFETY: Lua validates the argument and returns a terminated string rooted on the stack.
-    unsafe { lua::luaL_checklstring(l, index, ptr::null_mut()) }
-}
-
-unsafe fn optional_integer(l: *mut State, index: i32, default: isize) -> isize {
-    // SAFETY: Lua handles absent arguments and validates any value supplied by the caller.
-    unsafe {
-        if lua::lua_type(l, index) <= 0 {
-            default
-        } else {
-            lua::luaL_checkinteger(l, index)
-        }
-    }
-}
-
-unsafe fn callable(l: *mut State, index: i32) -> bool {
-    // SAFETY: Lua accepts absent arguments. Restore the stack after reading a raw metafield.
-    unsafe {
-        if lua::luaL_getmetafield(l, index, c"__call".as_ptr().cast()) != 0 {
-            let is_function = lua::lua_type(l, -1) == 6;
-            lua::lua_settop(l, -2);
-            is_function
-        } else {
-            lua::lua_type(l, index) == 6
-        }
-    }
-}
-
-unsafe fn offset_and_callback(l: *mut State) -> (i64, i32) {
-    // SAFETY: Lua inspects and validates arguments on its live stack.
-    unsafe {
-        if callable(l, 3) && lua::lua_type(l, 4) <= 0 {
-            (-1, 3)
-        } else {
-            (optional_integer(l, 3, -1) as i64, 4)
-        }
-    }
-}
-
-unsafe fn checked_open_flags(l: *mut State) -> i32 {
-    // SAFETY: Lua validates argument 2. CStr views the rooted terminated Lua string.
-    unsafe {
-        if lua::lua_isnumber(l, 2) != 0 {
-            return lua::lua_tointeger(l, 2) as i32;
-        }
-        if lua::lua_isstring(l, 2) == 0 {
-            return lua::luaL_argerror(
-                l,
-                2,
-                c"Expected string or integer for file open mode"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-        let string = lua::lua_tolstring(l, 2, ptr::null_mut());
-        let flags = CStr::from_ptr(string.cast()).to_str().ok();
-        if let Some(flags) = flags
-            && !(cfg!(windows) && matches!(flags, "rs" | "sr" | "rs+" | "sr+"))
-            && let Some(value) = open_flags(flags)
-        {
-            return value;
-        }
-        lua::luaL_error(l, c"Unknown file open flag '%s'".as_ptr().cast(), string)
-    }
-}
-
-unsafe fn access_mode(l: *mut State, index: i32) -> i32 {
-    // SAFETY: Lua validates the argument and keeps the resulting terminated string rooted.
-    unsafe {
-        if lua::lua_isnumber(l, index) != 0 {
-            return lua::lua_tointeger(l, index) as i32;
-        }
-        if lua::lua_isstring(l, index) == 0 {
-            return lua::luaL_argerror(
-                l,
-                index,
-                c"Expected string or integer for file access mode check"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-        let string = lua::lua_tolstring(l, index, ptr::null_mut());
-        let mut mode = 0;
-        for byte in CStr::from_ptr(string.cast()).to_bytes() {
-            mode |= match byte {
-                b'r' | b'R' => 4,
-                b'w' | b'W' => 2,
-                b'x' | b'X' => 1,
-                _ => {
-                    return lua::luaL_argerror(
-                        l,
-                        index,
-                        c"Unknown character in access mode string".as_ptr().cast(),
-                    );
-                }
-            };
-        }
-        mode
-    }
-}
-
-unsafe fn modification_time(l: *mut State, index: i32) -> f64 {
-    // SAFETY: Lua checks scalar arguments. The option list is terminated by a null pointer.
-    unsafe {
-        if lua::lua_type(l, index) <= 0 {
-            return f64::NAN;
-        }
-        if lua::lua_isnumber(l, index) != 0 {
-            return lua::lua_tonumber(l, index);
-        }
-        let strings = [c"now".as_ptr().cast(), c"omit".as_ptr().cast(), ptr::null()];
-        let checked = lua::luaL_checkoption(l, index, ptr::null(), strings.as_ptr());
-        if checked == 0 {
-            f64::INFINITY
-        } else {
-            f64::NAN
-        }
-    }
-}
-
-unsafe fn destination_flags(l: *mut State, fields: &[(&CStr, i32)]) -> (i32, i32) {
-    // SAFETY: Lua validates argument types and manages temporary stack values.
-    unsafe {
-        if callable(l, 3) && lua::lua_type(l, 4) < 0 {
-            return (0, 3);
-        }
-        let kind = lua::lua_type(l, 3);
-        let mut flags = 0;
-        match kind {
-            ..=0 => {}
-            3 => flags = lua::lua_tointeger(l, 3) as i32,
-            5 => {
-                for &(name, value) in fields {
-                    lua::lua_getfield(l, 3, name.as_ptr().cast());
-                    if lua::lua_toboolean(l, -1) != 0 {
-                        flags |= value;
-                    }
-                    lua::lua_settop(l, -2);
-                }
-            }
-            _ => {
-                let name = if lua::luaL_getmetafield(l, 3, c"__name".as_ptr().cast()) != 0
-                    && lua::lua_type(l, -1) == 4
-                {
-                    lua::lua_tolstring(l, -1, ptr::null_mut())
-                } else if kind == 2 {
-                    c"light userdata".as_ptr().cast()
-                } else {
-                    lua::lua_typename(l, kind)
-                };
-                let message = lua::lua_pushfstring(
-                    l,
-                    c"table, integer, or nil expected, got %s".as_ptr().cast(),
-                    name,
-                );
-                lua::luaL_argerror(l, 3, message);
-            }
-        }
-        (flags, 4)
-    }
 }
 
 macro_rules! operations {
-    ($($operation:ident, $callback:literal, $($arg:ident = $value:expr),+;)*) => {
+    ($($operation:ident, $callback:expr $(, @keep($payload:expr))?, $($arg:ident = $value:expr),+;)*) => {
         $(
-            unsafe extern "C-unwind" fn $operation(l: *mut State) -> i32 {
-                // SAFETY: Lua supplies a live stack. Each argument is validated before rooting
-                // the request, and submit keeps native storage live for the chosen operation.
-                unsafe {
-                    $(let $arg = ($value)(l);)+
-                    let raw = allocate(l, $callback);
-                    submit(l, raw, |loop_, raw, cb| uv::$operation(loop_, raw, $($arg,)+ cb))
-                }
+            fn $operation(s: LuvStack) -> i32 {
+                $(let $arg = ($value)(&s);)+
+                let callback: i32 = ($callback)(s);
+                let payload = [$(($payload)(s))?].into_iter().next().unwrap_or(ReqPayload::None);
+                submit(s, callback, payload, |loop_, r, hook| {
+                    calls::$operation(loop_, r, $($arg,)+ hook)
+                })
             }
         )*
     };
 }
 
 operations! {
-    access, 3, name = |l| path(l, 1), mode = |l| access_mode(l, 2);
-    chmod, 3, name = |l| path(l, 1), mode = |l| lua::luaL_checkinteger(l, 2) as i32;
-    chown, 4, name = |l| path(l, 1), uid = |l| lua::luaL_checkinteger(l, 2) as Owner,
-        gid = |l| lua::luaL_checkinteger(l, 3) as Owner;
-    close, 2, fd = |l| lua::luaL_checkinteger(l, 1) as i32;
-    fchmod, 3, fd = |l| lua::luaL_checkinteger(l, 1) as i32,
-        mode = |l| lua::luaL_checkinteger(l, 2) as i32;
-    fchown, 4, fd = |l| lua::luaL_checkinteger(l, 1) as i32,
-        uid = |l| lua::luaL_checkinteger(l, 2) as Owner, gid = |l| lua::luaL_checkinteger(l, 3) as Owner;
-    fdatasync, 2, fd = |l| lua::luaL_checkinteger(l, 1) as i32;
-    fstat, 2, fd = |l| lua::luaL_checkinteger(l, 1) as i32;
-    fsync, 2, fd = |l| lua::luaL_checkinteger(l, 1) as i32;
-    ftruncate, 3, fd = |l| lua::luaL_checkinteger(l, 1) as i32,
-        offset = |l| lua::luaL_checkinteger(l, 2) as i64;
-    futime, 4, fd = |l| lua::luaL_checkinteger(l, 1) as i32,
-        atime = |l| modification_time(l, 2), mtime = |l| modification_time(l, 3);
-    lchown, 4, name = |l| path(l, 1), uid = |l| lua::luaL_checkinteger(l, 2) as Owner,
-        gid = |l| lua::luaL_checkinteger(l, 3) as Owner;
-    lstat, 2, name = |l| path(l, 1);
-    lutime, 4, name = |l| path(l, 1), atime = |l| modification_time(l, 2),
-        mtime = |l| modification_time(l, 3);
-    mkdir, 3, name = |l| path(l, 1), mode = |l| lua::luaL_checkinteger(l, 2) as i32;
-    mkdtemp, 2, name = |l| path(l, 1);
-    mkstemp, 2, name = |l| path(l, 1);
-    open, 4, name = |l| path(l, 1), flags = checked_open_flags,
-        mode = |l| lua::luaL_checkinteger(l, 3) as i32;
-    readlink, 2, name = |l| path(l, 1);
-    realpath, 2, name = |l| path(l, 1);
-    rmdir, 2, name = |l| path(l, 1);
-    sendfile, 5, out = |l| lua::luaL_checkinteger(l, 1) as i32,
-        input = |l| lua::luaL_checkinteger(l, 2) as i32, offset = |l| lua::luaL_checkinteger(l, 3) as i64,
-        length = |l| lua::luaL_checkinteger(l, 4) as usize;
-    stat, 2, name = |l| path(l, 1);
-    statfs, 2, name = |l| path(l, 1);
-    unlink, 2, name = |l| path(l, 1);
-    utime, 4, name = |l| path(l, 1), atime = |l| modification_time(l, 2),
-        mtime = |l| modification_time(l, 3);
+    access, |_| 3, name = |s| path(s, 1), mode = |s: &LuvStack| access_mode(*s, 2);
+    chmod, |_| 3, name = |s| path(s, 1), mode = |s: &LuvStack| s.check_integer(2) as i32;
+    chown, |_| 4, name = |s| path(s, 1), uid = |s: &LuvStack| s.check_integer(2) as Owner,
+        gid = |s: &LuvStack| s.check_integer(3) as Owner;
+    close, |_| 2, fd = |s: &LuvStack| s.check_integer(1) as i32;
+    copyfile, |s| destination_flags(s, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)]).1,
+        @keep(second_path),
+        from = |s| path(s, 1), to = |s| path(s, 2),
+        flags = |s: &LuvStack| destination_flags(*s, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)]).0;
+    fchmod, |_| 3, fd = |s: &LuvStack| s.check_integer(1) as i32,
+        mode = |s: &LuvStack| s.check_integer(2) as i32;
+    fchown, |_| 4, fd = |s: &LuvStack| s.check_integer(1) as i32,
+        uid = |s: &LuvStack| s.check_integer(2) as Owner, gid = |s: &LuvStack| s.check_integer(3) as Owner;
+    fdatasync, |_| 2, fd = |s: &LuvStack| s.check_integer(1) as i32;
+    fstat, |_| 2, fd = |s: &LuvStack| s.check_integer(1) as i32;
+    fsync, |_| 2, fd = |s: &LuvStack| s.check_integer(1) as i32;
+    ftruncate, |_| 3, fd = |s: &LuvStack| s.check_integer(1) as i32,
+        offset = |s: &LuvStack| s.check_integer(2) as i64;
+    futime, |_| 4, fd = |s: &LuvStack| s.check_integer(1) as i32,
+        atime = |s: &LuvStack| modification_time(*s, 2), mtime = |s: &LuvStack| modification_time(*s, 3);
+    lchown, |_| 4, name = |s| path(s, 1), uid = |s: &LuvStack| s.check_integer(2) as Owner,
+        gid = |s: &LuvStack| s.check_integer(3) as Owner;
+    link, |_| 3, @keep(second_path), from = |s| path(s, 1), to = |s| path(s, 2);
+    lstat, |_| 2, name = |s| path(s, 1);
+    lutime, |_| 4, name = |s| path(s, 1), atime = |s: &LuvStack| modification_time(*s, 2),
+        mtime = |s: &LuvStack| modification_time(*s, 3);
+    mkdir, |_| 3, name = |s| path(s, 1), mode = |s: &LuvStack| s.check_integer(2) as i32;
+    mkdtemp, |_| 2, name = |s| path(s, 1);
+    mkstemp, |_| 2, name = |s| path(s, 1);
+    open, |_| 4, name = |s| path(s, 1), flags = |s: &LuvStack| checked_open_flags(*s),
+        mode = |s: &LuvStack| s.check_integer(3) as i32;
+    opendir, |s| { validate_callback(s, 2); let _ = optional_integer(s, 3, 1); 2 },
+        @keep(directory_size),
+        name = |s| path(s, 1);
+    readlink, |_| 2, name = |s| path(s, 1);
+    realpath, |_| 2, name = |s| path(s, 1);
+    rename, |_| 3, @keep(second_path), from = |s| path(s, 1), to = |s| path(s, 2);
+    rmdir, |_| 2, name = |s| path(s, 1);
+    sendfile, |_| 5, out = |s: &LuvStack| s.check_integer(1) as i32,
+        input = |s: &LuvStack| s.check_integer(2) as i32, offset = |s: &LuvStack| s.check_integer(3) as i64,
+        length = |s: &LuvStack| s.check_integer(4) as usize;
+    stat, |_| 2, name = |s| path(s, 1);
+    statfs, |_| 2, name = |s| path(s, 1);
+    symlink, |s| destination_flags(s, &[(c"dir", 1), (c"junction", 2)]).1,
+        @keep(second_path),
+        from = |s| path(s, 1), to = |s| path(s, 2),
+        flags = |s: &LuvStack| destination_flags(*s, &[(c"dir", 1), (c"junction", 2)]).0;
+    unlink, |_| 2, name = |s| path(s, 1);
+    utime, |_| 4, name = |s| path(s, 1), atime = |s: &LuvStack| modification_time(*s, 2),
+        mtime = |s: &LuvStack| modification_time(*s, 3);
 }
 
-macro_rules! destination_operations {
-    ($($operation:ident $(, $fields:expr)?;)*) => {
-        $(
-            unsafe extern "C-unwind" fn $operation(l: *mut State) -> i32 {
-                // SAFETY: Lua validates both paths. The destination is rooted for asynchronous
-                // error rendering, and the request is rooted until native cleanup.
-                unsafe {
-                    let from = path(l, 1);
-                    let to = path(l, 2);
-                    let (_flags, callback) = destination_callback!(l $(, $fields)?);
-                    let raw = allocate(l, callback);
-                    req::root_data(l, req::data(raw), 2);
-                    submit(l, raw, |loop_, raw, cb| {
-                        uv::$operation(loop_, raw, from, to, $(flags_by_fields!($fields, _flags),)? cb)
-                    })
-                }
-            }
-        )*
+fn validate_callback(s: LuvStack, index: i32) {
+    if s.type_at(index) > 0 {
+        s.check_callable(index);
+    }
+}
+
+fn read(s: LuvStack) -> i32 {
+    let fd = s.check_integer(1) as i32;
+    let count = s.check_integer(2);
+    let (offset, callback) = offset_and_callback(s);
+    validate_callback(s, callback);
+    if count < 0 {
+        s.raise_error("Length must be non-negative");
+    }
+    let mut buf = Vec::new();
+    if reovim_base::allocation::fallible(|| buf.try_reserve_exact(count as usize)).is_err() {
+        s.raise_error("Failure to allocate buffer");
+    }
+    buf.resize(count as usize, 0);
+    let data = allocate(s, callback);
+    let loop_ = data.ctx().open_loop(s);
+    let status = (data.request).read_file(loop_, (fd, offset), buf, hook_of(&data));
+    finish_submission(s, &data, status)
+}
+
+fn write(s: LuvStack) -> i32 {
+    let fd = s.check_integer(1) as i32;
+    let (offset, callback) = offset_and_callback(s);
+    validate_callback(s, callback);
+    let has_callback = s.type_at(callback) > 0;
+    let buffers = stream::buffers(s, 2, true);
+    // The buffer conversion added values to the stack. An absent callback must still
+    // be recognized as absent rather than interpreting one of those values at index 4.
+    let data = if has_callback {
+        allocate(s, callback)
+    } else {
+        ReqData::new(context(s), ReqKind::Fs, NOREF, NOREF)
     };
+    if has_callback {
+        buffers.retain(s, &data);
+    }
+    let loop_ = data.ctx().open_loop(s);
+    let (first, count) = (buffers.as_ptr(), buffers.count());
+    // SAFETY: the strings are on the stack for this call, and with a callback the request roots
+    // them until it is released. libuv copies the descriptors.
+    let status = (data.request).run(hook_of(&data), |r, hook| unsafe {
+        native::uv_fs_write(loop_, r, fd, first, count, offset, hook)
+    });
+    finish_submission(s, &data, status)
 }
 
-macro_rules! destination_callback {
-    ($l:ident) => {
-        (0, 3)
+fn scandir(s: LuvStack) -> i32 {
+    let path = path(&s, 1);
+    let callback = req::continuation(s, 2);
+    let loop_ = context(s).get().open_loop(s);
+    // The wrapper implements __gc and keeps the request for as long as Lua can advance the
+    // native iterator.
+    s.inner().push_copy_userdata(Slot::EMPTY);
+    s.get_registry_field(SCANDIR);
+    s.set_metatable(-2);
+    let data = ReqData::new(context(s), ReqKind::Fs, callback, NOREF);
+    s.inner().write_copy_userdata(-1, data.list());
+    let hook = hook_of(&data);
+    let status = (data.request).run(hook, |r, hook| {
+        native::uv_fs_scandir(loop_, r, path, 0, hook)
+    });
+    if status < 0 {
+        // The wrapper releases the request.
+        s.push_nil();
+        if let Some(result) = FsResult::open(&data.request) {
+            let name = push_error(s, &data, &result);
+            s.push_bytes(name.as_bytes());
+        }
+        return 3;
+    }
+    if hook.is_some() {
+        req::root_data(s, &data, -1);
+    }
+    1
+}
+
+fn scandir_next(s: LuvStack) -> i32 {
+    let scandir = req::scandir_slot(s, 1);
+    let is_scandir = scandir.is_some();
+    let Some(slot) = scandir.or_else(|| req::request_slot(s, 1)) else {
+        s.arg_error(1, c"Expected uv_fs_t");
     };
-    ($l:ident, $fields:expr) => {
-        destination_flags($l, $fields)
+    if slot.is_empty() {
+        return s.push_error(UvError::INVALID.0);
+    }
+    let Some(data) = slot.data().filter(|data| data.request.is_fs()) else {
+        s.arg_error(1, c"Expected uv_fs_t");
     };
-}
-
-// Make the optional native argument follow the same macro repetition as the flag fields.
-macro_rules! flags_by_fields {
-    ($fields:expr, $flags:ident) => {
-        $flags
+    // Lua sees the requests of a scandir only in their wrapper.
+    if !is_scandir {
+        return s.push_error(UvError::INVALID.0);
+    }
+    let Some(mut result) = FsResult::open(&data.request) else {
+        return 0;
     };
-}
-
-destination_operations! {
-    rename;
-    link;
-    symlink, &[(c"dir", 1), (c"junction", 2)];
-    copyfile, &[(c"excl", 1), (c"ficlone", 2), (c"ficlone_force", 4)];
-}
-
-unsafe fn validate_callback(l: *mut State, index: i32) {
-    // SAFETY: only a supplied value requires Lua's callable argument check.
-    unsafe {
-        if lua::lua_type(l, index) > 0 {
-            super::check_callable(l, index);
-        }
+    match result.next_entry() {
+        Ok(Some(entry)) => push_dirent(s, entry, false),
+        Ok(None) => 0,
+        Err(status) => s.push_error(status),
     }
 }
 
-unsafe extern "C-unwind" fn read(l: *mut State) -> i32 {
-    // SAFETY: the request owns the read buffer until it copies bytes to the Lua string.
-    unsafe {
-        let fd = lua::luaL_checkinteger(l, 1) as i32;
-        let count = lua::luaL_checkinteger(l, 2);
-        let (offset, callback) = offset_and_callback(l);
-        validate_callback(l, callback);
-        if count < 0 {
-            return lua::luaL_error(l, c"Length must be non-negative".as_ptr().cast());
-        }
-        let raw = allocate(l, callback);
-        let bytes = mem::malloc(count as usize);
-        if bytes.is_null() {
-            req::cleanup(l, req::detach(raw));
-            return lua::luaL_error(l, c"Failure to allocate buffer".as_ptr().cast());
-        }
-        (*req::data(raw)).data = bytes;
-        // The length argument to libuv's uv_buf_init is unsigned int on every target.
-        let buffer = Buffer::new(bytes.cast(), count as u32 as usize);
-        submit(l, raw, |loop_, raw, cb| {
-            uv::read(loop_, raw, fd, ptr::from_ref(&buffer).cast(), 1, offset, cb)
-        })
-    }
-}
-
-unsafe extern "C-unwind" fn write(l: *mut State) -> i32 {
-    // SAFETY: stream::buffers anchors its descriptors through submission. The request
-    // independently roots each source string until libuv stops reading its bytes.
-    unsafe {
-        let fd = lua::luaL_checkinteger(l, 1) as i32;
-        let (offset, callback) = offset_and_callback(l);
-        validate_callback(l, callback);
-        let has_callback = lua::lua_type(l, callback) > 0;
-        let buffers = stream::buffers(l, 2);
-        // The buffer conversion added values to the stack. An absent callback must still
-        // be recognized as absent rather than interpreting one of those values at index 4.
-        let raw = if has_callback {
-            allocate(l, callback)
-        } else {
-            req::alloc(l, context(l), ReqKind::Fs, NOREF)
-        };
-        buffers.retain(l, req::data(raw));
-        submit(l, raw, |loop_, raw, cb| {
-            uv::write(
-                loop_,
-                raw,
-                fd,
-                buffers.descriptors.cast(),
-                buffers.count,
-                offset,
-                cb,
-            )
-        })
-    }
-}
-
-unsafe extern "C-unwind" fn scandir(l: *mut State) -> i32 {
-    // SAFETY: raw is rooted by its metadata. The separate wrapper implements __gc and
-    // keeps it live for as long as Lua can advance the native iterator.
-    unsafe {
-        let path = path(l, 1);
-        let raw = allocate(l, 2);
-        lua::lua_newuserdata(l, size_of::<RawReq>())
-            .cast::<RawReq>()
-            .write(raw);
-        lua::lua_getfield(l, REGISTRY, SCANDIR.as_ptr().cast());
-        lua::lua_setmetatable(l, -2);
-        let data = req::data(raw);
-        let cb = completion_hook(data);
-        let status = uv::scandir((*(*data).ctx).loop_, raw, path, 0, cb);
-        if status < 0 {
-            return finish_submission(l, raw, data, cb.is_some(), status);
-        }
-        if cb.is_some() {
-            req::root_data(l, data, -1);
-        }
-        1
-    }
-}
-
-unsafe extern "C-unwind" fn scandir_next(l: *mut State) -> i32 {
-    // SAFETY: both Lua metatables and the userdata size are checked before dereferencing.
-    // libuv can interpret its result as dirents only for a scandir request.
-    unsafe {
-        let wrap = lua::luaL_testudata(l, 1, SCANDIR.as_ptr().cast()).cast::<RawReq>();
-        let raw = if wrap.is_null() {
-            let raw = lua::luaL_checkudata(l, 1, c"uv_req".as_ptr().cast());
-            if lua::lua_objlen(l, 1) < native_request_size()
-                || uv::req_kind(raw) != ReqKind::Fs as i32
-                || req::data(raw).is_null()
-            {
-                return lua::luaL_argerror(l, 1, c"Expected uv_fs_t".as_ptr().cast());
-            }
-            raw
-        } else {
-            if lua::lua_objlen(l, 1) != size_of::<RawReq>() {
-                return lua::luaL_argerror(l, 1, c"Expected uv_fs_t".as_ptr().cast());
-            }
-            wrap.read()
-        };
-        if raw.is_null() || uv::kind(raw) != uv::kind::SCANDIR {
-            return super::error(l, UvError::INVALID.0);
-        }
-        if (*req::data(raw)).data_ref != NOREF {
-            return 0;
-        }
-        match uv::scandir_next(raw) {
-            Ok(Some(entry)) => push_dirent(l, entry, false),
-            Ok(None) => 0,
-            Err(status) => super::error(l, status),
-        }
-    }
-}
-
-fn native_request_size() -> usize {
-    crate::runtime_rs::uv::luv_req::size(ReqKind::Fs as i32)
-}
-
-pub(super) unsafe extern "C-unwind" fn scandir_gc(l: *mut State) -> i32 {
-    // SAFETY: a scandir wrapper holds the raw request alive through its registry root.
+pub(super) fn scandir_gc(s: LuvStack) -> i32 {
+    let _ = s.inner().check_udata(1, SCANDIR);
+    let Some(slot) = s.inner().read_copy_userdata::<Slot>(1) else {
+        s.arg_error(1, c"Expected uv_fs_t");
+    };
     // Clear the wrapper first so an explicit __gc call cannot release the same request twice.
-    unsafe {
-        let wrap = lua::luaL_checkudata(l, 1, SCANDIR.as_ptr().cast()).cast::<RawReq>();
-        if lua::lua_objlen(l, 1) != size_of::<RawReq>() {
-            return lua::luaL_argerror(l, 1, c"Expected uv_fs_t".as_ptr().cast());
-        }
-        let raw = wrap.replace(ptr::null_mut());
-        if !raw.is_null() {
-            let data = req::data(raw);
-            if (*data).data_ref != NOREF {
-                // A worker owns raw until completion. Its callback will release both roots.
-                lua::luaL_unref(l, REGISTRY, (*data).callback_ref);
-                (*data).callback_ref = NOREF;
-            } else {
-                req::detach(raw);
-                uv::cleanup(raw);
-                req::cleanup(l, data);
+    s.inner().write_copy_userdata(1, Slot::EMPTY);
+    let Some(data) = slot.data() else {
+        return 0;
+    };
+    if let Some(result) = FsResult::open(&data.request) {
+        result.cleanup();
+        data.detach();
+        data.cleanup(s);
+    } else {
+        // A worker owns the request until completion. Its callback will release both roots.
+        s.inner()
+            .unref_registry(REGISTRY, data.callback_ref.replace(NOREF));
+    }
+    0
+}
+
+fn with_directory_mut<R>(s: LuvStack, f: impl FnOnce(&mut Directory) -> R) -> R {
+    s.inner()
+        .with_boxed_mut::<Directory, R>(1, DIRECTORY, f)
+        .unwrap_or_else(|| s.arg_error(1, c"Expected uv_dir_t"))
+}
+
+fn readdir(s: LuvStack) -> i32 {
+    let is_reading = with_directory_mut(s, |dir| matches!(dir, Directory::Reading { .. }));
+    validate_callback(s, 2);
+    if is_reading {
+        return s.push_error(UvError::BUSY.0);
+    }
+    let data = allocate(s, 2);
+    req::root_data(s, &data, 1);
+    let loop_ = data.ctx().open_loop(s);
+    let dir = match with_directory_mut(s, |dir| {
+        core::mem::replace(dir, Directory::Reading { close: false })
+    }) {
+        Directory::Open(dir) => Some(dir),
+        _ => None,
+    };
+    let status = (data.request).read_directory(loop_, dir, hook_of(&data));
+    finish_submission(s, &data, status)
+}
+
+fn closedir(s: LuvStack) -> i32 {
+    let _ = s.inner().check_udata(1, DIRECTORY);
+    validate_callback(s, 2);
+    if with_directory_mut(s, |dir| matches!(dir, Directory::Reading { .. })) {
+        return s.push_error(UvError::BUSY.0);
+    }
+    let dir = match with_directory_mut(s, |dir| core::mem::replace(dir, Directory::Closed)) {
+        Directory::Open(dir) => Some(dir.into_closing()),
+        _ => None,
+    };
+    submit(s, 2, ReqPayload::None, |loop_, r, hook| {
+        native::uv_fs_closedir(loop_, r, dir, hook)
+    })
+}
+
+fn directory_tostring(s: LuvStack) -> i32 {
+    let dir = s.inner().check_udata(1, DIRECTORY);
+    let formatted = format!("uv_dir_t: {dir:p}");
+    s.push_bytes(formatted.as_bytes());
+    1
+}
+
+fn directory_gc(s: LuvStack) -> i32 {
+    let is_reading = s
+        .inner()
+        .with_boxed_mut::<Directory, _>(1, DIRECTORY, |dir| match dir {
+            Directory::Reading { close } => {
+                *close = true;
+                true
             }
-        }
-        0
-    }
-}
-
-unsafe fn directory(l: *mut State) -> *mut Directory {
-    // SAFETY: the metatable and exact storage size identify our directory userdata.
-    unsafe {
-        let dir = lua::luaL_checkudata(l, 1, DIRECTORY.as_ptr().cast()).cast::<Directory>();
-        if lua::lua_objlen(l, 1) != size_of::<Directory>() {
-            lua::luaL_argerror(l, 1, c"Expected uv_dir_t".as_ptr().cast());
-        }
-        dir
-    }
-}
-
-unsafe extern "C-unwind" fn opendir(l: *mut State) -> i32 {
-    // SAFETY: validate the Lua arguments and root the count as payload. On success libuv
-    // transfers ownership of the directory to the Lua userdata produced in push_directory.
-    unsafe {
-        let name = path(l, 1);
-        validate_callback(l, 2);
-        let count = optional_integer(l, 3, 1) as i32 as isize;
-        let raw = allocate(l, 2);
-        lua::lua_pushinteger(l, count);
-        req::root_data(l, req::data(raw), -1);
-        submit(l, raw, |loop_, raw, cb| uv::opendir(loop_, raw, name, cb))
-    }
-}
-
-unsafe extern "C-unwind" fn readdir(l: *mut State) -> i32 {
-    // SAFETY: the request roots the open directory through native cleanup. Another read or
-    // close cannot race with libuv's use of the dirent storage.
-    unsafe {
-        let dir = directory(l);
-        validate_callback(l, 2);
-        if (*dir).reading {
-            return super::error(l, UvError::BUSY.0);
-        }
-        let raw = allocate(l, 2);
-        req::root_data(l, req::data(raw), 1);
-        (*dir).reading = true;
-        submit(l, raw, |loop_, raw, cb| {
-            uv::readdir(loop_, raw, (*dir).handle, cb)
+            _ => false,
         })
+        .unwrap_or(false);
+    // The end of the read takes the directory and closes it.
+    if !is_reading
+        && let Some(dir) = s.inner().take_boxed::<Directory>(1, DIRECTORY)
+        && let Directory::Open(dir) = *dir
+    {
+        dir.close(context(s).get().open_loop(s));
     }
+    0
 }
 
-unsafe extern "C-unwind" fn closedir(l: *mut State) -> i32 {
-    // SAFETY: the initialized directory owns the open native handle. libuv takes ownership
-    // after submission and no pending readdir can still use its entry storage.
-    unsafe {
-        let dir = directory(l);
-        validate_callback(l, 2);
-        if (*dir).reading {
-            return super::error(l, UvError::BUSY.0);
-        }
-        let raw = allocate(l, 2);
-        let handle = take_directory(l, dir);
-        submit(l, raw, |loop_, raw, cb| {
-            uv::closedir(loop_, raw, handle, cb)
-        })
-    }
+pub(super) fn register_dir_metatable(s: LuvStack) {
+    const METAMETHODS: &[SafeMethod] =
+        &[(c"__tostring", directory_tostring), (c"__gc", directory_gc)];
+    const METHODS: &[SafeMethod] = &[(c"readdir", readdir), (c"closedir", closedir)];
+    s.new_metatable(DIRECTORY);
+    s.register_safe_functions(METAMETHODS);
+    s.create_table(0, METHODS.len() as i32);
+    s.register_safe_functions(METHODS);
+    s.set_field(-2, c"__index");
+    s.pop(1);
 }
 
-unsafe fn take_directory(l: *mut State, dir: *mut Directory) -> *mut c_void {
-    // SAFETY: caller owns dir and no native read can still access its entry array.
-    unsafe {
-        let handle = (*dir).handle;
-        (*dir).handle = ptr::null_mut();
-        lua::luaL_unref(l, REGISTRY, (*dir).entries_ref);
-        (*dir).entries_ref = NOREF;
-        handle
-    }
-}
-
-unsafe extern "C-unwind" fn directory_tostring(l: *mut State) -> i32 {
-    // SAFETY: Lua validates the directory and renders its stable userdata address.
-    unsafe {
-        let dir = directory(l);
-        lua::lua_pushfstring(l, c"uv_dir_t: %p".as_ptr().cast(), dir.cast::<c_void>());
-        1
-    }
-}
-
-unsafe extern "C-unwind" fn directory_gc(l: *mut State) -> i32 {
-    // SAFETY: a pending read retains the directory. A previously closed directory no
-    // longer owns native state, and explicit repeated calls to __gc do nothing.
-    unsafe {
-        let dir = directory(l);
-        if (*dir).reading {
-            (*dir).close_on_read = true;
-        } else if !(*dir).handle.is_null() {
-            uv::close_directory((*context(l)).loop_, take_directory(l, dir));
-        }
-        0
-    }
-}
-
-pub(super) unsafe fn register_dir_metatable(l: *mut State) {
-    const METAMETHODS: &[Method] = &[(c"__tostring", directory_tostring), (c"__gc", directory_gc)];
-    const METHODS: &[Method] = &[(c"readdir", readdir), (c"closedir", closedir)];
-    // SAFETY: registration adds fresh Lua closures to a metatable and restores the stack.
-    unsafe {
-        super::new_metatable(l, DIRECTORY);
-        super::register_functions(l, METAMETHODS);
-        lua::lua_createtable(l, 0, METHODS.len() as i32);
-        super::register_functions(l, METHODS);
-        lua::lua_setfield(l, -2, c"__index".as_ptr().cast());
-        lua::lua_settop(l, -2);
-    }
-}
-
-pub(super) const FUNCTIONS: &[Method] = &[
+pub(super) const FUNCTIONS: &[SafeMethod] = &[
     (c"fs_close", close),
     (c"fs_open", open),
     (c"fs_read", read),
@@ -877,3 +799,62 @@ pub(super) const FUNCTIONS: &[Method] = &[
     (c"fs_closedir", closedir),
     (c"fs_statfs", statfs),
 ];
+
+#[cfg(test)]
+mod fs_safe_tests {
+    use super::{
+        dirent_kind_name, format_fs_error, open_flags, parse_access_mode,
+        parse_modification_time_str,
+    };
+
+    #[test]
+    fn parse_access_mode_and_open_flags_validate_inputs() {
+        assert_eq!(parse_access_mode(b""), Some(0));
+        assert_eq!(parse_access_mode(b"r"), Some(4));
+        assert_eq!(parse_access_mode(b"W"), Some(2));
+        assert_eq!(parse_access_mode(b"x"), Some(1));
+        assert_eq!(parse_access_mode(b"rWx"), Some(7));
+        assert_eq!(parse_access_mode(b"rz"), None);
+
+        assert!(open_flags("r").is_some());
+        assert!(open_flags("w+").is_some());
+        assert!(open_flags("invalid_mode").is_none());
+    }
+
+    #[test]
+    fn dirent_kind_name_maps_all_known_kinds() {
+        assert_eq!(dirent_kind_name(0), None);
+        assert_eq!(dirent_kind_name(1), Some(c"file"));
+        assert_eq!(dirent_kind_name(2), Some(c"directory"));
+        assert_eq!(dirent_kind_name(3), Some(c"link"));
+        assert_eq!(dirent_kind_name(7), Some(c"block"));
+        assert_eq!(dirent_kind_name(99), Some(c"unknown"));
+    }
+
+    #[test]
+    fn parse_modification_time_str_handles_now_and_omit() {
+        assert_eq!(parse_modification_time_str(b"now"), Some(f64::INFINITY));
+        assert!(parse_modification_time_str(b"omit").unwrap().is_nan());
+        assert_eq!(parse_modification_time_str(b"later"), None);
+    }
+
+    #[test]
+    fn format_fs_error_handles_path_and_destination_variants() {
+        assert_eq!(
+            format_fs_error(b"ENOENT", b"no such file", None, None),
+            b"ENOENT: no such file"
+        );
+        assert_eq!(
+            format_fs_error(b"ENOENT", b"no such file", Some(b"/tmp/a"), None),
+            b"ENOENT: no such file: /tmp/a"
+        );
+        assert_eq!(
+            format_fs_error(b"EEXIST", b"file exists", Some(b"/tmp/a"), Some(b"/tmp/b")),
+            b"EEXIST: file exists: /tmp/a -> /tmp/b"
+        );
+        assert_eq!(
+            format_fs_error(b"EINVAL", b"invalid", None, Some(b"/tmp/b")),
+            b"EINVAL: invalid: (null) -> /tmp/b"
+        );
+    }
+}

@@ -1,582 +1,494 @@
 //! Exit, window-close, Ex-mode and file-find controllers borrow live Native state.
+use super::ranges::{cur_buffer, cur_window, live_buffer, live_window};
 use super::{
     buffer_commands::{
-        BufferReference, reovim_cmd_changed_any, reovim_cmd_check_changed,
-        reovim_cmd_dialog_changed,
+        reovim_cmd_changed_any, reovim_cmd_check_changed, reovim_cmd_dialog_changed,
     },
     display::reovim_not_exiting,
-    filename::reovim_findfunc_file,
-    lifecycle::{reovim_cmd_before_quit, reovim_cmd_before_quit_all, reovim_cmd_check_more},
+    file_edit::do_ecmd,
+    filename::findfunc_file,
+    lifecycle::{
+        exit_editor, quit_is_vetoed, reovim_cmd_before_quit_all, reovim_cmd_check_more,
+        report_text_lock,
+    },
     navigation::{reovim_ex_back_window, reovim_ex_prepare_preview},
-    operations::cursor,
-    ranges::{Exarg, read},
+    ranges::Exarg,
 };
 use crate::command::ex_docmd_retired::{editing_native, normal_native};
-use crate::{
-    allocation::reovim_xfree,
-    event::lifecycle::leave::getout,
-    garray::string_len,
-    message::emsg,
-    value::window::{control::only_one_window, frame::direct::win_close},
+use crate::paths::file_search::{PLATFORM_FLAGS, PathSearch};
+use crate::value::window::{control::only_one_window, frame, host};
+use core::{
+    ffi::{CStr, c_void},
+    mem, ptr,
 };
-use core::{ffi::c_void, mem, ptr};
-fn editing_error_text(kind: i32) -> *const u8 {
+use reovim_base::arena::TabpageId;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::window_cursor;
+use reovim_features::ex_command::ExCommand;
+use reovim_features::upcall_exports::{
+    reovim_upcall_feat_cmp_curbuf_locked as curbuf_locked,
+    reovim_upcall_feat_cmp_text_locked as text_locked,
+};
+use reovim_state::typed_refs::{LiveWindow, buf, win};
+use std::ffi::CString;
+fn editing_error_text(kind: i32) -> &'static core::ffi::CStr {
     match kind {
-        0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode."
-            .as_ptr()
-            .cast(),
-        1 => c"E749: Empty buffer".as_ptr().cast(),
-        2 => c"E501: At end-of-file".as_ptr().cast(),
-        _ => c"E813: Cannot close autocmd window".as_ptr().cast(),
+        0 => c"Entering Ex mode.  Type \"visual\" to go to Normal mode.",
+        1 => c"E749: Empty buffer",
+        2 => c"E501: At end-of-file",
+        _ => c"E813: Cannot close autocmd window",
     }
 }
 fn id(i: usize) -> i32 {
     editing_native::id(i)
 }
-unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(editing_native::offset(i)).cast() }
-}
-/// # Safety
-/// Exit callbacks preserve Native nonreturning behavior and autocommands may change current state.
-pub unsafe extern "C-unwind" fn reovim_ex_exit(e: *mut Exarg) {
-    unsafe {
-        let l = &*normal_native::lifecycle();
-        let nav = &*l.navigation();
-        let b = &*l.buffers();
-        let r = &*normal_native::range();
-        let display = &*editing_native::display();
-        if *nav.command_window_type() != 0 {
-            *nav.command_window_result() = id(0);
-            return;
-        }
-        if crate::command::ex_docmd_retired::text_locked() {
-            super::ex_docmd_retired::text_locked_msg();
-            return;
-        }
-        let saved = *b.exiting();
-        if reovim_cmd_check_more(false, (*e).forceit != 0, l) == 1 && only_one_window() {
-            *b.exiting() = true;
-        }
-        if (((*e).cmdidx == id(1) || super::ex_cmds_retired::bufIsChanged(*r.buffer()))
-            && super::ex_docmd_retired::do_write(e) == 0)
-            || reovim_cmd_before_quit(*r.window(), false, (*e).forceit != 0, l)
-            || reovim_cmd_check_more(true, (*e).forceit != 0, l) == 0
-            || (only_one_window() && reovim_cmd_changed_any((*e).forceit != 0, false, b))
-        {
-            reovim_not_exiting(saved, display);
-        } else {
-            if only_one_window() {
-                getout(0);
-            }
-            reovim_not_exiting(saved, display);
-            win_close(
-                *r.window(),
-                !super::ex_cmds_retired::buf_hide(*field(*r.window(), 0)),
-                (*e).forceit != 0,
-            );
-        }
+pub(crate) fn reovim_ex_exit(e: &mut ExCommand<'_>) {
+    if quit_is_blocked() {
+        return;
     }
-}
-/// # Safety
-/// The selected window follows Native lifetime rules across QuitPre; no borrowed Rust references cross the callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_quit(e: *mut Exarg) {
-    unsafe {
-        let l = &*normal_native::lifecycle();
-        let nav = &*l.navigation();
-        let b = &*l.buffers();
-        let r = &*normal_native::range();
-        if *nav.command_window_type() != 0 {
-            *nav.command_window_result() = id(0);
-            return;
-        }
-        if crate::command::ex_docmd_retired::text_locked() {
-            super::ex_docmd_retired::text_locked_msg();
-            return;
-        }
-        let mut win = *r.window();
-        if (*e).addr_count > 0 {
-            win = *r.first_window();
-            let mut nr = (*e).line2;
-            while !read::<*mut c_void>(win, 5, r).is_null() {
-                nr -= 1;
-                if nr <= 0 {
-                    break;
-                }
-                win = read(win, 5, r);
-            }
-        }
-        if crate::command::ex_docmd_retired::curbuf_locked()
-            || reovim_cmd_before_quit(win, false, (*e).forceit != 0, l)
-        {
-            return;
-        }
-        let saved = *b.exiting();
-        if reovim_cmd_check_more(false, (*e).forceit != 0, l) == 1 && only_one_window() {
-            *b.exiting() = true;
-        }
-        let buffer = *field(win, 0);
-        let flags = if *b.autowrite_all() != 0 { id(2) } else { 0 }
-            | if (*e).forceit != 0 { id(3) } else { 0 }
-            | id(4);
-        if (!super::ex_cmds_retired::buf_hide(buffer) && reovim_cmd_check_changed(buffer, flags, b))
-            || reovim_cmd_check_more(true, (*e).forceit != 0, l) == 0
-            || (only_one_window() && reovim_cmd_changed_any((*e).forceit != 0, true, b))
-        {
-            reovim_not_exiting(saved, editing_native::display());
-        } else {
-            if only_one_window()
-                && (*r.first_window() == *nav.last_window() || (*e).addr_count == 0)
-            {
-                getout(0);
-            }
-            reovim_not_exiting(saved, editing_native::display());
-            win_close(
-                win,
-                !super::ex_cmds_retired::buf_hide(*field(win, 0)) || (*e).forceit != 0,
-                (*e).forceit != 0,
-            );
-        }
+    let force = e.forceit != 0;
+    let saved = reovim_base::editor_globals::exiting();
+    if reovim_cmd_check_more(false, force) == 1 && only_one_window() {
+        reovim_base::editor_globals::set_exiting(true);
     }
-}
-/// # Safety
-/// Host state follows the quit-all controller's save/restore contract.
-pub unsafe extern "C-unwind" fn reovim_ex_quitall(e: *mut Exarg) {
-    unsafe {
-        let l = &*normal_native::lifecycle();
-        let b = &*l.buffers();
-        if reovim_cmd_before_quit_all(e, l) == 0 {
-            return;
-        }
-        let saved = *b.exiting();
-        *b.exiting() = true;
-        if (*e).forceit != 0 || !reovim_cmd_changed_any(false, false, b) {
-            getout(0);
-        }
-        reovim_not_exiting(saved, editing_native::display());
+    let stay = ((e.cmdidx == id(1) || host::is_buffer_changed(live_buffer()))
+        && super::ex_docmd_retired::do_write(e) == 0)
+        || quit_is_vetoed(live_window(), false, force)
+        || reovim_cmd_check_more(true, force) == 0
+        || (only_one_window() && reovim_cmd_changed_any(force, false));
+    if stay {
+        reovim_not_exiting(saved);
+        return;
     }
+    if only_one_window() {
+        exit_editor(0);
+    }
+    reovim_not_exiting(saved);
+    frame::win_close(
+        host::curwin_live(),
+        !frame::buf_hide(live_window().buffer()),
+        force,
+    );
 }
-/// # Safety
-/// Window and optional tab remain live; changed-buffer dialogs may invalidate the buffer reference.
-pub unsafe extern "C-unwind" fn reovim_ex_window_close(
-    force: i32,
-    win: *mut c_void,
-    tab: *mut c_void,
-) {
-    unsafe {
-        let l = &*normal_native::lifecycle();
-        let b = &*l.buffers();
-        let _nav = &*l.navigation();
-        if super::ex_docmd_retired::is_aucmd_win(win) {
-            emsg(editing_error_text(3));
-            return;
+pub(crate) fn reovim_ex_quit(e: &mut ExCommand<'_>) {
+    if quit_is_blocked() {
+        return;
+    }
+    let force = e.forceit != 0;
+    let target = if e.addr_count > 0 {
+        let nth = usize::try_from(e.line2.saturating_sub(1)).unwrap_or(0);
+        let mut windows = host::windows_live_iter();
+        // A number past the last window means the last one.
+        let mut target = windows.next().expect("a tab page has a window");
+        for next in windows.take(nth) {
+            target = next;
         }
-        if !*field::<bool>(win, 1) && crate::command::ex_docmd_retired::window_layout_locked(id(5))
-        {
-            return;
-        }
-        let buffer = *field(win, 0);
-        let mut hide =
-            super::ex_cmds_retired::bufIsChanged(buffer) && *field::<i32>(buffer, 2) <= 1;
-        if hide && !super::ex_cmds_retired::buf_hide(buffer) && force == 0 {
-            if (*b.confirm() != 0 || *b.modifier_flags() & id(6) != 0) && *b.write() != 0 {
-                let mut reference = mem::MaybeUninit::<BufferReference>::uninit();
-                super::ex_cmds_retired::set_bufref(reference.as_mut_ptr(), buffer);
-                reovim_cmd_dialog_changed(buffer, false, b);
-                if super::ex_cmds_retired::bufref_valid(reference.as_mut_ptr())
-                    && super::ex_cmds_retired::bufIsChanged(buffer)
-                {
-                    return;
-                }
-                hide = false;
-            } else {
+        target
+    } else {
+        live_window()
+    };
+    if curbuf_locked() || quit_is_vetoed(target, false, force) {
+        return;
+    }
+    let saved = reovim_base::editor_globals::exiting();
+    if reovim_cmd_check_more(false, force) == 1 && only_one_window() {
+        reovim_base::editor_globals::set_exiting(true);
+    }
+    let flags = if reovim_base::option_values::AUTOWRITEALL.get() {
+        id(2)
+    } else {
+        0
+    } | if force { id(3) } else { 0 }
+        | id(4);
+    let stay = (!frame::buf_hide(target.buffer())
+        && target
+            .buffer()
+            .is_some_and(|buffer| reovim_cmd_check_changed(buffer, flags)))
+        || reovim_cmd_check_more(true, force) == 0
+        || (only_one_window() && reovim_cmd_changed_any(force, true));
+    if stay {
+        reovim_not_exiting(saved);
+        return;
+    }
+    if only_one_window() && (host::firstwin_live() == host::lastwin_live() || e.addr_count == 0) {
+        exit_editor(0);
+    }
+    reovim_not_exiting(saved);
+    frame::win_close(
+        Some(target),
+        !frame::buf_hide(target.buffer()) || force,
+        force,
+    );
+}
+pub(crate) fn reovim_ex_quitall(e: &mut ExCommand<'_>) {
+    if !reovim_cmd_before_quit_all(e.forceit != 0) {
+        return;
+    }
+    let saved = reovim_base::editor_globals::exiting();
+    reovim_base::editor_globals::set_exiting(true);
+    if e.forceit != 0 || !reovim_cmd_changed_any(false, false) {
+        exit_editor(0);
+    }
+    reovim_not_exiting(saved);
+}
+/// Whether the command-line window or a text lock stops a quit command. The window is asked to
+/// close, the lock is reported.
+fn quit_is_blocked() -> bool {
+    if reovim_base::editor_globals::cmdwin_type() != 0 {
+        reovim_base::editor_globals::set_cmdwin_result(id(0));
+        return true;
+    }
+    report_text_lock()
+}
+/// Closes `win`, in tab page `tab` when that is not the current one. A changed buffer that would
+/// be lost is asked about or keeps the window open.
+pub fn close_window(force: bool, win: LiveWindow<'_>, tab: Option<TabpageId>) {
+    if super::ex_docmd_retired::is_aucmd_win(win.as_ptr()) {
+        crate::message::emsg_cstr(c"E813: Cannot close autocmd window");
+        return;
+    }
+    if !win.is_floating() && crate::command::ex_docmd_retired::window_layout_locked(id(5)) {
+        return;
+    }
+    let hide = {
+        let mut hide = win
+            .buffer()
+            .is_some_and(|b| host::is_buffer_changed(b) && b.read(buf::WINDOWS) <= 1);
+        if hide && !frame::buf_hide(win.buffer()) && !force {
+            let ask = reovim_base::option_values::CONFIRM.get()
+                || super::buffer_commands::modifier_flags() & id(6) != 0;
+            if !ask || !reovim_base::option_values::WRITE.get() {
                 super::ex_cmds_retired::no_write_message();
                 return;
             }
+            let asked = win.buffer().expect("a window shows a buffer");
+            let held = BufferNumber::of(asked);
+            reovim_cmd_dialog_changed(asked, false);
+            if held.get().is_some_and(host::is_buffer_changed) {
+                return;
+            }
+            hide = false;
         }
-        let free = !hide && !super::ex_cmds_retired::buf_hide(buffer);
-        if tab.is_null() {
-            win_close(win, free, force != 0);
-        } else {
-            super::ex_docmd_retired::win_close_othertab(win, i32::from(free), tab, force != 0);
+        hide
+    };
+    let free = !hide && !frame::buf_hide(win.buffer());
+    match tab {
+        None => {
+            frame::win_close(Some(win), free, force);
+        }
+        Some(tab) => {
+            frame::win_close_othertab(Some(win), i32::from(free), Some(tab), force);
         }
     }
 }
 /// # Safety
 /// Ex-mode command callbacks may replace buffers/windows; each cursor/tick query reads current Native state.
-pub unsafe extern "C-unwind" fn reovim_do_exmode() {
-    unsafe {
-        let r = &*normal_native::range();
-        let l = &*normal_native::lifecycle();
-        let b = &*l.buffers();
-        let display = &*editing_native::display();
-        let nav = &*l.navigation();
-        *editing_native::exmode() = true;
-        *normal_native::state() = id(7);
-        super::ex_docmd_retired::may_trigger_modechanged();
-        // Global execution resumes at its caller after switching to Ex mode.
-        if *editing_native::global_busy() != 0 {
-            return;
+pub fn reovim_do_exmode() {
+    reovim_base::editor_globals::set_exmode_active(true);
+    normal_native::set_state(id(7));
+    super::ex_docmd_retired::may_trigger_modechanged();
+    // Global execution resumes at its caller after switching to Ex mode.
+    if reovim_base::editor_globals::global_busy() != 0 {
+        return;
+    }
+    let saved = reovim_base::editor_globals::msg_scroll();
+    reovim_base::editor_globals::adjust_redrawing_disabled(1);
+    reovim_base::editor_globals::adjust_no_wait_return(1); // message dispatch uses the Native text, without error severity.
+    crate::message::msg_cstr(editing_error_text(0), 0);
+    while reovim_base::editor_globals::exmode_active() {
+        if reovim_base::editor_globals::ex_normal_busy() > 0
+            && reovim_base::key_input::with(|keys| keys.typeahead.is_empty())
+        {
+            reovim_base::editor_globals::set_exmode_active(false);
+            break;
         }
-        let saved = *normal_native::scroll();
-        *display.disabled() += 1;
-        *b.no_wait() += 1; // message dispatch uses the Native text, without error severity.
-        super::ex_docmd_retired::msg(editing_error_text(0), 0);
-        while *editing_native::exmode() {
-            if *normal_native::normal_busy() > 0 && (*normal_native::type_buffer()).length == 0 {
-                *editing_native::exmode() = false;
-                break;
+        reovim_base::editor_globals::set_msg_scroll(1);
+        reovim_base::editor_globals::set_need_wait_return(false);
+        super::ex_docmd_retired::set_ex_pressedreturn(false);
+        reovim_base::editor_globals::set_ex_no_reprint(false);
+        let tick = live_buffer().changedtick();
+        let row = reovim_base::editor_globals::msg_row();
+        let line = window_cursor::cursor().line;
+        reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+        super::commandline::run_lines(None, Some(&reovim_state::key_lines::ExPrompt), 0);
+        reovim_base::editor_globals::set_lines_left(super::navigation::rows() - 1);
+        if (line != window_cursor::cursor().line || tick != live_buffer().changedtick())
+            && !reovim_base::editor_globals::ex_no_reprint()
+        {
+            if crate::command::ranges::live_buffer().has_no_lines() {
+                crate::message::emsg_cstr(editing_error_text(1));
+            } else {
+                if super::ex_docmd_retired::ex_pressedreturn() {
+                    super::ex_docmd_retired::msg_scroll_flush();
+                    reovim_base::editor_globals::set_msg_row(row);
+                    if row == super::navigation::rows() - 1 {
+                        reovim_base::editor_globals::set_msg_row(
+                            reovim_base::editor_globals::msg_row() - 1,
+                        );
+                    }
+                }
+                reovim_base::editor_globals::set_msg_col(0);
+                super::ex_docmd_retired::print_line_no_prefix(
+                    window_cursor::cursor().line,
+                    false,
+                    false,
+                );
+                super::ex_docmd_retired::msg_clr_eos();
             }
-            *normal_native::scroll() = 1;
-            *display.wait_return() = false;
-            *editing_native::pressed_return() = false;
-            *editing_native::no_reprint() = false;
-            let tick = super::ex_docmd_retired::reovim_editing_changedtick(*r.buffer());
-            let row = *editing_native::message_row();
-            let line = (*cursor(&*normal_native::operations())).line;
-            *editing_native::command_row() = *editing_native::message_row();
-            (*normal_native::services()).command(
-                ptr::null_mut(),
-                editing_native::ex_getter(),
-                ptr::null_mut(),
-                0,
-            );
-            *editing_native::lines_left() = *nav.rows() - 1;
-            if (line != (*cursor(&*normal_native::operations())).line
-                || tick != super::ex_docmd_retired::reovim_editing_changedtick(*r.buffer()))
-                && !*editing_native::no_reprint()
-            {
-                if *field::<i32>(*r.buffer(), 3) & id(8) != 0 {
-                    emsg(editing_error_text(1));
+        } else if super::ex_docmd_retired::ex_pressedreturn()
+            && !reovim_base::editor_globals::ex_no_reprint()
+        {
+            crate::message::emsg_cstr(editing_error_text(
+                if crate::command::ranges::live_buffer().has_no_lines() {
+                    1
                 } else {
-                    if *editing_native::pressed_return() {
-                        super::ex_docmd_retired::msg_scroll_flush();
-                        *editing_native::message_row() = row;
-                        if row == *nav.rows() - 1 {
-                            *editing_native::message_row() -= 1;
-                        }
-                    }
-                    *b.message_col() = 0;
-                    super::ex_docmd_retired::print_line_no_prefix(
-                        (*cursor(&*normal_native::operations())).line,
-                        false,
-                        false,
-                    );
-                    super::ex_docmd_retired::msg_clr_eos();
-                }
-            } else if *editing_native::pressed_return() && !*editing_native::no_reprint() {
-                emsg(editing_error_text(
-                    if *field::<i32>(*r.buffer(), 3) & id(8) != 0 {
-                        1
-                    } else {
-                        2
-                    },
-                ));
-            }
+                    2
+                },
+            ));
         }
-        *display.disabled() -= 1;
-        *b.no_wait() -= 1;
-        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
-        crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-        *display.wait_return() = false;
-        *normal_native::scroll() = saved;
     }
+    reovim_base::editor_globals::adjust_redrawing_disabled(-1);
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
+    crate::upcalls_ui::reovim_upcall_l6s_redraw_all_later(id(9));
+    crate::upcalls_ui::reovim_upcall_l6s_update_screen();
+    reovim_base::editor_globals::set_need_wait_return(false);
+    reovim_base::editor_globals::set_msg_scroll(saved);
 }
-/// # Safety
-/// Finder allocations and the transient argument retain Native ownership through the edit callback.
-pub unsafe extern "C-unwind" fn reovim_ex_find(e: *mut Exarg) {
-    unsafe {
-        let r = &*normal_native::range();
-        let alloc = (*(*r.lookup()).arguments()).allocation();
-        if !editing_native::can_set_buffer((*e).forceit) {
-            return;
+/// Match number `nth` of the argument in 'findfunc' or 'path'. A failure is reported.
+/// Returns the NUL-terminated path bytes owned as a `Vec<u8>`.
+fn find_command_file(e: &mut ExCommand<'_>, nth: i32) -> Option<Vec<u8>> {
+    if reovim_features::completion::findfunc_is_set() {
+        let count = if e.addr_count > 0 { e.line2 } else { 1 };
+        findfunc_file(e.arg(), count).map(CString::into_bytes_with_nul)
+    } else {
+        let related = live_buffer().read_cstr(buf::FULL_NAME);
+        let mut search = PathSearch::in_path(e.arg(), id(10), related.as_deref(), PLATFORM_FLAGS)?;
+        let mut name = search.next(true)?;
+        for _ in 1..nth {
+            name = search.next(true)?;
         }
-        let name = if *super::ex_docmd_retired::get_findfunc() != 0 {
-            reovim_findfunc_file(
-                (*e).arg,
-                string_len((*e).arg),
-                if (*e).addr_count > 0 { (*e).line2 } else { 1 },
-            )
-        } else {
-            let mut file = ptr::null_mut();
-            let mut search = ptr::null_mut();
-            let mut name = super::ex_docmd_retired::find_file_in_path(
-                (*e).arg,
-                string_len((*e).arg),
-                id(10),
-                1,
-                *field(*r.buffer(), 4),
-                &mut file,
-                &mut search,
-            );
-            if (*e).addr_count > 0 {
-                let mut count = (*e).line2;
-                while !name.is_null() {
-                    count -= 1;
-                    if count <= 0 {
-                        break;
-                    }
-                    reovim_xfree(name.cast(), alloc);
-                    name = super::ex_docmd_retired::find_file_in_path(
-                        ptr::null_mut(),
-                        0,
-                        id(10),
-                        0,
-                        *field(*r.buffer(), 4),
-                        &mut file,
-                        &mut search,
-                    );
-                }
-            }
-            reovim_xfree(file.cast(), alloc);
-            super::ex_docmd_retired::vim_findfile_cleanup(search);
-            name
-        };
-        if name.is_null() {
-            return;
-        }
-        (*e).arg = name;
-        reovim_do_exedit(e, ptr::null_mut());
-        reovim_xfree(name.cast(), alloc);
-    }
-}
-/// # Safety
-/// Native preview helpers and editor preserve the saved window identity.
-pub unsafe extern "C-unwind" fn reovim_ex_preview_edit(e: *mut Exarg) {
-    unsafe {
-        let nav = (*normal_native::lifecycle()).navigation();
-        let win = *(*normal_native::range()).window();
-        reovim_ex_prepare_preview(nav);
-        reovim_do_exedit(e, ptr::null_mut());
-        reovim_ex_back_window(win, nav);
+        Some(name.into_bytes_with_nul())
     }
 }
 
-/// # Safety
-/// Editing/autocommand callbacks may replace current state; cleanup state is initialized by the matching Native callback before use.
-pub unsafe extern "C-unwind" fn reovim_do_exedit(e: *mut Exarg, old: *mut c_void) {
-    unsafe {
-        let r = &*normal_native::range();
-        let l = &*normal_native::lifecycle();
-        let b = &*l.buffers();
-        let _nav = &*l.navigation();
-        let display = &*editing_native::display();
-        if *editing_native::exmode() && matches_command((*e).cmdidx, &[11, 12]) {
-            *editing_native::exmode() = false;
-            *editing_native::pressed_return() = false;
-            if super::ex_docmd_retired::reovim_editing_cmdline_ui() {
-                editing_native::leave_cmdline();
-            }
-            if *(*e).arg == 0 {
-                if *editing_native::global_busy() != 0 {
-                    if !(*e).nextcmd.is_null() {
-                        super::ex_docmd_retired::stuffReadbuff((*e).nextcmd);
-                        (*e).nextcmd = ptr::null_mut();
-                    }
-                    let disabled = *display.disabled();
-                    *display.disabled() = 0;
-                    let wait = *b.no_wait();
-                    *b.no_wait() = 0;
-                    *display.wait_return() = false;
-                    let scroll = *normal_native::scroll();
-                    *normal_native::scroll() = 0;
-                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(id(9));
-                    *editing_native::pending_exmode() = true;
-                    super::ex_docmd_retired::normal_enter(false, true);
-                    *editing_native::pending_exmode() = false;
-                    *display.disabled() = disabled;
-                    *b.no_wait() = wait;
-                    *normal_native::scroll() = scroll;
-                }
-                return;
-            }
+pub(crate) fn reovim_ex_find(e: &mut ExCommand<'_>) {
+    if !editing_native::can_set_buffer(e.forceit) {
+        return;
+    }
+    let nth = if e.addr_count > 0 { e.line2 } else { 1 };
+    if let Some(file) = find_command_file(e, nth) {
+        e.with_arg(&file, |e| edit_command(e, ptr::null_mut()));
+    }
+}
+pub(crate) fn reovim_ex_preview_edit(e: &mut ExCommand<'_>) {
+    let win = cur_window();
+    reovim_ex_prepare_preview();
+    edit_command(e, ptr::null_mut());
+    reovim_ex_back_window(win);
+}
+
+/// Runs `:edit`, `:visual`, `:view` and the commands that split first. `old` is the window that was
+/// current before such a split, or null.
+pub fn edit_command(e: &mut ExCommand<'_>, old: *mut c_void) {
+    if reovim_base::editor_globals::exmode_active() && matches_command(e.cmdidx, &[11, 12]) {
+        reovim_base::editor_globals::set_exmode_active(false);
+        super::ex_docmd_retired::set_ex_pressedreturn(false);
+        if super::ex_docmd_retired::reovim_editing_cmdline_ui() {
+            editing_native::leave_cmdline();
         }
-        if matches_command((*e).cmdidx, &[13, 14, 15, 16]) && *(*e).arg == 0 {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
-            super::ex_docmd_retired::do_ecmd(
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                e,
-                id(17),
-                id(18) + if (*e).forceit != 0 { id(19) } else { 0 },
-                if old.is_null() {
-                    *r.window()
-                } else {
-                    ptr::null_mut()
-                },
-            );
-        } else if !matches_command((*e).cmdidx, &[20, 21]) || *(*e).arg != 0 {
-            if *(*e).arg != 0 && super::ex_docmd_retired::text_or_buf_locked() {
-                return;
+        if e.arg().is_empty() {
+            if reovim_base::editor_globals::global_busy() != 0 {
+                visit_in_normal_mode(e);
             }
-            let readonly = *editing_native::readonly();
-            if matches_command((*e).cmdidx, &[12, 22]) {
-                *editing_native::readonly() = true;
-            } else if (*e).cmdidx == id(23) {
-                *editing_native::readonly() = false;
+            return;
+        }
+    }
+    let force = if e.forceit != 0 { id(19) } else { 0 };
+    let previous = host::curwin_live().filter(|_| old.is_null());
+    if matches_command(e.cmdidx, &[13, 14, 15, 16]) && e.arg().is_empty() {
+        super::ex_docmd_retired::setpcmark();
+        do_ecmd(0, None, None, Some(e), id(17), id(18) + force, previous);
+    } else if !matches_command(e.cmdidx, &[20, 21]) || !e.arg().is_empty() {
+        if !e.arg().is_empty() && super::ex_docmd_retired::text_or_buf_locked() {
+            return;
+        }
+        edit_argument(e, old, previous, force);
+    } else {
+        if let Some(command) = e.plus_cmd() {
+            crate::command::ex_docmd_retired::do_cmdline_cmd(command);
+        }
+        let invalid = live_window().read(win::ARG_IDX_INVALID);
+        super::ex_docmd_retired::check_arg_idx(super::ranges::live_window());
+        if invalid != live_window().read(win::ARG_IDX_INVALID) {
+            crate::command::ex_docmd_retired::maketitle();
+        }
+    }
+    if !old.is_null() && !e.arg().is_empty() {
+        set_alternate_file(old);
+    }
+    reovim_base::editor_globals::set_ex_no_reprint(true);
+}
+
+/// `:visual` on a line of `:global` in Ex mode: Normal mode runs until `Q` goes back to Ex mode.
+fn visit_in_normal_mode(e: &mut ExCommand<'_>) {
+    let mut first = true;
+    while let Some(line) = e.take_next_line() {
+        reovim_base::key_input::with(|keys| {
+            if !first {
+                keys.stuffed.append(b"\n");
             }
-            if !matches_command((*e).cmdidx, &[24, 25]) {
-                crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
-            }
-            let flags = if super::ex_cmds_retired::buf_hide(*r.buffer()) {
-                id(18)
-            } else {
-                0
-            } + if (*e).forceit != 0 { id(19) } else { 0 }
-                + if !old.is_null() { id(26) } else { 0 }
-                + if (*e).cmdidx == id(25) { id(27) } else { 0 }
-                + if (*e).cmdidx == id(24) { id(28) } else { 0 };
-            if super::ex_docmd_retired::do_ecmd(
-                0,
-                if (*e).cmdidx == id(23) {
-                    ptr::null_mut()
-                } else {
-                    (*e).arg
-                },
-                ptr::null_mut(),
-                e,
-                (*e).do_ecmd_lnum,
-                flags,
-                if old.is_null() {
-                    *r.window()
-                } else {
-                    ptr::null_mut()
-                },
-            ) == 0
-            {
-                if !old.is_null() {
-                    let hide = super::ex_cmds_retired::bufIsChanged(*r.buffer())
-                        && *field::<i32>(*r.buffer(), 2) <= 1;
-                    if !hide || super::ex_cmds_retired::buf_hide(*r.buffer()) {
-                        let mut cleanup =
-                            mem::MaybeUninit::<crate::ex_eval::cleanup::Cleanup>::uninit();
-                        super::ex_docmd_retired::enter_cleanup(cleanup.as_mut_ptr());
-                        win_close(
-                            *r.window(),
-                            !hide && !super::ex_cmds_retired::buf_hide(*r.buffer()),
-                            false,
-                        );
-                        super::ex_docmd_retired::leave_cleanup(cleanup.as_mut_ptr());
-                    }
-                }
-            } else if *editing_native::readonly() && *field::<i32>(*r.buffer(), 2) == 1 {
-                *field::<i32>(*r.buffer(), 5) = 1;
-            }
-            *editing_native::readonly() = readonly;
+            keys.stuffed.append(&line);
+        });
+        first = false;
+    }
+    let disabled = reovim_base::editor_globals::redrawing_disabled();
+    reovim_base::editor_globals::set_redrawing_disabled(0);
+    let wait = reovim_base::editor_globals::no_wait_return();
+    reovim_base::editor_globals::set_no_wait_return(0);
+    reovim_base::editor_globals::set_need_wait_return(false);
+    let scroll = reovim_base::editor_globals::msg_scroll();
+    reovim_base::editor_globals::set_msg_scroll(0);
+    crate::upcalls_ui::reovim_upcall_l6s_redraw_all_later(id(9));
+    reovim_base::editor_globals::set_pending_exmode_active(true);
+    super::ex_docmd_retired::normal_enter(false, true);
+    reovim_base::editor_globals::set_pending_exmode_active(false);
+    reovim_base::editor_globals::set_redrawing_disabled(disabled);
+    reovim_base::editor_globals::set_no_wait_return(wait);
+    reovim_base::editor_globals::set_msg_scroll(scroll);
+}
+
+fn edit_argument(
+    e: &mut ExCommand<'_>,
+    old: *mut c_void,
+    previous: Option<LiveWindow<'_>>,
+    force: i32,
+) {
+    let readonly = reovim_base::editor_globals::readonlymode();
+    if matches_command(e.cmdidx, &[12, 22]) {
+        reovim_base::editor_globals::set_readonlymode(true);
+    } else if e.cmdidx == id(23) {
+        reovim_base::editor_globals::set_readonlymode(false);
+    }
+    let edited = {
+        if !matches_command(e.cmdidx, &[24, 25]) {
+            super::ex_docmd_retired::setpcmark();
+        }
+        let flags = if frame::buf_hide(host::curbuf_live()) {
+            id(18)
         } else {
-            if !(*e).do_ecmd_cmd.is_null() {
-                crate::command::ex_docmd_retired::do_cmdline_cmd((*e).do_ecmd_cmd);
-            }
-            let invalid = *field::<i32>(*r.window(), 6);
-            super::ex_docmd_retired::check_arg_idx(*r.window());
-            if invalid != *field::<i32>(*r.window(), 6) {
-                crate::command::ex_docmd_retired::maketitle();
-            }
+            0
+        } + force
+            + if old.is_null() { 0 } else { id(26) }
+            + if e.cmdidx == id(25) { id(27) } else { 0 }
+            + if e.cmdidx == id(24) { id(28) } else { 0 };
+        let name = if e.cmdidx == id(23) {
+            None
+        } else {
+            Some(e.arg_cstr())
+        };
+        do_ecmd(0, name, None, Some(e), e.do_ecmd_lnum, flags, previous) != 0
+    };
+    if !edited {
+        if !old.is_null() {
+            close_failed_split();
         }
-        if !old.is_null()
-            && *(*e).arg != 0
-            && *r.window() != old
-            && crate::command::ex_docmd_retired::win_valid(old)
-            && *field::<*mut c_void>(old, 0) != *r.buffer()
-            && *b.modifier_flags() & id(29) == 0
-        {
-            *field::<i32>(old, 7) = read(*r.buffer(), 3, r);
-        }
-        *editing_native::no_reprint() = true;
+    } else if reovim_base::editor_globals::readonlymode()
+        && let Some(mut buffer) = host::curbuf_live_mut()
+        && buffer.read(buf::WINDOWS) == 1
+    {
+        buffer.write(buf::READONLY, 1);
+    }
+    reovim_base::editor_globals::set_readonlymode(readonly);
+}
+
+/// Closes the window a command opened for a file it could not edit.
+fn close_failed_split() {
+    let hide = host::is_buffer_changed(live_buffer()) && live_buffer().read(buf::WINDOWS) <= 1;
+    if !hide || frame::buf_hide(host::curbuf_live()) {
+        crate::ex_eval::cleanup::with_cleanup(|| {
+            frame::win_close(
+                host::curwin_live(),
+                !hide && !frame::buf_hide(host::curbuf_live()),
+                false,
+            );
+        });
+    }
+}
+
+/// Makes the current buffer the alternate file of `old`, unless `:keepalt` is used or `old` is
+/// gone, current, or shows the same buffer.
+fn set_alternate_file(old: *mut c_void) {
+    if cur_window() == old
+        || !crate::command::ex_docmd_retired::win_valid(old)
+        || super::buffer_commands::modifier_flags() & id(29) != 0
+    {
+        return;
+    }
+    if let Some(mut old) = LiveWindow::find(old).map(LiveWindow::to_mut)
+        && old.read(win::BUFFER) != cur_buffer()
+    {
+        old.write(win::ALT_FNUM, live_buffer().number());
     }
 }
 fn matches_command(command: i32, indices: &[usize]) -> bool {
     indices.iter().any(|i| command == id(*i))
 }
-/// # Safety
-/// Tab/window creation may trigger autocommands; alternate-buffer updates use live current state and validate the saved window.
-pub unsafe extern "C-unwind" fn reovim_ex_splitview(e: *mut Exarg) {
-    unsafe {
-        let r = &*normal_native::range();
-        let l = &*normal_native::lifecycle();
-        let b = &*l.buffers();
-        let _nav = &*l.navigation();
-        let alloc = (*(*r.lookup()).arguments()).allocation();
-        let old = *r.window();
-        let mut name = ptr::null_mut();
-        let tab = matches_command((*e).cmdidx, &[15, 30, 14]);
-        if crate::storage::buffer::bt_quickfix(*r.buffer()) && *b.modifier_tab() == 0 {
-            if (*e).cmdidx == id(20) {
-                (*e).cmdidx = id(13);
-            }
-            if (*e).cmdidx == id(21) {
-                (*e).cmdidx = id(16);
-            }
+pub(crate) fn reovim_ex_splitview(e: &mut ExCommand<'_>) {
+    let old = cur_window();
+    let tab = matches_command(e.cmdidx, &[15, 30, 14]);
+    if live_buffer().has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix)
+        && super::buffer_commands::modifier_tab() == 0
+    {
+        if e.cmdidx == id(20) {
+            e.set_cmdidx(id(13));
         }
-        'split: {
-            if matches_command((*e).cmdidx, &[31, 30]) {
-                if *super::ex_docmd_retired::get_findfunc() != 0 {
-                    name = reovim_findfunc_file(
-                        (*e).arg,
-                        string_len((*e).arg),
-                        if (*e).addr_count > 0 { (*e).line2 } else { 1 },
-                    );
-                } else {
-                    let mut file = ptr::null_mut();
-                    let mut search = ptr::null_mut();
-                    name = super::ex_docmd_retired::find_file_in_path(
-                        (*e).arg,
-                        string_len((*e).arg),
-                        id(10),
-                        1,
-                        *field(*r.buffer(), 4),
-                        &mut file,
-                        &mut search,
-                    );
-                    reovim_xfree(file.cast(), alloc);
-                    super::ex_docmd_retired::vim_findfile_cleanup(search);
-                }
-                if name.is_null() {
-                    break 'split;
-                }
-                (*e).arg = name;
-            }
-            if tab {
-                let after = if *b.modifier_tab() != 0 {
-                    *b.modifier_tab()
-                } else if (*e).addr_count == 0 {
-                    0
-                } else {
-                    (*e).line2 + 1
-                };
-                if !super::ex_docmd_retired::win_new_tabpage(after, (*e).arg, true, ptr::null_mut())
-                    .is_null()
-                {
-                    reovim_do_exedit(e, old);
-                    crate::autocmd::apply_autocmds(
-                        id(32),
-                        ptr::null(),
-                        ptr::null(),
-                        false,
-                        *r.buffer(),
-                    );
-                    if *r.window() != old
-                        && crate::command::ex_docmd_retired::win_valid(old)
-                        && *field::<*mut c_void>(old, 0) != *r.buffer()
-                        && *b.modifier_flags() & id(29) == 0
-                    {
-                        *field::<i32>(old, 7) = read(*r.buffer(), 3, r);
-                    }
-                }
-            } else if editing_native::split(
-                if (*e).addr_count > 0 { (*e).line2 } else { 0 },
-                if *(*e).cmd == b'v' { id(33) } else { 0 },
-            ) != 0
-            {
-                if *(*e).arg != 0 {
-                    *field::<i32>(*r.window(), 8) = 0;
-                    *field::<i32>(*r.window(), 9) = 0;
-                } else {
-                    super::ex_docmd_retired::do_check_scrollbind(false);
-                }
-                reovim_do_exedit(e, old);
-            }
+        if e.cmdidx == id(21) {
+            e.set_cmdidx(id(16));
         }
-        reovim_xfree(name.cast(), alloc);
     }
+    let open = if tab { open_in_tab } else { open_in_split };
+    if matches_command(e.cmdidx, &[31, 30]) {
+        if let Some(file) = find_command_file(e, 1) {
+            e.with_arg(&file, |e| open(e, old));
+        }
+    } else {
+        open(e, old);
+    }
+}
+
+fn open_in_tab(e: &mut ExCommand<'_>, old: *mut c_void) {
+    let after = if super::buffer_commands::modifier_tab() != 0 {
+        super::buffer_commands::modifier_tab()
+    } else if e.addr_count == 0 {
+        0
+    } else {
+        e.line2 + 1
+    };
+    let name = e.has_argument().then(|| e.arg_cstr());
+    if super::ex_docmd_retired::win_new_tabpage(after, name, true, None).is_none() {
+        return;
+    }
+    edit_command(e, old);
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(32)));
+    set_alternate_file(old);
+}
+
+fn open_in_split(e: &mut ExCommand<'_>, old: *mut c_void) {
+    let size = if e.addr_count > 0 { e.line2 } else { 0 };
+    let flags = if e.cmd().first() == Some(&b'v') {
+        id(33)
+    } else {
+        0
+    };
+    if editing_native::split(size, flags) == 0 {
+        return;
+    }
+    if !e.arg().is_empty() {
+        let mut current = host::curwin_live_mut().expect("curwin is non-null");
+        current.write(win::SCROLLBIND, 0);
+        current.write(win::CURSORBIND, 0);
+    } else {
+        super::ex_docmd_retired::do_check_scrollbind(false);
+    }
+    edit_command(e, old);
 }

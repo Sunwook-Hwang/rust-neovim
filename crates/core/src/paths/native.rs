@@ -1,276 +1,216 @@
 //! Path operations using the running editor's platform, options and allocator.
-use super::compare::reovim_path_with_extension;
-use super::directory::reovim_path_add_separator;
-use super::generate::reovim_path_generate;
-#[cfg(not(test))]
-use super::retired::isalpha;
-use super::retired::{
-    MAXPATHL, PATHSEP_STR, os_dirname, reovim_allocation_host, utf8proc_grapheme_break_stateful,
-};
-use super::wildcard::reovim_path_free_wild;
+use super::retired::{PATHSEP_BYTE, PLATFORM};
 
-#[repr(C)]
-pub struct NativePathHost(
-    u8,
-    #[cfg(test)] pub(super) u32,
-    #[cfg(test)] pub(super) super::Alpha,
-);
-
-pub fn native_paths() -> &'static NativePathHost {
-    &super::retired::reovim_native_path_host
-}
-
-pub unsafe fn path_tail(path: *const u8) -> *mut u8 {
-    unsafe { native_paths().tail(path) }
-}
-
-pub unsafe fn path_tail_with_sep(path: *mut u8) -> *mut u8 {
-    unsafe { native_paths().tail_with_sep(path) }
-}
+use core::ffi::CStr;
+use reovim_base::found_names::FoundNames;
+use std::ffi::CString;
 
 pub fn is_pathsep(c: i32) -> bool {
-    native_paths().is_pathsep(c)
+    super::separator(c, PLATFORM, false)
 }
 
-pub unsafe fn add_pathsep(path: *mut u8) -> bool {
-    unsafe { native_paths().add_pathsep(path) }
+pub fn is_pathsep_nocolon(c: i32) -> bool {
+    super::separator(c, PLATFORM, true)
 }
 
-pub unsafe fn after_pathsep(base: *const u8, end: *const u8) -> bool {
-    unsafe { native_paths().after_separator(base, end) }
+/// Adds a separator to the NUL-terminated path in `path` when it has none; `false` when it has no room.
+pub fn add_pathsep(path: &mut [u8]) -> bool {
+    super::directory::add_separator(path, PLATFORM, PATHSEP_BYTE)
 }
 
-pub unsafe fn full_name_save(path: *const u8, force: bool) -> *mut u8 {
-    unsafe { native_paths().full_name(path, force) }
+/// Whether the directory of the file `path` exists; true for a name without one.
+pub fn directory_exists(path: &CStr) -> bool {
+    use crate::filesystem::operations::{is_dir_bytes, tail_sep_offset};
+    let path = path.to_bytes();
+    let end = tail_sep_offset(path);
+    end == 0 || is_dir_bytes(&path[..end])
+}
+
+/// `name` in the directory `dir`, with a separator between the two where `dir` has none.
+pub fn join(dir: &CStr, name: &CStr) -> CString {
+    let path = concat(dir.to_bytes(), name.to_bytes(), true);
+    CString::new(path).expect("C strings hold no NUL")
+}
+
+/// `second` behind `first`; with `separator`, one stands between the two where `first` has none.
+pub fn concat(first: &[u8], second: &[u8], separator: bool) -> Vec<u8> {
+    super::directory::concat(first, second, separator, PLATFORM, PATHSEP_BYTE)
+}
+
+pub fn native_separator() -> u8 {
+    PATHSEP_BYTE
+}
+
+/// Shortens every directory of the NUL-terminated path in `path` to `trim` characters, in place.
+pub fn shorten_dir(path: &mut [u8], trim: i32) {
+    super::shorten_dir_text(path, trim, PLATFORM, crate::value::mbyte::arabic_shaping());
+}
+
+/// Shortens every directory of `path` to `trim` characters, in place, and gives the new length.
+pub fn shorten_dir_name(path: &mut [u8], trim: i32) -> usize {
+    super::shorten_dir_name(path, trim, PLATFORM, crate::value::mbyte::arabic_shaping())
+}
+
+/// The part of `full` after the directory `dir`, when it is in it.
+pub fn text_in_directory<'a>(full: &'a CStr, dir: &CStr) -> Option<&'a CStr> {
+    let start = super::search::offset_in_directory(full, dir, PLATFORM)?;
+    full.to_bytes_with_nul()
+        .get(start..)
+        .and_then(|rest| CStr::from_bytes_with_nul(rest).ok())
+}
+
+pub fn adjust_slashes(_path: *mut u8) {}
+
+/// Adjusts path separators in `bytes` in place on platforms that rewrite slashes (`slash_adjust`).
+pub fn adjust_slashes_bytes(_bytes: &mut [u8]) {
+    #[cfg(windows)]
+    {
+        if _bytes.len() > 2 && _bytes[0] == b'`' && _bytes[_bytes.len() - 1] == b'`' {
+            return;
+        }
+        if _bytes.windows(3).any(|w| w == b"://") {
+            return;
+        }
+        let normal = PATHSEP_BYTE;
+        let opposite = if normal == b'\\' { b'/' } else { b'\\' };
+        for b in _bytes {
+            if *b == opposite {
+                *b = normal;
+            }
+        }
+    }
+}
+
+pub fn backslash_filenames() -> bool {
+    PLATFORM & super::BACKSLASH != 0
+}
+
+pub fn separator_byte() -> u8 {
+    PATHSEP_BYTE
+}
+
+/// Appends `tail` to the NUL-terminated path in `path`, with a separator between the two; `false`
+/// when it has no room.
+pub fn append(path: &mut [u8], tail: &[u8]) -> bool {
+    let used = super::text_len(path);
+    super::append_bytes(path, used, tail, PLATFORM, &[PATHSEP_BYTE]) != 0
+}
+
+/// The name of the program in the command line `invocation`, without its directory and arguments.
+pub fn invocation_tail(invocation: &[u8]) -> &[u8] {
+    &invocation[super::retired::invocation_range(invocation)]
+}
+
+/// The full name of `name`, or `name` when it cannot be made; `force` also resolves a full name again.
+pub fn full_name_text(name: &CStr, force: bool) -> CString {
+    CString::from_vec_with_nul(super::resolve::save_full_name_bytes(name, force, PLATFORM))
+        .expect("one NUL ends the name")
+}
+
+/// Writes the full name of `name` to `buf`, with its NUL, or `name` when it cannot be made.
+pub fn write_full_name(name: &CStr, buf: &mut [u8]) {
+    super::resolve::full_name_into(name, buf, false, PLATFORM);
+}
+
+/// Writes the full name of `name` to `buf`, returning `true` when full resolution succeeded (`OK`).
+pub fn try_write_full_name(name: &CStr, buf: &mut [u8]) -> bool {
+    super::resolve::full_name_into(name, buf, false, PLATFORM) == 1
+}
+
+/// The name by which a buffer knows the file `name`.
+pub fn fix_name_text(name: &CStr) -> CString {
+    super::resolve::fix_name(name, PLATFORM)
+}
+
+/// nvim's `path_full_compare()`, see [`super::identity::full_compare`].
+pub fn full_compare(a: &CStr, b: &CStr, check_name: bool, expand: bool) -> i32 {
+    super::identity::full_compare(a, b, check_name, expand, PLATFORM)
+}
+
+/// The names that `patterns` expand to, with `'wildignore'` and `'suffixes'`.
+pub fn expand_wildcards(patterns: &[&CStr], flags: i32) -> Option<FoundNames> {
+    super::expand::expand_wildcards(patterns, flags, PLATFORM)
+}
+
+/// As [`expand_wildcards`] for one pattern that may start with `%`, `#` or `<cword>` and the like.
+pub fn expand_wildcards_eval(pattern: &CStr, flags: i32) -> Option<FoundNames> {
+    super::expand::expand_eval(pattern, flags, PLATFORM)
+}
+
+/// How two file names compare, with the rules of this system for case and separators.
+pub fn compare_names(first: &[u8], second: &[u8]) -> i32 {
+    super::compare::fnamecmp(first, second, PLATFORM)
+}
+
+/// Whether two file names are equal, with the rules of this system for case and separators.
+pub fn same_name(first: &CStr, second: &CStr) -> bool {
+    compare_names(first.to_bytes(), second.to_bytes()) == 0
+}
+
+/// Whether two paths are equal; the kind of separator and one at the end do not count.
+pub fn same_path(first: &CStr, second: &CStr) -> bool {
+    super::compare::path_compare(first, second, -1, PLATFORM) == 0
+}
+
+/// The names that `patterns` expand to, whatever `'wildignore'` and `'suffixes'` say.
+pub fn gen_expand_wildcards(patterns: &[&CStr], flags: i32) -> Option<FoundNames> {
+    super::generate::generate(patterns, flags, PLATFORM)
+}
+
+/// Whether the file `name` ends with one of the suffixes that `option` (`'suffixes'`) lists.
+pub fn has_listed_suffix(name: &[u8], option: &[u8]) -> bool {
+    super::compare::has_listed_suffix(name, option, PLATFORM)
+}
+
+pub fn is_separator(byte: u8) -> bool {
+    is_pathsep(i32::from(byte))
+}
+
+pub fn is_separator_no_colon(byte: u8) -> bool {
+    is_pathsep_nocolon(i32::from(byte))
+}
+
+/// Compares at most `len` bytes of two file names, with the rules of this system.
+pub fn fnamencmp(a: &CStr, b: &CStr, len: usize) -> i32 {
+    super::compare::fnamencmp(a.to_bytes(), b.to_bytes(), len, PLATFORM)
+}
+
+/// Whether two parts of file names, of the same length, are the same name.
+pub fn same_name_part(first: &[u8], second: &[u8]) -> bool {
+    super::compare::fnamencmp(first, second, second.len(), PLATFORM) == 0
+}
+
+/// Returns the byte slice after the last path separator in `path` (matching POSIX/platform rules).
+pub fn path_tail_slice(path: &[u8]) -> &[u8] {
+    match path.iter().rposition(|&b| is_separator(b)) {
+        Some(idx) => &path[idx + 1..],
+        None => path,
+    }
+}
+
+/// Returns true when `offset` is immediately preceded by a path separator in `path`.
+pub fn is_after_pathsep_slice(path: &[u8], offset: usize) -> bool {
+    offset > 0 && offset <= path.len() && is_separator(path[offset - 1])
 }
 
 #[cfg(test)]
-pub(crate) struct TestPaths {
-    host: NativePathHost,
-}
+mod tests {
+    use super::{is_after_pathsep_slice, is_separator, path_tail_slice};
 
-#[cfg(test)]
-impl core::ops::Deref for TestPaths {
-    type Target = NativePathHost;
+    #[test]
+    fn path_tail_and_after_pathsep_handle_empty_root_and_nested_paths() {
+        assert_eq!(path_tail_slice(b""), b"");
+        assert_eq!(path_tail_slice(b"file.rs"), b"file.rs");
+        assert_eq!(path_tail_slice(b"/usr/local/bin/rvi"), b"rvi");
+        assert_eq!(path_tail_slice(b"/usr/local/"), b"");
+        assert_eq!(path_tail_slice(b"/"), b"");
 
-    fn deref(&self) -> &Self::Target {
-        &self.host
-    }
-}
-
-impl NativePathHost {
-    pub(super) const fn new() -> Self {
-        Self(
-            0,
-            #[cfg(test)]
-            super::retired::PLATFORM,
-            #[cfg(test)]
-            super::retired::isalpha,
-        )
-    }
-    #[inline(always)]
-    fn platform(&self) -> u32 {
-        #[cfg(test)]
-        {
-            self.1
-        }
-        #[cfg(not(test))]
-        {
-            super::retired::PLATFORM
-        }
-    }
-    fn alpha(&self) -> super::Alpha {
-        #[cfg(test)]
-        {
-            self.2
-        }
-        #[cfg(not(test))]
-        {
-            isalpha
-        }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn for_test(platform: u32, alpha: super::Alpha) -> TestPaths {
-        TestPaths {
-            host: Self(0, platform, alpha),
-        }
-    }
-    pub(crate) unsafe fn directory_exists(&self, path: *mut u8) -> bool {
-        unsafe {
-            super::directory::reovim_path_directory_exists(
-                path,
-                self.platform(),
-                self.alpha(),
-                crate::filesystem::reovim_os_isdir,
-            )
-        }
-    }
-    pub(crate) unsafe fn native_separator(&self) -> u8 {
-        unsafe { *PATHSEP_STR }
-    }
-
-    pub(crate) unsafe fn full_into(&self, name: *const u8, dst: *mut u8, capacity: usize) -> i32 {
-        unsafe {
-            super::resolve::reovim_path_full_name(name, dst, capacity, false, self.platform())
-        }
-    }
-    pub(crate) unsafe fn after_separator(&self, base: *const u8, end: *const u8) -> bool {
-        unsafe { super::reovim_path_after_separator(base, end, self.platform()) != 0 }
-    }
-
-    pub unsafe fn cwd(&self, buf: *mut u8, len: usize) -> i32 {
-        unsafe { os_dirname(buf, len) }
-    }
-    pub unsafe fn is_absolute(&self, name: *const u8) -> bool {
-        unsafe { super::absolute(name, self.platform()) }
-    }
-    pub unsafe fn is_abs_name(&self, name: *const u8) -> bool {
-        unsafe { super::reovim_path_abs_name(name, self.platform()) }
-    }
-    pub unsafe fn next_component(&self, name: *const u8) -> *const u8 {
-        unsafe { super::reovim_path_next(name, self.platform()) }
-    }
-    pub unsafe fn shorten_dir(&self, path: *mut u8, trim: i32) {
-        unsafe {
-            let _mb = &*(*crate::host_tables::option()).mbyte();
-            super::reovim_path_shorten_dir(
-                path,
-                trim,
-                self.platform(),
-                self.alpha(),
-                utf8proc_grapheme_break_stateful,
-                crate::value::mbyte::MbyteHost::arabic_shaping(),
-            );
-        }
-    }
-    pub unsafe fn adjust_slashes(&self, _path: *mut u8) {}
-    pub unsafe fn shorten(&self, full: *mut u8, dir: *mut u8) -> *mut u8 {
-        unsafe {
-            super::shorten(full, dir, self.platform(), self.alpha(), |a, b, n| {
-                super::compare::reovim_path_fnamencmp(a, b, n, self.platform())
-            })
-        }
-    }
-
-    pub fn backslash_filenames(&self) -> bool {
-        self.platform() & super::BACKSLASH != 0
-    }
-
-    pub unsafe fn tail(&self, path: *const u8) -> *mut u8 {
-        unsafe { super::reovim_path_tail(path, self.platform(), self.alpha()) }
-    }
-
-    pub(crate) unsafe fn tail_with_sep(&self, path: *mut u8) -> *mut u8 {
-        unsafe { super::reovim_path_tail_sep(path, self.platform(), self.alpha()) }
-    }
-
-    pub fn separator_byte(&self) -> u8 {
-        unsafe { *PATHSEP_STR }
-    }
-    pub unsafe fn append(&self, name: *mut u8, tail: *const u8, max: usize) -> i32 {
-        unsafe { super::reovim_path_append(name, tail, max, self.platform(), PATHSEP_STR) }
-    }
-
-    pub unsafe fn fix_name(&self, name: *const u8) -> *mut u8 {
-        unsafe { super::resolve::reovim_path_fix_name(name, self.platform()) }
-    }
-
-    pub unsafe fn expand_wildcards(
-        &self,
-        count: i32,
-        patterns: *mut *mut u8,
-        num: *mut i32,
-        files: *mut *mut *mut u8,
-        flags: i32,
-    ) -> i32 {
-        unsafe {
-            super::expand::reovim_path_expand_wildcards(
-                count,
-                patterns,
-                num,
-                files,
-                flags,
-                self.platform(),
-            )
-        }
-    }
-
-    pub unsafe fn full_name(&self, name: *const u8, force: bool) -> *mut u8 {
-        unsafe { super::resolve::reovim_path_save_full_name(name, force, self.platform()) }
-    }
-
-    pub unsafe fn fnamecmp(&self, first: *const u8, second: *const u8) -> i32 {
-        unsafe { super::compare::reovim_path_fnamecmp(first, second, self.platform()) }
-    }
-
-    // Output storage and names follow gen_expand_wildcards/FreeWild ownership.
-    pub unsafe extern "C-unwind" fn gen_expand_wildcards(
-        &self,
-        count: i32,
-        patterns: *mut *mut u8,
-        num: *mut i32,
-        files: *mut *mut *mut u8,
-        flags: i32,
-    ) -> i32 {
-        unsafe { reovim_path_generate(count, patterns, num, files, flags, self.platform()) }
-    }
-
-    pub unsafe extern "C" fn free_wild(&self, count: i32, files: *mut *mut u8) {
-        unsafe { reovim_path_free_wild(count, files, &raw const reovim_allocation_host) }
-    }
-
-    pub unsafe extern "C" fn path_with_extension(
-        &self,
-        path: *const u8,
-        extension: *const u8,
-    ) -> bool {
-        unsafe { reovim_path_with_extension(path, extension) }
-    }
-
-    pub unsafe extern "C" fn add_pathsep(&self, path: *mut u8) -> bool {
-        unsafe { reovim_path_add_separator(path, MAXPATHL, self.platform(), *PATHSEP_STR as _) }
-    }
-    pub(crate) fn is_pathsep(&self, c: i32) -> bool {
-        super::separator(c, self.platform(), false)
-    }
-    pub(crate) fn is_pathsep_nocolon(&self, c: i32) -> bool {
-        super::separator(c, self.platform(), true)
-    }
-    pub fn is_separator(&self, byte: u8) -> bool {
-        self.is_pathsep(i32::from(byte))
-    }
-    pub unsafe fn past_head(&self, path: *const u8) -> *mut u8 {
-        unsafe { super::reovim_path_past_head(path, self.platform(), self.alpha()) }
-    }
-    pub fn is_separator_no_colon(&self, byte: u8) -> bool {
-        self.is_pathsep_nocolon(i32::from(byte))
-    }
-    pub unsafe fn character_len(&self, path: *const u8) -> usize {
-        unsafe {
-            let _mb = &*(*crate::host_tables::option()).mbyte();
-            crate::grapheme::reovim_cluster_len(
-                path,
-                0,
-                false,
-                utf8proc_grapheme_break_stateful,
-                crate::value::mbyte::MbyteHost::arabic_shaping(),
-            ) as usize
-        }
-    }
-    pub unsafe fn fnamencmp(&self, a: *const u8, b: *const u8, n: usize) -> i32 {
-        unsafe { super::compare::reovim_path_fnamencmp(a, b, n, self.platform()) }
-    }
-    pub unsafe fn concat_fnames(&self, a: *const u8, b: *const u8) -> *mut u8 {
-        unsafe {
-            super::directory::reovim_path_concat(
-                a,
-                b,
-                true,
-                self.platform(),
-                *PATHSEP_STR as _,
-                &raw const reovim_allocation_host,
-            )
-        }
+        assert!(!is_after_pathsep_slice(b"", 0));
+        assert!(!is_after_pathsep_slice(b"/abc", 0));
+        assert!(is_after_pathsep_slice(b"/abc", 1));
+        assert!(!is_after_pathsep_slice(b"/abc", 2));
+        assert!(is_after_pathsep_slice(b"dir/", 4));
+        assert!(!is_after_pathsep_slice(b"dir/", 5));
+        assert!(is_separator(b'/'));
     }
 }

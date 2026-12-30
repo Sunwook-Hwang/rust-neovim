@@ -1,266 +1,284 @@
 //! Discovery of the runtime installation and executable search paths.
-use super::access::{reovim_os_getenv, reovim_os_getenv_noalloc, reovim_os_setenv, striequal};
-use crate::allocation::{xfree, xmalloc, xmemdupz, xstrdup};
-use crate::decoration_provider::reovim_message_core_host;
-use crate::filesystem::{reovim_os_isdir as os_isdir, reovim_os_path_exists as os_path_exists};
-use crate::message::reovim_internal_error;
-use crate::paths::{after_pathsep, native_paths, path_tail, path_tail_with_sep};
-use crate::text::{length, reovim_text_strlcpy};
-use core::{ffi::CStr, ptr};
+use super::access::getenv_bytes;
+use crate::filesystem::os_isdir;
+use crate::paths::native::{
+    is_after_pathsep_slice, is_separator, native_separator, path_tail_slice,
+};
+use core::ffi::CStr;
+use reovim_base::paths::{HOST_PATH_FLAGS, append_bytes, tail_sep_bytes, tail_start_offset};
+use std::ffi::CString;
 
 const VV_PROGPATH: i32 = 60;
 const MAXPATHL: usize = 4096;
-const RUNTIME_DIRNAME: &CStr = c"runtime";
+const RUNTIME_DIRNAME: &[u8] = b"runtime";
 #[cfg(windows)]
 const ENV_SEPCHAR: u8 = b';';
 #[cfg(not(windows))]
 #[allow(dead_code)]
 const ENV_SEPCHAR: u8 = b':';
 
-unsafe fn reovim_vim_runtime_dir(dir: *const u8) -> *mut u8 {
-    unsafe {
-        if dir.is_null() || *dir == 0 {
-            return ptr::null_mut();
+/// Pure Safe Rust replacement for `reovim_remove_tail`: strips trailing `<dir>/` component if matched.
+fn remove_path_tail(
+    path: &[u8],
+    end: usize,
+    dir: &[u8],
+    is_sep: impl Fn(u8) -> bool,
+    eq_fn: impl Fn(&[u8], &[u8]) -> bool,
+) -> usize {
+    let len = dir.len();
+    if end > len {
+        let start = end - (len + 1);
+        if eq_fn(&path[start..start + len], dir) && (start == 0 || is_sep(path[start - 1])) {
+            return start;
         }
-        let path = native_paths().concat_fnames(dir, RUNTIME_DIRNAME.as_ptr().cast());
-        if os_isdir(path) {
-            return path;
+    }
+    end
+}
+
+/// Pure Safe Rust `PATH` builder for `os_setenv_append_path`. Returns a NUL-terminated `Vec<u8>`.
+#[allow(dead_code)]
+fn append_env_path(
+    existing: Option<&[u8]>,
+    dir: &[u8],
+    sep: u8,
+    maximum: usize,
+) -> Option<Vec<u8>> {
+    let n = existing.map_or(0, <[u8]>::len);
+    let total = n.checked_add(dir.len())?.checked_add(2)?;
+    if total >= maximum {
+        return None;
+    }
+    let mut joined = Vec::with_capacity(total);
+    if let Some(old) = existing
+        && !old.is_empty()
+    {
+        joined.extend_from_slice(old);
+        if old[old.len() - 1] != sep {
+            joined.push(sep);
         }
-        xfree(path.cast());
-        ptr::null_mut()
+    }
+    joined.extend_from_slice(dir);
+    joined.push(0);
+    Some(joined)
+}
+
+fn path_from_bytes(bytes: &[u8]) -> Option<std::path::PathBuf> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(std::path::PathBuf::from(std::ffi::OsStr::from_bytes(bytes)))
+    }
+    #[cfg(not(unix))]
+    {
+        core::str::from_utf8(bytes)
+            .ok()
+            .map(std::path::PathBuf::from)
     }
 }
 
-unsafe fn reovim_remove_tail(path: *mut u8, end: *mut u8, dir: *const u8) -> *mut u8 {
-    unsafe {
-        let len = length(dir);
-        if end.offset_from_unsigned(path) > len {
-            let start = end.sub(len + 1);
-            if native_paths().fnamencmp(start, dir, len) == 0
-                && (start == path || after_pathsep(path, start))
-            {
-                return start;
-            }
-        }
-        end
+fn path_to_bytes(path: &std::path::Path) -> Option<Vec<u8>> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        Some(path.as_os_str().as_bytes().to_vec())
+    }
+    #[cfg(not(unix))]
+    {
+        path.to_str().map(|s| s.as_bytes().to_vec())
     }
 }
 
-pub unsafe extern "C" fn reovim_vim_get_prefix_from_exepath(out: *mut u8) {
-    unsafe {
-        reovim_text_strlcpy(
-            out,
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
-            MAXPATHL,
-        );
-        *path_tail_with_sep(out) = 0;
-        *path_tail(out) = 0;
+fn vim_runtime_dir_bytes(dir: &[u8]) -> Option<Vec<u8>> {
+    if dir.is_empty() {
+        return None;
     }
+    let joined = path_from_bytes(dir)?.join("runtime");
+    joined.is_dir().then(|| path_to_bytes(&joined)).flatten()
 }
 
-unsafe fn is_complete_runtime_dir(dir: *const u8) -> bool {
-    unsafe {
-        if !os_isdir(dir) {
-            return false;
-        }
-        let syntax = native_paths().concat_fnames(dir, c"syntax/syntax.vim".as_ptr().cast());
-        let has_syntax = os_path_exists(syntax);
-        xfree(syntax.cast());
-        if !has_syntax {
-            return false;
-        }
-        let lua_dir = native_paths().concat_fnames(dir, c"lua".as_ptr().cast());
-        let has_lua = os_isdir(lua_dir);
-        xfree(lua_dir.cast());
-        has_lua
-    }
+fn prefix_from_exepath(progpath: &[u8]) -> &[u8] {
+    let clamped = &progpath[..progpath.len().min(MAXPATHL - 1)];
+    let tail_sep_len = tail_sep_bytes(clamped, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic()).len();
+    let without_exe = &clamped[..clamped.len() - tail_sep_len];
+    let prefix_len = tail_start_offset(without_exe, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic());
+    &without_exe[..prefix_len]
 }
 
-unsafe fn installed_path(runtime: bool) -> *mut u8 {
-    unsafe {
-        let p_hf = *(&raw const crate::startup::globals_retired::p_hf).cast::<*mut u8>();
-        let use_help = !p_hf.is_null() && super::strchr(p_hf, i32::from(b'$')).is_null();
-        let mut exe;
-        let path = if use_help {
-            p_hf
-        } else {
-            exe = vec![0; MAXPATHL];
-            reovim_vim_get_prefix_from_exepath(exe.as_mut_ptr());
-            if native_paths().append(
-                exe.as_mut_ptr(),
-                c"share/nvim/runtime/".as_ptr().cast(),
-                MAXPATHL,
-            ) != 1
-            {
-                return ptr::null_mut();
-            }
-            exe.as_mut_ptr()
-        };
-        let mut end = path_tail(path);
-        if use_help {
-            end = reovim_remove_tail(path, end, c"doc".as_ptr().cast());
-        }
-        if !runtime {
-            end = reovim_remove_tail(path, end, RUNTIME_DIRNAME.as_ptr().cast());
-        }
-        if end > path && after_pathsep(path, end) {
-            end = end.sub(1);
-        }
-        let candidate = xmemdupz(path.cast(), end.offset_from_unsigned(path)).cast();
-        if os_isdir(candidate) {
-            return candidate;
-        }
-        xfree(candidate.cast());
-        if !use_help {
-            // Fallback for staged snapshots (`<prefix>/bin/nvim` + `<prefix>/runtime`) so the
-            // native binary can run directly without a `/bin/sh` wrapper exporting `VIMRUNTIME`.
-            let mut prefix = vec![0; MAXPATHL];
-            reovim_vim_get_prefix_from_exepath(prefix.as_mut_ptr());
-            let fallback = reovim_vim_runtime_dir(prefix.as_mut_ptr());
-            if !fallback.is_null() {
-                if !is_complete_runtime_dir(fallback) {
-                    xfree(fallback.cast());
-                    return ptr::null_mut();
-                }
-                if runtime {
-                    return fallback;
-                }
-                xfree(fallback.cast());
-                let mut end = path_tail(prefix.as_mut_ptr());
-                if end > prefix.as_mut_ptr() && after_pathsep(prefix.as_mut_ptr(), end) {
-                    end = end.sub(1);
-                }
-                return xmemdupz(
-                    prefix.as_ptr().cast(),
-                    end.offset_from_unsigned(prefix.as_ptr()),
-                )
-                .cast();
-            }
-        }
-        ptr::null_mut()
-    }
+/// The directory above that of the running program, with the separator at its end.
+pub fn exepath_prefix() -> Vec<u8> {
+    let progpath = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(VV_PROGPATH);
+    prefix_from_exepath(progpath.to_bytes()).to_vec()
 }
 
-pub unsafe extern "C" fn reovim_vim_getenv(name: *const u8) -> *mut u8 {
-    unsafe {
-        debug_assert_ne!(
-            *crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_str(VV_PROGPATH),
-            0
-        );
-        let key = CStr::from_ptr(name.cast());
-        #[cfg(windows)]
-        if key == c"HOME" {
-            return xstrdup(super::expand::reovim_env_homedir);
+fn is_complete_runtime_dir(dir: &[u8]) -> bool {
+    let Some(path) = path_from_bytes(dir) else {
+        return false;
+    };
+    path.is_dir() && path.join("syntax/syntax.vim").exists() && path.join("lua").is_dir()
+}
+
+fn installed_path(runtime: bool, progpath: &[u8]) -> Option<Vec<u8>> {
+    let helpfile = reovim_base::option_values::HELPFILE.read();
+    let use_help = reovim_base::option_values::HELPFILE.is_initialized()
+        && !helpfile.to_bytes().contains(&b'$');
+    let mut exe;
+    let path_bytes: &[u8] = if use_help {
+        helpfile.to_bytes()
+    } else {
+        let prefix = prefix_from_exepath(progpath);
+        exe = vec![0u8; MAXPATHL];
+        exe[..prefix.len()].copy_from_slice(prefix);
+        let sep = [native_separator()];
+        if append_bytes(
+            &mut exe,
+            prefix.len(),
+            b"share/nvim/runtime/",
+            HOST_PATH_FLAGS,
+            &sep,
+        ) != 1
+        {
+            return None;
         }
-        let env = reovim_os_getenv(name);
-        if !env.is_null() {
-            return env;
-        }
-        let runtime = key == c"VIMRUNTIME";
-        if !runtime && key != c"VIM" {
-            return ptr::null_mut();
-        }
-        let default_vim_dir =
-            *(&raw const crate::startup::globals_retired::default_vim_dir).cast::<*mut u8>();
-        let default_vimruntime_dir =
-            *(&raw const crate::startup::globals_retired::default_vimruntime_dir).cast::<*mut u8>();
-        let mut path = ptr::null_mut();
-        if runtime && *default_vimruntime_dir == 0 {
-            let dir = reovim_os_getenv(c"VIM".as_ptr().cast());
-            if !dir.is_null() {
-                path = reovim_vim_runtime_dir(dir);
-                if path.is_null() {
-                    path = dir;
-                } else {
-                    xfree(dir.cast());
-                }
+        CStr::from_bytes_until_nul(&exe).map_or(&[], CStr::to_bytes)
+    };
+    let tail_len = path_tail_slice(path_bytes).len();
+    let mut end = path_bytes.len().saturating_sub(tail_len);
+    let ic = reovim_base::option_values::FILEIGNORECASE.get();
+    let cmp = |a: &[u8], b: &[u8]| (ic && a.eq_ignore_ascii_case(b)) || a == b;
+    if use_help {
+        end = remove_path_tail(path_bytes, end, b"doc", is_separator, cmp);
+    }
+    if !runtime {
+        end = remove_path_tail(path_bytes, end, RUNTIME_DIRNAME, is_separator, cmp);
+    }
+    if end > 0 && is_after_pathsep_slice(path_bytes, end) {
+        end -= 1;
+    }
+    let mut candidate_z = Vec::with_capacity(end + 1);
+    candidate_z.extend_from_slice(&path_bytes[..end]);
+    candidate_z.push(0);
+    if CStr::from_bytes_until_nul(&candidate_z).is_ok_and(os_isdir) {
+        return Some(path_bytes[..end].to_vec());
+    }
+    if !use_help {
+        // Fallback for staged snapshots (`<prefix>/bin/nvim` + `<prefix>/runtime`) so the
+        // native binary can run directly without a `/bin/sh` wrapper exporting `VIMRUNTIME`.
+        let prefix_bytes = prefix_from_exepath(progpath);
+        if let Some(fallback) = vim_runtime_dir_bytes(prefix_bytes) {
+            if !is_complete_runtime_dir(&fallback) {
+                return None;
             }
-        }
-        if path.is_null() {
-            path = installed_path(runtime);
-        }
-        if path.is_null() && runtime {
-            if *default_vimruntime_dir != 0 {
-                path = xstrdup(default_vimruntime_dir);
-            } else if *default_vim_dir != 0 {
-                path = reovim_vim_runtime_dir(default_vim_dir);
-                if path.is_null() {
-                    path = xstrdup(default_vim_dir);
-                }
-            }
-        }
-        if !path.is_null() {
-            reovim_os_setenv(name, path, 1);
             if runtime {
-                *(&raw mut crate::startup::globals_retired::didset_vimruntime).cast::<bool>() =
-                    true;
-            } else {
-                *(&raw mut crate::startup::globals_retired::didset_vim).cast::<bool>() = true;
+                return Some(fallback);
             }
+            let mut pend =
+                tail_start_offset(prefix_bytes, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic());
+            if pend > 0 && is_after_pathsep_slice(prefix_bytes, pend) {
+                pend -= 1;
+            }
+            return Some(prefix_bytes[..pend].to_vec());
         }
-        path
     }
+    None
 }
 
-#[allow(dead_code)]
-pub unsafe extern "C" fn os_setenv_append_path(name: *const u8) -> bool {
-    unsafe {
-        let scratch = (&raw mut crate::startup::globals_retired::os_buf).cast::<u8>();
-        let size = MAXPATHL;
-        let sep = ENV_SEPCHAR;
-        if !native_paths().is_absolute(name) {
-            reovim_internal_error(
-                c"os_setenv_append_path()".as_ptr().cast(),
-                &raw const reovim_message_core_host,
-            );
-            return false;
-        }
-        let dirlen = path_tail_with_sep(name.cast_mut()).offset_from_unsigned(name);
-        if dirlen >= size {
-            return false;
-        }
-        ptr::copy_nonoverlapping(name, scratch, dirlen);
-        *scratch.add(dirlen) = 0;
-        let old = reovim_os_getenv(c"PATH".as_ptr().cast());
-        let n = if old.is_null() { 0 } else { length(old) };
-        let total = n + dirlen + 2;
-        let maximum = if cfg!(windows) {
-            8192
+/// The value of the environment variable `name`. $VIM and $VIMRUNTIME are found and set when they have none.
+pub fn vim_getenv(name: &CStr) -> Option<Vec<u8>> {
+    debug_assert!(!crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(VV_PROGPATH).is_empty());
+    #[cfg(windows)]
+    if name == c"HOME" {
+        return super::expand::homedir_bytes();
+    }
+    if let Some(value) = getenv_bytes(name) {
+        return Some(value);
+    }
+    let runtime = name == c"VIMRUNTIME";
+    if !runtime && name != c"VIM" {
+        return None;
+    }
+    let default_vim_dir = reovim_base::editor_globals::DEFAULT_VIM_DIR.to_bytes();
+    let default_vimruntime_dir = reovim_base::editor_globals::DEFAULT_VIMRUNTIME_DIR.to_bytes();
+    let from_vim = || {
+        let dir = (runtime && default_vimruntime_dir.is_empty())
+            .then(|| getenv_bytes(c"VIM"))
+            .flatten()?;
+        Some(vim_runtime_dir_bytes(&dir).unwrap_or(dir))
+    };
+    let from_program = || {
+        let progpath = crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(VV_PROGPATH);
+        installed_path(runtime, progpath.to_bytes())
+    };
+    let from_build = || {
+        if !runtime {
+            None
+        } else if !default_vimruntime_dir.is_empty() {
+            Some(default_vimruntime_dir.to_vec())
         } else {
-            i32::MAX as usize
-        };
-        if total < maximum {
-            let joined: *mut u8 = xmalloc(total).cast();
-            let mut offset = n;
-            if n > 0 {
-                ptr::copy_nonoverlapping(old, joined, n);
-                if *old.add(n - 1) != sep {
-                    *joined.add(n) = sep;
-                    offset += 1;
-                }
-            }
-            ptr::copy_nonoverlapping(scratch, joined.add(offset), dirlen + 1);
-            reovim_os_setenv(c"PATH".as_ptr().cast(), joined, 1);
-            xfree(joined.cast());
+            vim_runtime_dir_bytes(default_vim_dir)
+                .or_else(|| (!default_vim_dir.is_empty()).then(|| default_vim_dir.to_vec()))
         }
-        xfree(old.cast());
-        total < maximum
+    };
+    let path = from_vim().or_else(from_program).or_else(from_build)?;
+    super::access::os_setenv(
+        name,
+        &CString::new(path.as_slice()).unwrap_or_default(),
+        true,
+    );
+    if runtime {
+        reovim_base::editor_globals::set_didset_vimruntime(true);
+    } else {
+        reovim_base::editor_globals::set_didset_vim(true);
     }
+    Some(path)
 }
 
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_os_shell_is_cmdexe(shell: *const u8) -> bool {
-    unsafe {
-        if *shell == 0 {
-            return false;
-        }
-        let command = c"cmd.exe".as_ptr().cast();
-        if striequal(shell, c"$COMSPEC".as_ptr().cast()) {
-            let comspec = reovim_os_getenv_noalloc(c"COMSPEC".as_ptr().cast());
-            return striequal(command, path_tail(comspec));
-        }
-        striequal(shell, command)
-            || striequal(shell, c"cmd".as_ptr().cast())
-            || striequal(command, path_tail(shell))
+#[cfg(test)]
+mod tests {
+    use super::{append_env_path, prefix_from_exepath, remove_path_tail};
+
+    #[test]
+    fn prefix_from_exepath_strips_binary_and_parent_dir() {
+        assert_eq!(prefix_from_exepath(b"/usr/local/bin/nvim"), b"/usr/local/");
+        assert_eq!(
+            prefix_from_exepath(b"/usr/local//bin//nvim"),
+            b"/usr/local//"
+        );
+        assert_eq!(prefix_from_exepath(b"/nvim"), b"/");
+        assert_eq!(prefix_from_exepath(b"nvim"), b"");
+    }
+
+    #[test]
+    fn remove_path_tail_strips_matching_directory_component() {
+        let p = b"/usr/share/nvim/runtime/doc/help.txt";
+        let end = b"/usr/share/nvim/runtime/doc/".len();
+        let after_doc = remove_path_tail(p, end, b"doc", |b| b == b'/', |a, b| a == b);
+        assert_eq!(&p[..after_doc], b"/usr/share/nvim/runtime/");
+        let after_rt = remove_path_tail(p, after_doc, b"runtime", |b| b == b'/', |a, b| a == b);
+        assert_eq!(&p[..after_rt], b"/usr/share/nvim/");
+        // Non-matching component leaves end unchanged.
+        assert_eq!(
+            remove_path_tail(p, after_rt, b"other", |b| b == b'/', |a, b| a == b),
+            after_rt
+        );
+    }
+
+    #[test]
+    fn append_env_path_handles_empty_existing_separator_and_limit() {
+        assert_eq!(
+            append_env_path(None, b"/bin", b':', 64),
+            Some(b"/bin\0".to_vec())
+        );
+        assert_eq!(
+            append_env_path(Some(b"/usr/bin"), b"/opt/bin", b':', 64),
+            Some(b"/usr/bin:/opt/bin\0".to_vec())
+        );
+        assert_eq!(
+            append_env_path(Some(b"/usr/bin:"), b"/opt/bin", b':', 64),
+            Some(b"/usr/bin:/opt/bin\0".to_vec())
+        );
+        assert_eq!(
+            append_env_path(Some(b"/usr/bin"), b"/opt/bin", b':', 10),
+            None
+        );
     }
 }

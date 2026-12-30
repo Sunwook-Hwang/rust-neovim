@@ -7,93 +7,100 @@ use reovim_state::upcalls_features as decls;
 macro_rules! check_upcall_feat {
     ($name:ident, ($($arg:ty),* $(,)?) -> $ret:ty) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) -> $ret = defs::$name;
         };
     };
     ($name:ident, ($($arg:ty),* $(,)?)) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) = defs::$name;
+            let _: extern "C-unwind" fn($($arg),*) = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) = defs::$name;
+        };
+    };
+    ($name:ident, rust ($($arg:ty),* $(,)?) -> $ret:ty) => {
+        const _: () = {
+            let _: fn($($arg),*) -> $ret = decls::$name;
+            let _: fn($($arg),*) -> $ret = defs::$name;
+        };
+    };
+    ($name:ident, rust ($($arg:ty),* $(,)?)) => {
+        const _: () = {
+            let _: fn($($arg),*) = decls::$name;
+            let _: fn($($arg),*) = defs::$name;
         };
     };
 }
 
-check_upcall_feat!(reovim_upcall_feat_tag_free_tagfunc_option, ());
-check_upcall_feat!(reovim_upcall_feat_tag_set_ref_in_tagfunc, (i32) -> bool);
-check_upcall_feat!(
-    reovim_upcall_feat_tag_set_buflocal_tfu_callback,
-    (*mut c_void)
-);
-check_upcall_feat!(
-    reovim_upcall_feat_tag_do_tag,
-    (*mut u8, i32, i32, i32, bool)
-);
+const _: () = {
+    type Tagstack =
+        fn(reovim_base::typed_refs::LiveWindow<'_>, &reovim_state::value::Dict, i32) -> i32;
+    let _: fn(&core::ffi::CStr, i32, i32, i32, bool) = decls::reovim_upcall_feat_tag_do_tag;
+    let _: fn(&core::ffi::CStr, i32, i32, i32, bool) = defs::reovim_upcall_feat_tag_do_tag;
+    let _: fn(reovim_base::typed_refs::LiveWindow<'_>, &reovim_state::value::Dict) =
+        decls::reovim_upcall_feat_tag_get_tagstack;
+    let _: fn(reovim_base::typed_refs::LiveWindow<'_>, &reovim_state::value::Dict) =
+        defs::reovim_upcall_feat_tag_get_tagstack;
+    let _: Tagstack = decls::reovim_upcall_feat_tag_set_tagstack;
+    let _: Tagstack = defs::reovim_upcall_feat_tag_set_tagstack;
+};
 check_upcall_feat!(reovim_upcall_feat_tag_freematch, ());
-check_upcall_feat!(
-    reovim_upcall_feat_tag_find_tags,
-    (*mut u8, *mut i32, *mut *mut *mut u8, i32, i32, *mut u8) -> i32
-);
-check_upcall_feat!(reovim_upcall_feat_tag_get_tagfname, (*mut c_void, i32, *mut u8) -> i32);
-check_upcall_feat!(reovim_upcall_feat_tag_tagname_free, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_tag_tagstack_clear_entry, (*mut c_void));
-check_upcall_feat!(
-    reovim_upcall_feat_tag_expand_tags,
-    (bool, *mut u8, *mut i32, *mut *mut *mut u8) -> i32
-);
-check_upcall_feat!(
-    reovim_upcall_feat_tag_get_tags,
-    (*mut reovim_state::value::List, *mut u8, *mut u8) -> i32
-);
-check_upcall_feat!(
-    reovim_upcall_feat_tag_get_tagstack,
-    (*mut c_void, *mut c_void)
-);
-check_upcall_feat!(reovim_upcall_feat_tag_set_tagstack, (*mut c_void, *const c_void, i32) -> i32);
+const _: () = {
+    let _: fn() -> Vec<std::ffi::CString> = decls::reovim_upcall_feat_tag_files;
+    let _: fn() -> Vec<std::ffi::CString> = defs::reovim_upcall_feat_tag_files;
+    let _: fn(bool, &core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames> =
+        decls::reovim_upcall_feat_tag_expand_tags;
+    let _: fn(bool, &core::ffi::CStr) -> Option<reovim_base::found_names::FoundNames> =
+        defs::reovim_upcall_feat_tag_expand_tags;
+};
+const _: () = {
+    let _: fn(&core::ffi::CStr, i32, i32) -> Option<reovim_base::found_names::FoundNames> =
+        decls::reovim_upcall_feat_tag_complete_tags;
+    let _: fn(&core::ffi::CStr, i32, i32) -> Option<reovim_base::found_names::FoundNames> =
+        defs::reovim_upcall_feat_tag_complete_tags;
+    let _: fn(&reovim_state::value::List, &core::ffi::CStr, Option<&core::ffi::CStr>) =
+        decls::reovim_upcall_feat_tag_get_tags;
+    let _: fn(&reovim_state::value::List, &core::ffi::CStr, Option<&core::ffi::CStr>) =
+        defs::reovim_upcall_feat_tag_get_tags;
+};
 check_upcall_feat!(reovim_upcall_feat_tag_do_tags, (*mut c_void));
 
 // --- F2: quickfix ---
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cbelow, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cbottom, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cbuffer, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cc, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cclose, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cexpr, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cfile, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cnext, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_copen, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_cwindow, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_helpgrep, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_make, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_ex_vimgrep, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_qf_age, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_qf_history, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_qf_list, (*mut c_void));
-check_upcall_feat!(reovim_upcall_feat_qf_current_entry, (*mut c_void) -> i32);
+check_upcall_feat!(
+    reovim_upcall_feat_qf_current_entry,
+    rust(reovim_state::typed_refs::LiveWindow<'_>) -> i32
+);
 check_upcall_feat!(reovim_upcall_feat_qf_set_ref_in_quickfix, (i32) -> bool);
-check_upcall_feat!(
-    reovim_upcall_feat_qf_init,
-    (*mut c_void, *const u8, *mut u8, i32, *const u8, *mut u8) -> i32
-);
+check_upcall_feat!(reovim_upcall_feat_qf_init, () -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_resize_stack, (i32));
-check_upcall_feat!(reovim_upcall_feat_qf_ll_resize_stack, (*mut c_void, i32));
-check_upcall_feat!(reovim_upcall_feat_qf_jump, (*mut c_void, i32, i32, i32));
-check_upcall_feat!(reovim_upcall_feat_qf_stack_get_bufnr, () -> i32);
 check_upcall_feat!(
-    reovim_upcall_feat_qf_copy_loclist_stack,
-    (*mut c_void, *mut c_void)
+    reovim_upcall_feat_qf_ll_resize_stack,
+    rust(reovim_state::typed_refs::LiveWindow<'_>, i32)
 );
-check_upcall_feat!(reovim_upcall_feat_qf_free_all, (*mut c_void));
+check_upcall_feat!(reovim_upcall_feat_qf_jump, (i32, i32, i32));
+check_upcall_feat!(reovim_upcall_feat_qf_stack_get_bufnr, () -> i32);
+const _: fn(
+    reovim_state::typed_refs::LiveWindow<'_>,
+    &mut reovim_state::typed_refs::LiveWindowMut<'_>,
+) = reovim_state::upcalls_features::reovim_upcall_feat_qf_copy_loclist_stack;
+const _: fn(&mut reovim_state::typed_refs::LiveWindowMut<'_>) =
+    reovim_state::upcalls_features::reovim_upcall_feat_qf_free_window;
 check_upcall_feat!(reovim_upcall_feat_qf_view_result, (bool));
-check_upcall_feat!(reovim_upcall_feat_qf_get_cur_idx, (*mut c_void) -> usize);
-check_upcall_feat!(reovim_upcall_feat_qf_get_cur_valid_idx, (*mut c_void) -> i32);
-check_upcall_feat!(reovim_upcall_feat_qf_get_valid_size, (*mut c_void) -> usize);
-check_upcall_feat!(reovim_upcall_feat_qf_get_size, (*mut c_void) -> usize);
+check_upcall_feat!(reovim_upcall_feat_qf_get_cur_idx, (i32) -> usize);
+check_upcall_feat!(reovim_upcall_feat_qf_get_cur_valid_idx, (i32) -> i32);
+check_upcall_feat!(reovim_upcall_feat_qf_get_valid_size, (i32) -> usize);
+check_upcall_feat!(reovim_upcall_feat_qf_get_size, (i32) -> usize);
 check_upcall_feat!(reovim_upcall_feat_qf_grep_internal, (i32) -> i32);
 check_upcall_feat!(reovim_upcall_feat_qf_init_stack, ());
 check_upcall_feat!(
     reovim_upcall_feat_qf_mark_adjust,
-    (*mut c_void, *mut c_void, i32, i32, i32, i32) -> bool
+    rust(
+        reovim_state::typed_refs::LiveBuffer<'_>,
+        Option<reovim_state::typed_refs::LiveWindow<'_>>,
+        i32,
+        i32,
+        i32,
+        i32,
+    ) -> bool
 );
 
 /// Fold downcalls are defined at the `reovim-features` crate root.
@@ -107,83 +114,68 @@ macro_rules! check_upcall_l2_features {
 }
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_expr,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_indent,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_marker,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_diff,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_method_syntax,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> bool
 );
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_update_all,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void)
+    fn(&mut reovim_state::typed_refs::LiveWindowMut<'_>)
 );
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_new_level,
-    unsafe extern "C-unwind" fn()
-);
+check_upcall_l2_features!(reovim_upcall_l2_fold_new_level, extern "C-unwind" fn());
 check_upcall_l2_features!(
     reovim_upcall_l2_fold_deepest_window,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void) -> i32
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_delete_tree,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void, *mut reovim_state::garray::GArray)
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_copy_state,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void, *mut core::ffi::c_void)
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_init,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void)
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_clear,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void)
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_fold_clone,
-    unsafe extern "C-unwind" fn(
-        *mut reovim_state::garray::GArray,
-        *mut reovim_state::garray::GArray,
-    )
-);
-check_upcall_l2_features!(
-    reovim_upcall_l2_has_folding,
-    unsafe extern "C-unwind" fn(*mut core::ffi::c_void, i32, *mut i32, *mut i32) -> bool
+    fn(reovim_state::typed_refs::LiveWindow<'_>) -> i32
 );
 
 /// Downcalls defined at the `reovim-features` crate root.
 macro_rules! check_upcall_feat_root {
     ($name:ident, ($($arg:ty),* $(,)?) $(-> $ret:ty)?) => {
         const _: () = {
-            let _: unsafe extern "C-unwind" fn($($arg),*) $(-> $ret)? = decls::$name;
-            let _: unsafe extern "C-unwind" fn($($arg),*) $(-> $ret)? = reovim_features::$name;
+            let _: extern "C-unwind" fn($($arg),*) $(-> $ret)? = decls::$name;
+            let _: extern "C-unwind" fn($($arg),*) $(-> $ret)? = reovim_features::$name;
         };
     };
 }
-check_upcall_feat_root!(
-    reovim_upcall_feat_pty_proc_init,
-    (*mut c_void, *mut c_void, *mut c_void)
-);
-check_upcall_feat_root!(reovim_upcall_feat_os_proc_children, (i32, *mut *mut i32, *mut usize) -> i32);
+const _: () = {
+    use reovim_state::event::proc::{PtyStart, StartedPty};
+    let _: fn(&PtyStart<'_>) -> Result<StartedPty, i32> = decls::reovim_upcall_feat_pty_spawn;
+    let _: fn(&PtyStart<'_>) -> Result<StartedPty, i32> =
+        reovim_features::reovim_upcall_feat_pty_spawn;
+};
+const _: () = {
+    let _: fn(i32) -> (i32, Vec<i32>) = decls::reovim_upcall_feat_os_proc_children;
+    let _: fn(i32) -> (i32, Vec<i32>) = reovim_features::reovim_upcall_feat_os_proc_children;
+};
 check_upcall_feat_root!(reovim_upcall_feat_os_proc_running, (i32) -> bool);
-check_upcall_feat_root!(reovim_upcall_feat_os_proc_tree_kill, (i32, i32) -> bool);
+check_upcall_feat_root!(reovim_upcall_feat_os_proc_tree_kill, (reovim_state::event::proc::ChildPid, i32) -> bool);
 #[cfg(windows)]
-check_upcall_feat_root!(reovim_upcall_feat_os_proc_info, (i32, *mut reovim_state::allocation::Arena) -> reovim_state::script::api_object::ApiDict);
-check_upcall_feat_root!(reovim_upcall_feat_os_libcall, (*const u8, *const u8, *const u8, i32, *mut *mut u8, *mut i32) -> bool);
+check_upcall_feat_root!(reovim_upcall_feat_os_proc_info, (i32, Option<&mut reovim_state::allocation::Arena>) -> reovim_state::script::api_object::ApiDict);
+const _: () = {
+    type LibcallFn = fn(
+        Option<&core::ffi::CStr>,
+        Option<&core::ffi::CStr>,
+        Option<&core::ffi::CStr>,
+        i32,
+        bool,
+    ) -> Option<reovim_state::os_libcall::LibcallValue>;
+    let _: LibcallFn = decls::reovim_upcall_feat_os_libcall;
+    let _: LibcallFn = reovim_features::reovim_upcall_feat_os_libcall;
+};
 check_upcall_feat_root!(reovim_upcall_feat_os_get_total_mem_kib, () -> u64);
 check_upcall_feat_root!(reovim_upcall_feat_os_signal_init, ());
 check_upcall_feat_root!(reovim_upcall_feat_os_signal_teardown, ());

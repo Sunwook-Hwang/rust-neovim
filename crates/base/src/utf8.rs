@@ -1,5 +1,4 @@
 //! Neovim byte decoding, including overlong and legacy 5/6-byte encodings.
-use std::ffi::c_int;
 
 #[inline]
 pub fn lead_length(byte: u8) -> usize {
@@ -13,171 +12,244 @@ pub fn lead_length(byte: u8) -> usize {
     }
 }
 
+/// Safe slice equivalent of [`byte_length`]: returns the sequence length declared
+/// by the lead byte, or `1` if an available continuation byte is invalid.
+/// Returns `0` for an empty slice.
 #[inline]
-pub unsafe fn byte_length(p: *const u8, remaining: usize) -> usize {
-    // SAFETY: caller supplies a readable lead byte and bounds continuation reads.
-    unsafe {
-        let len = lead_length(*p);
-        for i in 1..len.min(remaining) {
-            if *p.add(i) & 0xc0 != 0x80 {
-                return 1;
+pub fn byte_length_slice(bytes: &[u8]) -> usize {
+    let Some(&first) = bytes.first() else {
+        return 0;
+    };
+    let len = lead_length(first);
+    for &b in &bytes[1..len.min(bytes.len())] {
+        if b & 0xc0 != 0x80 {
+            return 1;
+        }
+    }
+    len
+}
+
+/// Safe slice equivalent of bounded UTF-8 decoding (including overlong and legacy
+/// 5/6-byte sequences). Returns `None` if `bytes` is empty or truncated mid-sequence;
+/// returns `Some((1, first as i32))` on an invalid continuation byte.
+#[inline]
+pub fn decode_bounded_slice(bytes: &[u8]) -> Option<(usize, i32)> {
+    let &first = bytes.first()?;
+    let len = lead_length(first);
+    if len == 1 {
+        return Some((1, i32::from(first)));
+    }
+    let mut code = i32::from(first & (0x7f >> len));
+    for i in 1..len {
+        let &byte = bytes.get(i)?;
+        if byte & 0xc0 != 0x80 {
+            return Some((1, i32::from(first)));
+        }
+        code = (code << 6) | i32::from(byte & 0x3f);
+    }
+    Some((len, code))
+}
+
+/// The first bytes an encoding of a character with more bytes than it needs can have. What decodes
+/// `text` sees the character: C0 80 is a NUL, the end of a line, and C1 A1 an "a".
+pub const OVERLONG_LEADS: [u8; 6] = [0xc0, 0xc1, 0xe0, 0xf0, 0xf8, 0xfc];
+
+/// Whether `text` starts with such an encoding. Valid UTF-8 has none.
+#[inline]
+pub fn starts_overlong(text: &[u8]) -> bool {
+    match *text {
+        [0xc0 | 0xc1, ..] => true,
+        [0xe0, next, ..] => next < 0xa0,
+        [0xf0 | 0xf8 | 0xfc, next, ..] => next < 0x90,
+        _ => false,
+    }
+}
+
+/// Whether `step` has a C0, C1 or E0. The loops have a fixed length, so that they compile to vector
+/// instructions, and look for a minimum of 0, which compiles better than an "or" of comparisons.
+#[inline(always)]
+pub fn has_short_overlong_lead<const N: usize>(step: &[u8; N]) -> bool {
+    // The first loop also finds an E1, which only some languages have.
+    step.iter()
+        .fold(255, |least, byte| ((byte ^ 0xc0) & 0xde).min(least))
+        == 0
+        && step.iter().fold(255, |least, byte| {
+            ((byte ^ 0xc0) & 0xdf).min(byte ^ 0xc1).min(least)
+        }) == 0
+}
+
+/// What one pass over a text tells.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct Glance {
+    /// One of the bytes that were looked for is in the text.
+    pub wanted: bool,
+    /// An overlong encoding may be in the text.
+    pub overlong: bool,
+}
+
+/// Looks for the bytes `wanted` and for overlong encodings. `None` for a text of under
+/// 16 bytes.
+#[inline]
+pub fn glance<const N: usize>(text: &[u8], wanted: [u8; N]) -> Option<Glance> {
+    let start = text.first_chunk::<16>()?;
+    if N == 0 && text.is_ascii() {
+        return Some(Glance {
+            wanted: false,
+            overlong: false,
+        });
+    }
+    // Text that is not ASCII is mostly so from its start, and then takes one pass for all.
+    let told = if start.is_ascii() {
+        let mut told = pass::<N, false>(text, wanted);
+        if told.low < 0x80 {
+            told.lead = pass::<0, true>(text, []).lead;
+        }
+        told
+    } else {
+        pass::<N, true>(text, wanted)
+    };
+    Some(Glance {
+        wanted: told.wanted == 0,
+        overlong: told.low <= !0xf0 || told.lead == 0,
+    })
+}
+
+struct Pass {
+    /// 0 when a wanted byte is there.
+    wanted: u8,
+    /// 0 when a C0, C1 or E0 is there.
+    lead: u8,
+    /// The complement of the highest byte.
+    low: u8,
+}
+
+/// One value per byte of a step: the loops over them compile to vector instructions. A minimum of
+/// differences compiles better than an "or" of comparisons, and than a maximum next to minimums.
+#[inline(always)]
+fn pass<const N: usize, const LEAD: bool>(text: &[u8], bytes: [u8; N]) -> Pass {
+    let (mut wanted, mut lead, mut low) = ([255_u8; 16], [255_u8; 16], [255_u8; 16]);
+    let last = text.len().saturating_sub(16);
+    let mut at = 0;
+    while let Some(step) = text[at..].first_chunk::<16>() {
+        for (least, &byte) in wanted.iter_mut().zip(step) {
+            for differ in bytes.map(|wanted| wanted ^ byte) {
+                *least = (*least).min(differ);
             }
         }
-        len
-    }
-}
-
-/// Decode and determine the consumed length in one continuation-byte pass.
-/// Invalid sequences consume just their lead byte, including legacy encodings.
-#[inline(always)]
-pub unsafe fn decode_with_length(p: *const u8) -> (usize, i32) {
-    // SAFETY: the same terminated-input contract as byte_length and ptr2char.
-    unsafe {
-        let first = *p;
-        let len = lead_length(first);
-        if len == 1 {
-            return (1, i32::from(first));
-        }
-        let code = decode(p, len);
-        if code < 0 {
-            (1, i32::from(first))
-        } else {
-            (len, code)
-        }
-    }
-}
-
-/// Decode the first character, returning its lead byte for an invalid sequence.
-/// This preserves Neovim's byte semantics rather than validating Unicode scalars.
-///
-/// # Safety
-/// `p` must be readable through the first character, or through its first NUL
-/// or invalid continuation byte. No byte following that boundary is read.
-pub unsafe extern "C" fn reovim_utf_ptr2char(p: *const u8) -> c_int {
-    // SAFETY: caller provides the bytes through the first decoding boundary.
-    unsafe {
-        let first = *p;
-        let len = lead_length(first);
-        if len == 1 {
-            return first.into();
-        }
-        let code = decode(p, len);
-        if code < 0 { first.into() } else { code }
-    }
-}
-
-/// Decode using the supplied lead length, preserving C's negative invalid values.
-///
-/// # Safety
-/// `len` must be 0..=6. `p` must be readable through `max(len, 2)` bytes or
-/// through the first invalid continuation (including NUL). As in C, even an
-/// invalid lead with len 0 or 1 requires a readable second byte.
-pub unsafe extern "C" fn reovim_utf_ptr2char_info(p: *const u8, len: usize) -> i32 {
-    // SAFETY: caller provides a valid length and the readable decoding boundary.
-    unsafe { decode(p, len) }
-}
-
-#[inline(always)]
-pub unsafe fn decode(p: *const u8, len: usize) -> i32 {
-    const CORRECTIONS: [u32; 7] = [
-        1 << 31,
-        1 << 31,
-        (0x80u32 + (0xc0 << 6)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0xe0 << 12)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0xf0 << 18)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0xf8 << 24)).wrapping_neg(),
-        (0x80u32 + (0x80 << 6) + (0x80 << 12) + (0x80 << 18) + (0x80 << 24)).wrapping_neg(),
-    ];
-    // SAFETY: caller supplies a valid correction index and readable sequence.
-    unsafe {
-        let correction = *CORRECTIONS.get_unchecked(len);
-        let mut code = u32::from(*p);
-        // Match C's unrolled path: the common 2/3-byte cases avoid a loop.
-        macro_rules! next {
-            ($index:expr) => {{
-                let byte = *p.add($index);
-                if byte & 0xc0 != 0x80 {
-                    return -1;
-                }
-                code = (code << 6).wrapping_add(u32::from(byte));
-            }};
-        }
-        next!(1);
-        if len >= 3 {
-            next!(2);
-            if len >= 4 {
-                next!(3);
-                if len >= 5 {
-                    next!(4);
-                    if len == 6 {
-                        next!(5);
-                    }
-                }
+        if LEAD {
+            for (least, &byte) in lead.iter_mut().zip(step) {
+                // C0 and E0, then C1.
+                *least = (*least).min((byte ^ 0xc0) & 0xdf).min(byte ^ 0xc1);
             }
         }
-        code.wrapping_add(correction) as i32
-    }
-}
-
-/// Return the first sequence's byte length, or zero for NUL and one if invalid.
-///
-/// # Safety
-/// `p` must be readable through the first character or its first invalid
-/// continuation byte (including NUL).
-pub unsafe extern "C" fn reovim_utf_ptr2len(p: *const u8) -> c_int {
-    // SAFETY: caller supplies the bytes through the first decoding boundary.
-    unsafe {
-        if *p == 0 {
-            0
-        } else {
-            byte_length(p, usize::MAX) as c_int
+        for (least, &byte) in low.iter_mut().zip(step) {
+            *least = (*least).min(!byte);
         }
+        if at == last {
+            break;
+        }
+        // The last step takes some bytes for the second time.
+        at = last.min(at + 16);
+    }
+    let least = |lanes: [u8; 16]| lanes.iter().fold(255, |least, &lane| lane.min(least));
+    Pass {
+        wanted: least(wanted),
+        lead: least(lead),
+        low: least(low),
     }
 }
 
-/// Return the sequence length, including a length exceeding a truncated size.
-/// Unlike the unbounded function, NUL returns one and size <= 0 reads the lead.
-///
-/// # Safety
-/// `p` must have at least one readable byte even for size <= 0. For positive
-/// size it must be readable through `size` bytes or an earlier invalid
-/// continuation byte (including NUL).
-pub unsafe extern "C" fn reovim_utf_ptr2len_len(p: *const u8, size: c_int) -> c_int {
-    // SAFETY: caller supplies the lead and any bounded continuation bytes.
-    unsafe { byte_length(p, size.max(1) as usize) as c_int }
+/// The first place in `text` where such an encoding can start.
+#[inline]
+pub fn find_overlong(text: &[u8]) -> Option<usize> {
+    if glance(text, []).map_or_else(|| text.is_ascii(), |told| !told.overlong) {
+        return None;
+    }
+    (0..text.len()).find(|&at| starts_overlong(&text[at..]))
+}
+
+/// Safe slice decoding treating end-of-slice like a NUL terminator: invalid or
+/// truncated sequences consume just their lead byte.
+#[inline]
+pub fn decode_with_length_slice(bytes: &[u8]) -> (usize, i32) {
+    let Some(&first) = bytes.first() else {
+        return (0, 0);
+    };
+    decode_bounded_slice(bytes).unwrap_or((1, i32::from(first)))
+}
+
+/// Pure Safe Rust UTF-8 sequence decoder using the supplied lead length (`2..=6`).
+/// Returns `-1` if `len` is out of range, `bytes.len() < len`, or any continuation byte is invalid.
+#[inline]
+pub fn decode_slice(bytes: &[u8], len: usize) -> i32 {
+    match len {
+        2 => decode_sequence::<2>(bytes),
+        3 => decode_sequence::<3>(bytes),
+        4 => decode_sequence::<4>(bytes),
+        5 => decode_sequence::<5>(bytes),
+        6 => decode_sequence::<6>(bytes),
+        _ => -1,
+    }
+}
+
+/// Decodes a sequence of `N` bytes. The length is fixed, so there is one check of the bounds and no
+/// loop.
+#[inline(always)]
+fn decode_sequence<const N: usize>(bytes: &[u8]) -> i32 {
+    // What the marks of the lead byte and of the continuation bytes add up to.
+    let marks = const {
+        let mut marks = [0_u64, 0, 0xc0, 0xe0, 0xf0, 0xf8, 0xfc][N];
+        let mut at = 1;
+        while at < N {
+            marks = (marks << 6) + 0x80;
+            at += 1;
+        }
+        marks as u32
+    };
+    let Some(sequence) = bytes.first_chunk::<N>() else {
+        return -1;
+    };
+    let mut code = u32::from(sequence[0]);
+    for &byte in &sequence[1..] {
+        if byte & 0xc0 != 0x80 {
+            return -1;
+        }
+        code = (code << 6).wrapping_add(u32::from(byte));
+    }
+    code.wrapping_sub(marks) as i32
 }
 
 /// Skip the bytes that file reading accepts as UTF-8 without further work:
 /// ASCII, and every sequence whose `reovim_utf_ptr2len_len` length is above
-/// one and fits before `end`. Returns `end` or the first byte that needs the
-/// caller's illegal-byte or incomplete-sequence handling.
-///
-/// # Safety
-/// `p..end` must be one readable range with `p <= end`.
-pub unsafe extern "C" fn reovim_utf_skip_valid(mut p: *const u8, end: *const u8) -> *const u8 {
+/// one and fits before the end of `bytes`. Returns `bytes.len()` or the first
+/// byte offset that needs the caller's illegal-byte or incomplete-sequence
+/// handling.
+pub fn skip_valid_utf8(bytes: &[u8]) -> usize {
     const NONASCII: u64 = u64::from_ne_bytes([0x80; 8]);
-    // SAFETY: every read stays below end, which bounds the caller's buffer.
-    unsafe {
-        loop {
-            while end.offset_from(p) >= 8 && p.cast::<u64>().read_unaligned() & NONASCII == 0 {
-                p = p.add(8);
+    let mut i = 0;
+    loop {
+        for chunk in bytes[i..].as_chunks::<8>().0 {
+            if u64::from_ne_bytes(*chunk) & NONASCII != 0 {
+                break;
             }
-            if p == end {
-                return p;
-            }
-            if *p < 0x80 {
-                p = p.add(1);
-                continue;
-            }
-            let len = lead_length(*p);
-            if len == 1 || len > end.offset_from(p) as usize {
-                return p;
-            }
-            if (1..len).any(|i| *p.add(i) & 0xc0 != 0x80) {
-                return p;
-            }
-            p = p.add(len);
+            i += 8;
         }
+        if i == bytes.len() {
+            return i;
+        }
+        let b = bytes[i];
+        if b < 0x80 {
+            i += 1;
+            continue;
+        }
+        let len = lead_length(b);
+        if len == 1 || len > bytes.len() - i {
+            return i;
+        }
+        if bytes[i + 1..i + len].iter().any(|&c| c & 0xc0 != 0x80) {
+            return i;
+        }
+        i += len;
     }
 }
 
@@ -194,35 +266,45 @@ mod tests {
             // Includes invalid continuation and NUL boundaries at every byte.
             for tail in [0u8, 0x7f, 0x80, 0xbf, 0xc0, 0xff] {
                 bytes[2..6].fill(tail);
-                unsafe {
-                    assert_eq!(
-                        decode_with_length(bytes.as_ptr()),
-                        (
-                            byte_length(bytes.as_ptr(), usize::MAX),
-                            reovim_utf_ptr2char(bytes.as_ptr())
-                        )
-                    );
-                }
+                let (len, ch) = decode_with_length_slice(&bytes);
+                assert_eq!(len, byte_length_slice(&bytes));
+                assert_eq!(
+                    decode_bounded_slice(&bytes).unwrap_or((1, i32::from(bytes[0]))),
+                    (len, ch)
+                );
             }
         }
+    }
+
+    #[test]
+    fn a_sequence_of_each_length_is_decoded_or_refused() {
+        for c in ('\u{80}'..=char::MAX).step_by(61) {
+            let mut text = [0; 6];
+            let len = c.encode_utf8(&mut text).len();
+            assert_eq!(decode_slice(&text, len), c as i32);
+            assert_eq!(decode_slice(&text[..len - 1], len), -1);
+            for at in 1..len {
+                let mut broken = text;
+                broken[at] ^= 0x80;
+                assert_eq!(decode_slice(&broken, len), -1);
+            }
+        }
+        assert_eq!(decode_slice(b"\xf8\x88\x80\x80\x80", 5), 0x20_0000);
+        assert_eq!(decode_slice(b"\xfd\xbf\xbf\xbf\xbf\xbf", 6), i32::MAX);
+        assert_eq!(decode_slice(b"a", 1), -1);
     }
 
     #[test]
     fn bounded_lengths_keep_empty_and_incomplete_input_semantics() {
-        // SAFETY: all leads are readable, with bounded or terminated input.
-        unsafe {
-            assert_eq!(reovim_utf_ptr2len(c"".as_ptr().cast()), 0);
-            assert_eq!(reovim_utf_ptr2len_len(c"".as_ptr().cast(), 0), 1);
-            for size in [-1, 0, 1, 2] {
-                assert_eq!(reovim_utf_ptr2len_len(b"\xe2\x82".as_ptr(), size), 3);
-            }
-            assert_eq!(reovim_utf_ptr2len_len(b"\xe2X".as_ptr(), 2), 1);
-        }
+        assert_eq!(byte_length_slice(b""), 0);
+        assert_eq!(byte_length_slice(b"\0"), 1);
+        assert_eq!(byte_length_slice(b"\xe2\x82"), 3);
+        assert_eq!(byte_length_slice(b"\xe2X"), 1);
     }
 
     #[test]
     fn skip_valid_stops_where_bounded_length_rejects() {
-        // Reference: the per-byte loop file reading runs with utf_ptr2len_len.
+        // Reference: the per-byte loop file reading runs with byte_length_slice.
         fn reference(bytes: &[u8]) -> usize {
             let mut at = 0;
             while at < bytes.len() {
@@ -231,12 +313,11 @@ mod tests {
                     continue;
                 }
                 let todo = bytes.len() - at;
-                // SAFETY: bytes[at..] holds todo readable bytes.
-                let len = unsafe { reovim_utf_ptr2len_len(bytes[at..].as_ptr(), todo as c_int) };
-                if len == 1 || len as usize > todo {
+                let len = byte_length_slice(&bytes[at..]);
+                if len == 1 || len > todo {
                     return at;
                 }
-                at += len as usize;
+                at += len;
             }
             at
         }
@@ -269,32 +350,47 @@ mod tests {
                 (seed >> 8) as usize % (bytes.len() + 1)
             };
             let bytes = &bytes[..cut];
-            let range = bytes.as_ptr_range();
-            // SAFETY: start..end is the readable slice.
-            let stop = unsafe { reovim_utf_skip_valid(range.start, range.end) };
-            assert_eq!(
-                stop as usize - range.start as usize,
-                reference(bytes),
-                "{bytes:x?}"
-            );
+            assert_eq!(skip_valid_utf8(bytes), reference(bytes), "{bytes:x?}");
         }
     }
 
     #[test]
     fn preserves_overlong_surrogate_and_legacy_values() {
         for (bytes, expected) in [
-            (c"\xc0\x80", 0),
-            (c"\xed\xa0\x80", 0xd800),
-            (c"\xf8\x88\x80\x80\x80", 0x200000),
-            (c"\xfd\xbf\xbf\xbf\xbf\xbf", 0x7fffffff),
-            (c"\xe2\x82", 0xe2),
-            (c"\xff", 0xff),
+            (b"\xc0\x80".as_slice(), 0),
+            (b"\xed\xa0\x80".as_slice(), 0xd800),
+            (b"\xf8\x88\x80\x80\x80".as_slice(), 0x200000),
+            (b"\xfd\xbf\xbf\xbf\xbf\xbf".as_slice(), 0x7fffffff),
+            (b"\xe2\x82".as_slice(), 0xe2),
+            (b"\xff".as_slice(), 0xff),
         ] {
-            // SAFETY: each input is NUL-terminated.
-            assert_eq!(
-                unsafe { reovim_utf_ptr2char(bytes.as_ptr().cast()) },
-                expected
-            );
+            assert_eq!(decode_with_length_slice(bytes).1, expected);
         }
+    }
+
+    #[test]
+    fn safe_slice_decoders_handle_overlong_legacy_and_truncated_inputs() {
+        assert_eq!(byte_length_slice(b""), 0);
+        assert_eq!(decode_bounded_slice(b""), None);
+        assert_eq!(decode_with_length_slice(b""), (0, 0));
+
+        assert_eq!(decode_bounded_slice(b"\xc0\x80"), Some((2, 0)));
+        assert_eq!(decode_bounded_slice(b"\xed\xa0\x80"), Some((3, 0xd800)));
+        assert_eq!(
+            decode_bounded_slice(b"\xf8\x88\x80\x80\x80"),
+            Some((5, 0x200000))
+        );
+        assert_eq!(
+            decode_bounded_slice(b"\xfd\xbf\xbf\xbf\xbf\xbf"),
+            Some((6, 0x7fffffff))
+        );
+        // Truncated valid prefix returns None for bounded, lead byte for with_length.
+        assert_eq!(byte_length_slice(b"\xe2\x82"), 3);
+        assert_eq!(decode_bounded_slice(b"\xe2\x82"), None);
+        assert_eq!(decode_with_length_slice(b"\xe2\x82"), (1, 0xe2));
+        // Invalid continuation returns lead byte.
+        assert_eq!(byte_length_slice(b"\xe2X"), 1);
+        assert_eq!(decode_bounded_slice(b"\xe2X"), Some((1, 0xe2)));
+        assert_eq!(decode_with_length_slice(b"\xff"), (1, 0xff));
     }
 }

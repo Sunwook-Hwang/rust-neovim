@@ -22,14 +22,9 @@ const MAX_BUF: u64 = 32768;
 const MAGIC_16BIT: u16 = 0o432;
 const MAGIC_32BIT: u16 = 0o1036;
 
-/// unibilium's compiled-in `TERMINFO` and `TERMINFO_DIRS` (Homebrew build on macOS,
-/// the source tree's fallback list elsewhere).
-const TERMINFO: &[u8] = b"/usr/share/terminfo";
-#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-const TERMINFO_DIRS: &[u8] = b"/opt/homebrew/opt/ncurses/share/terminfo:/usr/share/terminfo";
-#[cfg(all(target_os = "macos", not(target_arch = "aarch64")))]
-const TERMINFO_DIRS: &[u8] = b"/usr/local/opt/ncurses/share/terminfo:/usr/share/terminfo";
-#[cfg(not(target_os = "macos"))]
+/// The directories nvim's bundled unibilium searches last, on every platform. They are part of the
+/// behaviour, not of the build machine: another package's database (Homebrew's ncurses) names keys
+/// and styles that nvim's own data does not.
 const TERMINFO_DIRS: &[u8] = b"/etc/terminfo:/lib/terminfo:/usr/share/terminfo:/usr/lib/terminfo:/usr/local/share/terminfo:/usr/local/lib/terminfo";
 
 pub(crate) struct Terminfo {
@@ -65,8 +60,8 @@ struct Env {
 }
 
 impl Terminfo {
-    /// `unibi_from_term`: `$TERMINFO`, `$HOME/.terminfo`, `$TERMINFO_DIRS`, then
-    /// the compiled-in directories.
+    /// `unibi_from_term`: `$TERMINFO`, `$HOME/.terminfo`, then `$TERMINFO_DIRS` or, when that is
+    /// not set, the compiled-in directories.
     pub(crate) fn from_term(term: &[u8]) -> Option<Self> {
         let var = |name| std::env::var_os(name).map(OsString::into_encoded_bytes);
         let env = Env {
@@ -300,23 +295,10 @@ fn from_dir(dir: &[u8], mid: Option<&[u8]>, term: &[u8]) -> Result<Terminfo, Mis
     }
 }
 
-/// `from_dirs`: a `:`-separated list; the first empty entry stands for `TERMINFO`,
-/// and a second empty entry ends the search.
+/// `from_dirs`: a `:`-separated list; empty entries are skipped.
 fn from_dirs(list: &[u8], term: &[u8]) -> Result<Terminfo, Miss> {
-    if list.is_empty() {
-        return Err(Miss::Absent);
-    }
-    let mut default_searched = TERMINFO.is_empty();
-    for dir in list.split(|&b| b == b':') {
-        let found = if !dir.is_empty() {
-            from_dir(dir, None, term)
-        } else if !default_searched {
-            default_searched = true;
-            from_dir(TERMINFO, None, term)
-        } else {
-            Err(Miss::Fatal)
-        };
-        match found {
+    for dir in list.split(|&b| b == b':').filter(|dir| !dir.is_empty()) {
+        match from_dir(dir, None, term) {
             Err(Miss::Absent | Miss::Denied) => {}
             done => return done,
         }
@@ -339,13 +321,7 @@ fn lookup(term: &[u8], env: &Env, default_dirs: &[u8]) -> Result<Terminfo, Miss>
             done => return done,
         }
     }
-    if let Some(dirs) = &env.terminfo_dirs {
-        match from_dirs(dirs, term) {
-            Err(Miss::Absent | Miss::Denied) => {}
-            done => return done,
-        }
-    }
-    from_dirs(default_dirs, term)
+    from_dirs(env.terminfo_dirs.as_deref().unwrap_or(default_dirs), term)
 }
 
 #[cfg(test)]
@@ -529,14 +505,18 @@ mod tests {
             lookup(b"rvi-test", &env(None, &list), none).err(),
             Some(Miss::Fatal)
         );
-        // A second empty TERMINFO_DIRS entry ends the search.
+        // Empty TERMINFO_DIRS entries are skipped.
         let list = [b"".to_vec(), b"".to_vec(), bytes(&letter)].join(&b':');
-        assert_eq!(
-            lookup(b"rvi-test", &env(None, &list), none).err(),
-            Some(Miss::Fatal)
-        );
-        // Missing everywhere falls through to the compiled-in list.
-        assert!(lookup(b"rvi-test", &env(None, b"/nonexistent"), &bytes(&letter)).is_ok());
+        assert!(lookup(b"rvi-test", &env(None, &list), none).is_ok());
+        // $TERMINFO_DIRS replaces the compiled-in list, even when it is empty.
+        for dirs in [&b"/nonexistent"[..], b""] {
+            assert!(lookup(b"rvi-test", &env(None, dirs), &bytes(&letter)).is_err());
+        }
+        let unset = Env {
+            terminfo_dirs: None,
+            ..env(None, b"")
+        };
+        assert!(lookup(b"rvi-test", &unset, &bytes(&letter)).is_ok());
         for bad_name in [&b""[..], b".x", b"a/b"] {
             assert!(lookup(bad_name, &env(Some(&letter), b""), none).is_err());
         }

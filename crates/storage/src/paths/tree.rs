@@ -1,51 +1,27 @@
 //! Recursive directory scans for wildcard path components.
-use super::compare::reovim_path_fnamencmp;
+use super::compare::fnamencmp;
+use super::retired::{MAXPATHL, os_isdir, path_breakcheck, sort_added};
 #[cfg(not(unix))]
-use super::retired::{
-    DirectoryStorage, os_closedir, os_file_is_readable, os_scandir, os_scandir_next,
-};
-use super::retired::{
-    MAXPATHL, os_isdir, os_path_exists, path_breakcheck, path_link_exists, path_sort,
-    reovim_allocation_host, reovim_file_pattern_host, utf8proc_grapheme_break_stateful,
-};
-use super::wildcard::reovim_path_add_file_known;
-use super::{UNIX, WINDOWS, reovim_path_wild, separator};
-#[cfg(not(unix))]
-use core::ffi::c_void;
+use super::retired::{os_file_is_readable, os_scandir};
+use super::wildcard::{add_file_known, file_exists};
+use super::{UNIX, WINDOWS, separator, wild_bytes};
 use core::{
-    ptr, slice,
+    ffi::CStr,
     sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc};
-use reovim_base::garray::GArray;
-use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::text::{halve_with, length, reovim_text_strlcat, reovim_text_strlcpy};
-use reovim_base::utf8::reovim_utf_ptr2char;
+use reovim_base::found_names::FoundNames;
+use reovim_base::grapheme::cluster_len;
+use reovim_base::text::halve_in_place;
+use reovim_base::utf8::decode_with_length_slice;
 
 const ICASE: i32 = 0x100;
 const NOERROR: i32 = 0x200;
 const NOTWILD: i32 = 0x400;
-const ALLLINKS: i32 = 0x1000;
 const DODOT: i32 = 0x4000;
 const NOBREAK: i32 = 0x40000;
 
 // Nested scans and editor events share both counters in the original editor.
 static STAR_DEPTH: AtomicUsize = AtomicUsize::new(0);
-#[cfg(not(unix))]
-static DOT_COUNT: AtomicUsize = AtomicUsize::new(0);
-
-#[cfg(not(unix))]
-unsafe fn scandir_next_with_dots(dir: *mut c_void) -> *const u8 {
-    if dir.is_null() {
-        DOT_COUNT.store(0, Relaxed);
-        return ptr::null();
-    }
-    match DOT_COUNT.fetch_add(1, Relaxed) {
-        0 => c".".as_ptr().cast(),
-        1 => c"..".as_ptr().cast(),
-        _ => unsafe { os_scandir_next(dir) },
-    }
-}
 
 enum SimpleGlob<'a> {
     Exact(&'a [u8]),
@@ -126,347 +102,372 @@ impl SimpleGlob<'_> {
     }
 }
 
-struct Expansion {
-    gap: *mut GArray,
+/// Returns `true` when a directory entry name should be skipped under Neovim's dot-file rules.
+#[inline]
+fn should_skip_dot_entry(name: &[u8], starts_dot: bool, flags: i32) -> bool {
+    name.first() == Some(&b'.')
+        && !starts_dot
+        && (flags & DODOT == 0 || name == b"." || name == b"..")
+}
+
+/// Returns `true` when ASCII case-insensitive matching could fold to a non-ASCII Unicode codepoint
+/// (`k`/`K` -> Kelvin U+212A, `s`/`S` -> long s U+017F).
+#[inline]
+fn has_unicode_ic_fold(bytes: &[u8], ic: bool) -> bool {
+    ic && bytes
+        .iter()
+        .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'))
+}
+
+#[derive(Clone, Copy)]
+struct ComponentOpts {
+    platform: u32,
+    flags: i32,
+    arabic: bool,
+    ic_global: bool,
+}
+
+fn expand_component(
+    path_with_nul: &[u8],
+    offset: usize,
+    buf: &mut [u8],
+    opts: ComponentOpts,
+    mut rem_backslash: impl FnMut(&[u8]) -> bool,
+    mut mb_isalpha: impl FnMut(i32) -> bool,
+) -> (usize, usize, usize) {
+    let mut index = 0;
+    let mut start = 0;
+    let mut wild = false;
+    while path_with_nul[index] != 0 {
+        let c = path_with_nul[index];
+        if index >= offset && rem_backslash(&path_with_nul[index..]) {
+            buf[index] = c;
+            index += 1;
+        } else if separator(c.into(), opts.platform, true) {
+            if wild {
+                break;
+            }
+            start = index + 1;
+        } else if index >= offset {
+            wild |= b"*?[".contains(&c)
+                || (opts.platform & WINDOWS == 0
+                    && (b"{~$".contains(&c)
+                        || (!opts.ic_global
+                            && opts.flags & ICASE != 0
+                            && mb_isalpha(decode_with_length_slice(&path_with_nul[index..]).1))));
+        }
+        let n = cluster_len(&path_with_nul[index..], opts.arabic);
+        buf[index..index + n].copy_from_slice(&path_with_nul[index..index + n]);
+        index += n;
+    }
+    buf[index] = 0;
+    let tail_offset = index;
+    let mut i = offset;
+    while i < start {
+        if rem_backslash(&buf[i..=index]) {
+            buf.copy_within(i + 1..=index, i);
+            index -= 1;
+            start -= 1;
+        }
+        i += 1;
+    }
+    (start, index, tail_offset)
+}
+
+/// Puts `parts` after the first `len` bytes of `text`, as far as they fit in `cap` bytes with the NUL.
+fn with_rest<'t>(text: &'t mut Vec<u8>, len: usize, parts: &[&[u8]], cap: usize) -> &'t CStr {
+    text.truncate(len);
+    for part in parts {
+        let room = cap - 1 - text.len();
+        text.extend_from_slice(&part[..part.len().min(room)]);
+    }
+    text.push(0);
+    CStr::from_bytes_until_nul(text).unwrap_or_default()
+}
+
+struct Expansion<'a> {
+    found: &'a mut FoundNames,
     flags: i32,
     platform: u32,
 }
 
-impl Expansion {
-    unsafe fn descend(&self, path: *const u8, offset: usize, did_star: bool) {
+impl Expansion<'_> {
+    fn descend(&mut self, path: &CStr, offset: usize, did_star: bool) {
         STAR_DEPTH.fetch_add(1, Relaxed);
-        unsafe {
-            self.do_path_expand(path, offset, did_star);
-        }
+        self.do_path_expand(path, offset, did_star);
         STAR_DEPTH.fetch_sub(1, Relaxed);
     }
 
-    // Copy through the first expandable component. The original pathname supplies
-    // the untouched remainder even when removing an escape shortens the prefix.
-    unsafe fn component(
-        &self,
-        path: *const u8,
-        offset: usize,
-        buf: *mut u8,
-    ) -> (usize, usize, *const u8) {
-        unsafe {
-            let mut index = 0;
-            let mut start = 0;
-            let mut wild = false;
-            while *path.add(index) != 0 {
-                let p = path.add(index);
-                let c = *p;
-                if index >= offset && crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p) {
-                    *buf.add(index) = c;
-                    index += 1;
-                } else if separator(c.into(), self.platform, true) {
-                    if wild {
+    fn do_path_expand(&mut self, path: &CStr, offset: usize, did_star: bool) -> usize {
+        let path_bytes = path.to_bytes();
+        let path_with_nul = path.to_bytes_with_nul();
+        let cap = path_bytes.len() + MAXPATHL;
+        let before = self.found.len();
+        if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
+            path_breakcheck();
+            if reovim_base::editor_globals::got_int() {
+                return 0;
+            }
+        }
+
+        let mut buf = vec![0u8; cap];
+        let arabic = crate::upcalls::arabic_shaping();
+        let ic_global = super::compare::ignore_case();
+        let (start, end, tail_offset) = expand_component(
+            path_with_nul,
+            offset,
+            &mut buf,
+            ComponentOpts {
+                platform: self.platform,
+                flags: self.flags,
+                arabic,
+                ic_global,
+            },
+            reovim_base::text::rem_backslash,
+            |c| crate::upcalls::reovim_upcall_l2_path_mb_isalpha(c),
+        );
+        let tail = &path_bytes[tail_offset..];
+        let (prefix, component) = buf[..end].split_at(start);
+        let size = component.len();
+        let starstar = component.windows(2).any(|w| w == b"**");
+        let starts_dot = component.first() == Some(&b'.');
+        let ic = self.platform & UNIX == 0 || self.flags & ICASE != 0 || ic_global;
+        let simple_glob = if starstar || has_unicode_ic_fold(component, ic) {
+            None
+        } else {
+            parse_simple_ascii_glob(component)
+        };
+        // The program for the component; `None` when it has none or is not a pattern.
+        let compile = |flags: i32| {
+            let component = CStr::from_bytes_until_nul(&buf[start..]).ok()?;
+            let pat = crate::fileio_patterns::file_pattern(component, Some(size))?;
+            let silent = i32::from(flags & (NOERROR | NOTWILD) != 0);
+            reovim_base::editor_globals::adjust_emsg_silent(silent);
+            let prog = crate::upcalls::reovim_upcall_l2_path_pattern(
+                &pat,
+                1 | if flags & NOBREAK != 0 { 16 } else { 0 },
+            );
+            reovim_base::editor_globals::adjust_emsg_silent(-silent);
+            Some(prog)
+        };
+        let mut prog = if simple_glob.is_some() {
+            None
+        } else {
+            let Some(prog) = compile(self.flags) else {
+                return 0;
+            };
+            if prog.is_none() && self.flags & NOTWILD == 0 {
+                return 0;
+            }
+            prog
+        };
+
+        // The path of the entry in hand: the prefix, its name and what follows.
+        let mut full = prefix.to_vec();
+        if !did_star
+            && STAR_DEPTH.load(Relaxed) < 100
+            && starstar
+            && size == 2
+            && tail.first() == Some(&b'/')
+        {
+            self.descend(with_rest(&mut full, start, &[&tail[1..]], cap), start, true);
+        }
+        let dir: &[u8] = if prefix.is_empty() { b"." } else { prefix };
+        let mut lazy_prog_failed = false;
+        let mut handle_entry = |name: &[u8], known_dir: Option<bool>| {
+            if name.is_empty() || should_skip_dot_entry(name, starts_dot, self.flags) {
+                return;
+            }
+            let len = start + name.len();
+            if len + 1 >= cap {
+                return;
+            }
+            with_rest(&mut full, start, &[name], cap);
+            let glob_match = simple_glob.as_ref().and_then(|glob| glob.matches(name, ic));
+            let matched = glob_match.unwrap_or_else(|| {
+                if simple_glob.is_some() && prog.is_none() && !lazy_prog_failed {
+                    prog = compile(self.flags).flatten();
+                    lazy_prog_failed = prog.is_none();
+                }
+                let name = CStr::from_bytes_until_nul(&full[start..]).unwrap_or_default();
+                prog.as_mut().is_some_and(|prog| prog.matches(name, ic))
+            });
+            if !matched
+                && (self.flags & NOTWILD == 0
+                    || fnamencmp(&path_bytes[start..], name, size, self.platform) != 0)
+            {
+                return;
+            }
+            if starstar && STAR_DEPTH.load(Relaxed) < 100 {
+                self.descend(
+                    with_rest(&mut full, len, &[b"/**", tail], cap),
+                    len + 1,
+                    true,
+                );
+            }
+            let path = with_rest(&mut full, len, &[tail], cap);
+            if wild_bytes(tail, self.platform, 1) {
+                if STAR_DEPTH.load(Relaxed) < 100 {
+                    self.descend(path, len + 1, false);
+                }
+            } else if tail.is_empty()
+                && let Some(dir) = known_dir
+            {
+                add_file_known(self.found, path, self.flags, self.platform, dir);
+            } else {
+                if !tail.is_empty() {
+                    halve_in_place(&mut full[len + 1..], reovim_base::text::rem_backslash);
+                }
+                let path = CStr::from_bytes_until_nul(&full).unwrap_or_default();
+                if file_exists(path, self.flags) {
+                    add_file_known(self.found, path, self.flags, self.platform, os_isdir(path));
+                }
+            }
+        };
+        #[cfg(unix)]
+        {
+            use std::ffi::OsStr;
+            use std::os::unix::ffi::OsStrExt;
+            let dir_os = OsStr::from_bytes(dir);
+            if let Ok(rd) = std::fs::read_dir(dir_os) {
+                // Shared searchability check (`is_dir_searchable`): `read_dir` succeeds on
+                // `0444` (readable, non-searchable) dirs, so verify `+x` once via `stat("<dir>/.")`.
+                let dir_searchable = super::is_dir_searchable(std::path::Path::new(dir_os));
+                if starts_dot {
+                    handle_entry(b".", dir_searchable.then_some(true));
+                    if !reovim_base::editor_globals::got_int() {
+                        handle_entry(b"..", dir_searchable.then_some(true));
+                    }
+                }
+                for entry in rd {
+                    if reovim_base::editor_globals::got_int() {
                         break;
                     }
-                    start = index + 1;
-                } else if index >= offset {
-                    wild |= b"*?[".contains(&c)
-                        || (self.platform & WINDOWS == 0
-                            && (b"{~$".contains(&c)
-                                || (!super::compare::ignore_case()
-                                    && self.flags & ICASE != 0
-                                    && crate::upcalls::reovim_upcall_l2_path_mb_isalpha(
-                                        reovim_utf_ptr2char(p),
-                                    ))));
-                }
-                let p = path.add(index);
-                let n = reovim_cluster_len(
-                    p,
-                    0,
-                    false,
-                    utf8proc_grapheme_break_stateful,
-                    crate::upcalls::reovim_upcall_l2_path_arabic_shaping(),
-                ) as usize;
-                ptr::copy_nonoverlapping(p, buf.add(index), n);
-                index += n;
-            }
-            *buf.add(index) = 0;
-            let tail = path.add(index);
-            let mut i = offset;
-            while i < start {
-                if crate::upcalls::reovim_upcall_l4e_t_rem_backslash(buf.add(i)) {
-                    ptr::copy(buf.add(i + 1), buf.add(i), index - i);
-                    index -= 1;
-                    start -= 1;
-                }
-                i += 1;
-            }
-            (start, index, tail)
-        }
-    }
-
-    unsafe fn do_path_expand(&self, path: *const u8, offset: usize, did_star: bool) -> usize {
-        unsafe {
-            let alloc = &raw const reovim_allocation_host;
-            let before = (*self.gap).len;
-            if STAR_DEPTH.load(Relaxed) > 0 && self.flags & NOBREAK == 0 {
-                path_breakcheck();
-                if crate::upcalls::reovim_upcall_l2_fileio_got_int_ptr().read_volatile() {
-                    return 0;
-                }
-            }
-
-            let cap = length(path) + MAXPATHL;
-            let buf: *mut u8 = reovim_xmalloc(cap, alloc).cast();
-            let (start, end, tail) = self.component(path, offset, buf);
-            let component = buf.add(start);
-            let size = end - start;
-            let starstar = slice::from_raw_parts(component, size)
-                .windows(2)
-                .any(|w| w == b"**");
-            let starts_dot = *component == b'.';
-            let ic = self.platform & UNIX == 0
-                || self.flags & ICASE != 0
-                || super::compare::ignore_case();
-            let mut simple_buf = [0u8; 256];
-            let simple_glob = if !starstar && size <= simple_buf.len() {
-                simple_buf[..size].copy_from_slice(slice::from_raw_parts(component, size));
-                let has_unicode_ic_fold = ic
-                    && simple_buf[..size]
-                        .iter()
-                        .any(|&b| matches!(b, b'k' | b'K' | b's' | b'S'));
-                if has_unicode_ic_fold {
-                    None
-                } else {
-                    parse_simple_ascii_glob(&simple_buf[..size])
-                }
-            } else {
-                None
-            };
-            let mut prog = if simple_glob.is_some() {
-                ptr::null_mut()
-            } else {
-                let pat =
-                    reovim_file_pattern_host.translate(component, buf.add(end), ptr::null_mut(), 0);
-                if pat.is_null() {
-                    reovim_xfree(buf.cast(), alloc);
-                    return 0;
-                }
-                let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) += silent;
-                let p = crate::upcalls::reovim_upcall_l2_pat_regcomp(
-                    pat,
-                    1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
-                );
-                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -= silent;
-                reovim_xfree(pat.cast(), alloc);
-                if p.is_null() && self.flags & NOTWILD == 0 {
-                    reovim_xfree(buf.cast(), alloc);
-                    return 0;
-                }
-                p
-            };
-
-            if !did_star && STAR_DEPTH.load(Relaxed) < 100 && starstar && size == 2 && *tail == b'/'
-            {
-                reovim_text_strlcpy(component, tail.add(1), cap - start);
-                self.descend(buf, start, true);
-            }
-            *component = 0;
-            let dirpath = if *buf == 0 {
-                c".".as_ptr().cast()
-            } else {
-                buf.cast_const()
-            };
-            let mut lazy_prog_failed = false;
-            let mut handle_entry = |name_bytes: &[u8], known_dir: Option<bool>| {
-                if name_bytes.is_empty() {
-                    return;
-                }
-                if name_bytes[0] == b'.'
-                    && !starts_dot
-                    && (self.flags & DODOT == 0 || name_bytes == b"." || name_bytes == b"..")
-                {
-                    return;
-                }
-                let len = start + name_bytes.len();
-                if len + 1 >= cap {
-                    return;
-                }
-                ptr::copy_nonoverlapping(name_bytes.as_ptr(), component, name_bytes.len());
-                *component.add(name_bytes.len()) = 0;
-                let matched = if let Some(ref glob) = simple_glob {
-                    if let Some(m) = glob.matches(name_bytes, ic) {
-                        m
-                    } else {
-                        if prog.is_null() && !lazy_prog_failed {
-                            let pat = reovim_file_pattern_host.translate(
-                                simple_buf.as_ptr(),
-                                simple_buf.as_ptr().add(size),
-                                ptr::null_mut(),
-                                0,
-                            );
-                            if !pat.is_null() {
-                                let silent = i32::from(self.flags & (NOERROR | NOTWILD) != 0);
-                                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) +=
-                                    silent;
-                                prog = crate::upcalls::reovim_upcall_l2_pat_regcomp(
-                                    pat,
-                                    1 | if self.flags & NOBREAK != 0 { 16 } else { 0 },
-                                );
-                                (*crate::upcalls::reovim_upcall_l2_path_emsg_silent_ptr()) -=
-                                    silent;
-                                reovim_xfree(pat.cast(), alloc);
-                            }
-                            if prog.is_null() {
-                                lazy_prog_failed = true;
-                            }
-                        }
-                        !prog.is_null()
-                            && crate::upcalls::reovim_upcall_l2_path_regexec_ic(prog, ic, component)
-                    }
-                } else {
-                    !prog.is_null()
-                        && crate::upcalls::reovim_upcall_l2_path_regexec_ic(prog, ic, component)
-                };
-                if !matched
-                    && (self.flags & NOTWILD == 0
-                        || reovim_path_fnamencmp(path.add(start), component, size, self.platform)
-                            != 0)
-                {
-                    return;
-                }
-                let rest = buf.add(len);
-                if starstar && STAR_DEPTH.load(Relaxed) < 100 {
-                    reovim_text_strlcpy(rest, c"/**".as_ptr().cast(), cap - len);
-                    reovim_text_strlcat(rest, tail, cap - len);
-                    self.descend(buf, len + 1, true);
-                }
-                reovim_text_strlcpy(rest, tail, cap - len);
-                if reovim_path_wild(tail, self.platform, 1) {
-                    if STAR_DEPTH.load(Relaxed) < 100 {
-                        self.descend(buf, len + 1, false);
-                    }
-                } else if *tail == 0 {
-                    if let Some(dir) = known_dir {
-                        reovim_path_add_file_known(self.gap, buf, self.flags, self.platform, dir);
-                    } else {
-                        let exists = if self.flags & ALLLINKS != 0 {
-                            path_link_exists(buf)
-                        } else {
-                            os_path_exists(buf)
-                        };
-                        if exists {
-                            let dir = os_isdir(buf);
-                            reovim_path_add_file_known(
-                                self.gap,
-                                buf,
-                                self.flags,
-                                self.platform,
-                                dir,
-                            );
-                        }
-                    }
-                } else {
-                    halve_with(rest.add(1), |p| {
-                        crate::upcalls::reovim_upcall_l4e_t_rem_backslash(p)
-                    });
-                    let exists = if self.flags & ALLLINKS != 0 {
-                        path_link_exists(buf)
-                    } else {
-                        os_path_exists(buf)
+                    let Ok(entry) = entry else {
+                        continue;
                     };
-                    if exists {
-                        let dir = os_isdir(buf);
-                        reovim_path_add_file_known(self.gap, buf, self.flags, self.platform, dir);
-                    }
-                }
-            };
-            #[cfg(unix)]
-            {
-                use std::ffi::{CStr, OsStr};
-                use std::os::unix::ffi::OsStrExt;
-                let dir_os = OsStr::from_bytes(CStr::from_ptr(dirpath.cast()).to_bytes());
-                if let Ok(rd) = std::fs::read_dir(dir_os) {
-                    // Shared searchability check (`is_dir_searchable`): `read_dir` succeeds on
-                    // `0444` (readable, non-searchable) dirs, so verify `+x` once via `stat("<dir>/.")`.
-                    let dir_searchable = super::is_dir_searchable(std::path::Path::new(dir_os));
-                    if starts_dot {
-                        handle_entry(b".", dir_searchable.then_some(true));
-                        if !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                            .read_volatile()
-                        {
-                            handle_entry(b"..", dir_searchable.then_some(true));
+                    let fname = entry.file_name();
+                    let known_dir = if dir_searchable {
+                        match entry.file_type() {
+                            Ok(ft) if ft.is_file() => Some(false),
+                            Ok(ft) if ft.is_dir() => Some(true),
+                            _ => None,
                         }
-                    }
-                    for entry in rd {
-                        if ((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                            .read_volatile()
-                        {
-                            break;
-                        }
-                        let Ok(entry) = entry else {
-                            continue;
-                        };
-                        let fname = entry.file_name();
-                        let known_dir = if dir_searchable {
-                            match entry.file_type() {
-                                Ok(ft) if ft.is_file() => Some(false),
-                                Ok(ft) if ft.is_dir() => Some(true),
-                                _ => None,
-                            }
-                        } else {
-                            None
-                        };
-                        handle_entry(fname.as_bytes(), known_dir);
-                    }
+                    } else {
+                        None
+                    };
+                    handle_entry(fname.as_bytes(), known_dir);
                 }
             }
-            #[cfg(not(unix))]
-            if os_file_is_readable(dirpath) {
-                let dir = reovim_xmalloc(core::mem::size_of::<DirectoryStorage>(), alloc);
-                if os_scandir(dir, dirpath) {
-                    scandir_next_with_dots(ptr::null_mut());
-                    while !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                        .read_volatile()
-                    {
-                        let name = scandir_next_with_dots(dir);
-                        if name.is_null() {
-                            break;
-                        }
-                        let name_bytes = core::ffi::CStr::from_ptr(name.cast()).to_bytes();
-                        handle_entry(name_bytes, None);
-                    }
-                    os_closedir(dir);
-                }
-                reovim_xfree(dir, alloc);
-            }
-            reovim_xfree(buf.cast(), alloc);
-            if !prog.is_null() {
-                crate::upcalls::reovim_upcall_l2_pat_regfree(prog);
-            }
-            let count = ((*self.gap).len - before) as usize;
-            if count > 0
-                && !((&raw const crate::startup::globals_retired::got_int).cast::<bool>())
-                    .read_volatile()
-            {
-                path_sort(
-                    (*self.gap).data.cast::<*mut u8>().add(before as usize),
-                    count,
-                );
-            }
-            count
         }
+        #[cfg(not(unix))]
+        if let Some(dir) = std::ffi::CString::new(dir)
+            .ok()
+            .filter(|dir| os_file_is_readable(dir))
+        {
+            // The scan leaves "." and ".." out.
+            let mut names = vec![c".".to_owned(), c"..".to_owned()];
+            let opened = os_scandir(&dir, &mut |name| {
+                names.push(name.to_owned());
+                true
+            });
+            if opened {
+                for name in &names {
+                    if reovim_base::editor_globals::got_int() {
+                        break;
+                    }
+                    handle_entry(name.to_bytes(), None);
+                }
+            }
+        }
+        let count = self.found.len() - before;
+        if count > 0 && !reovim_base::editor_globals::got_int() {
+            sort_added(self.found, before);
+        }
+        count
     }
 }
 
-pub unsafe extern "C-unwind" fn reovim_path_expand(
-    gap: *mut GArray,
-    path: *const u8,
+pub(super) fn reovim_path_expand(
+    found: &mut FoundNames,
+    path: &CStr,
     flags: i32,
     platform: u32,
 ) -> usize {
-    unsafe {
-        Expansion {
-            gap,
-            flags,
-            platform,
-        }
-        .do_path_expand(path, 0, false)
+    Expansion {
+        found,
+        flags,
+        platform,
+    }
+    .do_path_expand(path, 0, false)
+}
+
+#[cfg(test)]
+mod tree_safe_tests {
+    use super::{DODOT, has_unicode_ic_fold, parse_simple_ascii_glob, should_skip_dot_entry};
+
+    #[test]
+    fn simple_ascii_glob_and_dot_filters_cover_edge_cases() {
+        let g = parse_simple_ascii_glob(b"*.rs").expect("suffix glob");
+        assert_eq!(g.matches(b"main.rs", false), Some(true));
+        assert_eq!(g.matches(b"main.RS", false), Some(false));
+        assert_eq!(g.matches(b"main.RS", true), Some(true));
+        assert_eq!(g.matches(b"main.txt", false), Some(false));
+
+        let pre = parse_simple_ascii_glob(b"foo*").expect("prefix glob");
+        assert_eq!(pre.matches(b"foobar", false), Some(true));
+        assert_eq!(pre.matches("fooé".as_bytes(), false), None);
+
+        assert!(parse_simple_ascii_glob(b"a*b*c").is_none());
+        assert!(parse_simple_ascii_glob(b"foo?").is_none());
+
+        assert!(should_skip_dot_entry(b".hidden", false, 0));
+        assert!(!should_skip_dot_entry(b".hidden", false, DODOT));
+        assert!(should_skip_dot_entry(b".", false, DODOT));
+        assert!(should_skip_dot_entry(b"..", false, DODOT));
+        assert!(!should_skip_dot_entry(b".hidden", true, 0));
+        assert!(!should_skip_dot_entry(b"visible", false, 0));
+
+        assert!(has_unicode_ic_fold(b"make", true));
+        assert!(has_unicode_ic_fold(b"test", true));
+        assert!(!has_unicode_ic_fold(b"make", false));
+        assert!(!has_unicode_ic_fold(b"abcd", true));
+    }
+
+    #[test]
+    fn expand_component_splits_prefix_component_and_unescapes() {
+        use super::{ComponentOpts, UNIX, expand_component};
+
+        let opts = ComponentOpts {
+            platform: UNIX,
+            flags: 0,
+            arabic: false,
+            ic_global: false,
+        };
+        let mut buf = [0u8; 64];
+        let (start, end, tail_off) = expand_component(
+            b"dir/sub/*.rs/rest\0",
+            0,
+            &mut buf,
+            opts,
+            |_| false,
+            |_| false,
+        );
+        assert_eq!(&buf[..start], b"dir/sub/");
+        assert_eq!(&buf[start..end], b"*.rs");
+        assert_eq!(tail_off, 12);
+
+        let mut buf2 = [0u8; 64];
+        let (start2, end2, tail_off2) = expand_component(
+            b"a\\ b/*.txt\0",
+            0,
+            &mut buf2,
+            opts,
+            |s| s.starts_with(b"\\ "),
+            |_| false,
+        );
+        assert_eq!(&buf2[..start2], b"a b/");
+        assert_eq!(&buf2[start2..end2], b"*.txt");
+        assert_eq!(tail_off2, 10);
     }
 }

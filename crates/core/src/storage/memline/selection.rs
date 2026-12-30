@@ -1,10 +1,17 @@
 //! Unique swap selection owns collision checks and SwapExists choice transitions.
-use super::{discovery, lifecycle, native, report, *};
-use crate::{allocation, storage::updates::Vector};
-use core::{ffi::CStr, mem::MaybeUninit};
+use super::{
+    discovery::{self, SwapExistsChoice},
+    lifecycle, native, report, *,
+};
+use crate::fileio::names::NameDirectory;
+use core::ffi::CStr;
+use reovim_base::{
+    buffer_store::BufferNumber,
+    text::OptionParts,
+    typed_refs::{LiveBuffer, buf},
+};
+use std::ffi::CString;
 
-/// `offsetof(buf_T, b_help)`
-const BUF_HELP: usize = 11170;
 /// `BF_DUMMY`, `BF_RECOVERED`, `B0_SAME_DIR`
 const DUMMY_FLAG: i32 = 128;
 const RECOVERED_FLAG: i32 = 1;
@@ -14,207 +21,218 @@ const ATTENTION_FLAG: u8 = b'A';
 /// `{SEA_NONE, SEA_READONLY, SEA_RECOVER, SEA_QUIT}`
 const ACTIONS: [i32; 4] = [0, 4, 3, 2];
 
-/// # Safety
-/// Buffer, option cursor and output flag follow findswapname's Native lifetime contracts.
-pub unsafe fn select_swap(
-    buffer: *mut c_void,
-    parts: *mut *mut u8,
-    old: *mut u8,
-    found_directory: *mut bool,
-) -> *mut u8 {
-    unsafe {
-        let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let m = &*l.lines();
-        let a = (*m.memfile()).allocation();
-        let buffer_name = *field::<*mut u8>(buffer, native::BUF_FNAME);
-        let directory_len = string_len(*parts) + 1;
-        let directory = allocation::reovim_xmalloc(directory_len, a).cast::<u8>();
-        native::copy_option_part(parts, directory, directory_len, c",".as_ptr().cast());
-        let mut name = discovery::reovim_storage_make_swap(buffer_name, directory);
-        loop {
-            if name.is_null() {
-                break;
-            }
-            let length = string_len(name);
-            if length == 0 {
-                allocation::reovim_xfree(name.cast(), a);
-                name = ptr::null_mut();
-                break;
-            }
-            if !native::link_exists(name) {
-                break;
-            }
-            if !old.is_null() && super::native::path_fnamecmp(name, old) == 0 {
-                break;
-            }
-            if *name.add(length - 2) == b'w'
-                && *name.add(length - 1) == b'p'
-                && !*(&raw const crate::startup::globals_retired::recoverymode).cast::<bool>()
-                && !buffer_name.is_null()
-                && !*field::<bool>(buffer, BUF_HELP)
-                && *field::<i32>(buffer, lifecycle::B_FLAGS) & DUMMY_FLAG == 0
-            {
-                let fd = native::os_open(name, 0i32, 0);
-                let mut differ = false;
-                if fd >= 0 {
-                    let mut block = MaybeUninit::<ZeroBlock>::uninit();
-                    if native::read_eintr(
-                        fd,
-                        block.as_mut_ptr().cast(),
-                        mem::size_of::<ZeroBlock>(),
-                    ) == mem::size_of::<ZeroBlock>() as isize
-                    {
-                        let z = block.as_ptr();
-                        native::PROC_RUNNING = lifecycle::reovim_storage_process_running(
-                            z,
-                            name,
-                            &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                        );
-                        let full = *field::<*mut u8>(buffer, lifecycle::B_FFNAME);
-                        let compare = if (*z).filename[898] & SAME_DIRECTORY_FLAG != 0 {
-                            super::native::path_fnamecmp(
-                                crate::paths::retired::entry_path_tail(full),
-                                crate::paths::retired::entry_path_tail((*z).filename.as_ptr()),
-                            ) != 0
-                                || !super::native::same_directory(name, full)
-                        } else {
-                            true
-                        };
-                        if compare {
-                            let name_buffer = (&raw mut native::NameBuff).cast::<u8>();
-                            native::expand(
-                                (*z).filename.as_ptr(),
-                                name_buffer,
-                                lifecycle::PATH_CAPACITY,
-                            );
-                            differ = lifecycle::reovim_storage_compare_inode(
-                                full,
-                                name_buffer,
-                                reovim_ml_bytes_to_long((*z).inode.as_ptr()),
-                                &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                            );
-                        }
-                    }
-                    native::close(fd);
-                }
-                if !differ
-                    && *field::<i32>(*m.current(), lifecycle::B_FLAGS) & RECOVERED_FLAG == 0
-                    && !CStr::from_ptr(
-                        (*(&raw const crate::startup::globals_retired::p_shm).cast::<*mut u8>())
-                            .cast(),
-                    )
-                    .to_bytes()
-                    .contains(&ATTENTION_FLAG)
-                {
-                    let mut choice = 0;
-                    if crate::filesystem::reovim_os_path_exists(*field::<*mut u8>(
-                        buffer,
-                        native::BUF_FNAME,
-                    )) && lifecycle::reovim_storage_swap_unchanged(
-                        name,
-                        &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                    ) {
-                        choice = 4;
-                        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>()
-                            > 0
-                        {
-                            native::selection_message(0);
-                        }
-                    }
-                    if choice == 0
-                        && *(&raw const crate::startup::globals_retired::swap_exists_action)
-                            .cast::<i32>()
-                            != ACTIONS[0]
-                        && native::has_swap_event(buffer_name, buffer)
-                    {
-                        choice = discovery::reovim_storage_swap_exists(buffer, name);
-                    }
-                    if choice == 0
-                        && *(&raw const crate::startup::globals_retired::swap_exists_action)
-                            .cast::<i32>()
-                            == ACTIONS[1]
-                    {
-                        choice = 1;
-                    }
-                    native::PROC_RUNNING = 0;
-                    if choice == 0 {
-                        *l.no_wait() += 1;
-                        let mut message = Vector::<u8> {
-                            size: 0,
-                            capacity: native::IOSIZE,
-                            items: allocation::reovim_xmalloc(native::IOSIZE, a).cast(),
-                        };
-                        let display = native::home_name(name);
-                        report::attention(buffer, name, display, ptr::addr_of_mut!(message).cast());
-                        *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() = false;
-                        native::flush_input();
-                        if *(&raw const crate::startup::globals_retired::swap_exists_action)
-                            .cast::<i32>()
-                            != ACTIONS[0]
-                        {
-                            native::dialog_tail(ptr::addr_of_mut!(message).cast(), display);
-                            choice = native::swap_dialog(message.items, native::PROC_RUNNING != 0);
-                            if native::PROC_RUNNING != 0 && choice >= 4 {
-                                choice += 1;
-                            }
-                            native::msg_reset_scroll();
-                        } else {
-                            native::swap_multiline(ptr::addr_of_mut!(message).cast());
-                        }
-                        *l.no_wait() -= 1;
-                        allocation::reovim_xfree(message.items.cast(), a);
-                        allocation::reovim_xfree(display.cast(), a);
-                    }
-                    match choice {
-                        1 => *field::<i32>(buffer, lifecycle::B_P_RO) = 1,
-                        3 => {
-                            *(&raw mut crate::startup::globals_retired::swap_exists_action)
-                                .cast::<i32>() = ACTIONS[2]
-                        }
-                        4 => {
-                            native::os_remove(name);
-                        }
-                        5 => {
-                            *(&raw mut crate::startup::globals_retired::swap_exists_action)
-                                .cast::<i32>() = ACTIONS[3]
-                        }
-                        6 => {
-                            *(&raw mut crate::startup::globals_retired::swap_exists_action)
-                                .cast::<i32>() = ACTIONS[3];
-                            *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() =
-                                true;
-                        }
-                        0 => {
-                            native::selection_message(1);
-                            if *l.silent() == 0 {
-                                *l.need_wait() = true;
-                            }
-                        }
-                        _ => {}
-                    }
-                    if choice != 0 && !crate::filesystem::reovim_os_path_exists(name) {
-                        break;
-                    }
-                }
-            }
-            if *name.add(length - 1) == b'a' {
-                if *name.add(length - 2) == b'a' {
-                    native::selection_message(2);
-                    allocation::reovim_xfree(name.cast(), a);
-                    name = ptr::null_mut();
-                    break;
-                }
-                *name.add(length - 2) -= 1;
-                *name.add(length - 1) = b'z' + 1;
-            }
-            *name.add(length - 1) -= 1;
+#[inline]
+fn is_swp_extension(name: &[u8]) -> bool {
+    name.ends_with(b"wp")
+}
+
+/// Decrements the trailing two letters of a swapfile extension (`.swp` -> `.swo`,
+/// `.swa` -> `.svz`), returning `false` when `.saa` is exhausted.
+fn decrement_swap_extension(name: &mut [u8]) -> bool {
+    let len = name.len();
+    if len < 2 {
+        return false;
+    }
+    if name[len - 1] == b'a' {
+        if name[len - 2] == b'a' {
+            return false;
         }
-        if native::os_isdir(directory) {
-            *found_directory = true;
-        } else if !*found_directory && **parts == 0 {
-            native::make_directory(directory);
+        name[len - 2] -= 1;
+        name[len - 1] = b'z';
+    } else {
+        name[len - 1] -= 1;
+    }
+    true
+}
+
+/// Whether the swap file `name` belongs to another file than the one of `buffer`.
+fn is_of_another_file(buffer: LiveBuffer<'_>, name: &CStr) -> bool {
+    let Ok(block) = native::read_zero_block(name) else {
+        return false;
+    };
+    native::set_proc_running(lifecycle::reovim_storage_process_running(
+        &block,
+        Some(name),
+    ));
+    let full = buffer.read_cstr(buf::FULL_NAME);
+    let original = CStr::from_bytes_until_nul(&block.filename).unwrap_or_default();
+    if block.filename[898] & SAME_DIRECTORY_FLAG != 0
+        && full.as_deref().is_some_and(|full| {
+            native::same_tail(full, original) && native::same_directory(name, full)
+        })
+    {
+        return false;
+    }
+    let mut expanded = vec![0u8; lifecycle::PATH_CAPACITY];
+    native::expand(original, &mut expanded);
+    lifecycle::reovim_storage_compare_inode(
+        full.as_deref(),
+        CStr::from_bytes_until_nul(&expanded).ok(),
+        le4_to_long(block.inode),
+    )
+}
+
+/// Decides what to do about the swap file `name` that `buffer` finds in its place: deletes a useless
+/// one, or else asks the `SwapExists` autocommands and then the user.
+///
+/// Both can wipe out the buffer, so it is looked up again for each step.
+fn choose(buffer: BufferNumber, name: &CStr) -> SwapExistsChoice {
+    use reovim_base::editor_globals as globals;
+    let mut choice = SwapExistsChoice::None;
+    if let Some(live) = buffer.get() {
+        if live
+            .read_cstr(buf::FNAME)
+            .is_some_and(|name| crate::filesystem::os_path_exists(&name))
+            && lifecycle::reovim_storage_swap_unchanged(name)
+        {
+            choice = SwapExistsChoice::Delete;
+            if reovim_base::option_values::VERBOSE.get() > 0 {
+                native::selection_message(native::SelectionNotice::DeletingUnused);
+            }
+        } else if globals::swap_exists_action() != ACTIONS[0]
+            && live
+                .read_cstr(buf::FNAME)
+                .is_some_and(|file| native::has_swap_event(&file, live))
+        {
+            choice = discovery::reovim_storage_swap_exists(live, name);
         }
-        allocation::reovim_xfree(directory.cast(), a);
-        name
+    }
+    if choice == SwapExistsChoice::None && globals::swap_exists_action() == ACTIONS[1] {
+        choice = SwapExistsChoice::OpenReadOnly;
+    }
+    native::set_proc_running(0);
+    if choice == SwapExistsChoice::None
+        && let Some(live) = buffer.get()
+    {
+        globals::adjust_no_wait_return(1);
+        let mut message = Vec::with_capacity(native::IOSIZE);
+        let display = native::home_name(name);
+        report::attention(live, name, Some(&display), &mut message);
+        globals::set_got_int(false);
+        native::flush_input();
+        if globals::swap_exists_action() != ACTIONS[0] {
+            report::append_dialog_tail(&mut message, display.to_bytes());
+            message.push(0);
+            let running = native::proc_running() != 0;
+            let text = CStr::from_bytes_until_nul(&message).unwrap_or_default();
+            choice =
+                SwapExistsChoice::from_dialog_result(native::swap_dialog(text, running), running);
+            native::msg_reset_scroll();
+        } else {
+            native::swap_multiline(&message);
+        }
+        globals::adjust_no_wait_return(-1);
+    }
+    choice
+}
+
+/// Does what was chosen about the swap file `name`.
+fn apply(choice: SwapExistsChoice, buffer: BufferNumber, name: &CStr) {
+    use reovim_base::editor_globals as globals;
+    match choice {
+        SwapExistsChoice::OpenReadOnly => {
+            if let Some(mut live) = buffer.get_mut() {
+                live.write(buf::READONLY, 1);
+            }
+        }
+        SwapExistsChoice::EditAnyway => {}
+        SwapExistsChoice::Recover => globals::set_swap_exists_action(ACTIONS[2]),
+        SwapExistsChoice::Delete => {
+            native::os_remove(name);
+        }
+        SwapExistsChoice::Quit => globals::set_swap_exists_action(ACTIONS[3]),
+        SwapExistsChoice::Abort => {
+            globals::set_swap_exists_action(ACTIONS[3]);
+            globals::set_got_int(true);
+        }
+        SwapExistsChoice::None => {
+            native::selection_message(native::SelectionNotice::Newline);
+            if globals::msg_silent() == 0 {
+                globals::set_need_wait_return(true);
+            }
+        }
+    }
+}
+
+/// Finds a name for the swap file of `buffer` in the next directory of `parts`.
+///
+/// When another swap file has the name, autocommands and a prompt run: the buffer can be wiped out
+/// or unloaded when this returns. That is why it takes a number, and the caller has to use it again.
+pub fn select_swap(
+    buffer: BufferNumber,
+    parts: &mut OptionParts<'_>,
+    old: Option<&CStr>,
+    found_directory: &mut bool,
+) -> Option<CString> {
+    let part = parts.next().unwrap_or_default().into_owned();
+    let directory = NameDirectory::new(&part);
+    let mut candidate =
+        discovery::swap_name(buffer.get()?.read_cstr(buf::FNAME).as_deref(), &directory)
+            .filter(|name| !name.is_empty());
+    let mut selected = None;
+    while let Some(name) = candidate.take() {
+        if !native::link_exists(&name) || old.is_some_and(|old| native::same_name(&name, old)) {
+            selected = Some(name);
+            break;
+        }
+        if is_swp_extension(name.to_bytes())
+            && !reovim_base::editor_globals::recoverymode()
+            && let Some(live) = buffer.get()
+            && live.has_text(buf::FNAME)
+            && !live.read(buf::HELP)
+            && live.read(buf::FLAGS) & DUMMY_FLAG == 0
+            && !is_of_another_file(live, &name)
+            && crate::value::window::host::curbuf_live()
+                .is_some_and(|current| current.read(buf::FLAGS) & RECOVERED_FLAG == 0)
+            && !reovim_base::option_values::SHORTMESS.has_flag(ATTENTION_FLAG)
+        {
+            let choice = choose(buffer, &name);
+            apply(choice, buffer, &name);
+            if choice != SwapExistsChoice::None && !crate::filesystem::os_path_exists(&name) {
+                selected = Some(name);
+                break;
+            }
+        }
+        let mut name = name.into_bytes();
+        if !decrement_swap_extension(&mut name) {
+            native::selection_message(native::SelectionNotice::TooManySwapFiles);
+            break;
+        }
+        candidate = CString::new(name).ok();
+    }
+    let directory = CString::new(directory.path()).unwrap_or_default();
+    if native::os_isdir(&directory) {
+        *found_directory = true;
+    } else if !*found_directory && parts.rest().is_empty() {
+        native::make_directory(&directory);
+    }
+    selected
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swp_extension_check_handles_short_and_normal_names() {
+        assert!(!is_swp_extension(b""));
+        assert!(!is_swp_extension(b"p"));
+        assert!(is_swp_extension(b".foo.swp"));
+        assert!(!is_swp_extension(b".foo.swo"));
+    }
+
+    #[test]
+    fn decrement_swap_extension_steps_and_exhausts_at_saa() {
+        let mut s = *b".foo.swp";
+        assert!(decrement_swap_extension(&mut s));
+        assert_eq!(&s, b".foo.swo");
+
+        let mut borrow_wrap = *b".foo.swa";
+        assert!(decrement_swap_extension(&mut borrow_wrap));
+        assert_eq!(&borrow_wrap, b".foo.svz");
+
+        let mut exhausted = *b".foo.saa";
+        assert!(!decrement_swap_extension(&mut exhausted));
+        assert_eq!(&exhausted, b".foo.saa");
     }
 }

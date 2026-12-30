@@ -1,287 +1,184 @@
 //! Quit preconditions and suspend/sleep controllers compose Native services.
-use super::{
-    buffer_commands::{BufferCommandHost, reovim_cmd_autowrite_all},
-    navigation::NavigationHost,
-    ranges::{Exarg, RangeHost},
-};
+use super::{buffer_commands::reovim_cmd_autowrite_all, ranges::Exarg};
 use crate::{
-    autocmd::apply_autocmds,
     autocmd::retired::may_trigger_vim_suspend_resume,
     message::{FormatArg, semsg_fmt},
-    upcalls_l6_ui::{
+    upcalls_ui::{
         reovim_upcall_l6u_busy_start as ui_busy_start, reovim_upcall_l6u_busy_stop as ui_busy_stop,
-        reovim_upcall_l6u_flush as ui_flush,
+        reovim_upcall_l6u_c_suspend as ui_call_suspend, reovim_upcall_l6u_flush as ui_flush,
     },
-    value::{expression::evaluator::direct::set_vim_var_string, window::control::only_one_window},
+    value::{
+        expression::evaluator::vars::{set_vim_string, vim_var_text},
+        window::control::only_one_window,
+    },
 };
 use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct LifecycleHost(pub u8);
-impl LifecycleHost {
-    #[inline(always)]
-    pub(crate) fn range(&self) -> *const RangeHost {
-        &raw const super::ex_docmd_retired::reovim_ex_range_host
-    }
-    #[inline(always)]
-    pub(crate) fn navigation(&self) -> *const NavigationHost {
-        &raw const super::ex_docmd_retired::reovim_ex_navigation_host
-    }
-    #[inline(always)]
-    pub(crate) fn buffers(&self) -> *const BufferCommandHost {
-        &raw const super::ex_cmds_retired::reovim_buffer_command_host
-    }
-    #[inline(always)]
-    pub(crate) fn offsets(&self) -> *const usize {
-        super::ex_docmd_retired::reovim_lifecycle_offsets.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn ids(&self) -> *const i32 {
-        super::ex_docmd_retired::reovim_lifecycle_ids.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn had_last(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::arg_had_last).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn quit_more(&self) -> *mut i32 {
-        &raw mut super::ex_docmd_retired::quitmore
-    }
-    #[inline(always)]
-    pub(crate) fn mapping_lock(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::expr_map_lock).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn interrupted(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::got_int).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn loop_(&self) -> *mut c_void {
-        ((&raw mut crate::startup::globals_retired::main_loop).cast::<u8>()).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn events(&self) -> *const *mut c_void {
-        ((&raw const crate::startup::globals_retired::main_loop).cast::<u8>())
-            .wrapping_add(1072)
-            .cast()
-    }
-    #[inline(always)]
-    pub unsafe fn empty(&self, q: *mut c_void) -> bool {
-        unsafe { crate::event::multiqueue::entry_multiqueue_empty(q.cast()) }
-    }
+use reovim_features::ex_command::ExCommand;
+
+#[inline(always)]
+pub(crate) fn ids() -> *const i32 {
+    super::ex_docmd_retired::reovim_lifecycle_ids.as_ptr()
 }
-unsafe fn id(h: &LifecycleHost, i: usize) -> i32 {
-    unsafe { *h.ids().add(i) }
+fn id(i: usize) -> i32 {
+    super::ex_docmd_retired::reovim_lifecycle_ids[i]
 }
-unsafe fn field<T: Copy>(p: *mut c_void, i: usize, h: &LifecycleHost) -> T {
-    unsafe { *p.cast::<u8>().add(*h.offsets().add(i)).cast::<T>() }
+use super::ranges::cur_buffer as buffer;
+use super::ranges::cur_window as window;
+use reovim_features::upcall_exports::{
+    reovim_upcall_feat_cmp_curbuf_locked as curbuf_locked,
+    reovim_upcall_feat_cmp_text_locked as text_locked,
+};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, WindowRef, buf, win};
+fn arguments() -> i32 {
+    super::ranges::win_arglist_len(window())
 }
-unsafe fn window(h: &LifecycleHost) -> *mut c_void {
-    unsafe { *(*h.range()).window() }
-}
-unsafe fn buffer(h: &LifecycleHost) -> *mut c_void {
-    unsafe { *(*h.range()).buffer() }
-}
-unsafe fn arguments(h: &LifecycleHost) -> i32 {
-    unsafe { field(field(window(h), 0, h), 1, h) }
-}
-/// # Safety
-/// Current argument-list and confirmation state remain live across dialogs.
-pub unsafe extern "C-unwind" fn reovim_cmd_check_more(
-    message: bool,
-    force: bool,
-    host: *const LifecycleHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let n = arguments(h) - field::<i32>(window(h), 2, h) - 1;
-        if !force
-            && only_one_window()
-            && arguments(h) > 1
-            && !*h.had_last()
-            && n > 0
-            && *h.quit_more() == 0
-        {
-            if message {
-                let b = &*h.buffers();
-                if (*b.confirm() != 0 || *b.modifier_flags() & id(h, 0) != 0)
-                    && !field::<*mut u8>(buffer(h), 3, h).is_null()
-                {
-                    return i32::from(
-                        super::ex_docmd_retired::reovim_lifecycle_confirm_more(n) == 2,
-                    );
-                }
-                semsg_fmt(
-                    if n == 1 {
-                        c"E173: %llu more file to edit".as_ptr().cast()
-                    } else {
-                        c"E173: %llu more files to edit".as_ptr().cast()
-                    },
-                    &[FormatArg::Unsigned(n as u64)],
-                );
-                *h.quit_more() = 2;
-            }
-            return 0;
-        }
-        1
-    }
-}
-/// # Safety
-/// Quit callbacks may close windows or lock buffers; current identities are revalidated.
-pub unsafe extern "C-unwind" fn reovim_cmd_before_quit(
-    w: *mut c_void,
-    all: bool,
-    force: bool,
-    host: *const LifecycleHost,
-) -> bool {
-    unsafe {
-        let h = &*host;
-        let _nav = &*h.navigation();
-        if *super::ex_docmd_retired::get_vim_var_str(id(h, 1)) == 0 {
-            set_vim_var_string(id(h, 1), c"quit".as_ptr().cast(), 4);
-        }
-        apply_autocmds(id(h, 2), ptr::null(), ptr::null(), false, field(w, 4, h));
-        if !crate::command::ex_docmd_retired::win_valid(w)
-            || super::ex_docmd_retired::curbuf_locked()
-            || {
-                let b = field::<*mut c_void>(w, 4, h);
-                field::<i32>(b, 5, h) == 1 && field::<i32>(b, 6, h) > 0
-            }
-        {
-            set_vim_var_string(id(h, 1), ptr::null(), -1);
-            return true;
-        }
-        if all || (reovim_cmd_check_more(false, force, host) == 1 && only_one_window()) {
-            apply_autocmds(id(h, 3), ptr::null(), ptr::null(), false, buffer(h));
-            if !crate::command::ex_docmd_retired::win_valid(w)
-                || super::ex_docmd_retired::curbuf_locked()
-                || (field::<i32>(buffer(h), 5, h) == 1 && field::<i32>(buffer(h), 6, h) > 0)
+pub fn reovim_cmd_check_more(message: bool, force: bool) -> i32 {
+    let n = arguments()
+        - crate::command::ranges::live_window().read(reovim_state::typed_refs::win::ARG_INDEX)
+        - 1;
+    if !force
+        && only_one_window()
+        && arguments() > 1
+        && !reovim_base::editor_globals::arg_had_last()
+        && n > 0
+        && super::ex_docmd_retired::quitmore() == 0
+    {
+        if message {
+            if (reovim_base::option_values::CONFIRM.get()
+                || super::buffer_commands::modifier_flags() & id(0) != 0)
+                && crate::command::ranges::live_buffer()
+                    .has_text(reovim_state::typed_refs::buf::FNAME)
             {
-                set_vim_var_string(id(h, 1), ptr::null(), -1);
-                return true;
+                return i32::from(super::ex_docmd_retired::reovim_lifecycle_confirm_more(n) == 2);
             }
+            semsg_fmt(
+                if n == 1 {
+                    c"E173: %llu more file to edit"
+                } else {
+                    c"E173: %llu more files to edit"
+                },
+                &[FormatArg::Unsigned(n as u64)],
+            );
+            super::ex_docmd_retired::set_quitmore(2);
         }
-        false
+        return 0;
     }
+    1
 }
-/// # Safety
-/// Exarg and command-window/text-lock globals follow Native quit-all preconditions.
-pub unsafe extern "C-unwind" fn reovim_cmd_before_quit_all(
-    e: *mut Exarg,
-    host: *const LifecycleHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let nav = &*h.navigation();
-        if *nav.command_window_type() != 0 {
-            *nav.command_window_result() = if (*e).forceit != 0 {
-                id(h, 4)
-            } else {
-                id(h, 5)
-            };
-            return 0;
-        }
-        if crate::command::ex_docmd_retired::text_locked() {
-            super::ex_docmd_retired::text_locked_msg();
-            return 0;
-        }
-        i32::from(!reovim_cmd_before_quit(
-            window(h),
-            true,
-            (*e).forceit != 0,
-            host,
-        ))
+/// Leaves the editor.
+pub(crate) fn exit_editor(status: i32) -> ! {
+    crate::event::lifecycle::leave::getout(status)
+}
+/// Whether a text lock forbids the command, which is then reported.
+pub(crate) fn report_text_lock() -> bool {
+    let locked = text_locked();
+    if locked {
+        super::ex_docmd_retired::text_locked_msg();
     }
+    locked
 }
-/// # Safety
-/// Current buffer flags use Native BF_DUMMY and expression mapping lock state.
-pub unsafe extern "C" fn reovim_cmd_expression_locked(host: *const LifecycleHost) -> bool {
-    unsafe {
-        let h = &*host;
-        *h.mapping_lock() > 0 && field::<i32>(buffer(h), 7, h) & id(h, 6) == 0
+/// Whether `win` is gone after an autocommand, or its buffer may not be left now.
+fn quit_became_impossible<'a>(
+    win: WindowRef,
+    buffer_of: impl Fn() -> Option<LiveBuffer<'a>>,
+) -> bool {
+    if !crate::command::ex_docmd_retired::win_valid(win.as_ptr()) || curbuf_locked() {
+        return true;
     }
+    buffer_of().is_some_and(|b| b.read(buf::WINDOWS) == 1 && b.read(buf::LOCKED) > 0)
 }
-/// # Safety
-/// Suspend callbacks observe completed autowrite and original UI notification order.
-pub unsafe extern "C-unwind" fn reovim_ex_stop(e: *mut Exarg, host: *const LifecycleHost) {
-    unsafe {
-        let h = &*host;
-        if (*e).forceit == 0 {
-            reovim_cmd_autowrite_all(h.buffers());
-        }
-        may_trigger_vim_suspend_resume(true);
-        super::ex_docmd_retired::ui_call_suspend();
-        ui_flush();
+/// Triggers QuitPre, and ExitPre when the editor is about to exit. Returns whether the quit must
+/// stop, because an autocommand closed `win` or its buffer is locked.
+pub(crate) fn quit_is_vetoed(win: LiveWindow<'_>, all: bool, force: bool) -> bool {
+    if vim_var_text(id(1)).is_empty() {
+        set_vim_string(id(1), Some(b"quit"));
     }
+    crate::autocmd::fire(crate::autocmd::AutoEvent::new(
+        id(2),
+        reovim_base::buffer_store::BufferNumber::of_opt(win.buffer()),
+    ));
+    let mut vetoed = quit_became_impossible(win.raw(), || win.buffer());
+    if !vetoed && (all || (reovim_cmd_check_more(false, force) == 1 && only_one_window())) {
+        crate::autocmd::fire(crate::autocmd::AutoEvent::current(id(3)));
+        vetoed = quit_became_impossible(win.raw(), crate::value::window::host::curbuf_live);
+    }
+    if vetoed {
+        set_vim_string(id(1), None);
+    }
+    vetoed
 }
-/// # Safety
-/// Timeout and event queue services preserve LOOP_PROCESS_EVENTS_UNTIL ordering.
-pub unsafe extern "C-unwind" fn reovim_cmd_sleep(
-    msec: i64,
-    hide: bool,
-    host: *const LifecycleHost,
-) {
-    unsafe {
-        let h = &*host;
-        if hide {
-            ui_busy_start();
+/// Whether `:qall` and its kin may go on: not in the command-line window, no text lock, and no
+/// QuitPre or ExitPre autocommand that took the window away.
+pub(crate) fn reovim_cmd_before_quit_all(force: bool) -> bool {
+    if reovim_base::editor_globals::cmdwin_type() != 0 {
+        reovim_base::editor_globals::set_cmdwin_result(if force { id(4) } else { id(5) });
+        return false;
+    }
+    if report_text_lock() {
+        return false;
+    }
+    !quit_is_vetoed(super::ranges::live_window(), true, force)
+}
+pub extern "C" fn reovim_cmd_expression_locked() -> bool {
+    reovim_base::editor_globals::expr_map_lock() > 0
+        && crate::command::ranges::live_buffer().read(reovim_state::typed_refs::buf::FLAGS) & id(6)
+            == 0
+}
+pub(crate) fn reovim_ex_stop(e: &mut ExCommand<'_>) {
+    if e.forceit == 0 {
+        reovim_cmd_autowrite_all();
+    }
+    may_trigger_vim_suspend_resume(true);
+    ui_call_suspend();
+    ui_flush();
+}
+/// Sleeps for `msec` milliseconds and runs the events of the main loop meanwhile.
+pub extern "C-unwind" fn reovim_cmd_sleep(msec: i64, hide: bool) {
+    if hide {
+        ui_busy_start();
+    }
+    ui_flush();
+    let mut remaining = msec;
+    let mut before = if remaining > 0 {
+        super::ex_docmd_retired::os_hrtime()
+    } else {
+        0
+    };
+    loop {
+        // Native polling/command callbacks can mutate the shared interrupt flag.
+        if reovim_base::editor_globals::got_int() {
+            break;
         }
-        ui_flush();
-        let mut remaining = msec;
-        let mut before = if remaining > 0 {
-            super::ex_docmd_retired::os_hrtime()
-        } else {
-            0
-        };
-        loop {
-            // Native polling/command callbacks can mutate the shared interrupt flag.
-            if *h.interrupted() {
+        crate::event::loop_state::run_or_poll(remaining);
+        if remaining == 0 {
+            break;
+        } else if remaining > 0 {
+            let now = super::ex_docmd_retired::os_hrtime();
+            remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
+            before = now;
+            if remaining <= 0 {
                 break;
             }
-            let queue = *h.events();
-            if !queue.is_null() && !h.empty(queue) {
-                super::ex_docmd_retired::multiqueue_process_events(queue);
-            } else {
-                super::ex_docmd_retired::loop_poll_events(h.loop_(), remaining);
-            }
-            if remaining == 0 {
-                break;
-            } else if remaining > 0 {
-                let now = super::ex_docmd_retired::os_hrtime();
-                remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
-                before = now;
-                if remaining <= 0 {
-                    break;
-                }
-            }
         }
-        if *h.interrupted() {
-            super::ex_docmd_retired::vpeekc();
-        }
-        if hide {
-            ui_busy_stop();
-        }
+    }
+    if reovim_base::editor_globals::got_int() {
+        super::ex_docmd_retired::vpeekc();
+    }
+    if hide {
+        ui_busy_stop();
     }
 }
-/// # Safety
-/// Ex sleep arguments obey Native milliseconds/seconds syntax and cursor lifetime.
-pub unsafe extern "C-unwind" fn reovim_ex_sleep(e: *mut Exarg, host: *const LifecycleHost) {
-    unsafe {
-        let h = &*host;
-        if super::ex_docmd_retired::cursor_valid(window(h)) != 0 {
-            super::ex_docmd_retired::setcursor_mayforce(window(h), true);
-        }
-        let mut len = i64::from((*e).line2);
-        match *(*e).arg {
-            b'm' => {}
-            0 => len *= 1000,
-            _ => {
-                semsg_fmt(
-                    c"E475: Invalid argument: %s".as_ptr().cast(),
-                    &[FormatArg::Str((*e).arg)],
-                );
-                return;
-            }
-        }
-        reovim_cmd_sleep(len, (*e).forceit != 0, host);
+pub(crate) fn reovim_ex_sleep(e: &mut ExCommand<'_>) {
+    if super::ex_docmd_retired::cursor_valid(super::ranges::live_window()) {
+        super::ex_docmd_retired::setcursor_mayforce(super::ranges::live_window(), true);
     }
+    let unit = match e.arg().first() {
+        Some(b'm') => 1,
+        None => 1000,
+        Some(_) => {
+            super::services::emsg_with_arg(b"E475: Invalid argument: ", e.arg(), b"");
+            return;
+        }
+    };
+    reovim_cmd_sleep(i64::from(e.line2) * unit, e.forceit != 0);
 }

@@ -9,21 +9,22 @@
     dead_code
 )]
 
-use super::{
-    EXT_COUNT, EventCallback, MAX_UI_COUNT, RemoteUi, UiHost, reovim_do_autocmd_uienter_all,
-    reovim_ui_active, reovim_ui_add_cb, reovim_ui_busy_start, reovim_ui_busy_stop,
-    reovim_ui_call_event, reovim_ui_can_attach_more, reovim_ui_check_cursor_grid,
-    reovim_ui_current_col, reovim_ui_current_row, reovim_ui_cursor_goto, reovim_ui_cursor_shape,
-    reovim_ui_default_colors_set, reovim_ui_flush, reovim_ui_grid_cursor_goto,
-    reovim_ui_gui_attached, reovim_ui_has, reovim_ui_log, reovim_ui_mode_info_set,
-    reovim_ui_override, reovim_ui_refresh, reovim_ui_remove_cb, reovim_ui_rgb_attached,
-    reovim_vim_beep,
+use super::{EXT_COUNT, reovim_ui_log_cstr};
+pub use super::{
+    reovim_do_autocmd_uienter_all as do_autocmd_uienter_all, reovim_ui_active as ui_active,
+    reovim_ui_add_cb as ui_add_cb, reovim_ui_busy_start as ui_busy_start,
+    reovim_ui_busy_stop as ui_busy_stop, reovim_ui_call_event as ui_call_event,
+    reovim_ui_current_col as ui_current_col, reovim_ui_current_row as ui_current_row,
+    reovim_ui_cursor_goto as ui_cursor_goto, reovim_ui_cursor_shape as ui_cursor_shape,
+    reovim_ui_flush as ui_flush, reovim_ui_gui_attached as ui_gui_attached,
+    reovim_ui_has as ui_has, reovim_ui_mode_info_set as ui_mode_info_set,
+    reovim_ui_remove_cb as ui_remove_cb, reovim_ui_rgb_attached as ui_rgb_attached,
+    reovim_vim_beep as vim_beep,
 };
 use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
 use crate::highlight::HlAttrs;
-use crate::maps::{Map, MapHash, Set};
-use crate::message::Host as MessageHost;
 use core::{ffi::c_void, ptr};
+use std::cell::Cell;
 
 /// `SHAPE_IDX_N` (`cursor_shape.h`), `DEFAULT_GRID_HANDLE` (`grid.h`).
 const SHAPE_IDX_N: i32 = 0;
@@ -34,790 +35,696 @@ const LOGLVL_ERR: i32 = 4;
 
 // `reovim_message_core_host` is private to `message.rs`; `decoration_provider` holds the one
 // declaration the crate reaches it through, and only its address is taken here.
-use crate::decoration_provider::reovim_message_core_host;
 
 /// The address of `message.rs`'s private `reovim_message_core_host`, for the kernels in scope
 /// that call `message.rs` kernels directly instead of through their C entry points.
-pub const fn message_core_host() -> *const MessageHost {
-    &raw const reovim_message_core_host
-}
-
 /// The `message.c` entry points (`msg_wrap!` in the private `message::retired`) with their exact
 /// C signatures: each calls the same `message.rs` kernel with the same host, so callers reach
 /// the kernel directly instead of through an `extern` declaration of the exported symbol.
 pub(super) use crate::autocmd::retired::do_autocmd_uienter;
-use crate::event::multiqueue::{Event, entry_multiqueue_put_event as multiqueue_put_event};
-use crate::foundations::map_retired::u32_key::v_ptr::{
-    map_del as map_del_uint32_t_ptr_t, map_put_ref as map_put_ref_uint32_t_ptr_t,
-    map_ref as map_ref_uint32_t_ptr_t,
-};
-use crate::startup::globals_retired::resize_events;
 
 // `ui_comp_*` entry points called by the 5 composited `ui_call_*` dispatchers.
 use crate::compositor::retired::{
     entry_ui_comp_grid_cursor_goto as ui_comp_grid_cursor_goto,
     entry_ui_comp_grid_resize as ui_comp_grid_resize,
     entry_ui_comp_grid_scroll as ui_comp_grid_scroll,
-    entry_ui_comp_msg_set_pos as ui_comp_msg_set_pos, entry_ui_comp_raw_line as ui_comp_raw_line,
 };
 
-// `remote_ui_*` entry points called by `UI_CALL`.
-pub(super) use crate::api::ui::remote_ui_option_set;
-use crate::api::ui::{
-    remote_ui_bell, remote_ui_busy_start, remote_ui_busy_stop, remote_ui_chdir,
-    remote_ui_default_colors_set, remote_ui_error_exit, remote_ui_flush, remote_ui_grid_clear,
-    remote_ui_grid_cursor_goto, remote_ui_grid_resize, remote_ui_grid_scroll,
-    remote_ui_hl_attr_define, remote_ui_hl_group_set, remote_ui_mode_change,
-    remote_ui_mode_info_set, remote_ui_mouse_off, remote_ui_mouse_on, remote_ui_msg_set_pos,
-    remote_ui_raw_line, remote_ui_screenshot, remote_ui_set_icon, remote_ui_set_title,
-    remote_ui_stop, remote_ui_suspend, remote_ui_update_menu, remote_ui_visual_bell,
-    remote_ui_win_viewport, remote_ui_win_viewport_margins,
-};
+// `remote_ui_*` safe `&mut RemoteUi` kernels called by `UI_CALL`.
+use crate::api::{helpers, ui as remote_ui};
+use crate::highlight::core::hl_inspect_safe;
 
-// File-scope state of retired `ui.c`.
-pub(super) static mut uis: [*mut RemoteUi; MAX_UI_COUNT] = [ptr::null_mut(); MAX_UI_COUNT];
-pub(super) static mut ui_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
-pub(super) static mut ui_count: usize = 0;
-pub(crate) static mut ui_mode_idx: i32 = SHAPE_IDX_N;
-pub(crate) static mut cursor_row: i32 = 0;
-pub(crate) static mut cursor_col: i32 = 0;
-pub(crate) static mut pending_cursor_update: bool = false;
-pub(crate) static mut busy: i32 = 0;
-pub(crate) static mut pending_mode_info_update: bool = false;
-pub(crate) static mut pending_mode_update: bool = false;
-pub(crate) static mut cursor_grid_handle: i32 = DEFAULT_GRID_HANDLE;
-pub(crate) static mut ui_event_cbs: Map = Map {
-    set: Set {
-        hash: MapHash {
-            buckets: 0,
-            size: 0,
-            occupied: 0,
-            upper: 0,
-            keys: 0,
-            capacity: 0,
-            hash: ptr::null_mut(),
-        },
-        keys: ptr::null_mut(),
-    },
-    values: ptr::null_mut(),
-};
-/// Internalized UI capabilities (`bool ui_cb_ext[kUIExtCount]`, non-static in C).
-pub(crate) static mut ui_cb_ext: [bool; EXT_COUNT] = [false; EXT_COUNT];
+// File-scope state of retired `ui.c` (main-thread-owned thread-local storage).
+thread_local! {
+    static UI_EXT: Cell<[bool; EXT_COUNT]> = const { Cell::new([false; EXT_COUNT]) };
+    static UI_COUNT: Cell<usize> = const { Cell::new(0) };
+}
 
-pub(crate) static mut has_mouse: bool = false;
-pub(crate) static mut pending_has_mouse: i32 = -1;
-pub(crate) static mut pending_default_colors: bool = false;
-pub(crate) static mut reovim_flush_was_busy: bool = false;
-pub(crate) static mut reovim_flush_cursor_obscured: bool = false;
-pub(crate) static mut reovim_beep_count: i32 = 0;
-pub(crate) static mut reovim_beep_start: u64 = 0;
-#[allow(dead_code)]
-pub(crate) static mut uilog_seen: usize = 0;
-#[allow(dead_code)]
-pub(crate) static mut uilog_last_event: *const u8 = ptr::null();
+/// How many UIs there are.
+pub(crate) fn ui_count() -> usize {
+    UI_COUNT.get()
+}
+
+pub(super) fn set_ui_ext(ext: [bool; EXT_COUNT]) {
+    UI_EXT.with(|e| e.set(ext));
+}
+
+pub(super) fn set_ui_count(count: usize) {
+    UI_COUNT.with(|c| c.set(count));
+}
 
 // Static C callbacks of retired `ui.c`.
-pub(super) unsafe fn reovim_ui_callback_put(ns: u32) -> *mut *mut EventCallback {
-    unsafe {
-        map_put_ref_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut(), ptr::null_mut())
-            .cast()
-    }
+pub(super) fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Uncomposed,
+        RemoteUiScalarEvent::GridCursorGoto {
+            grid: grid as i64,
+            row: row as i64,
+            col: column as i64,
+        },
+    );
 }
-pub(super) unsafe fn reovim_ui_callback_get(ns: u32) -> *mut EventCallback {
-    unsafe {
-        let slot = map_ref_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut());
-        if slot.is_null() {
-            ptr::null_mut()
-        } else {
-            (*slot).cast()
-        }
-    }
-}
-pub(super) unsafe fn reovim_ui_callback_delete(ns: u32) {
-    unsafe {
-        map_del_uint32_t_ptr_t(&raw mut ui_event_cbs, ns, ptr::null_mut());
-    }
-}
-pub(super) unsafe fn reovim_ui_cursor_event(grid: i32, row: i32, column: i32) {
-    unsafe { ui_call_grid_cursor_goto(grid as i64, row as i64, column as i64) }
-}
-pub(super) unsafe fn reovim_ui_mode_event(mode: ApiString, index: i32) {
-    unsafe { ui_call_mode_change(mode, index as i64) }
-}
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_ui_raw_line(
-    grid: i32,
-    row: i32,
-    start: i32,
-    end: i32,
-    clear: i32,
-    attr: i32,
-    flags: i32,
-    chars: *const u32,
-    attrs: *const i32,
-) {
-    unsafe {
-        ui_call_raw_line(
-            grid as i64,
-            row as i64,
-            start as i64,
-            end as i64,
-            clear as i64,
-            attr as i64,
-            flags,
-            chars,
-            attrs,
-        )
-    }
-}
-pub(super) unsafe fn reovim_ui_log_repeated(name: *const u8, count: usize) {
+pub(super) fn reovim_ui_log_repeated(name: &core::ffi::CStr, count: usize) {
     if cfg!(debug_assertions) {
-        unsafe {
-            let name_s = crate::logging::cstr_lossy(name);
-            crate::logging::log_fmt_raw(
-                LOGLVL_DBG,
-                c"UI: ".as_ptr().cast(),
-                ptr::null(),
-                -1,
-                true,
-                format_args!("{name_s} (+{count} times...)"),
-            );
-        }
-    }
-}
-pub(super) unsafe fn reovim_ui_log_single(name: *const u8) {
-    if cfg!(debug_assertions) {
-        unsafe {
-            let name_s = crate::logging::cstr_lossy(name);
-            crate::logging::log_fmt_raw(
-                LOGLVL_DBG,
-                c"UI: ".as_ptr().cast(),
-                ptr::null(),
-                -1,
-                true,
-                format_args!("{name_s}"),
-            );
-        }
-    }
-}
-pub(super) unsafe fn reovim_ui_callback_log(name: *const u8, ns: *const u8, msg: *const u8) {
-    unsafe {
-        let name_s = crate::logging::cstr_lossy(name);
-        let ns_s = crate::logging::cstr_lossy(ns);
-        let msg_s = crate::logging::cstr_lossy(msg);
-        crate::logging::log_fmt(
-            LOGLVL_ERR,
-            ptr::null(),
-            c"reovim_ui_callback_log",
-            line!(),
-            true,
-            format_args!("Error in \"{name_s}\" UI event handler (ns={ns_s}):\n{msg_s}"),
+        let name_s = name.to_string_lossy();
+        crate::logging::log_in_context(
+            LOGLVL_DBG,
+            c"UI: ",
+            format_args!("{name_s} (+{count} times...)"),
         );
     }
 }
-pub(super) unsafe fn reovim_ui_enqueue_refresh(
-    callback: unsafe extern "C" fn(*mut *mut c_void),
-    context: *mut c_void,
-) {
-    unsafe {
-        let mut argv = [ptr::null_mut(); 10];
-        argv[0] = context;
-        multiqueue_put_event(
-            *(&raw const resize_events).cast::<*mut crate::event::multiqueue::Queue>(),
-            Event {
-                handler: Some(callback),
-                argv,
-            },
-        );
+pub(super) fn reovim_ui_log_single(name: &core::ffi::CStr) {
+    if cfg!(debug_assertions) {
+        let name_s = name.to_string_lossy();
+        crate::logging::log_in_context(LOGLVL_DBG, c"UI: ", format_args!("{name_s}"));
     }
 }
-
+pub(super) fn reovim_ui_callback_log(name: &core::ffi::CStr, ns: &[u8], text: &core::ffi::CStr) {
+    let (name, ns, text) = (
+        name.to_string_lossy(),
+        String::from_utf8_lossy(ns),
+        text.to_string_lossy(),
+    );
+    crate::logging::log_line(
+        LOGLVL_ERR,
+        c"reovim_ui_callback_log",
+        line!(),
+        true,
+        format_args!("Error in \"{name}\" UI event handler (ns={ns}):\n{text}"),
+    );
+}
 // SAFETY: the table is immutable; its pointers name process-lifetime objects and callbacks.
 
-#[unsafe(no_mangle)]
-pub static reovim_ui_host: UiHost = UiHost(0);
+/// Distinct re-entrancy slots for the 25 non-reentrant `ui_call_*` event dispatchers,
+/// replacing 25 non-unwind-safe `SyncCell<bool>` statics.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum UiEventSlot {
+    Restart = 0,
+    GridDestroy = 1,
+    WinPos = 2,
+    WinFloatPos = 3,
+    WinExternalPos = 4,
+    WinHide = 5,
+    WinClose = 6,
+    WinExtmark = 7,
+    PopupmenuShow = 8,
+    PopupmenuHide = 9,
+    PopupmenuSelect = 10,
+    TablineUpdate = 11,
+    CmdlineShow = 12,
+    CmdlinePos = 13,
+    CmdlineSpecialChar = 14,
+    CmdlineHide = 15,
+    CmdlineBlockShow = 16,
+    CmdlineBlockAppend = 17,
+    CmdlineBlockHide = 18,
+    MsgShow = 19,
+    MsgClear = 20,
+    MsgShowcmd = 21,
+    MsgShowmode = 22,
+    MsgRuler = 23,
+    MsgHistoryShow = 24,
+}
 
-// 36 public C entry points retired from `ui.c`.
-pub unsafe extern "C" fn ui_rgb_attached() -> bool {
-    unsafe { reovim_ui_rgb_attached(&raw const reovim_ui_host) }
+std::thread_local! {
+    static UI_EVENT_ENTERED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
-pub unsafe extern "C" fn ui_gui_attached() -> bool {
-    unsafe { reovim_ui_gui_attached(&raw const reovim_ui_host) }
+
+/// Unwind-safe RAII re-entrancy guard for `ui_call_*` event dispatchers.
+struct UiEventReentryGuard {
+    bit: u32,
 }
-pub unsafe extern "C" fn ui_override() -> bool {
-    unsafe { reovim_ui_override(&raw const reovim_ui_host) }
+
+impl UiEventReentryGuard {
+    fn try_enter(slot: UiEventSlot) -> Option<Self> {
+        let bit = 1u32 << (slot as u8);
+        UI_EVENT_ENTERED.with(|mask| {
+            let cur = mask.get();
+            if cur & bit != 0 {
+                None
+            } else {
+                mask.set(cur | bit);
+                Some(Self { bit })
+            }
+        })
+    }
 }
-pub unsafe extern "C" fn ui_active() -> usize {
-    unsafe { reovim_ui_active(&raw const reovim_ui_host) }
+
+impl Drop for UiEventReentryGuard {
+    fn drop(&mut self) {
+        UI_EVENT_ENTERED.with(|mask| mask.set(mask.get() & !self.bit));
+    }
 }
-pub unsafe extern "C" fn ui_refresh() {
-    unsafe { reovim_ui_refresh(&raw const reovim_ui_host) }
+
+#[inline]
+const fn api_bool(boolean: bool) -> ApiObject {
+    ApiObject {
+        kind: 1,
+        data: ApiData { boolean },
+    }
 }
-pub unsafe extern "C" fn ui_default_colors_set() {
-    unsafe { reovim_ui_default_colors_set(&raw const reovim_ui_host) }
+
+#[inline]
+const fn api_int(integer: i64) -> ApiObject {
+    ApiObject {
+        kind: 2,
+        data: ApiData { integer },
+    }
 }
-pub unsafe extern "C" fn ui_busy_start() {
-    unsafe { reovim_ui_busy_start(&raw const reovim_ui_host) }
+
+#[inline]
+const fn api_float(floating: f64) -> ApiObject {
+    ApiObject {
+        kind: 3,
+        data: ApiData { floating },
+    }
 }
-pub unsafe extern "C" fn ui_busy_stop() {
-    unsafe { reovim_ui_busy_stop(&raw const reovim_ui_host) }
+
+#[inline]
+const fn api_str(string: ApiString) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData { string },
+    }
 }
-pub unsafe extern "C" fn vim_beep(val: u32) {
-    unsafe { reovim_vim_beep(val, &raw const reovim_ui_host) }
+
+#[inline]
+const fn api_array(array: ApiArray) -> ApiObject {
+    ApiObject {
+        kind: 5,
+        data: ApiData { array },
+    }
 }
-pub unsafe extern "C" fn do_autocmd_uienter_all() {
-    unsafe { reovim_do_autocmd_uienter_all(&raw const reovim_ui_host) }
+
+#[inline]
+const fn api_buf(handle: i32) -> ApiObject {
+    ApiObject {
+        kind: 8,
+        data: ApiData {
+            integer: handle as i64,
+        },
+    }
 }
-pub unsafe extern "C" fn ui_can_attach_more() -> bool {
-    unsafe { reovim_ui_can_attach_more(&raw const reovim_ui_host) }
+
+#[inline]
+const fn api_win(handle: i32) -> ApiObject {
+    ApiObject {
+        kind: 9,
+        data: ApiData {
+            integer: handle as i64,
+        },
+    }
 }
-pub unsafe extern "C" fn ui_cursor_goto(new_row: i32, new_col: i32) {
-    unsafe { reovim_ui_cursor_goto(new_row, new_col, &raw const reovim_ui_host) }
+
+#[inline]
+const fn api_tab(handle: i32) -> ApiObject {
+    ApiObject {
+        kind: 10,
+        data: ApiData {
+            integer: handle as i64,
+        },
+    }
 }
-pub unsafe extern "C" fn ui_grid_cursor_goto(grid_handle: i32, new_row: i32, new_col: i32) {
-    unsafe { reovim_ui_grid_cursor_goto(grid_handle, new_row, new_col, &raw const reovim_ui_host) }
+
+/// Strongly-typed scalar UI event argument carrying no raw pointers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiEventScalar {
+    Bool(bool),
+    Int(i64),
+    Window(i32),
 }
-pub unsafe extern "C" fn ui_check_cursor_grid(grid_handle: i32) {
-    unsafe { reovim_ui_check_cursor_grid(grid_handle, &raw const reovim_ui_host) }
+
+impl UiEventScalar {
+    #[inline]
+    const fn to_api_object(self) -> ApiObject {
+        match self {
+            Self::Bool(b) => api_bool(b),
+            Self::Int(i) => api_int(i),
+            Self::Window(w) => api_win(w),
+        }
+    }
 }
-pub unsafe extern "C" fn ui_mode_info_set() {
-    unsafe { reovim_ui_mode_info_set(&raw const reovim_ui_host) }
+
+/// Dispatches a non-reentrant UI event whose arguments are pure scalars (no raw pointers).
+fn dispatch_scalar_ui_event<const N: usize>(
+    slot: UiEventSlot,
+    name: &'static core::ffi::CStr,
+    args: [UiEventScalar; N],
+) {
+    let mut items = args.map(UiEventScalar::to_api_object);
+    dispatch_ui_event(slot, name, &mut items);
 }
-pub unsafe extern "C" fn ui_current_row() -> i32 {
-    unsafe { reovim_ui_current_row(&raw const reovim_ui_host) }
+
+/// Dispatches a non-reentrant UI event with `items` to `ui_call_event`.
+fn dispatch_ui_event(slot: UiEventSlot, name: &'static core::ffi::CStr, items: &mut [ApiObject]) {
+    let Some(_guard) = UiEventReentryGuard::try_enter(slot) else {
+        return;
+    };
+    let args = ApiArray {
+        size: items.len(),
+        capacity: items.len(),
+        items: if items.is_empty() {
+            ptr::null_mut()
+        } else {
+            items.as_mut_ptr()
+        },
+    };
+    ui_call_event(name, args);
 }
-pub unsafe extern "C" fn ui_current_col() -> i32 {
-    unsafe { reovim_ui_current_col(&raw const reovim_ui_host) }
+
+/// Delivery scope for a remote UI event broadcast.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UiBroadcastTarget {
+    /// Deliver to every attached UI.
+    All,
+    /// Forward to the compositor first (if applicable), then deliver to non-composed UIs.
+    Uncomposed,
+    /// Deliver only to composed UIs (post-compositor output).
+    Composed,
 }
-pub unsafe extern "C" fn ui_flush() {
-    unsafe { reovim_ui_flush(&raw const reovim_ui_host) }
+
+impl UiBroadcastTarget {
+    #[inline]
+    const fn matches_ui(self, composed: bool) -> bool {
+        match self {
+            Self::All => true,
+            Self::Uncomposed => !composed,
+            Self::Composed => composed,
+        }
+    }
 }
-pub unsafe extern "C" fn ui_cursor_shape() {
-    unsafe { reovim_ui_cursor_shape(&raw const reovim_ui_host) }
+
+/// Strongly-typed Safe Rust representation of scalar-only remote UI broadcast events.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RemoteUiScalarEvent {
+    UpdateMenu,
+    BusyStart,
+    BusyStop,
+    MouseOn,
+    MouseOff,
+    Bell,
+    VisualBell,
+    Flush,
+    Suspend,
+    Stop,
+    DefaultColorsSet {
+        rgb_fg: i64,
+        rgb_bg: i64,
+        rgb_sp: i64,
+        cterm_fg: i64,
+        cterm_bg: i64,
+    },
+    GridClear {
+        grid: i64,
+    },
+    GridResize {
+        grid: i64,
+        width: i64,
+        height: i64,
+    },
+    GridCursorGoto {
+        grid: i64,
+        row: i64,
+        col: i64,
+    },
+    GridScroll {
+        grid: i64,
+        top: i64,
+        bot: i64,
+        left: i64,
+        right: i64,
+        rows: i64,
+        cols: i64,
+    },
+    WinViewport {
+        grid: i64,
+        win: i32,
+        topline: i64,
+        botline: i64,
+        curline: i64,
+        curcol: i64,
+        line_count: i64,
+        scroll_delta: i64,
+    },
+    WinViewportMargins {
+        grid: i64,
+        win: i32,
+        top: i64,
+        bottom: i64,
+        left: i64,
+        right: i64,
+    },
+    ErrorExit {
+        status: i64,
+    },
 }
-pub unsafe extern "C" fn ui_has(ext: i32) -> bool {
-    unsafe { reovim_ui_has(ext, &raw const reovim_ui_host) }
+
+impl RemoteUiScalarEvent {
+    #[inline]
+    const fn name(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::UpdateMenu => c"update_menu",
+            Self::BusyStart => c"busy_start",
+            Self::BusyStop => c"busy_stop",
+            Self::MouseOn => c"mouse_on",
+            Self::MouseOff => c"mouse_off",
+            Self::Bell => c"bell",
+            Self::VisualBell => c"visual_bell",
+            Self::Flush => c"flush",
+            Self::Suspend => c"suspend",
+            Self::Stop => c"stop",
+            Self::DefaultColorsSet { .. } => c"default_colors_set",
+            Self::GridClear { .. } => c"grid_clear",
+            Self::GridResize { .. } => c"grid_resize",
+            Self::GridCursorGoto { .. } => c"grid_cursor_goto",
+            Self::GridScroll { .. } => c"grid_scroll",
+            Self::WinViewport { .. } => c"win_viewport",
+            Self::WinViewportMargins { .. } => c"win_viewport_margins",
+            Self::ErrorExit { .. } => c"error_exit",
+        }
+    }
+
+    fn dispatch_compositor(self) {
+        match self {
+            Self::GridResize {
+                grid,
+                width,
+                height,
+            } => ui_comp_grid_resize(grid, width, height),
+            Self::GridCursorGoto { grid, row, col } => ui_comp_grid_cursor_goto(grid, row, col),
+            Self::GridScroll {
+                grid,
+                top,
+                bot,
+                left,
+                right,
+                rows,
+                cols,
+            } => ui_comp_grid_scroll(grid, top, bot, left, right, rows, cols),
+            _ => {}
+        }
+    }
+
+    fn dispatch_to_ui(self, ui: &mut remote_ui::RemoteUi) {
+        match self {
+            Self::UpdateMenu
+            | Self::BusyStart
+            | Self::BusyStop
+            | Self::MouseOn
+            | Self::MouseOff
+            | Self::Bell
+            | Self::VisualBell
+            | Self::Suspend => remote_ui::push_event(ui, self.name(), &mut []),
+            Self::Flush => remote_ui::flush(ui),
+            Self::Stop => {}
+            Self::DefaultColorsSet {
+                rgb_fg,
+                rgb_bg,
+                rgb_sp,
+                cterm_fg,
+                cterm_bg,
+            } => remote_ui::colors(ui, rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg),
+            Self::GridClear { grid } => remote_ui::grid_clear(ui, grid),
+            Self::GridResize {
+                grid,
+                width,
+                height,
+            } => remote_ui::grid_resize(ui, grid, width, height),
+            Self::GridCursorGoto { grid, row, col } => remote_ui::grid_cursor(ui, grid, row, col),
+            Self::GridScroll {
+                grid,
+                top,
+                bot,
+                left,
+                right,
+                rows,
+                cols,
+            } => remote_ui::grid_scroll(ui, grid, top, bot, left, right, rows, cols),
+            Self::WinViewport {
+                grid,
+                win,
+                topline,
+                botline,
+                curline,
+                curcol,
+                line_count,
+                scroll_delta,
+            } => remote_ui::push_event(
+                ui,
+                c"win_viewport",
+                &mut [
+                    api_int(grid),
+                    api_win(win),
+                    api_int(topline),
+                    api_int(botline),
+                    api_int(curline),
+                    api_int(curcol),
+                    api_int(line_count),
+                    api_int(scroll_delta),
+                ],
+            ),
+            Self::WinViewportMargins {
+                grid,
+                win,
+                top,
+                bottom,
+                left,
+                right,
+            } => remote_ui::push_event(
+                ui,
+                c"win_viewport_margins",
+                &mut [
+                    api_int(grid),
+                    api_win(win),
+                    api_int(top),
+                    api_int(bottom),
+                    api_int(left),
+                    api_int(right),
+                ],
+            ),
+            Self::ErrorExit { status } => {
+                remote_ui::push_event(ui, c"error_exit", &mut [api_int(status)])
+            }
+        }
+    }
 }
-pub unsafe extern "C" fn ui_call_event(name: *mut u8, args: ApiArray) {
-    unsafe { reovim_ui_call_event(name, args, &raw const reovim_ui_host) }
+
+/// Broadcasts a UI event to all attached remote UIs matching `target`.
+fn broadcast_remote_ui(
+    target: UiBroadcastTarget,
+    name: &'static core::ffi::CStr,
+    mut f: impl FnMut(&mut remote_ui::RemoteUi),
+) {
+    let mut any_call = false;
+    super::for_each_attached_ui_mut(|ui| {
+        if target.matches_ui(ui.composed) {
+            f(ui);
+            any_call = true;
+        }
+    });
+    if any_call {
+        reovim_ui_log_cstr(name);
+    }
 }
-pub unsafe extern "C" fn ui_add_cb(ns_id: u32, cb: i32, ext_widgets: *const bool) {
-    unsafe { reovim_ui_add_cb(ns_id, cb, ext_widgets, &raw const reovim_ui_host) }
-}
-pub unsafe extern "C" fn ui_remove_cb(ns_id: u32, checkerr: bool) {
-    unsafe { reovim_ui_remove_cb(ns_id, checkerr, &raw const reovim_ui_host) }
+
+/// Broadcasts a scalar-only UI event to all attached remote UIs matching `target`,
+/// forwarding through the compositor first when `target` is `UiBroadcastTarget::Uncomposed`.
+fn broadcast_remote_ui_scalar(target: UiBroadcastTarget, event: RemoteUiScalarEvent) {
+    if target == UiBroadcastTarget::Uncomposed {
+        event.dispatch_compositor();
+    }
+    broadcast_remote_ui(target, event.name(), |ui| event.dispatch_to_ui(ui));
 }
 
 // 74 generated `ui_call_*` / `ui_composed_call_*` dispatchers from `ui_events_call.generated.h`.
-pub unsafe extern "C" fn ui_call_mode_info_set(enabled: bool, cursor_styles: ApiArray) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_mode_info_set(ui.cast(), enabled, cursor_styles);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"mode_info_set".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_update_menu() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_update_menu(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"update_menu".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_busy_start() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_busy_start(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"busy_start".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_busy_stop() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_busy_stop(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"busy_stop".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_mouse_on() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_mouse_on(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"mouse_on".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_mouse_off() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_mouse_off(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"mouse_off".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_mode_change(ui.cast(), mode, mode_idx);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"mode_change".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_bell() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_bell(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"bell".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_visual_bell() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_visual_bell(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"visual_bell".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_flush() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_flush(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"flush".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_restart(listen_addr: ApiString) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 4,
-            data: ApiData {
-                string: listen_addr,
-            },
-        }];
-        ui_call_event(
-            c"restart".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
+pub fn ui_call_mode_info_set(enabled: bool, cursor_styles: ApiArray) {
+    broadcast_remote_ui(UiBroadcastTarget::All, c"mode_info_set", |ui| {
+        remote_ui::push_event(
+            ui,
+            c"mode_info_set",
+            &mut [api_bool(enabled), api_array(cursor_styles)],
         );
-        ENTERED = false;
-    }
+    });
 }
 
-pub unsafe extern "C" fn ui_call_suspend() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_suspend(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"suspend".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_update_menu() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::UpdateMenu);
 }
 
-pub unsafe extern "C" fn ui_call_set_title(title: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_set_title(ui.cast(), title);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"set_title".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_busy_start() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::BusyStart);
 }
 
-pub unsafe extern "C" fn ui_call_set_icon(icon: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_set_icon(ui.cast(), icon);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"set_icon".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_busy_stop() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::BusyStop);
 }
 
-pub unsafe extern "C" fn ui_call_screenshot(path: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_screenshot(ui.cast(), path);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"screenshot".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_mouse_on() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::MouseOn);
 }
 
-pub unsafe extern "C" fn ui_call_option_set(name: ApiString, value: ApiObject) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_option_set(ui.cast(), name, value);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"option_set".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_mouse_off() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::MouseOff);
 }
 
-pub unsafe extern "C" fn ui_call_chdir(path: ApiString) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_chdir(ui.cast(), path);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"chdir".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_mode_change(mode: ApiString, mode_idx: i64) {
+    broadcast_remote_ui(UiBroadcastTarget::All, c"mode_change", |ui| {
+        remote_ui::push_event(ui, c"mode_change", &mut [api_str(mode), api_int(mode_idx)]);
+    });
 }
 
-pub unsafe extern "C" fn ui_call_stop() {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_stop(ui.cast());
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"stop".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_bell() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Bell);
 }
 
-pub unsafe extern "C" fn ui_call_default_colors_set(
+pub fn ui_call_visual_bell() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::VisualBell);
+}
+
+pub fn ui_call_flush() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Flush);
+}
+
+pub fn ui_call_restart(listen_addr: ApiString) {
+    let mut items = [api_str(listen_addr)];
+    dispatch_ui_event(UiEventSlot::Restart, c"restart", &mut items);
+}
+
+pub fn ui_call_suspend() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Suspend);
+}
+
+pub fn ui_call_set_title(title: Option<&core::ffi::CStr>) {
+    let title = title.map_or_else(crate::script::api_object::empty_string, |text| {
+        crate::script::api_object::lent(text.to_bytes())
+    });
+    broadcast_remote_ui(UiBroadcastTarget::All, c"set_title", |ui| {
+        remote_ui::push_event(ui, c"set_title", &mut [api_str(title)]);
+    });
+}
+
+pub fn ui_call_set_icon(icon: Option<&core::ffi::CStr>) {
+    let icon = icon.map_or_else(crate::script::api_object::empty_string, |text| {
+        crate::script::api_object::lent(text.to_bytes())
+    });
+    broadcast_remote_ui(UiBroadcastTarget::All, c"set_icon", |ui| {
+        remote_ui::push_event(ui, c"set_icon", &mut [api_str(icon)]);
+    });
+}
+
+pub fn ui_call_screenshot(path: ApiString) {
+    broadcast_remote_ui(UiBroadcastTarget::All, c"screenshot", |ui| {
+        remote_ui::push_event(ui, c"screenshot", &mut [api_str(path)]);
+    });
+}
+
+pub fn ui_call_option_set(name: ApiString, value: ApiObject) {
+    broadcast_remote_ui(UiBroadcastTarget::All, c"option_set", |ui| {
+        remote_ui::push_event(ui, c"option_set", &mut [api_str(name), value]);
+    });
+}
+
+pub fn ui_call_chdir(path: ApiString) {
+    broadcast_remote_ui(UiBroadcastTarget::All, c"chdir", |ui| {
+        remote_ui::push_event(ui, c"chdir", &mut [api_str(path)]);
+    });
+}
+
+pub fn ui_call_stop() {
+    broadcast_remote_ui_scalar(UiBroadcastTarget::All, RemoteUiScalarEvent::Stop);
+}
+
+pub fn ui_call_default_colors_set(
     rgb_fg: i64,
     rgb_bg: i64,
     rgb_sp: i64,
     cterm_fg: i64,
     cterm_bg: i64,
 ) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_default_colors_set(ui.cast(), rgb_fg, rgb_bg, rgb_sp, cterm_fg, cterm_bg);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(
-                c"default_colors_set".as_ptr().cast(),
-                &raw const reovim_ui_host,
-            );
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::DefaultColorsSet {
+            rgb_fg,
+            rgb_bg,
+            rgb_sp,
+            cterm_fg,
+            cterm_bg,
+        },
+    );
 }
 
-/// Whether any attached UI asked for `ext_hlstate`, the only consumer of `hl_attr_define` info.
-pub(crate) fn any_ui_has_hlstate() -> bool {
-    // SAFETY: `uis[..ui_count]` are live attached UIs, read on the main thread.
-    unsafe {
-        (0..ui_count).any(|i| {
-            let ui = uis[i];
-            !ui.is_null() && (*ui).extensions[7]
-        })
-    }
+/// Tells the attached UIs about a new highlight id. Runs for every one, attached UI or not: the UIs
+/// are walked once, and where the id comes from is only built for a UI that asked for `ext_hlstate`.
+pub fn ui_call_hl_attr_define(id: i32, attrs: HlAttrs) {
+    broadcast_remote_ui(UiBroadcastTarget::All, c"hl_attr_define", |ui| {
+        let number = i64::from(id);
+        if ui.extensions[7] {
+            helpers::with_scratch_arena(|arena| {
+                let info = hl_inspect_safe(id, Some(arena));
+                remote_ui::attr_define(ui, number, attrs, attrs, info);
+            });
+        } else {
+            remote_ui::attr_define(ui, number, attrs, attrs, helpers::empty_array());
+        }
+    });
 }
 
-pub unsafe extern "C" fn ui_call_hl_attr_define(
-    id: i64,
-    rgb_attrs: HlAttrs,
-    cterm_attrs: HlAttrs,
-    info: ApiArray,
-) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_hl_attr_define(ui.cast(), id, rgb_attrs, cterm_attrs, info);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"hl_attr_define".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_hl_group_set(name: &core::ffi::CStr, id: i64) {
+    let name = ApiString {
+        data: name.as_ptr().cast_mut().cast(),
+        size: name.count_bytes(),
+    };
+    broadcast_remote_ui(UiBroadcastTarget::All, c"hl_group_set", |ui| {
+        remote_ui::push_event(ui, c"hl_group_set", &mut [api_str(name), api_int(id)]);
+    });
 }
 
-pub unsafe extern "C" fn ui_call_hl_group_set(name: ApiString, id: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_hl_group_set(ui.cast(), name, id);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"hl_group_set".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_grid_resize(grid: i64, width: i64, height: i64) {
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Uncomposed,
+        RemoteUiScalarEvent::GridResize {
+            grid,
+            width,
+            height,
+        },
+    );
 }
 
-pub unsafe extern "C" fn ui_call_grid_resize(grid: i64, width: i64, height: i64) {
-    unsafe {
-        ui_comp_grid_resize(grid, width, height);
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if !(*ui).composed {
-                remote_ui_grid_resize(ui.cast(), grid, width, height);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_resize".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_composed_call_grid_resize(grid: i64, width: i64, height: i64) {
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Composed,
+        RemoteUiScalarEvent::GridResize {
+            grid,
+            width,
+            height,
+        },
+    );
 }
 
-pub unsafe extern "C" fn ui_composed_call_grid_resize(grid: i64, width: i64, height: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if (*ui).composed {
-                remote_ui_grid_resize(ui.cast(), grid, width, height);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_resize".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_grid_clear(grid: i64) {
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::GridClear { grid },
+    );
 }
 
-pub unsafe extern "C" fn ui_call_grid_clear(grid: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_grid_clear(ui.cast(), grid);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_clear".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Uncomposed,
+        RemoteUiScalarEvent::GridCursorGoto { grid, row, col },
+    );
 }
 
-pub unsafe extern "C" fn ui_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
-    unsafe {
-        ui_comp_grid_cursor_goto(grid, row, col);
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if !(*ui).composed {
-                remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(
-                c"grid_cursor_goto".as_ptr().cast(),
-                &raw const reovim_ui_host,
-            );
-        }
-    }
+pub fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Composed,
+        RemoteUiScalarEvent::GridCursorGoto { grid, row, col },
+    );
 }
 
-pub unsafe extern "C" fn ui_composed_call_grid_cursor_goto(grid: i64, row: i64, col: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if (*ui).composed {
-                remote_ui_grid_cursor_goto(ui.cast(), grid, row, col);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(
-                c"grid_cursor_goto".as_ptr().cast(),
-                &raw const reovim_ui_host,
-            );
-        }
-    }
-}
-
-pub unsafe extern "C" fn ui_call_grid_scroll(
+pub fn ui_call_grid_scroll(
     grid: i64,
     top: i64,
     bot: i64,
@@ -826,25 +733,21 @@ pub unsafe extern "C" fn ui_call_grid_scroll(
     rows: i64,
     cols: i64,
 ) {
-    unsafe {
-        ui_comp_grid_scroll(grid, top, bot, left, right, rows, cols);
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if !(*ui).composed {
-                remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_scroll".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Uncomposed,
+        RemoteUiScalarEvent::GridScroll {
+            grid,
+            top,
+            bot,
+            left,
+            right,
+            rows,
+            cols,
+        },
+    );
 }
 
-pub unsafe extern "C" fn ui_composed_call_grid_scroll(
+pub fn ui_composed_call_grid_scroll(
     grid: i64,
     top: i64,
     bot: i64,
@@ -853,413 +756,212 @@ pub unsafe extern "C" fn ui_composed_call_grid_scroll(
     rows: i64,
     cols: i64,
 ) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if (*ui).composed {
-                remote_ui_grid_scroll(ui.cast(), grid, top, bot, left, right, rows, cols);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"grid_scroll".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::Composed,
+        RemoteUiScalarEvent::GridScroll {
+            grid,
+            top,
+            bot,
+            left,
+            right,
+            rows,
+            cols,
+        },
+    );
 }
 
-pub unsafe extern "C" fn ui_call_grid_destroy(grid: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: grid },
-        }];
-        ui_call_event(
-            c"grid_destroy".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
+pub fn ui_call_grid_destroy(grid: i64) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::GridDestroy,
+        c"grid_destroy",
+        [UiEventScalar::Int(grid)],
+    );
+}
+
+/// Typed scalar parameters for `ui_call_raw_line`.
+#[derive(Clone, Copy)]
+pub struct RawLineArgs {
+    pub grid: i64,
+    pub row: i64,
+    pub startcol: i64,
+    pub endcol: i64,
+    pub clearcol: i64,
+    pub clearattr: i64,
+    pub flags: i32,
+}
+
+pub fn ui_call_raw_line(line: RawLineArgs, chunk: &[u32], attrs: &[i32]) {
+    let ncells = (line.endcol - line.startcol).max(0) as usize;
+    assert!(
+        chunk.len() >= ncells && attrs.len() >= ncells,
+        "ui_call_raw_line cell slices shorter than endcol - startcol"
+    );
+    let chunk_slice = &chunk[..ncells];
+    let attrs_slice = &attrs[..ncells];
+    crate::compositor::reovim_ui_comp_raw_line(line, chunk_slice, attrs_slice);
+    broadcast_remote_ui(UiBroadcastTarget::Uncomposed, c"raw_line", |ui| {
+        remote_ui::raw_line(
+            ui,
+            line.grid,
+            line.row,
+            line.startcol,
+            line.endcol,
+            line.clearcol,
+            line.clearattr,
+            line.flags,
+            chunk_slice,
+            attrs_slice,
         );
-        ENTERED = false;
-    }
+    });
 }
 
-pub unsafe extern "C" fn ui_call_raw_line(
-    grid: i64,
-    row: i64,
-    startcol: i64,
-    endcol: i64,
-    clearcol: i64,
-    clearattr: i64,
-    flags: i32,
-    chunk: *const u32,
-    attrs: *const i32,
-) {
-    unsafe {
-        ui_comp_raw_line(
-            grid, row, startcol, endcol, clearcol, clearattr, flags, chunk, attrs,
+/// Sends a line that the compositor made to the UIs that take one grid.
+pub fn ui_composed_call_raw_line(line: RawLineArgs, chunk: &[u32], attrs: &[i32]) {
+    broadcast_remote_ui(UiBroadcastTarget::Composed, c"raw_line", |ui| {
+        remote_ui::raw_line(
+            ui,
+            line.grid,
+            line.row,
+            line.startcol,
+            line.endcol,
+            line.clearcol,
+            line.clearattr,
+            line.flags,
+            chunk,
+            attrs,
         );
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if !(*ui).composed {
-                remote_ui_raw_line(
-                    ui.cast(),
-                    grid,
-                    row,
-                    startcol,
-                    endcol,
-                    clearcol,
-                    clearattr,
-                    flags,
-                    chunk,
-                    attrs,
-                );
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"raw_line".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+    });
 }
 
-pub unsafe extern "C" fn ui_composed_call_raw_line(
-    grid: i64,
-    row: i64,
-    startcol: i64,
-    endcol: i64,
-    clearcol: i64,
-    clearattr: i64,
-    flags: i32,
-    chunk: *const u32,
-    attrs: *const i32,
-) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if (*ui).composed {
-                remote_ui_raw_line(
-                    ui.cast(),
-                    grid,
-                    row,
-                    startcol,
-                    endcol,
-                    clearcol,
-                    clearattr,
-                    flags,
-                    chunk,
-                    attrs,
-                );
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"raw_line".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+pub fn ui_call_win_pos(grid: i64, win: i32, startrow: i64, startcol: i64, width: i64, height: i64) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinPos,
+        c"win_pos",
+        [
+            UiEventScalar::Int(grid),
+            UiEventScalar::Window(win),
+            UiEventScalar::Int(startrow),
+            UiEventScalar::Int(startcol),
+            UiEventScalar::Int(width),
+            UiEventScalar::Int(height),
+        ],
+    );
 }
 
-pub unsafe extern "C" fn ui_call_win_pos(
-    grid: i64,
-    win: i32,
-    startrow: i64,
-    startcol: i64,
-    width: i64,
-    height: i64,
-) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 6] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 9,
-                data: ApiData {
-                    integer: win as i64,
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: startrow },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: startcol },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: width },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: height },
-            },
-        ];
-        ui_call_event(
-            c"win_pos".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 6,
-                capacity: 6,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+/// Typed parameters for the `win_float_pos` UI event.
+pub struct WinFloatPosArgs {
+    pub grid: i64,
+    pub win: i32,
+    pub anchor: ApiString,
+    pub anchor_grid: i64,
+    pub anchor_row: f64,
+    pub anchor_col: f64,
+    pub mouse_enabled: bool,
+    pub zindex: i64,
+    pub compindex: i64,
+    pub screen_row: i64,
+    pub screen_col: i64,
 }
 
-pub unsafe extern "C" fn ui_call_win_float_pos(
-    grid: i64,
-    win: i32,
-    anchor: ApiString,
-    anchor_grid: i64,
-    anchor_row: f64,
-    anchor_col: f64,
-    mouse_enabled: bool,
-    zindex: i64,
-    compindex: i64,
-    screen_row: i64,
-    screen_col: i64,
-) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 11] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 9,
-                data: ApiData {
-                    integer: win as i64,
-                },
-            },
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: anchor },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: anchor_grid,
-                },
-            },
-            ApiObject {
-                kind: 3,
-                data: ApiData {
-                    floating: anchor_row,
-                },
-            },
-            ApiObject {
-                kind: 3,
-                data: ApiData {
-                    floating: anchor_col,
-                },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData {
-                    boolean: mouse_enabled,
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: zindex },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: compindex },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: screen_row,
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData {
-                    integer: screen_col,
-                },
-            },
-        ];
-        ui_call_event(
-            c"win_float_pos".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 11,
-                capacity: 11,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_win_float_pos(args: WinFloatPosArgs) {
+    let mut items = [
+        api_int(args.grid),
+        api_win(args.win),
+        api_str(args.anchor),
+        api_int(args.anchor_grid),
+        api_float(args.anchor_row),
+        api_float(args.anchor_col),
+        api_bool(args.mouse_enabled),
+        api_int(args.zindex),
+        api_int(args.compindex),
+        api_int(args.screen_row),
+        api_int(args.screen_col),
+    ];
+    dispatch_ui_event(UiEventSlot::WinFloatPos, c"win_float_pos", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_win_external_pos(grid: i64, win: i32) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 9,
-                data: ApiData {
-                    integer: win as i64,
-                },
-            },
-        ];
-        ui_call_event(
-            c"win_external_pos".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_win_external_pos(grid: i64, win: i32) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinExternalPos,
+        c"win_external_pos",
+        [UiEventScalar::Int(grid), UiEventScalar::Window(win)],
+    );
 }
 
-pub unsafe extern "C" fn ui_call_win_hide(grid: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: grid },
-        }];
-        ui_call_event(
-            c"win_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_win_hide(grid: i64) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinHide,
+        c"win_hide",
+        [UiEventScalar::Int(grid)],
+    );
 }
 
-pub unsafe extern "C" fn ui_call_win_close(grid: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: grid },
-        }];
-        ui_call_event(
-            c"win_close".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_win_close(grid: i64) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinClose,
+        c"win_close",
+        [UiEventScalar::Int(grid)],
+    );
 }
 
-pub unsafe extern "C" fn ui_call_msg_set_pos(
+pub fn ui_call_msg_set_pos(
     grid: i64,
     row: i64,
     scrolled: bool,
-    sep_char: ApiString,
+    sep_char: u32,
     zindex: i64,
     compindex: i64,
 ) {
-    unsafe {
-        ui_comp_msg_set_pos(grid, row, scrolled, sep_char, zindex, compindex);
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if !(*ui).composed {
-                remote_ui_msg_set_pos(ui.cast(), grid, row, scrolled, sep_char, zindex, compindex);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"msg_set_pos".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+    crate::compositor::reovim_ui_comp_msg_set_pos(row, scrolled, sep_char);
+    let bytes = crate::grid::controller::glyph_with_slice(sep_char, <[u8]>::to_vec);
+    broadcast_remote_ui(UiBroadcastTarget::Uncomposed, c"msg_set_pos", |ui| {
+        remote_ui::push_event(
+            ui,
+            c"msg_set_pos",
+            &mut [
+                api_int(grid),
+                api_int(row),
+                api_bool(scrolled),
+                api_str(ApiString {
+                    data: bytes.as_ptr().cast_mut(),
+                    size: bytes.len(),
+                }),
+                api_int(zindex),
+                api_int(compindex),
+            ],
+        );
+    });
 }
 
-pub unsafe extern "C" fn ui_call_win_viewport(
-    grid: i64,
-    win: i32,
-    topline: i64,
-    botline: i64,
-    curline: i64,
-    curcol: i64,
-    line_count: i64,
-    scroll_delta: i64,
-) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_win_viewport(
-                    ui.cast(),
-                    grid,
-                    win,
-                    topline,
-                    botline,
-                    curline,
-                    curcol,
-                    line_count,
-                    scroll_delta,
-                );
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"win_viewport".as_ptr().cast(), &raw const reovim_ui_host);
-        }
-    }
+/// Typed parameters for the `win_viewport` UI event.
+pub struct WinViewportArgs {
+    pub grid: i64,
+    pub win: i32,
+    pub topline: i64,
+    pub botline: i64,
+    pub curline: i64,
+    pub curcol: i64,
+    pub line_count: i64,
+    pub scroll_delta: i64,
 }
 
-pub unsafe extern "C" fn ui_call_win_viewport_margins(
+pub fn ui_call_win_viewport(args: WinViewportArgs) {
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::WinViewport {
+            grid: args.grid,
+            win: args.win,
+            topline: args.topline,
+            botline: args.botline,
+            curline: args.curline,
+            curcol: args.curcol,
+            line_count: args.line_count,
+            scroll_delta: args.scroll_delta,
+        },
+    );
+}
+
+pub fn ui_call_win_viewport_margins(
     grid: i64,
     win: i32,
     top: i64,
@@ -1267,216 +969,73 @@ pub unsafe extern "C" fn ui_call_win_viewport_margins(
     left: i64,
     right: i64,
 ) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_win_viewport_margins(ui.cast(), grid, win, top, bottom, left, right);
-                any_call = true;
-            }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(
-                c"win_viewport_margins".as_ptr().cast(),
-                &raw const reovim_ui_host,
-            );
-        }
-    }
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::WinViewportMargins {
+            grid,
+            win,
+            top,
+            bottom,
+            left,
+            right,
+        },
+    );
 }
 
-pub unsafe extern "C" fn ui_call_win_extmark(
-    grid: i64,
-    win: i32,
-    ns_id: i64,
-    mark_id: i64,
-    row: i64,
-    col: i64,
-) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 6] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-            ApiObject {
-                kind: 9,
-                data: ApiData {
-                    integer: win as i64,
-                },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: ns_id },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: mark_id },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: row },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: col },
-            },
-        ];
-        ui_call_event(
-            c"win_extmark".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 6,
-                capacity: 6,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_win_extmark(grid: i64, win: i32, ns_id: i64, mark_id: i64, row: i64, col: i64) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::WinExtmark,
+        c"win_extmark",
+        [
+            UiEventScalar::Int(grid),
+            UiEventScalar::Window(win),
+            UiEventScalar::Int(ns_id),
+            UiEventScalar::Int(mark_id),
+            UiEventScalar::Int(row),
+            UiEventScalar::Int(col),
+        ],
+    );
 }
 
-pub unsafe extern "C" fn ui_call_popupmenu_show(
-    items: ApiArray,
-    selected: i64,
-    row: i64,
-    col: i64,
-    grid: i64,
-) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 5] = [
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: items },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: selected },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: row },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: col },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: grid },
-            },
-        ];
-        ui_call_event(
-            c"popupmenu_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 5,
-                capacity: 5,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_popupmenu_show(items: ApiArray, selected: i64, row: i64, col: i64, grid: i64) {
+    let mut items = [
+        api_array(items),
+        api_int(selected),
+        api_int(row),
+        api_int(col),
+        api_int(grid),
+    ];
+    dispatch_ui_event(UiEventSlot::PopupmenuShow, c"popupmenu_show", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_popupmenu_hide() {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        ui_call_event(
-            c"popupmenu_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_popupmenu_hide() {
+    dispatch_scalar_ui_event(UiEventSlot::PopupmenuHide, c"popupmenu_hide", []);
 }
 
-pub unsafe extern "C" fn ui_call_popupmenu_select(selected: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 2,
-            data: ApiData { integer: selected },
-        }];
-        ui_call_event(
-            c"popupmenu_select".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_popupmenu_select(selected: i64) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::PopupmenuSelect,
+        c"popupmenu_select",
+        [UiEventScalar::Int(selected)],
+    );
 }
 
-pub unsafe extern "C" fn ui_call_tabline_update(
+pub fn ui_call_tabline_update(
     current: i32,
     tabs: ApiArray,
     current_buffer: i32,
     buffers: ApiArray,
 ) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 4] = [
-            ApiObject {
-                kind: 10,
-                data: ApiData {
-                    integer: current as i64,
-                },
-            },
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: tabs },
-            },
-            ApiObject {
-                kind: 8,
-                data: ApiData {
-                    integer: current_buffer as i64,
-                },
-            },
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: buffers },
-            },
-        ];
-        ui_call_event(
-            c"tabline_update".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 4,
-                capacity: 4,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+    let mut items = [
+        api_tab(current),
+        api_array(tabs),
+        api_buf(current_buffer),
+        api_array(buffers),
+    ];
+    dispatch_ui_event(UiEventSlot::TablineUpdate, c"tabline_update", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_show(
+pub fn ui_call_cmdline_show(
     content: ApiArray,
     pos: i64,
     firstc: ApiString,
@@ -1485,211 +1044,66 @@ pub unsafe extern "C" fn ui_call_cmdline_show(
     level: i64,
     hl_id: i64,
 ) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 7] = [
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: content },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: pos },
-            },
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: firstc },
-            },
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: prompt },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: indent },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: level },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: hl_id },
-            },
-        ];
-        ui_call_event(
-            c"cmdline_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 7,
-                capacity: 7,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+    let mut items = [
+        api_array(content),
+        api_int(pos),
+        api_str(firstc),
+        api_str(prompt),
+        api_int(indent),
+        api_int(level),
+        api_int(hl_id),
+    ];
+    dispatch_ui_event(UiEventSlot::CmdlineShow, c"cmdline_show", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_pos(pos: i64, level: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: pos },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: level },
-            },
-        ];
-        ui_call_event(
-            c"cmdline_pos".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_cmdline_pos(pos: i64, level: i64) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::CmdlinePos,
+        c"cmdline_pos",
+        [UiEventScalar::Int(pos), UiEventScalar::Int(level)],
+    );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 3] = [
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: c },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: shift },
-            },
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: level },
-            },
-        ];
-        ui_call_event(
-            c"cmdline_special_char".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 3,
-                capacity: 3,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_cmdline_special_char(c: ApiString, shift: bool, level: i64) {
+    let mut items = [api_str(c), api_bool(shift), api_int(level)];
+    dispatch_ui_event(
+        UiEventSlot::CmdlineSpecialChar,
+        c"cmdline_special_char",
+        &mut items,
+    );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_hide(level: i64, abort: bool) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 2,
-                data: ApiData { integer: level },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: abort },
-            },
-        ];
-        ui_call_event(
-            c"cmdline_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_cmdline_hide(level: i64, abort: bool) {
+    dispatch_scalar_ui_event(
+        UiEventSlot::CmdlineHide,
+        c"cmdline_hide",
+        [UiEventScalar::Int(level), UiEventScalar::Bool(abort)],
+    );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_block_show(lines: ApiArray) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: lines },
-        }];
-        ui_call_event(
-            c"cmdline_block_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_cmdline_block_show(lines: ApiArray) {
+    let mut items = [api_array(lines)];
+    dispatch_ui_event(
+        UiEventSlot::CmdlineBlockShow,
+        c"cmdline_block_show",
+        &mut items,
+    );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_block_append(lines: ApiArray) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: lines },
-        }];
-        ui_call_event(
-            c"cmdline_block_append".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_cmdline_block_append(lines: ApiArray) {
+    let mut items = [api_array(lines)];
+    dispatch_ui_event(
+        UiEventSlot::CmdlineBlockAppend,
+        c"cmdline_block_append",
+        &mut items,
+    );
 }
 
-pub unsafe extern "C" fn ui_call_cmdline_block_hide() {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        ui_call_event(
-            c"cmdline_block_hide".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
-        );
-        ENTERED = false;
-    }
+pub fn ui_call_cmdline_block_hide() {
+    dispatch_scalar_ui_event(UiEventSlot::CmdlineBlockHide, c"cmdline_block_hide", []);
 }
 
-pub unsafe extern "C" fn ui_call_msg_show(
+pub fn ui_call_msg_show(
     kind: ApiString,
     content: ApiArray,
     replace_last: bool,
@@ -1698,184 +1112,155 @@ pub unsafe extern "C" fn ui_call_msg_show(
     id: ApiObject,
     trigger: ApiString,
 ) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 7] = [
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: kind },
-            },
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: content },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData {
-                    boolean: replace_last,
-                },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: history },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: append },
-            },
-            id,
-            ApiObject {
-                kind: 4,
-                data: ApiData { string: trigger },
-            },
-        ];
-        ui_call_event(
-            c"msg_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 7,
-                capacity: 7,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
+    let mut items = [
+        api_str(kind),
+        api_array(content),
+        api_bool(replace_last),
+        api_bool(history),
+        api_bool(append),
+        id,
+        api_str(trigger),
+    ];
+    dispatch_ui_event(UiEventSlot::MsgShow, c"msg_show", &mut items);
 }
 
-pub unsafe extern "C" fn ui_call_msg_clear() {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        ui_call_event(
-            c"msg_clear".as_ptr().cast_mut().cast(),
-            ApiArray {
+pub fn ui_call_msg_clear() {
+    dispatch_scalar_ui_event(UiEventSlot::MsgClear, c"msg_clear", []);
+}
+
+pub fn ui_call_msg_showcmd(content: ApiArray) {
+    let mut items = [api_array(content)];
+    dispatch_ui_event(UiEventSlot::MsgShowcmd, c"msg_showcmd", &mut items);
+}
+
+pub fn ui_call_msg_showmode(content: ApiArray) {
+    let mut items = [api_array(content)];
+    dispatch_ui_event(UiEventSlot::MsgShowmode, c"msg_showmode", &mut items);
+}
+
+pub fn ui_call_msg_ruler(content: ApiArray) {
+    let mut items = [api_array(content)];
+    dispatch_ui_event(UiEventSlot::MsgRuler, c"msg_ruler", &mut items);
+}
+
+pub fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool) {
+    let mut items = [api_array(entries), api_bool(prev_cmd)];
+    dispatch_ui_event(UiEventSlot::MsgHistoryShow, c"msg_history_show", &mut items);
+}
+
+pub fn ui_call_error_exit(status: i64) {
+    broadcast_remote_ui_scalar(
+        UiBroadcastTarget::All,
+        RemoteUiScalarEvent::ErrorExit { status },
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ui_event_reentry_guard_blocks_same_slot_allows_other_slots_and_releases_on_drop() {
+        let g_restart = UiEventReentryGuard::try_enter(UiEventSlot::Restart)
+            .expect("initial Restart entry succeeds");
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::Restart).is_none());
+
+        let g_msg = UiEventReentryGuard::try_enter(UiEventSlot::MsgShow)
+            .expect("independent MsgShow slot succeeds while Restart is active");
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::MsgShow).is_none());
+
+        drop(g_restart);
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::Restart).is_some());
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::MsgShow).is_none());
+
+        drop(g_msg);
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::MsgShow).is_some());
+    }
+
+    #[test]
+    fn ui_event_reentry_guard_releases_slot_on_panic_unwind() {
+        let res = std::panic::catch_unwind(|| {
+            let _guard = UiEventReentryGuard::try_enter(UiEventSlot::WinFloatPos)
+                .expect("WinFloatPos entry succeeds");
+            panic!("simulated callback unwind");
+        });
+        assert!(res.is_err());
+        assert!(UiEventReentryGuard::try_enter(UiEventSlot::WinFloatPos).is_some());
+    }
+
+    #[test]
+    fn api_object_constructors_set_expected_kind_tags() {
+        assert_eq!(api_bool(true).kind, 1);
+        assert_eq!(api_int(42).kind, 2);
+        assert_eq!(api_float(1.5).kind, 3);
+        assert_eq!(
+            api_str(ApiString {
+                data: ptr::null_mut(),
+                size: 0,
+            })
+            .kind,
+            4
+        );
+        assert_eq!(
+            api_array(ApiArray {
+                items: ptr::null_mut(),
                 size: 0,
                 capacity: 0,
-                items: ptr::null_mut(),
-            },
+            })
+            .kind,
+            5
         );
-        ENTERED = false;
+        assert_eq!(api_buf(7).kind, 8);
+        assert_eq!(api_win(1000).kind, 9);
+        assert_eq!(api_tab(1).kind, 10);
     }
-}
 
-pub unsafe extern "C" fn ui_call_msg_showcmd(content: ApiArray) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: content },
-        }];
-        ui_call_event(
-            c"msg_showcmd".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
+    #[test]
+    fn ui_event_scalar_encodes_expected_api_objects() {
+        assert_eq!(UiEventScalar::Bool(true).to_api_object().kind, 1);
+        assert_eq!(UiEventScalar::Int(-7).to_api_object().kind, 2);
+        assert_eq!(UiEventScalar::Window(1001).to_api_object().kind, 9);
     }
-}
 
-pub unsafe extern "C" fn ui_call_msg_showmode(content: ApiArray) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: content },
-        }];
-        ui_call_event(
-            c"msg_showmode".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
+    #[test]
+    fn ui_broadcast_target_matches_composed_and_uncomposed_uis() {
+        assert!(UiBroadcastTarget::All.matches_ui(false));
+        assert!(UiBroadcastTarget::All.matches_ui(true));
+        assert!(UiBroadcastTarget::Uncomposed.matches_ui(false));
+        assert!(!UiBroadcastTarget::Uncomposed.matches_ui(true));
+        assert!(!UiBroadcastTarget::Composed.matches_ui(false));
+        assert!(UiBroadcastTarget::Composed.matches_ui(true));
     }
-}
 
-pub unsafe extern "C" fn ui_call_msg_ruler(content: ApiArray) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 1] = [ApiObject {
-            kind: 5,
-            data: ApiData { array: content },
-        }];
-        ui_call_event(
-            c"msg_ruler".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 1,
-                capacity: 1,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-pub unsafe extern "C" fn ui_call_msg_history_show(entries: ApiArray, prev_cmd: bool) {
-    static mut ENTERED: bool = false;
-    unsafe {
-        if ENTERED {
-            return;
-        }
-        ENTERED = true;
-        let mut items: [ApiObject; 2] = [
-            ApiObject {
-                kind: 5,
-                data: ApiData { array: entries },
-            },
-            ApiObject {
-                kind: 1,
-                data: ApiData { boolean: prev_cmd },
-            },
-        ];
-        ui_call_event(
-            c"msg_history_show".as_ptr().cast_mut().cast(),
-            ApiArray {
-                size: 2,
-                capacity: 2,
-                items: items.as_mut_ptr(),
-            },
-        );
-        ENTERED = false;
-    }
-}
-
-pub unsafe extern "C" fn ui_call_error_exit(status: i64) {
-    unsafe {
-        let mut any_call = false;
-        let mut i = 0usize;
-        while i < ui_count {
-            let ui = uis[i];
-            if true {
-                remote_ui_error_exit(ui.cast(), status);
-                any_call = true;
+    #[test]
+    fn remote_ui_scalar_event_names_match_protocol() {
+        assert_eq!(RemoteUiScalarEvent::UpdateMenu.name(), c"update_menu");
+        assert_eq!(RemoteUiScalarEvent::Bell.name(), c"bell");
+        assert_eq!(RemoteUiScalarEvent::Flush.name(), c"flush");
+        assert_eq!(
+            RemoteUiScalarEvent::GridResize {
+                grid: 1,
+                width: 80,
+                height: 24,
             }
-            i += 1;
-        }
-        if any_call {
-            reovim_ui_log(c"error_exit".as_ptr().cast(), &raw const reovim_ui_host);
-        }
+            .name(),
+            c"grid_resize"
+        );
+        assert_eq!(
+            RemoteUiScalarEvent::WinViewportMargins {
+                grid: 2,
+                win: 1000,
+                top: 1,
+                bottom: 0,
+                left: 0,
+                right: 0,
+            }
+            .name(),
+            c"win_viewport_margins"
+        );
+        assert_eq!(
+            RemoteUiScalarEvent::ErrorExit { status: 1 }.name(),
+            c"error_exit"
+        );
     }
 }

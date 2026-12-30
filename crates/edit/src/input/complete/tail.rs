@@ -1,61 +1,183 @@
 //! Completion state access and ownership compose the Rust completion controller.
 use super::*;
-export_c!(reovim_compl_dir_forward,()->bool,h,{*h.direction()==1});
-export_c!(reovim_compl_shows_dir_backward,()->bool,h,{*h.shown_direction() == -1});
-export_c!(reovim_compl_shows_dir_forward,()->bool,h,{*h.shown_direction()==1});
-export_c!(reovim_compl_status_adding,()->bool,h,{*h.continuation()&1!=0});
-export_c!(reovim_compl_status_sol,()->bool,h,{*h.continuation()&16!=0});
-export_c!(reovim_cot_fuzzy,()->bool,h,{fuzzy(h)});
-export_c!(reovim_ins_compl_active,()->bool,h,{*h.started()});
-export_c!(reovim_ins_compl_cancel,()->bool,h,{reovim_ins_compl_stop(32,*h.mode(),true,h)});
-export_c!(reovim_ins_compl_enter_selects,()->bool,h,{*h.enter_selects()});
-export_c!(reovim_ins_compl_has_shown_match,()->bool,h,{(*h.shown()).is_null()||*h.shown()!=(**h.shown()).next});
-export_c!(reovim_ins_compl_interrupted,()->bool,h,{*h.completion_interrupted()||*h.time_expired()});
-export_c!(reovim_ins_compl_is_match_selected,()->bool,h,{!(*h.shown()).is_null()&&*h.shown()!=*h.first()});
-export_c!(reovim_ins_compl_long_shown_match,()->bool,h,{!(*h.shown()).is_null()&&!((**h.shown()).text.data).is_null()&&((**h.shown()).text.size as i32)>(*completion_cursor(h)).col-*h.column()});
-export_c!(reovim_ins_compl_preinsert_effect,()->bool,h,{preinsert_effect(h)});
-export_c!(reovim_ins_compl_preinsert_longest,()->bool,h,{preinsert_longest(h)});
-export_c!(reovim_ins_compl_used_match,()->bool,h,{*h.used_match()});
-export_c!(reovim_is_nearest_active,()->bool,h,{(*h.autocomplete()||completion_flags(h)&h.nearest()!=0)&&!fuzzy(h)});
-export_c!(reovim_ctrl_x_mode_cmdline,()->bool,h,{matches!(*h.mode(),11|17)});
-export_c!(reovim_ctrl_x_mode_dictionary,()->bool,h,{matches!(*h.mode(),265)});
-export_c!(reovim_ctrl_x_mode_eval,()->bool,h,{matches!(*h.mode(),16)});
-export_c!(reovim_ctrl_x_mode_files,()->bool,h,{matches!(*h.mode(),4)});
-export_c!(reovim_ctrl_x_mode_function,()->bool,h,{matches!(*h.mode(),12)});
-export_c!(reovim_ctrl_x_mode_line_or_eval,()->bool,h,{matches!(*h.mode(),3|16)});
-export_c!(reovim_ctrl_x_mode_none,()->bool,h,{matches!(*h.mode(),0)});
-export_c!(reovim_ctrl_x_mode_normal,()->bool,h,{matches!(*h.mode(),0)});
-export_c!(reovim_ctrl_x_mode_not_defined_yet,()->bool,h,{matches!(*h.mode(),1)});
-export_c!(reovim_ctrl_x_mode_omni,()->bool,h,{matches!(*h.mode(),13)});
-export_c!(reovim_ctrl_x_mode_path_defines,()->bool,h,{matches!(*h.mode(),263)});
-export_c!(reovim_ctrl_x_mode_path_patterns,()->bool,h,{matches!(*h.mode(),262)});
-export_c!(reovim_ctrl_x_mode_register,()->bool,h,{matches!(*h.mode(),19)});
-export_c!(reovim_ctrl_x_mode_scroll,()->bool,h,{matches!(*h.mode(),2)});
-export_c!(reovim_ctrl_x_mode_spell,()->bool,h,{matches!(*h.mode(),14)});
-export_c!(reovim_ctrl_x_mode_tags,()->bool,h,{matches!(*h.mode(),261)});
-export_c!(reovim_ctrl_x_mode_thesaurus,()->bool,h,{matches!(*h.mode(),266)});
-export_c!(reovim_ctrl_x_mode_whole_line,()->bool,h,{matches!(*h.mode(),3)});
-export_c!(reovim_compl_status_clear,()->(),h,{*h.continuation().cast_mut()=0});
-export_c!(reovim_ins_compl_enable_autocomplete,()->(),h,{*h.autocomplete().cast_mut()=true;*h.longest().cast_mut()=false});
-export_c!(reovim_ins_compl_init_get_longest,()->(),h,{*h.longest().cast_mut()=false});
-export_c!(reovim_get_compl_len,()->i32,h,{completion_length(h)});
-export_c!(reovim_get_cot_flags,()->u32,h,{completion_flags(h)});
-export_c!(reovim_ins_compl_col,()->i32,h,{*h.column()});
-export_c!(reovim_ins_compl_len,()->i32,h,{*h.length()});
-export_c!(reovim_ins_compl_leader,()->*mut u8,h,{leader_text(h).data});
-export_c!(reovim_ins_compl_leader_len,()->usize,h,{leader_text(h).size});
-export_c!(reovim_cp_get_next,(node:*mut c_void)->*mut c_void,h,{let _=h;(*node.cast::<Match>()).next.cast()});
-export_c!(reovim_cp_set_next,(node:*mut c_void,next:*mut c_void)->(),h,{let _=h;(*node.cast::<Match>()).next=next.cast()});
-export_c!(reovim_cp_get_prev,(node:*mut c_void)->*mut c_void,h,{let _=h;(*node.cast::<Match>()).previous.cast()});
-export_c!(reovim_cp_set_prev,(node:*mut c_void,prev:*mut c_void)->(),h,{let _=h;(*node.cast::<Match>()).previous=prev.cast()});
-export_c!(reovim_ins_compl_pum_key,(c:i32)->bool,h,{h.popup_visible()&&h.navigation_keys().contains(&c)});
-export_c!(reovim_is_first_match,(match_ptr:*const Match)->bool,h,{match_ptr==*h.first()});
-export_c!(reovim_match_at_original_text,(match_ptr:*const Match)->bool,h,{let _=h;(*match_ptr).flags&1!=0});
-export_c!(reovim_ins_compl_win_active,(window:*mut c_void)->bool,h,{*h.started()&&window==*h.completion_window()&&field::<*mut c_void>(window,h.window_scan_offsets()[1])==*h.completion_buffer()});
-export_c!(reovim_f_complete_add,(args:*mut Value,result:*mut Value)->(),h,{(*result).data.number=reovim_ins_compl_add_tv(args,0,false,h) as i64});
-export_c!(reovim_f_preinserted,(result:*mut Value)->(),h,{if preinsert_effect(h){(*result).data.number=1;}});
-export_c!(reovim_thesaurus_func_complete,(kind:i32)->bool,h,{kind==266&&(*local_function(h,*h.current_buffer(),2)!=0||**h.global_thesaurus()!=0)});
-export_c!(reovim_free_insexpand_stuff,()->(),h,{(*h.input()).free((*h.original()).data.cast());*h.original()=ApiString{data:ptr::null_mut(),size:0};clear_extmarks(h);for callback in h.global_callbacks(){free_callback(h,callback);}reovim_clear_cpt_callbacks(h.cached_callbacks(),*h.cached_count(),h);});
-export_c!(reovim_save_orig_extmarks,()->(),h,{let row=(*completion_cursor(h)).line-1;h.splice_extmarks(*h.current_buffer(),row,*h.column(),*h.column()+*h.length(),h.extmarks().cast());});
-export_c!(reovim_restore_orig_extmarks,()->(),h,{let mut remaining=(*h.extmarks()).size as i32;while remaining>0{remaining-=1;let info=*(*h.extmarks()).items.add(remaining as usize);h.apply_extmark(&info);}});
-export_c!(reovim_get_next_include_file_completion,(kind:i32)->(),h,{let search_kind=if kind==263&&*h.continuation()&16==0{h.find_define()}else{h.find_any()};h.include_search((*h.pattern()).data,*h.direction(),(*h.pattern()).size,search_kind,*h.autocomplete());});
+
+pub fn reovim_compl_dir_forward() -> bool {
+    compl_state(|s| s.direction.get() == 1)
+}
+pub fn reovim_compl_shows_dir_backward() -> bool {
+    compl_state(|s| s.shown_direction.get() == -1)
+}
+pub fn reovim_compl_shows_dir_forward() -> bool {
+    compl_state(|s| s.shown_direction.get() == 1)
+}
+pub fn reovim_compl_status_adding() -> bool {
+    compl_state(|s| s.continuation.get() & 1 != 0)
+}
+pub fn reovim_compl_status_sol() -> bool {
+    compl_state(|s| s.continuation.get() & 16 != 0)
+}
+pub fn reovim_cot_fuzzy() -> bool {
+    fuzzy()
+}
+pub fn reovim_ins_compl_active() -> bool {
+    compl_state(|s| s.started.get())
+}
+pub fn reovim_ins_compl_cancel() -> bool {
+    reovim_ins_compl_stop(32, compl_state(|s| s.mode.get()), true)
+}
+pub fn reovim_ins_compl_enter_selects() -> bool {
+    compl_state(|s| s.enter_selects.get())
+}
+pub fn reovim_ins_compl_has_shown_match() -> bool {
+    shown_match().is_none_or(|shown| shown.next() != Some(shown))
+}
+pub fn reovim_ins_compl_interrupted() -> bool {
+    compl_state(|s| s.completion_interrupted.get() || s.time_expired.get())
+}
+pub fn reovim_ins_compl_is_match_selected() -> bool {
+    shown_match().is_some() && shown_match() != first_match()
+}
+pub fn reovim_ins_compl_long_shown_match() -> bool {
+    shown_match().is_some_and(|shown| {
+        let column = compl_state(|s| s.column.get());
+        shown.get().text.is_some()
+            && shown.with_text(<[u8]>::len) as i32
+                > reovim_base::window_cursor::cursor().col - column
+    })
+}
+pub fn reovim_ins_compl_preinsert_effect() -> bool {
+    preinsert_effect()
+}
+pub fn reovim_ins_compl_preinsert_longest() -> bool {
+    preinsert_longest()
+}
+pub fn reovim_ins_compl_used_match() -> bool {
+    compl_state(|s| s.used_match.get())
+}
+pub fn reovim_is_nearest_active() -> bool {
+    (compl_state(|s| s.autocomplete.get()) || completion_flags() & host::nearest() != 0) && !fuzzy()
+}
+pub fn reovim_ctrl_x_mode_cmdline() -> bool {
+    matches!(compl_state(|s| s.mode.get()), 11 | 17)
+}
+pub fn reovim_ctrl_x_mode_dictionary() -> bool {
+    compl_state(|s| s.mode.get() == 265)
+}
+pub fn reovim_ctrl_x_mode_eval() -> bool {
+    compl_state(|s| s.mode.get() == 16)
+}
+pub fn reovim_ctrl_x_mode_files() -> bool {
+    compl_state(|s| s.mode.get() == 4)
+}
+pub fn reovim_ctrl_x_mode_function() -> bool {
+    compl_state(|s| s.mode.get() == 12)
+}
+pub fn reovim_ctrl_x_mode_line_or_eval() -> bool {
+    matches!(compl_state(|s| s.mode.get()), 3 | 16)
+}
+pub fn reovim_ctrl_x_mode_none() -> bool {
+    compl_state(|s| s.mode.get() == 0)
+}
+pub fn reovim_ctrl_x_mode_normal() -> bool {
+    compl_state(|s| s.mode.get() == 0)
+}
+pub fn reovim_ctrl_x_mode_not_defined_yet() -> bool {
+    compl_state(|s| s.mode.get() == 1)
+}
+pub fn reovim_ctrl_x_mode_omni() -> bool {
+    compl_state(|s| s.mode.get() == 13)
+}
+pub fn reovim_ctrl_x_mode_path_defines() -> bool {
+    compl_state(|s| s.mode.get() == 263)
+}
+pub fn reovim_ctrl_x_mode_path_patterns() -> bool {
+    compl_state(|s| s.mode.get() == 262)
+}
+pub fn reovim_ctrl_x_mode_register() -> bool {
+    compl_state(|s| s.mode.get() == 19)
+}
+pub fn reovim_ctrl_x_mode_scroll() -> bool {
+    compl_state(|s| s.mode.get() == 2)
+}
+pub fn reovim_ctrl_x_mode_spell() -> bool {
+    compl_state(|s| s.mode.get() == 14)
+}
+pub fn reovim_ctrl_x_mode_tags() -> bool {
+    compl_state(|s| s.mode.get() == 261)
+}
+pub fn reovim_ctrl_x_mode_thesaurus() -> bool {
+    compl_state(|s| s.mode.get() == 266)
+}
+pub fn reovim_ctrl_x_mode_whole_line() -> bool {
+    compl_state(|s| s.mode.get() == 3)
+}
+pub fn reovim_compl_status_clear() {
+    compl_state(|s| s.continuation.set(0));
+}
+pub fn reovim_ins_compl_enable_autocomplete() {
+    compl_state(|s| {
+        s.autocomplete.set(true);
+        s.get_longest.set(false);
+    });
+}
+pub fn reovim_ins_compl_init_get_longest() {
+    compl_state(|s| s.get_longest.set(false));
+}
+pub fn reovim_get_compl_len() -> i32 {
+    completion_length()
+}
+pub fn reovim_get_cot_flags() -> u32 {
+    completion_flags()
+}
+pub fn reovim_ins_compl_col() -> i32 {
+    compl_state(|s| s.column.get())
+}
+pub fn reovim_ins_compl_len() -> i32 {
+    compl_state(|s| s.length.get())
+}
+/// The leader, or else the text that the completion started with.
+pub fn reovim_ins_compl_leader() -> Option<Rc<CStr>> {
+    leader_text().0
+}
+pub fn reovim_ins_compl_leader_len() -> usize {
+    leader_text().len()
+}
+pub fn reovim_ins_compl_pum_key(c: i32) -> bool {
+    host::popup_visible() && host::navigation_keys().contains(&c)
+}
+/// Whether completion runs in `window`, which still shows the buffer that it started in.
+pub fn reovim_ins_compl_win_active(window: LiveWindow<'_>) -> bool {
+    compl_state(|s| s.is_active_in(window.raw(), window.buffer().map(LiveBuffer::raw)))
+}
+pub fn reovim_thesaurus_func_complete(kind: i32) -> bool {
+    kind == 266
+        && (!local_function_bytes(curbuf().raw(), 2).is_empty()
+            || reovim_base::option_values::THESAURUSFUNC.first_byte() != 0)
+}
+pub fn reovim_save_orig_extmarks() {
+    let row = reovim_base::window_cursor::cursor().line - 1;
+    let (col, length) = compl_state(|s| (s.column.get(), s.length.get()));
+    let marks = host::extmarks_in(curbuf().raw(), row, col, col + length);
+    compl_state(|s| s.append_orig_extmarks(marks));
+}
+pub fn reovim_restore_orig_extmarks() {
+    let marks = compl_state(CompleteRuntimeState::snapshot_orig_extmarks);
+    for info in marks.into_iter().rev() {
+        host::apply_extmark(info);
+    }
+}
+pub fn reovim_get_next_include_file_completion(kind: i32) {
+    let (continuation, direction, silent) = compl_state(|s| {
+        (
+            s.continuation.get(),
+            s.direction.get(),
+            s.autocomplete.get(),
+        )
+    });
+    let search_kind = if kind == 263 && continuation & 16 == 0 {
+        host::find_define()
+    } else {
+        host::find_any()
+    };
+    host::include_search(&compl_pattern(), direction, search_kind, silent);
+}

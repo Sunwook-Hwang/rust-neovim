@@ -1,358 +1,258 @@
 //! Windows ConPTY process lifetime, pipe connections and completion notification.
-use super::args::{reovim_build_cmd_line, reovim_build_env_block, utf8_to_utf16};
-use crate::runtime_rs::uv::legacy;
+use super::args::{build_cmd_line, build_env_block, utf8_to_wide_nul};
 use crate::{
-    allocation::{xfree, xmalloc},
     event::{
-        libuv_proc::init_proc_object,
-        libuv_proc_host,
-        loop_state::{read, reovim_event_loop_loop_schedule_fast, write},
-        multiqueue::Event,
-        proc_host, rstream_host, runtime, stream_host,
+        loop_state::schedule_fast,
+        proc::{ChildPid, ProcId, Pty, PtyStart, StartedPty},
     },
-    os_win_conpty::{
-        reovim_os_conpty_free, reovim_os_conpty_init, reovim_os_conpty_set_size,
-        reovim_os_conpty_spawn, reovim_os_has_conpty_working,
+    os_win_conpty::{ConPty, OwnedProcessHandle, reovim_os_has_conpty_working},
+    runtime_rs::uv::{
+        error::UvError,
+        main_loop::{self, RunMode},
     },
 };
 use core::{
+    cell::{Cell, RefCell},
     ffi::{CStr, c_void},
-    ptr,
+    ptr::{self, NonNull},
 };
+use std::{collections::BTreeMap, ffi::CString, rc::Rc};
 
 pub(super) type Handle = *mut c_void;
-#[repr(C)]
-pub(super) struct Layout {
-    pub(super) size: usize,
-    pub(super) width: usize,
-    pub(super) height: usize,
-    pub(super) conpty: usize,
-    pub(super) finish_wait: usize,
-    pub(super) process: usize,
-    pub(super) connect_size: usize,
-    pub(super) connect_handle: usize,
-    pub(super) uv_once: i32,
-    pub(super) unavailable: i32,
-}
-use super::retired::reovim_win_pty;
+const UNAVAILABLE: i32 = -4054;
 
-use crate::runtime_rs::uv::error::UvError;
+#[repr(transparent)]
+struct NullPtr(*mut c_void);
+
+const NULL_PTR: NullPtr = NullPtr(ptr::null_mut());
+
+/// Linear Win32 thread-pool wait handle registered by `RegisterWaitForSingleObject`.
+#[repr(transparent)]
+struct RawRegisteredWait(NonNull<c_void>);
+
+/// RAII owner for a registered Win32 process wait; unregisters before `Console.process` drops.
+struct RegisteredWait(Option<RawRegisteredWait>);
+
+impl Drop for RegisteredWait {
+    fn drop(&mut self) {
+        if let Some(wait) = self.0.take() {
+            let _ = UnregisterWaitEx(wait, NULL_PTR);
+        }
+    }
+}
+
+/// The pseudo console of a process, and the system handles of both.
+struct Console {
+    conpty: RefCell<Option<ConPty>>,
+    finish_wait: Cell<Option<RegisteredWait>>,
+    process: RefCell<Option<OwnedProcessHandle>>,
+}
+
+thread_local! {
+    /// The consoles whose process was not given back yet, for the notice of its end.
+    static CONSOLES: RefCell<BTreeMap<ProcId, Rc<Console>>> = const { RefCell::new(BTreeMap::new()) };
+}
+
+struct WinPty {
+    id: ProcId,
+    console: Rc<Console>,
+}
+
 #[link(name = "kernel32")]
 unsafe extern "system" {
-    fn GetLastError() -> u32;
-    fn GetProcessId(handle: Handle) -> u32;
     fn RegisterWaitForSingleObject(
-        wait: *mut Handle,
+        wait: &mut Option<RawRegisteredWait>,
         object: Handle,
         cb: unsafe extern "system" fn(Handle, u8),
         context: Handle,
         time: u32,
         flags: u32,
     ) -> i32;
-    fn UnregisterWaitEx(wait: Handle, event: Handle) -> i32;
-    fn CloseHandle(handle: Handle) -> i32;
-    fn TerminateProcess(handle: Handle, status: u32) -> i32;
-    fn GetExitCodeProcess(handle: Handle, exit: *mut u32) -> i32;
+    safe fn UnregisterWaitEx(wait: RawRegisteredWait, event: NullPtr) -> i32;
 }
 
-pub(crate) unsafe extern "C" fn reovim_pty_proc_init(p: Handle, loop_: Handle, data: Handle) {
-    unsafe {
-        let l = &reovim_win_pty;
-        init_proc_object(
-            p,
-            loop_,
-            data,
-            l.size,
-            proc_host::PTY_KIND,
-            proc_host::native_host(),
-        );
-        write(p, l.width, 80u16);
-        write(p, l.height, 24u16);
-    }
-}
-unsafe extern "C" fn reovim_pty_proc_terminate_cb(p: Handle, _unused: u8) {
-    unsafe {
-        // The Windows wait callback runs on a different thread from the editor.
-        let mut event = Event {
-            handler: Some(reovim_pty_proc_finish),
-            argv: [ptr::null_mut(); 10],
-        };
-        event.argv[0] = p;
-        reovim_event_loop_loop_schedule_fast(
-            read(p, proc_host::LOOP),
-            event,
-            runtime::native_host(),
-        );
-    }
-}
-unsafe extern "system" fn notify(data: Handle, unused: u8) {
-    unsafe {
-        reovim_pty_proc_terminate_cb(data, unused);
-    }
-}
-unsafe extern "C" fn reovim_pty_proc_finish(argv: *mut Handle) {
-    unsafe {
-        let p = *argv;
-        let mut code = 0;
-        GetExitCodeProcess(read(p, reovim_win_pty.process), &mut code);
-        let signal: i32 = read(p, proc_host::EXIT_SIGNAL);
-        write(
-            p,
-            proc_host::STATUS,
-            if signal != 0 {
-                128 + signal
-            } else {
-                code as i32
-            },
-        );
-        let cb: unsafe extern "C" fn(Handle) = read(p, proc_host::INTERNAL_EXIT_CB);
-        cb(p);
-    }
-}
-pub(crate) unsafe fn handle_win_pty_connect_complete(req: Handle, status: i32) {
-    unsafe {
-        debug_assert_eq!(status, 0);
-        write(
-            req,
-            reovim_win_pty.connect_handle,
-            ptr::null_mut::<c_void>(),
-        );
-    }
-}
-unsafe fn run_once(p: Handle) {
-    unsafe {
-        let loop_ = read::<Handle>(p, proc_host::LOOP);
-        legacy::run_loop(legacy::raw_loop(loop_), reovim_win_pty.uv_once);
-    }
-}
-unsafe extern "C" fn reovim_pty_proc_close_console(stream: Handle, _data: Handle) {
-    unsafe {
-        let l = &reovim_win_pty;
-        let p: Handle = read(stream, stream_host::INTERNAL_DATA);
-        let conpty: Handle = read(p, l.conpty);
-        if conpty.is_null() {
-            return;
+unsafe extern "system" fn notify(id: Handle, _unused: u8) {
+    // The Windows wait callback runs on a different thread from the editor.
+    let id = ProcId::from_bits(id.addr() as u64);
+    schedule_fast(move || {
+        if let Some(id) = id {
+            finish(id);
         }
-        let output = p.byte_add(proc_host::OUT);
-        if read::<usize>(output, rstream_host::NUM_BYTES) == 0 {
-            TerminateProcess(read(p, l.process), 0);
+    });
+}
+
+fn finish(id: ProcId) {
+    let Some(console) = CONSOLES.with_borrow(|consoles| consoles.get(&id).cloned()) else {
+        return;
+    };
+    let code = console
+        .process
+        .borrow()
+        .as_ref()
+        .map_or(0, OwnedProcessHandle::exit_code);
+    let signal = id.exit_signal();
+    let status = if signal != 0 {
+        128 + signal
+    } else {
+        code as i32
+    };
+    id.ended(Some(status));
+}
+
+fn run_once() {
+    main_loop::run(RunMode::Once);
+}
+
+/// Runs right before the output pipe of a pseudo console closes.
+fn close_console(id: ProcId, console: Rc<Console>, output: crate::event::stream::StreamId) {
+    let Some(conpty) = console.conpty.borrow_mut().take() else {
+        return;
+    };
+    if output.bytes_read() == 0
+        && let Some(process) = console.process.borrow().as_ref()
+    {
+        process.terminate(0);
+    }
+    if let Err(conpty) = super::close::close_and_drain(conpty, || {
+        if output.is_at_end() {
+            return false;
         }
-        let closed = super::close::close_and_drain(conpty, || {
-            if read::<bool>(output, rstream_host::DID_EOF) {
-                return false;
-            }
-            run_once(p);
-            true
+        run_once();
+        true
+    }) {
+        // The output pipe closes as soon as this returns, and what runs then reports that to the process.
+        output.on_closed(move || {
+            drop(conpty);
+            id.handle_closed();
         });
-        if !closed {
-            // stream_close_handle closes the output pipe as soon as this callback returns.
-            // Its ordinary on_proc_stream_close callback owns the stream's process reference.
-            write(
-                stream,
-                stream_host::INTERNAL_CLOSE_CB,
-                release_after_pipe_close as unsafe extern "C" fn(Handle, Handle),
-            );
-            return;
-        }
-        write(p, l.conpty, ptr::null_mut::<c_void>());
-    }
-}
-unsafe extern "C" fn release_after_pipe_close(stream: Handle, p: Handle) {
-    unsafe {
-        let slot = &mut *p.byte_add(reovim_win_pty.conpty).cast::<Handle>();
-        super::close::finish_after_pipe_close(slot);
-        crate::event::proc::reovim_event_proc_on_proc_stream_close(
-            stream,
-            p,
-            proc_host::native_host(),
-        );
     }
 }
 
+#[derive(Default)]
 struct Startup {
-    conpty: Handle,
-    process: Handle,
-    names: [*mut u8; 2],
-    connects: [Handle; 2],
-    cmd: *mut u16,
-    cwd: *mut u16,
-    env: *mut u16,
+    conpty: Option<ConPty>,
+    process: Option<OwnedProcessHandle>,
+    names: [Option<CString>; 2],
+    /// How many pipes are not connected yet.
+    connecting: Rc<Cell<usize>>,
 }
-impl Default for Startup {
-    fn default() -> Self {
-        Self {
-            conpty: ptr::null_mut(),
-            process: ptr::null_mut(),
-            names: [ptr::null_mut(); 2],
-            connects: [ptr::null_mut(); 2],
-            cmd: ptr::null_mut(),
-            cwd: ptr::null_mut(),
-            env: ptr::null_mut(),
+
+fn connect(start: &PtyStart<'_>, s: &mut Startup) {
+    for (name, stream) in s.names.iter().zip([start.input, start.out]) {
+        if let (Some(name), Some(stream)) = (name.as_deref(), stream) {
+            let connecting = s.connecting.clone();
+            connecting.set(connecting.get() + 1);
+            let status = stream.connect(name, move |status| {
+                debug_assert_eq!(status, 0);
+                connecting.set(connecting.get() - 1);
+            });
+            debug_assert_eq!(status, 0);
         }
     }
 }
-unsafe fn connect(p: Handle, s: &mut Startup) {
-    unsafe {
-        let l = &reovim_win_pty;
-        for (i, offset) in [proc_host::INPUT, proc_host::OUT].into_iter().enumerate() {
-            let stream = p.byte_add(offset);
-            if !read::<bool>(stream, stream_host::CLOSED) {
-                let req = xmalloc(l.connect_size);
-                s.connects[i] = req;
-                legacy::connect_pipe(
-                    req,
-                    stream.byte_add(stream_host::UV),
-                    s.names[i],
-                    legacy::win_pty_connect_complete,
-                );
+
+fn drain_connects(s: &Startup) {
+    while s.connecting.get() != 0 {
+        run_once();
+    }
+}
+
+fn start_child(
+    start: &PtyStart<'_>,
+    s: &mut Startup,
+) -> Result<RegisteredWait, (Option<&'static CStr>, i32)> {
+    if !reovim_os_has_conpty_working() {
+        return Err((None, UNAVAILABLE));
+    }
+    let Some((conpty, in_name, out_name)) = ConPty::new(start.width, start.height) else {
+        return Err((None, UNAVAILABLE));
+    };
+    s.conpty = Some(conpty);
+    s.names = [Some(in_name), Some(out_name)];
+    connect(start, s);
+    let cwd = start.cwd.map(|c| utf8_to_wide_nul(c.to_bytes()));
+    let mut cmd = build_cmd_line(start.argv, false);
+    let mut env = start.env.map(build_env_block);
+    let process = s
+        .conpty
+        .as_mut()
+        .expect("conpty initialized")
+        .spawn(&mut cmd, cwd.as_deref(), env.as_deref_mut())
+        .map_err(|code| (Some(c"os_conpty_spawn failed"), code as i32))?;
+    let mut wait: Option<RawRegisteredWait> = None;
+    let id = ptr::without_provenance_mut(start.id.to_bits() as usize);
+    // SAFETY: `process.as_raw()` is an open process handle whose lifetime extends until
+    // `RegisteredWait` drops in `WinPty::close` (before `process` drops); `notify` decodes the
+    // `ProcId` bits in `id`.
+    if unsafe { RegisterWaitForSingleObject(&mut wait, process.as_raw(), notify, id, u32::MAX, 8) }
+        == 0
+    {
+        std::process::abort();
+    }
+    s.process = Some(process);
+    Ok(RegisteredWait(wait))
+}
+
+pub(crate) fn spawn_pty(start: &PtyStart<'_>) -> Result<StartedPty, i32> {
+    let mut startup = Startup::default();
+    let result = start_child(start, &mut startup);
+    // Submitted pipe requests retain these buffers until their callbacks run.
+    drain_connects(&startup);
+    match result {
+        Ok(wait) => {
+            let process = startup.process.take().expect("spawn succeeded");
+            let pid = process.pid() as i32;
+            let console = Rc::new(Console {
+                conpty: RefCell::new(startup.conpty.take()),
+                finish_wait: Cell::new(Some(wait)),
+                process: RefCell::new(Some(process)),
+            });
+            let id = start.id;
+            CONSOLES.with_borrow_mut(|consoles| consoles.insert(id, console.clone()));
+            if let Some(output) = start.out {
+                let console = console.clone();
+                output.before_close(move || close_console(id, console, output));
             }
+            ChildPid::of_spawn(pid)
+                .map(|child| (Box::new(WinPty { id, console }) as Box<dyn Pty>, child))
+                .ok_or(UNAVAILABLE)
+        }
+        Err((message, code)) => {
+            crate::logging::log_line(
+                4,
+                c"pty_proc_spawn",
+                line!(),
+                true,
+                format_args!(
+                    "pty_proc_spawn({}): {}: error code: {code}",
+                    start
+                        .argv
+                        .first()
+                        .map_or("".into(), |name| name.to_string_lossy()),
+                    message.map_or("(null)".into(), CStr::to_string_lossy),
+                ),
+            );
+            Err(UvError::from_sys_error(code).0)
         }
     }
 }
-unsafe fn drain_connects(p: Handle, s: &Startup) {
-    unsafe {
-        while s
-            .connects
-            .iter()
-            .any(|&r| !r.is_null() && !read::<Handle>(r, reovim_win_pty.connect_handle).is_null())
-        {
-            run_once(p);
+
+impl Pty for WinPty {
+    fn resize(&self, width: u16, height: u16) {
+        if let Some(conpty) = self.console.conpty.borrow().as_ref() {
+            conpty.set_size(width, height);
         }
     }
-}
-unsafe fn spawn(p: Handle, s: &mut Startup) -> Result<(), (Option<&'static CStr>, i32)> {
-    unsafe {
-        let l = &reovim_win_pty;
-        let argv: *mut *mut u8 = read(p, proc_host::ARGV);
-        if !reovim_os_has_conpty_working() {
-            return Err((None, l.unavailable));
-        }
-        let [input, output] = &mut s.names;
-        s.conpty = reovim_os_conpty_init(input, output, read(p, l.width), read(p, l.height));
-        if s.conpty.is_null() {
-            return Err((None, l.unavailable));
-        }
-        connect(p, s);
-        let cwd: *const u8 = read(p, libuv_proc_host::PROC_CWD);
-        if !cwd.is_null() {
-            let code = utf8_to_utf16(cwd, -1, &mut s.cwd);
-            if code != 0 {
-                return Err((Some(c"utf8_to_utf16(proc->cwd) failed"), code));
-            }
-        }
-        let code = reovim_build_cmd_line(
-            argv,
-            &mut s.cmd,
-            libuv_proc_host::reovim_libuv_is_cmd((*argv).cast()),
-        );
-        if code != 0 {
-            return Err((Some(c"build_cmd_line failed"), code));
-        }
-        let env: Handle = read(p, libuv_proc_host::PROC_ENV);
-        if !env.is_null() {
-            let code = reovim_build_env_block(env, &mut s.env);
-            if code != 0 {
-                return Err((Some(c"build_env_block failed"), code));
-            }
-        }
-        if !reovim_os_conpty_spawn(s.conpty, &mut s.process, ptr::null(), s.cmd, s.cwd, s.env) {
-            return Err((Some(c"os_conpty_spawn failed"), GetLastError() as i32));
-        }
-        write(p, proc_host::PID, GetProcessId(s.process) as i32);
-        if RegisterWaitForSingleObject(
-            p.byte_add(l.finish_wait).cast(),
-            s.process,
-            notify,
-            p,
-            u32::MAX,
-            8,
-        ) == 0
-        {
-            std::process::abort();
-        }
-        Ok(())
+    fn resume(&self, _child: ChildPid) {}
+    fn flush_master(&self) {}
+    fn close_master(&self) {}
+    fn tty_name(&self) -> Option<CString> {
+        None
     }
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_spawn(p: Handle) -> i32 {
-    unsafe {
-        let l = &reovim_win_pty;
-        let mut startup = Startup::default();
-        let result = spawn(p, &mut startup);
-        // Submitted pipe requests retain these buffers until their callbacks run.
-        drain_connects(p, &startup);
-        let status = match result {
-            Ok(()) => {
-                write(
-                    p.byte_add(proc_host::OUT),
-                    stream_host::BEFORE_CLOSE_CB,
-                    reovim_pty_proc_close_console as unsafe extern "C" fn(Handle, Handle),
-                );
-                write(p, l.conpty, startup.conpty);
-                write(p, l.process, startup.process);
-                0
-            }
-            Err((message, code)) => {
-                let argv: *mut *mut u8 = read(p, proc_host::ARGV);
-                crate::logging::log_fmt(
-                    4,
-                    ptr::null(),
-                    c"pty_proc_spawn",
-                    line!(),
-                    true,
-                    format_args!(
-                        "pty_proc_spawn({}): {}: error code: {code}",
-                        crate::logging::cstr_lossy(*argv),
-                        message.map_or("(null)".into(), CStr::to_string_lossy),
-                    ),
-                );
-                let status = UvError::from_sys_error(code).0;
-                reovim_os_conpty_free(startup.conpty);
-                if !startup.process.is_null() {
-                    CloseHandle(startup.process);
-                }
-                status
-            }
-        };
-        for p in startup
-            .connects
-            .into_iter()
-            .chain(startup.names.map(|p| p.cast()))
-            .chain([startup.cwd.cast(), startup.cmd.cast(), startup.env.cast()])
-        {
-            xfree(p);
-        }
-        status
-    }
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_tty_name(_p: Handle) -> *const u8 {
-    c"?".as_ptr().cast()
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_resize(p: Handle, w: u16, h: u16) {
-    unsafe {
-        reovim_os_conpty_set_size(read(p, reovim_win_pty.conpty), w, h);
-    }
-}
-pub(super) unsafe extern "C" fn reovim_pty_proc_resume(_p: Handle) {}
-pub(super) unsafe extern "C" fn reovim_pty_proc_flush_master(_p: Handle) {}
-pub(super) unsafe extern "C" fn reovim_pty_proc_close_master(_p: Handle) {}
-pub(super) unsafe extern "C" fn reovim_pty_proc_teardown(_loop: Handle) {}
-pub(super) unsafe extern "C" fn reovim_pty_proc_close(p: Handle) {
-    unsafe {
-        let l = &reovim_win_pty;
-        let wait: Handle = read(p, l.finish_wait);
-        if !wait.is_null() {
-            UnregisterWaitEx(wait, ptr::null_mut());
-            write(p, l.finish_wait, ptr::null_mut::<c_void>());
-        }
-        let process: Handle = read(p, l.process);
-        if !process.is_null() {
-            CloseHandle(process);
-            write(p, l.process, ptr::null_mut::<c_void>());
-        }
-        if let Some(cb) =
-            read::<Option<unsafe extern "C" fn(Handle)>>(p, proc_host::INTERNAL_CLOSE_CB)
-        {
-            cb(p);
-        }
+    fn close(&self, closed: Box<dyn FnOnce()>) {
+        CONSOLES.with_borrow_mut(|consoles| consoles.remove(&self.id));
+        drop(self.console.finish_wait.take());
+        drop(self.console.process.borrow_mut().take());
+        closed();
     }
 }

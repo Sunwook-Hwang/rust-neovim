@@ -1,6 +1,6 @@
 //! Pure-Rust replacement for Neovim's `src/gen/gen_api_dispatch.lua`.
 //!
-//! Parses `spec/api/*.h`, `spec/api/*.c`,
+//! Parses `spec/api/*.h`, `spec/api/signatures.json`,
 //! and `spec/api/dispatch_deprecated.lua` directly to produce:
 //! - `api_keysets.rs` (`KeyDict_*` structs)
 //! - `api_dispatch_wrappers.rs` (`*_table`, `*_hash`, `KeyDict_*_get_field`, `handle_*`,
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use super::c_grammar::{CItem, Keyset, Proto, parse_c_file, real_type};
 use super::hashy::hashy_order;
 use super::lua_value::{LuaParser, LuaValue};
-use super::symbol_resolver::DirectSymbolIndex;
+use super::symbol_resolver::{DirectSymbolIndex, FnSymbol};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeysetDef {
@@ -111,7 +111,13 @@ fn add_keyset(ks: Keyset) -> KeysetDef {
     let mut has_optional = false;
 
     for (i, field) in ks.fields.into_iter().enumerate() {
-        fields.push((field.ty.clone(), field.name.clone()));
+        // The record of the given keys has the same name in every struct.
+        let field_name = if field.ty == "OptionalKeys" {
+            "present"
+        } else {
+            &field.name
+        };
+        fields.push((field.ty.clone(), field_name.to_owned()));
         let dict_key = field.dict_key.unwrap_or_else(|| field.name.clone());
         if field.ty != "Object" {
             types.insert(dict_key.clone(), field.ty.clone());
@@ -213,11 +219,282 @@ fn proto_to_api_function(proto: Proto) -> Option<ApiFunction> {
     })
 }
 
+enum JsonVal {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Str(String),
+    Array(Vec<JsonVal>),
+    Object(BTreeMap<String, JsonVal>),
+}
+
+struct JsonParser<'a> {
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> JsonParser<'a> {
+    fn new(src: &'a str) -> Self {
+        Self {
+            bytes: src.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn skip_ws(&mut self) {
+        while self.pos < self.bytes.len()
+            && matches!(self.bytes[self.pos], b' ' | b'\t' | b'\r' | b'\n')
+        {
+            self.pos += 1;
+        }
+    }
+
+    fn peek(&mut self) -> Option<u8> {
+        self.skip_ws();
+        self.bytes.get(self.pos).copied()
+    }
+
+    fn expect(&mut self, expected: u8) {
+        self.skip_ws();
+        assert!(
+            self.pos < self.bytes.len() && self.bytes[self.pos] == expected,
+            "expected '{}' at byte {}",
+            expected as char,
+            self.pos
+        );
+        self.pos += 1;
+    }
+
+    fn parse_string(&mut self) -> String {
+        self.expect(b'"');
+        let mut out = String::new();
+        while self.pos < self.bytes.len() {
+            let b = self.bytes[self.pos];
+            self.pos += 1;
+            match b {
+                b'"' => return out,
+                b'\\' => {
+                    assert!(
+                        self.pos < self.bytes.len(),
+                        "unterminated escape in JSON string"
+                    );
+                    let esc = self.bytes[self.pos];
+                    self.pos += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'b' => out.push('\u{0008}'),
+                        b'f' => out.push('\u{000C}'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'u' => {
+                            let hex = std::str::from_utf8(&self.bytes[self.pos..self.pos + 4])
+                                .expect("valid utf8 hex");
+                            let code = u32::from_str_radix(hex, 16).expect("valid \\uXXXX");
+                            self.pos += 4;
+                            out.push(char::from_u32(code).expect("valid unicode scalar"));
+                        }
+                        other => panic!("unsupported JSON escape \\{}", other as char),
+                    }
+                }
+                other => {
+                    if other < 0x80 {
+                        out.push(other as char);
+                    } else {
+                        let start = self.pos - 1;
+                        while self.pos < self.bytes.len() && (self.bytes[self.pos] & 0xC0) == 0x80 {
+                            self.pos += 1;
+                        }
+                        let s = std::str::from_utf8(&self.bytes[start..self.pos])
+                            .expect("valid utf8 in JSON string");
+                        out.push_str(s);
+                    }
+                }
+            }
+        }
+        panic!("unterminated JSON string");
+    }
+
+    fn parse_int(&mut self) -> i64 {
+        self.skip_ws();
+        let start = self.pos;
+        if self.pos < self.bytes.len() && self.bytes[self.pos] == b'-' {
+            self.pos += 1;
+        }
+        while self.pos < self.bytes.len() && self.bytes[self.pos].is_ascii_digit() {
+            self.pos += 1;
+        }
+        std::str::from_utf8(&self.bytes[start..self.pos])
+            .expect("ascii int")
+            .parse::<i64>()
+            .unwrap_or_else(|e| panic!("invalid JSON int at byte {start}: {e}"))
+    }
+
+    fn parse_value(&mut self) -> JsonVal {
+        match self.peek().expect("unexpected EOF in JSON") {
+            b'"' => JsonVal::Str(self.parse_string()),
+            b'[' => {
+                self.pos += 1;
+                let mut items = Vec::new();
+                if self.peek() == Some(b']') {
+                    self.pos += 1;
+                    return JsonVal::Array(items);
+                }
+                loop {
+                    items.push(self.parse_value());
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b']') => {
+                            self.pos += 1;
+                            return JsonVal::Array(items);
+                        }
+                        other => panic!("expected ',' or ']' at byte {}, got {other:?}", self.pos),
+                    }
+                }
+            }
+            b'{' => {
+                self.pos += 1;
+                let mut map = BTreeMap::new();
+                if self.peek() == Some(b'}') {
+                    self.pos += 1;
+                    return JsonVal::Object(map);
+                }
+                loop {
+                    let key = self.parse_string();
+                    self.expect(b':');
+                    let val = self.parse_value();
+                    map.insert(key, val);
+                    match self.peek() {
+                        Some(b',') => self.pos += 1,
+                        Some(b'}') => {
+                            self.pos += 1;
+                            return JsonVal::Object(map);
+                        }
+                        other => panic!("expected ',' or '}}' at byte {}, got {other:?}", self.pos),
+                    }
+                }
+            }
+            b't' => {
+                assert!(self.bytes[self.pos..].starts_with(b"true"));
+                self.pos += 4;
+                JsonVal::Bool(true)
+            }
+            b'f' => {
+                assert!(self.bytes[self.pos..].starts_with(b"false"));
+                self.pos += 5;
+                JsonVal::Bool(false)
+            }
+            b'n' => {
+                assert!(self.bytes[self.pos..].starts_with(b"null"));
+                self.pos += 4;
+                JsonVal::Null
+            }
+            b'-' | b'0'..=b'9' => JsonVal::Int(self.parse_int()),
+            other => panic!("unexpected JSON byte '{}' at {}", other as char, self.pos),
+        }
+    }
+}
+
+pub fn parse_signatures_json(src: &str) -> Vec<Proto> {
+    let mut parser = JsonParser::new(src);
+    let root = parser.parse_value();
+    assert!(
+        parser.peek().is_none(),
+        "trailing tokens in signatures.json"
+    );
+    let JsonVal::Array(items) = root else {
+        panic!("signatures.json root must be a JSON array");
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let JsonVal::Object(mut obj) = item else {
+            panic!("signatures.json entry must be a JSON object");
+        };
+        let get_str = |obj: &mut BTreeMap<String, JsonVal>, k: &str| match obj.remove(k) {
+            Some(JsonVal::Str(s)) => s,
+            other => panic!(
+                "signatures.json missing/invalid string field {k:?}: {:?}",
+                other.is_some()
+            ),
+        };
+        let get_opt_int = |obj: &mut BTreeMap<String, JsonVal>, k: &str| match obj.remove(k) {
+            None | Some(JsonVal::Null) => None,
+            Some(JsonVal::Int(v)) => Some(v),
+            _ => panic!("signatures.json invalid int field {k:?}"),
+        };
+        let get_bool = |obj: &mut BTreeMap<String, JsonVal>, k: &str| match obj.remove(k) {
+            None => false,
+            Some(JsonVal::Bool(b)) => b,
+            _ => panic!("signatures.json invalid bool field {k:?}"),
+        };
+
+        let name = get_str(&mut obj, "name");
+        let return_type = get_str(&mut obj, "return_type");
+        let parameters = match obj.remove("parameters") {
+            Some(JsonVal::Array(arr)) => arr
+                .into_iter()
+                .map(|pair| match pair {
+                    JsonVal::Array(mut elems) if elems.len() == 2 => {
+                        let pname = match elems.pop() {
+                            Some(JsonVal::Str(s)) => s,
+                            _ => panic!("invalid parameter name in {name}"),
+                        };
+                        let pty = match elems.pop() {
+                            Some(JsonVal::Str(s)) => s,
+                            _ => panic!("invalid parameter type in {name}"),
+                        };
+                        (pty, pname)
+                    }
+                    _ => panic!("invalid parameter pair in {name}"),
+                })
+                .collect(),
+            _ => panic!("signatures.json missing/invalid parameters in {name}"),
+        };
+
+        let since = get_opt_int(&mut obj, "since");
+        let deprecated_since = get_opt_int(&mut obj, "deprecated_since");
+        let fast = get_bool(&mut obj, "fast");
+        let ret_alloc = get_bool(&mut obj, "ret_alloc");
+        let remote_only = get_bool(&mut obj, "remote_only");
+        let lua_only = get_bool(&mut obj, "lua_only");
+        let textlock_allow_cmdwin = get_bool(&mut obj, "textlock_allow_cmdwin");
+        let textlock = get_bool(&mut obj, "textlock");
+        assert!(
+            obj.is_empty(),
+            "unknown fields in signatures.json entry {name}: {:?}",
+            obj.keys().collect::<Vec<_>>()
+        );
+
+        out.push(Proto {
+            name,
+            return_type,
+            parameters,
+            is_static: false,
+            is_inline: false,
+            since,
+            deprecated_since,
+            fast,
+            ret_alloc,
+            noexport: false,
+            remote_only,
+            lua_only,
+            textlock_allow_cmdwin,
+            textlock,
+            remote_impl: false,
+            compositor_impl: false,
+            client_impl: false,
+            client_ignore: false,
+        });
+    }
+    out
+}
+
 /// Loads all API definitions directly from `spec/api`.
 pub fn load_api_dispatch_from_spec(api_dir: &Path) -> ApiDispatchModel {
     let mut watched_files = Vec::new();
     let mut headers = Vec::new();
-    let mut sources = Vec::new();
 
     for entry in fs::read_dir(api_dir)
         .unwrap_or_else(|e| panic!("read_dir {}: {e}", api_dir.display()))
@@ -232,18 +509,15 @@ pub fn load_api_dispatch_from_spec(api_dir: &Path) -> ApiDispatchModel {
         };
         if fname.ends_with(".h") && fname != "ui_events.in.h" {
             headers.push(path);
-        } else if fname.ends_with(".c") && fname != "helpers.c" {
-            sources.push(path);
         }
     }
     headers.sort();
-    sources.sort();
 
     let mut keysets = Vec::new();
     let mut functions = Vec::new();
     let mut function_names = BTreeSet::new();
 
-    // Exact CMake order: first `api/*.h` (excluding `ui_events.in.h`), then `api/*.c` (non-static).
+    // Exact order: first `api/*.h` (excluding `ui_events.in.h`) for keysets, then `signatures.json`.
     for path in headers {
         watched_files.push(path.clone());
         let text =
@@ -260,18 +534,15 @@ pub fn load_api_dispatch_from_spec(api_dir: &Path) -> ApiDispatchModel {
             }
         }
     }
-    for path in sources {
-        watched_files.push(path.clone());
-        let text =
-            fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
-        for item in parse_c_file(&text) {
-            if let CItem::Proto(p) = item
-                && !p.is_static
-                && let Some(af) = proto_to_api_function(p)
-            {
-                function_names.insert(af.name.clone());
-                functions.push(af);
-            }
+
+    let sigs_path = api_dir.join("signatures.json");
+    watched_files.push(sigs_path.clone());
+    let sigs_src = fs::read_to_string(&sigs_path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", sigs_path.display()));
+    for p in parse_signatures_json(&sigs_src) {
+        if let Some(af) = proto_to_api_function(p) {
+            function_names.insert(af.name.clone());
+            functions.push(af);
         }
     }
 
@@ -502,12 +773,13 @@ fn keyset_typename_const(ty: Option<&str>) -> i32 {
     }
 }
 
+/// Renders the option structs. The ShaDa structs are not among them: the reader has its own.
 pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
     let mut code = String::new();
-    for ks in keysets {
+    for ks in keysets.iter().filter(|ks| !ks.name.starts_with("_shada_")) {
         writeln!(
             code,
-            "#[repr(C)]\n#[allow(non_camel_case_types, non_snake_case, dead_code)]\npub struct KeyDict_{} {{",
+            "#[repr(C)]\n#[derive(Clone, Copy, Default)]\npub struct KeyDict_{} {{",
             ks.name
         )
         .unwrap();
@@ -517,8 +789,119 @@ pub fn render_api_keysets_rs(keysets: &[KeysetDef]) -> String {
             writeln!(code, "    pub {ident}: {rust_ty},").unwrap();
         }
         code.push_str("}\n");
+        render_keydict_impl(&mut code, ks);
     }
     code
+}
+
+/// Renders the typed access to one option struct: every key opens the field it names as a
+/// `KeySlot` of the field's own type.
+fn render_keydict_impl(code: &mut String, ks: &KeysetDef) {
+    let (keys, _) = hashy_order(&ks.keys);
+    let name = &ks.name;
+    let ident = |key: &String| rust_ident(ks.c_names.get(key).unwrap_or(key));
+    let variant = |key: &String| match ks.types.get(key).map(String::as_str) {
+        Some("HLGroupID") => "Highlight".to_owned(),
+        ty => match keyset_typename_const(ty) {
+            0 => "Object".to_owned(),
+            1 => "Boolean".to_owned(),
+            2 => "Integer".to_owned(),
+            3 => "Float".to_owned(),
+            4 => "String".to_owned(),
+            5 => "Array".to_owned(),
+            6 => "Dict".to_owned(),
+            7 => "LuaRef".to_owned(),
+            8 => "Buffer".to_owned(),
+            9 => "Window".to_owned(),
+            10 => "Tabpage".to_owned(),
+            kind => panic!("{name}.{key}: no option slot for kind {kind}"),
+        },
+    };
+    let mask = ks.has_optional.then_some("present");
+    if ks.has_optional {
+        writeln!(
+            code,
+            "impl KeyDict_{name} {{\n\
+             \x20   /// Whether one of `keys` ([`bits`]) was given.\n\
+             \x20   pub const fn has(&self, keys: u64) -> bool {{ self.present & keys != 0 }}\n\
+             \x20   /// Records that `keys` ([`bits`]) are given.\n\
+             \x20   pub const fn mark(&mut self, keys: u64) {{ self.present |= keys; }}\n}}"
+        )
+        .unwrap();
+    }
+
+    writeln!(
+        code,
+        "impl crate::script::keyset::KeyDict for KeyDict_{name} {{\n\
+         \x20   fn key_count(&self) -> usize {{ {} }}\n\
+         \x20   fn open(&mut self, {}: &[u8]) -> Option<(&'static core::ffi::CStr, crate::script::keyset::KeySlot<'_>)> {{",
+        keys.len(),
+        if keys.is_empty() { "_key" } else { "key" }
+    )
+    .unwrap();
+    if keys.is_empty() {
+        code.push_str("        None\n    }\n");
+    } else {
+        code.push_str("        use crate::script::keyset::KeySlot;\n        match key.len() {\n");
+        let mut by_len: BTreeMap<usize, Vec<(usize, &String)>> = BTreeMap::new();
+        for (i, key) in keys.iter().enumerate() {
+            by_len.entry(key.len()).or_default().push((i, key));
+        }
+        for (len, group) in &by_len {
+            writeln!(code, "            {len} => match key {{").unwrap();
+            for &(i, key) in group {
+                let set = mask.map_or_else(String::new, |mask| {
+                    format!("self.{mask} |= 1u64 << {}; ", i + 1)
+                });
+                writeln!(
+                    code,
+                    "                b\"{key}\" => {{ {set}Some((c\"{key}\", KeySlot::{}(&mut self.{}))) }}",
+                    variant(key),
+                    ident(key)
+                )
+                .unwrap();
+            }
+            code.push_str("                _ => None,\n            },\n");
+        }
+        code.push_str("            _ => None,\n        }\n    }\n");
+    }
+
+    for (method, only_refs) in [("visit_set", false), ("visit_refs", true)] {
+        let fields: Vec<_> = keys
+            .iter()
+            .enumerate()
+            .map(|(i, key)| (i, key, variant(key)))
+            .filter(|(_, _, variant)| {
+                !only_refs || matches!(variant.as_str(), "Object" | "Dict" | "LuaRef")
+            })
+            .collect();
+        let visit = if fields.is_empty() { "_visit" } else { "visit" };
+        writeln!(
+            code,
+            "    fn {method}(&self, {visit}: &mut dyn FnMut(&'static core::ffi::CStr, crate::script::keyset::KeyValue)) {{"
+        )
+        .unwrap();
+        if !fields.is_empty() {
+            code.push_str("        use crate::script::keyset::KeyValue;\n");
+        }
+        for (i, key, variant) in fields {
+            let call = format!(
+                "visit(c\"{key}\", KeyValue::{variant}(self.{}));",
+                ident(key)
+            );
+            match &mask {
+                Some(mask) => writeln!(
+                    code,
+                    "        if self.{mask} & (1u64 << {}) != 0 {{ {call} }}",
+                    i + 1
+                ),
+                None => writeln!(code, "        {call}"),
+            }
+            .unwrap();
+        }
+        code.push_str("    }\n");
+    }
+    code.push_str("}\n");
 }
 
 /// Renders `OUT_DIR/keydict_masks.rs`: one module per keyset with optional keys,
@@ -557,102 +940,44 @@ pub fn render_keydict_masks_rs(keysets: &[KeysetDef]) -> String {
 }
 
 #[allow(dead_code)]
-pub fn render_api_dispatch_wrappers_rs(model: &ApiDispatchModel) -> String {
-    render_api_dispatch_wrappers_rs_with_resolver(model, &DirectSymbolIndex::empty())
-}
-
 pub fn render_api_dispatch_wrappers_rs_with_resolver(
     model: &ApiDispatchModel,
     resolver: &DirectSymbolIndex,
 ) -> String {
     let mut code = String::new();
-    let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
 
-    // 1. KeySetLink tables + `*_hash` + `KeyDict_*_get_field`
-    for ks in &model.keysets {
-        let (neworder, _) = hashy_order(&ks.keys);
-        let n = neworder.len() + 1;
-        writeln!(
-            code,
-            "#[unsafe(no_mangle)]\npub static {}_table: SyncKeyTable<{n}> = SyncKeyTable([",
-            ks.name
-        )
-        .unwrap();
-        for (i, key) in neworder.iter().enumerate() {
-            let opt_idx: i32 = if ks.has_optional { (i + 1) as i32 } else { -1 };
-            let c_field = ks.c_names.get(key).unwrap_or(key);
-            let rust_fld = rust_ident(c_field);
-            let ty_opt = ks.types.get(key).map(String::as_str);
-            let kind = keyset_typename_const(ty_opt);
-            let is_hl = ty_opt == Some("HLGroupID");
-            writeln!(
-                code,
-                "    Key {{ name: c\"{}\".as_ptr().cast(), offset: core::mem::offset_of!(KeyDict_{}, {rust_fld}), kind: {kind}, optional: {opt_idx}, highlight: {is_hl} }},",
-                escape_rust_cstr(key),
-                ks.name
-            )
-            .unwrap();
-        }
-        code.push_str(
-            "    Key { name: core::ptr::null(), offset: 0, kind: 0, optional: -1, highlight: false },\n]);\n",
-        );
-
-        writeln!(
-            code,
-            "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn {}_hash(text: *const u8, len: usize) -> i32 {{",
-            ks.name
-        )
-        .unwrap();
-        if neworder.is_empty() {
-            code.push_str("    let _ = (text, len);\n    -1\n}\n");
-        } else {
-            code.push_str("    if text.is_null() { return -1; }\n");
-            code.push_str("    let slice = unsafe { core::slice::from_raw_parts(text, len) };\n");
-            code.push_str("    match slice {\n");
-            for (idx, key) in neworder.iter().enumerate() {
-                writeln!(code, "        b\"{}\" => {idx},", escape_rust_cstr(key)).unwrap();
-            }
-            code.push_str("        _ => -1,\n    }\n}\n");
-        }
-
-        writeln!(
-            code,
-            "#[unsafe(no_mangle)]\npub unsafe extern \"C\" fn KeyDict_{name}_get_field(text: *const u8, len: usize) -> *mut Key {{\n\
-             \x20   let hash = unsafe {{ {name}_hash(text, len) }};\n\
-             \x20   if hash < 0 {{ core::ptr::null_mut() }} else {{ unsafe {{ (&raw const {name}_table.0).cast::<Key>().add(hash as usize).cast_mut() }} }}\n\
-             }}\n",
-            name = ks.name
-        )
-        .unwrap();
-    }
-
-    // 2. `handle_<name>` functions
+    // 1. `handle_<name>` functions
     for f in &model.functions {
         if f.impl_name.is_some() || !f.remote {
             continue;
         }
-        emit_handle_fn(&mut code, f, &mut extern_fns);
+        let entry = resolver
+            .resolve_any_fn(&f.name)
+            .unwrap_or_else(|| panic!("{}: no API entry with this name", f.name));
+        emit_handle_fn(&mut code, f, entry);
     }
 
-    // 3. `method_handlers`, `REOVIM_API_METHOD_POSITIONS`, `REOVIM_API_METHOD_RANGES`, `reovim_api_dispatch_host`
+    // 2. `method_handlers`, `REOVIM_API_METHOD_POSITIONS`, `REOVIM_API_METHOD_RANGES`, `reovim_api_dispatch_host`
     let mh_len = model.method_handlers.len();
-    writeln!(
-        code,
-        "#[unsafe(no_mangle)]\npub static method_handlers: SyncHandlers<{mh_len}> = SyncHandlers(["
-    )
-    .unwrap();
+    writeln!(code, "pub static method_handlers: [Handler; {mh_len}] = [").unwrap();
     for h in &model.method_handlers {
         writeln!(
             code,
-            "    Handler {{ name: c\"{}\".as_ptr().cast(), function: Some(handle_{}), fast: {}, allocated: {} }},",
+            "    Handler {{ name: b\"{}\", function: Some(handle_{}), fast: {}, role: Role::{} }},",
             escape_rust_cstr(&h.name),
             h.impl_name,
             h.fast,
-            h.ret_alloc
+            match h.impl_name.as_str() {
+                "nvim_get_mode" => "GetMode",
+                "nvim_paste" => "Paste",
+                "nvim_ui_try_resize" => "ResizeUi",
+                "ui_client_redraw" => "Redraw",
+                _ => "Call",
+            }
         )
         .unwrap();
     }
-    code.push_str("]);\n");
+    code.push_str("];\n");
 
     let pos_len = model.method_positions.len();
     write!(
@@ -677,238 +1002,163 @@ pub fn render_api_dispatch_wrappers_rs_with_resolver(
         code.push_str("],\n");
     }
     code.push_str("];\n");
-    writeln!(
-        code,
-        "#[unsafe(no_mangle)]\n\
-         pub static reovim_api_dispatch_host: Host = 0;"
-    )
-    .unwrap();
 
-    let header = render_extern_header_with_resolver(&extern_fns, resolver);
-    format!("{header}{code}")
+    code
 }
 
-fn emit_handle_fn(
-    code: &mut String,
-    f: &ApiFunction,
-    extern_fns: &mut BTreeMap<String, (Vec<String>, String)>,
-) {
+/// Writes `handle_<name>`: it checks the arguments of a msgpack-RPC request and calls the entry.
+fn emit_handle_fn(code: &mut String, f: &ApiFunction, entry: &FnSymbol) {
     let api_name = &f.name;
-    let handle_name = format!("handle_{api_name}");
     let nargs = f.parameters.len();
-
-    let mut extern_params = Vec::new();
-    let mut rust_call_args = Vec::new();
-
-    if f.receives_channel_id {
-        extern_params.push("u64".to_owned());
-        rust_call_args.push("channel_id".to_owned());
-    }
-    if f.receives_array_args {
-        extern_params.push("ApiArray".to_owned());
-        rust_call_args.push("args".to_owned());
-    }
-    for (i, (raw_ty, _)) in f.parameters.iter().enumerate() {
-        let j = i + 1;
-        let rt = real_type(raw_ty, false);
-        if rt.starts_with("KeyDict_") {
-            extern_params.push(format!("*mut {rt}"));
-            rust_call_args.push(format!("&mut arg_{j}"));
-        } else {
-            extern_params.push(c_api_type_to_rust(&rt));
-            rust_call_args.push(format!("arg_{j}"));
-        }
-    }
-    if f.receives_arena {
-        extern_params.push("*mut Arena".to_owned());
-        rust_call_args.push("arena".to_owned());
-    }
-    if f.has_lua_imp {
-        extern_params.push("*mut core::ffi::c_void".to_owned());
-        rust_call_args.push("core::ptr::null_mut()".to_owned());
-    }
-    if f.can_fail {
-        extern_params.push("*mut ApiError".to_owned());
-        rust_call_args.push("error".to_owned());
-    }
-
-    let ret_rust_ty = c_api_type_to_rust(&f.return_type);
-    extern_fns
-        .entry(api_name.clone())
-        .or_insert((extern_params, ret_rust_ty.clone()));
-
     writeln!(
         code,
-        "#[unsafe(no_mangle)]\n\
-         #[allow(unused_variables, unused_mut)]\n\
-         pub unsafe extern \"C\" fn {handle_name}(channel_id: u64, args: ApiArray, arena: *mut Arena, error: *mut ApiError) -> ApiObject {{\n\
-         \x20   unsafe {{"
+        "#[allow(unused_variables)]\n\
+         pub fn handle_{api_name}(channel_id: u64, args: &ApiArray, arena: &mut Arena, error: &mut ApiError) -> ApiReply {{"
     )
     .unwrap();
 
-    if !f.receives_array_args {
+    let mut call_args = Vec::new();
+    let mut params = entry.params.iter();
+    let mut next = || params.next().map_or("", String::as_str);
+    if f.receives_channel_id {
+        next();
+        call_args.push("channel_id".to_owned());
+    }
+    if f.receives_array_args {
+        next();
+        call_args.push("*args".to_owned());
+    } else {
+        let items: Vec<_> = (1..=nargs).map(|j| format!("item_{j}")).collect();
         writeln!(
             code,
-            "        if args.size != {nargs} {{\n\
-             \x20           return handle_arity_err(error, {nargs}, args.size);\n\
-             \x20       }}"
+            "    let [{}] = array_items(args) else {{ return handle_arity_err(error, {nargs}, args.size); }};",
+            items.join(", ")
         )
         .unwrap();
     }
 
     for (i, (raw_ty, _)) in f.parameters.iter().enumerate() {
         let j = i + 1;
-        let aty = real_type(raw_ty, false);
-        let exp = escape_rust_cstr(raw_ty);
-        let err_stmt = format!(
-            "return handle_arg_type_err(error, {j}, c\"{api_name}\".as_ptr().cast(), c\"{exp}\".as_ptr().cast());"
+        let ty = real_type(raw_ty, false);
+        let param = next();
+        let wrong = format!(
+            "return handle_arg_type_err(error, {j}, c\"{api_name}\", c\"{}\")",
+            escape_rust_cstr(raw_ty)
         );
-        if aty == "Object" {
-            writeln!(code, "        let arg_{j} = *args.items.add({i});").unwrap();
-        } else if aty.starts_with("KeyDict_") {
+        if ty.starts_with("KeyDict_") {
             writeln!(
                 code,
-                "        let mut arg_{j}: {aty} = core::mem::zeroed();\n\
-                 \x20       let item_{j} = *args.items.add({i});\n\
-                 \x20       if item_{j}.kind == 6 {{\n\
-                 \x20           if !api_dict_to_keydict((&raw mut arg_{j}).cast(), {aty}_get_field, item_{j}.data.dict, error) {{ return nil_object(); }}\n\
-                 \x20       }} else if item_{j}.kind == 5 && item_{j}.data.array.size == 0 {{\n\
-                 \x20       }} else {{ {err_stmt} }}"
+                "    let mut arg_{j} = {ty}::default();\n\
+                 \x20   match options_argument(item_{j}, &mut arg_{j}, error) {{\n\
+                 \x20       Some(true) => {{}}\n\
+                 \x20       Some(false) => return nil_object(),\n\
+                 \x20       None => {wrong},\n\
+                 \x20   }}"
             )
             .unwrap();
-        } else if matches!(aty.as_str(), "Buffer" | "Window" | "Tabpage") {
-            let kind_id = match aty.as_str() {
-                "Buffer" => 8,
-                "Window" => 9,
-                "Tabpage" => 10,
-                _ => unreachable!(),
-            };
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: i32 = if (item_{j}.kind == {kind_id} || item_{j}.kind == 2) && item_{j}.data.integer >= 0 {{\n\
-                 \x20           item_{j}.data.integer as i32\n\
-                 \x20       }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
-        } else if aty == "Boolean" {
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: bool = if item_{j}.kind == 1 {{\n\
-                 \x20           item_{j}.data.boolean\n\
-                 \x20       }} else if item_{j}.kind == 2 && item_{j}.data.integer >= 0 {{\n\
-                 \x20           (item_{j}.data.integer as i32) != 0\n\
-                 \x20       }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
-        } else if aty == "Float" {
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: f64 = if item_{j}.kind == 3 {{\n\
-                 \x20           item_{j}.data.floating\n\
-                 \x20       }} else if item_{j}.kind == 2 {{\n\
-                 \x20           item_{j}.data.integer as f64\n\
-                 \x20       }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
-        } else if aty == "Dict" {
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: ApiDict = if item_{j}.kind == 6 {{\n\
-                 \x20           item_{j}.data.dict\n\
-                 \x20       }} else if item_{j}.kind == 5 && item_{j}.data.array.size == 0 {{\n\
-                 \x20           ApiDict {{ size: 0, capacity: 0, items: core::ptr::null_mut() }}\n\
-                 \x20       }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
-        } else {
-            let (kind_id, rust_ty, field) = match aty.as_str() {
-                "Integer" => (2, "i64", "integer"),
-                "String" => (4, "ApiString", "string"),
-                "Array" => (5, "ApiArray", "array"),
-                "LuaRef" => (7, "i32", "lua_ref"),
-                other => panic!("unexpected handle arg type {other} in {handle_name}"),
-            };
-            writeln!(
-                code,
-                "        let item_{j} = *args.items.add({i});\n\
-                 \x20       let arg_{j}: {rust_ty} = if item_{j}.kind == {kind_id} {{ item_{j}.data.{field} }} else {{ {err_stmt} }};"
-            )
-            .unwrap();
+            call_args.push(lend(&format!("arg_{j}"), param));
+            continue;
         }
+        let reader = match ty.as_str() {
+            "Object" => {
+                call_args.push(format!("*item_{j}"));
+                continue;
+            }
+            "Buffer" => "handle_argument::<8>",
+            "Window" => "handle_argument::<9>",
+            "Tabpage" => "handle_argument::<10>",
+            "Boolean" => "boolean_argument",
+            "Integer" => "integer_argument",
+            "Float" => "float_argument",
+            "String" => "string_argument",
+            "Array" => "array_argument",
+            "Dict" => "dict_argument",
+            "LuaRef" => "reference_argument",
+            other => panic!("unexpected argument type {other} in {api_name}"),
+        };
+        writeln!(
+            code,
+            "    let Some(arg_{j}) = {reader}(item_{j}) else {{ {wrong}; }};"
+        )
+        .unwrap();
+        call_args.push(format!("arg_{j}"));
+    }
+    if f.textlock || f.textlock_allow_cmdwin {
+        writeln!(
+            code,
+            "    if handle_check_textlock(error, {}) {{ return nil_object(); }}",
+            !f.textlock
+        )
+        .unwrap();
     }
 
-    if f.textlock {
-        code.push_str(
-            "        if handle_check_textlock(error, false) {\n\
-             \x20           return nil_object();\n\
-             \x20       }\n",
-        );
-    } else if f.textlock_allow_cmdwin {
-        code.push_str(
-            "        if handle_check_textlock(error, true) {\n\
-             \x20           return nil_object();\n\
-             \x20       }\n",
+    let returns = real_type(&f.return_type, false);
+    if f.receives_arena {
+        next();
+        let again = returns.starts_with("KeyDict_");
+        call_args.push(
+            if again {
+                "Some(&mut *arena)"
+            } else {
+                "Some(arena)"
+            }
+            .to_owned(),
         );
     }
-
-    let call_expr = format!("{api_name}({})", rust_call_args.join(", "));
-    let ret_rt = real_type(&f.return_type, false);
-    if ret_rust_ty == "()" {
-        writeln!(code, "        {call_expr};").unwrap();
-        if f.can_fail {
-            code.push_str("        if (*error).kind != -1 { return nil_object(); }\n");
-        }
-        code.push_str("        nil_object()\n");
-    } else if ret_rt == "Object" && !f.can_fail {
-        writeln!(code, "        {call_expr}").unwrap();
-    } else {
-        writeln!(code, "        let mut rv = {call_expr};").unwrap();
-        if f.can_fail {
-            code.push_str("        if (*error).kind != -1 { return nil_object(); }\n");
-        }
-        if let Some(kname) = ret_rt.strip_prefix("KeyDict_") {
-            writeln!(
-                code,
-                "        let d = api_keydict_to_dict((&raw mut rv).cast(), (&raw const {kname}_table.0).cast::<Key>().cast_mut(), {kname}_table.0.len(), arena);\n\
-                 \x20       ApiObject {{ kind: 6, data: ApiData {{ dict: d }} }}"
-            )
-            .unwrap();
+    if f.has_lua_imp {
+        next();
+        call_args.push("None::<&mut crate::api::buffer::NoTable>".to_owned());
+    }
+    if f.can_fail {
+        call_args.push("error".to_owned());
+    }
+    let call = format!(
+        "{}::{}({})",
+        entry.mod_path,
+        entry.rust_name,
+        call_args.join(", ")
+    );
+    if returns == "void" {
+        writeln!(code, "    {call};\n    nil_object()\n}}").unwrap();
+        return;
+    }
+    if returns == "Object" && !f.can_fail {
+        if f.ret_alloc {
+            writeln!(code, "    ApiReply::Owned({call})\n}}").unwrap();
         } else {
-            let wrap = match ret_rt.as_str() {
-                "Boolean" => "ApiObject { kind: 1, data: ApiData { boolean: rv } }",
-                "Integer" | "HLGroupID" => "ApiObject { kind: 2, data: ApiData { integer: rv } }",
-                "Float" => "ApiObject { kind: 3, data: ApiData { floating: rv } }",
-                "String" => "ApiObject { kind: 4, data: ApiData { string: rv } }",
-                "Array" => "ApiObject { kind: 5, data: ApiData { array: rv } }",
-                "Dict" => "ApiObject { kind: 6, data: ApiData { dict: rv } }",
-                "LuaRef" => "ApiObject { kind: 7, data: ApiData { lua_ref: rv } }",
-                "Buffer" => "ApiObject { kind: 8, data: ApiData { integer: rv as i64 } }",
-                "Window" => "ApiObject { kind: 9, data: ApiData { integer: rv as i64 } }",
-                "Tabpage" => "ApiObject { kind: 10, data: ApiData { integer: rv as i64 } }",
-                "Object" => "rv",
-                other => panic!("unexpected return type {other} in {handle_name}"),
-            };
-            writeln!(code, "        {wrap}").unwrap();
+            writeln!(code, "    ApiReply::Lent({call})\n}}").unwrap();
         }
+        return;
     }
-    code.push_str("    }\n}\n");
+    writeln!(code, "    let result = {call};").unwrap();
+    if f.can_fail {
+        code.push_str("    if error.kind != -1 { return nil_object(); }\n");
+    }
+    let reply = match returns.as_str() {
+        "Object" if f.ret_alloc => "ApiReply::Owned(result)",
+        _ if f.ret_alloc => "ApiReply::Owned(result.into_object())",
+        "Object" => "ApiReply::Lent(result)",
+        "Boolean" => "ApiReply::Lent(helpers::boolean(result))",
+        "Integer" | "HLGroupID" => "ApiReply::Lent(helpers::integer(result))",
+        "Float" => "ApiReply::Lent(KeyValue::Float(result).into_object())",
+        "String" | "Array" | "Dict" => "ApiReply::Lent(result.into())",
+        "Buffer" => "ApiReply::Lent(KeyValue::Buffer(result).into_object())",
+        "Window" => "ApiReply::Lent(KeyValue::Window(result).into_object())",
+        "Tabpage" => "ApiReply::Lent(KeyValue::Tabpage(result).into_object())",
+        other if other.starts_with("KeyDict_") => {
+            "ApiReply::Lent(helpers::key_to_dict(&result, Some(arena)).into())"
+        }
+        other => panic!("unexpected return type {other} in {api_name}"),
+    };
+    writeln!(code, "    {reply}\n}}").unwrap();
 }
 
 #[allow(dead_code)]
-pub fn render_lua_api_bindings_rs(model: &ApiDispatchModel) -> String {
-    render_lua_api_bindings_rs_with_resolver(model, &DirectSymbolIndex::empty())
-}
-
 pub fn render_lua_api_bindings_rs_with_resolver(
     model: &ApiDispatchModel,
     resolver: &DirectSymbolIndex,
 ) -> String {
     let mut code = String::new();
-    let mut extern_fns: BTreeMap<String, (Vec<String>, String)> = BTreeMap::new();
     let mut registered: Vec<(String, String)> = Vec::new();
 
     let mut keyset_luaref_mask: BTreeMap<String, Option<u64>> = BTreeMap::new();
@@ -958,14 +1208,18 @@ pub fn render_lua_api_bindings_rs_with_resolver(
         ) {
             continue;
         }
-        emit_lua_api_fn(&mut code, &fn_name, f, &keyset_luaref_mask, &mut extern_fns);
+        let entry = resolver
+            .resolve_any_fn(&f.name)
+            .unwrap_or_else(|| panic!("{}: no API entry with this name", f.name));
+        emit_lua_api_fn(&mut code, &fn_name, f, &keyset_luaref_mask, entry);
     }
 
     writeln!(
         code,
-        "#[unsafe(no_mangle)]\n\
-         pub unsafe extern \"C-unwind\" fn nlua_add_api_functions(lstate: *mut State) {{\n\
-         \x20   const DEFS: &[(&core::ffi::CStr, unsafe extern \"C-unwind\" fn(*mut State) -> i32)] = &["
+        "/// Adds the `api` table to the `vim` table on the top of the stack.\n\
+         #[unsafe(no_mangle)]\n\
+         pub extern \"C-unwind\" fn nlua_add_api_functions(lua: LuaStack) {{\n\
+         \x20   const DEFS: &[(&core::ffi::CStr, SafeLuaFn)] = &["
     )
     .unwrap();
     for (binding, api) in &registered {
@@ -974,22 +1228,69 @@ pub fn render_lua_api_bindings_rs_with_resolver(
     writeln!(
         code,
         "    ];\n\
-         \x20   // SAFETY: Caller passes a valid Lua state with the `vim` table on top of the stack.\n\
-         \x20   unsafe {{\n\
-         \x20       lua_createtable(lstate, 0, {});\n\
-         \x20       for &(name, func) in DEFS {{\n\
-         \x20           lua_pushcclosure(lstate, func, 0);\n\
-         \x20           lua_setfield(lstate, -2, name.as_ptr().cast());\n\
-         \x20       }}\n\
-         \x20       lua_setfield(lstate, -2, c\"api\".as_ptr().cast());\n\
+         \x20   lua.create_table(0, {});\n\
+         \x20   for &(name, func) in DEFS {{\n\
+         \x20       lua.push_cclosure(func, 0);\n\
+         \x20       lua.set_field(-2, name);\n\
          \x20   }}\n\
+         \x20   lua.set_field(-2, c\"api\");\n\
          }}\n",
         registered.len()
     )
     .unwrap();
+    code
+}
 
-    let header = render_extern_header_with_resolver(&extern_fns, resolver);
-    format!("{header}{code}")
+/// How the wrapper hands `place` to a parameter of type `param` of the API entry.
+fn lend(place: &str, param: &str) -> String {
+    if param.starts_with("Option<&mut ") {
+        format!("Some(&mut {place})")
+    } else if param.starts_with("&mut ") {
+        format!("&mut {place}")
+    } else if param.starts_with('&') {
+        format!("&{place}")
+    } else {
+        panic!("an API entry takes {place} as {param}: it must be a reference")
+    }
+}
+
+/// The value of an argument that is released after the call, before it is read.
+fn empty_value(rust_ty: &str) -> &'static str {
+    match rust_ty {
+        "ApiObject" => "nil_object()",
+        "ApiDict" => "empty_api_dict()",
+        "i32" => "-1",
+        other => panic!("no empty value for {other}"),
+    }
+}
+
+/// Reads argument `idx` where it is on the Lua stack.
+fn read_expression(read_fn: &str, idx: usize) -> String {
+    let (empty, reader) = match read_fn {
+        "nlua_read_handle" => ("-1", "read_handle_at"),
+        "nlua_read_Integer" => ("0", "read_integer_at"),
+        "nlua_read_Float" => ("0.0", "read_float_at"),
+        "nlua_read_String" => ("EMPTY_API_STRING", "read_string_at"),
+        other => panic!("no reader {other}"),
+    };
+    format!("run_conv(lua, &mut err, {empty}, |lua| {reader}(lua, {idx}))")
+}
+
+/// Takes the argument on the top of the Lua stack.
+fn pop_expression(pop_fn: &str, reference: Option<bool>) -> String {
+    let reference = reference.unwrap_or(false);
+    match pop_fn {
+        "nlua_pop_handle" => "run_conv(lua, &mut err, -1, pop_handle_val)".to_owned(),
+        "nlua_pop_Integer" => "run_conv(lua, &mut err, 0, pop_integer_val)".to_owned(),
+        "nlua_pop_Float" => "run_conv(lua, &mut err, 0.0, pop_float_val)".to_owned(),
+        "nlua_pop_Boolean" => "pop_boolean(lua)".to_owned(),
+        "nlua_pop_LuaRef" => "lua.pop_global_ref()".to_owned(),
+        "nlua_pop_String" => "pop_string(lua, Some(&mut arena), &mut err)".to_owned(),
+        "nlua_pop_Array" => "pop_array(lua, Some(&mut arena), &mut err)".to_owned(),
+        "nlua_pop_Dict" => format!("pop_dict(lua, {reference}, Some(&mut arena), &mut err)"),
+        "nlua_pop_Object" => format!("pop_object(lua, {reference}, Some(&mut arena), &mut err)"),
+        other => panic!("no converter {other}"),
+    }
 }
 
 fn emit_lua_api_fn(
@@ -997,7 +1298,7 @@ fn emit_lua_api_fn(
     fn_name: &str,
     f: &ApiFunction,
     keyset_luaref_mask: &BTreeMap<String, Option<u64>>,
-    extern_fns: &mut BTreeMap<String, (Vec<String>, String)>,
+    entry: &FnSymbol,
 ) {
     let api_name = &f.name;
     let nargs = f.parameters.len();
@@ -1007,7 +1308,6 @@ fn emit_lua_api_fn(
         KeyDict {
             idx: usize,
             kty: String,
-            table: String,
             luaref_mask: Option<u64>,
         },
         Scalar {
@@ -1029,7 +1329,6 @@ fn emit_lua_api_fn(
             pops.push(PopKind::KeyDict {
                 idx: j,
                 kty: pt.clone(),
-                table: format!("{kname}_table"),
                 luaref_mask: keyset_luaref_mask.get(kname).copied().flatten(),
             });
         } else {
@@ -1087,54 +1386,45 @@ fn emit_lua_api_fn(
         }
     }
 
-    // Build extern call signature & Rust call args
-    let mut extern_params = Vec::new();
-    let mut rust_call_args = Vec::new();
+    // The arguments, as the entry declares its parameters.
+    let mut call_args = Vec::new();
+    let mut params = entry.params.iter();
+    let mut next = || params.next().map_or("", String::as_str);
     if f.receives_channel_id {
-        extern_params.push("u64".to_owned());
-        rust_call_args.push("LUA_INTERNAL_CALL".to_owned());
+        next();
+        call_args.push("LUA_INTERNAL_CALL".to_owned());
     }
     for (i, (raw_ty, _)) in f.parameters.iter().enumerate() {
-        let j = i + 1;
-        let pt = real_type(raw_ty, false);
-        if pt.starts_with("KeyDict_") {
-            extern_params.push(format!("*mut {pt}"));
-            rust_call_args.push(format!("&mut arg{j}"));
+        let param = next();
+        let arg = format!("arg{}", i + 1);
+        call_args.push(if real_type(raw_ty, false).starts_with("KeyDict_") {
+            lend(&arg, param)
         } else {
-            extern_params.push(c_api_type_to_rust(raw_ty));
-            rust_call_args.push(format!("arg{j}"));
-        }
+            arg
+        });
     }
     if f.receives_arena {
-        extern_params.push("*mut Arena".to_owned());
-        rust_call_args.push("&mut arena".to_owned());
+        call_args.push(lend("arena", next()));
     }
     if f.has_lua_imp {
-        extern_params.push("*mut State".to_owned());
-        rust_call_args.push("lstate".to_owned());
+        call_args.push(lend("LuaLines(lua)", next()));
     }
     if f.can_fail {
-        extern_params.push("*mut ApiError".to_owned());
-        rust_call_args.push("&mut err".to_owned());
+        call_args.push(lend("err", next()));
     }
-
     let ret_rust_ty = c_api_type_to_rust(&f.return_type);
-    extern_fns
-        .entry(api_name.clone())
-        .or_insert((extern_params, ret_rust_ty.clone()));
 
     let prologue_flags: u8 =
         u8::from(!f.fast) | (u8::from(f.textlock) << 1) | (u8::from(f.textlock_allow_cmdwin) << 2);
     writeln!(
         code,
         "#[allow(unused_variables, unused_mut, unused_assignments, unused_labels)]\n\
-         unsafe extern \"C-unwind\" fn {fn_name}(lstate: *mut State) -> i32 {{\n\
-         \x20   unsafe {{\n\
-         \x20       let mut err = ApiError {{ kind: -1, message: core::ptr::null_mut() }};\n\
-         \x20       let mut arena = Arena {{ block: core::ptr::null_mut(), position: 0, size: 0 }};\n\
-         \x20       let mut err_param: *const u8 = core::ptr::null();\n\
+         extern \"C-unwind\" fn {fn_name}(lua: LuaStack) -> i32 {{\n\
+         \x20       let mut err = NO_ERROR;\n\
+         \x20       let mut arena = NO_ARENA;\n\
+         \x20       let mut err_param = None;\n\
          \x20       'exit_0: {{\n\
-         \x20           if !nlua_api_prologue(lstate, {nargs}, c\"{api_name}\".as_ptr().cast(), {prologue_flags}, &mut err) {{\n\
+         \x20           if !nlua_api_prologue(lua, {nargs}, c\"{api_name}\", {prologue_flags}, &mut err) {{\n\
          \x20               break 'exit_0;\n\
          \x20           }}"
     )
@@ -1146,35 +1436,28 @@ fn emit_lua_api_fn(
             PopKind::KeyDict {
                 idx,
                 kty,
-                table,
                 luaref_mask,
             } => {
                 if let Some(mask) = *luaref_mask {
                     writeln!(
                         code,
-                        "            let mut arg{idx}: {kty} = core::mem::zeroed();\n\
+                        "            let mut arg{idx} = {kty}::default();\n\
                          \x20           let mut popped_{idx} = false;"
                     )
                     .unwrap();
                     let cond = if mask == u64::MAX {
                         format!("popped_{idx}")
                     } else {
-                        format!(
-                            "popped_{idx} && (*(&raw const arg{idx}).cast::<u64>() & 0x{mask:x}u64) != 0"
-                        )
+                        format!("popped_{idx} && (arg{idx}.present & 0x{mask:x}u64) != 0")
                     };
                     cleanups.push((
                         *idx,
                         format!(
-                            "if {cond} {{ api_luarefs_free_keydict((&raw mut arg{idx}).cast(), (&raw const {table}.0).cast::<Key>().cast_mut()); }}"
+                            "if {cond} {{ reovim_ui::api::helpers::free_keydict_refs(&arg{idx}); }}"
                         ),
                     ));
                 } else {
-                    writeln!(
-                        code,
-                        "            let mut arg{idx}: {kty} = core::mem::zeroed();"
-                    )
-                    .unwrap();
+                    writeln!(code, "            let mut arg{idx} = {kty}::default();").unwrap();
                 }
             }
             PopKind::Scalar {
@@ -1185,19 +1468,14 @@ fn emit_lua_api_fn(
             } => {
                 writeln!(
                     code,
-                    "            let mut arg{idx}: {rust_ty} = core::mem::zeroed();\n\
-                     \x20           let mut popped_{idx} = false;"
+                    "            let mut arg{idx}: {rust_ty} = {};\n\
+                     \x20           let mut popped_{idx} = false;",
+                    empty_value(rust_ty)
                 )
                 .unwrap();
                 cleanups.push((*idx, format!("if popped_{idx} {{ {ffn}(arg{idx}); }}")));
             }
-            PopKind::Scalar { idx, rust_ty, .. } => {
-                writeln!(
-                    code,
-                    "            let mut arg{idx}: {rust_ty} = core::mem::zeroed();"
-                )
-                .unwrap();
-            }
+            PopKind::Scalar { .. } => {}
         }
     }
 
@@ -1205,17 +1483,14 @@ fn emit_lua_api_fn(
     for p in &pops {
         match p {
             PopKind::KeyDict {
-                idx,
-                kty,
-                luaref_mask,
-                ..
+                idx, luaref_mask, ..
             } => {
                 if luaref_mask.is_some() {
                     writeln!(code, "                popped_{idx} = true;").unwrap();
                 }
                 writeln!(
                     code,
-                    "                nlua_pop_keydict(lstate, (&raw mut arg{idx}).cast(), {kty}_get_field, (&raw mut err_param).cast(), &mut arena, &mut err);\n\
+                    "                pop_keydict(lua, &mut arg{idx}, &mut err_param, &mut arena, &mut err);\n\
                      \x20               if err.kind != -1 {{ break 'call; }}"
                 )
                 .unwrap();
@@ -1233,31 +1508,29 @@ fn emit_lua_api_fn(
                     && let Some(read_fn) = direct_read_fn
                 {
                     if *read_fn == "nlua_read_Boolean" {
-                        writeln!(code, "                arg{idx} = {read_fn}(lstate, {idx});")
+                        writeln!(code, "                let arg{idx} = lua.to_bool({idx});")
                             .unwrap();
                     } else {
                         writeln!(
                             code,
-                            "                arg{idx} = {read_fn}(lstate, {idx}, &mut err);\n\
+                            "                let arg{idx} = {};\n\
                              \x20               if err.kind != -1 {{\n\
-                             \x20                   err_param = c\"{}\".as_ptr().cast();\n\
+                             \x20                   err_param = Some(c\"{}\");\n\
                              \x20                   break 'call;\n\
                              \x20               }}",
+                            read_expression(read_fn, *idx),
                             escape_rust_cstr(err_param)
                         )
                         .unwrap();
                     }
                 } else {
-                    let extra_s = match extra_bool {
-                        Some(true) => "true, ",
-                        Some(false) => "false, ",
-                        None => "",
-                    };
+                    let bind = if free_fn.is_some() { "" } else { "let " };
+                    let pop = pop_expression(pop_fn, *extra_bool);
                     writeln!(
                         code,
-                        "                arg{idx} = {pop_fn}(lstate, {extra_s}&mut arena, &mut err);\n\
+                        "                {bind}arg{idx} = {pop};\n\
                          \x20               if err.kind != -1 {{\n\
-                         \x20                   err_param = c\"{}\".as_ptr().cast();\n\
+                         \x20                   err_param = Some(c\"{}\");\n\
                          \x20                   break 'call;\n\
                          \x20               }}",
                         escape_rust_cstr(err_param)
@@ -1271,57 +1544,51 @@ fn emit_lua_api_fn(
         }
     }
     if f.has_lua_imp && direct_prefix > 0 {
-        code.push_str("                lua_settop(lstate, 0);\n");
+        code.push_str("                lua.set_top(0);\n");
     }
 
-    code.push_str("                let save_active_lstate = active_lstate;\n");
-    code.push_str("                active_lstate = lstate;\n");
-    let call_expr = format!("{api_name}({})", rust_call_args.join(", "));
+    code.push_str("                let previous = set_active(PreviousState(lua.as_ptr()));\n");
+    let call_expr = format!(
+        "{}::{}({})",
+        entry.mod_path,
+        entry.rust_name,
+        call_args.join(", ")
+    );
     if ret_rust_ty == "()" {
         writeln!(code, "                {call_expr};").unwrap();
-        code.push_str("                active_lstate = save_active_lstate;\n");
+        code.push_str("                set_active(previous);\n");
     } else {
         writeln!(code, "                let mut ret = {call_expr};").unwrap();
         let ret_rt = real_type(&f.return_type, false);
-        let val_expr = if ret_rt == "Object" {
+        let val_expr = if f.ret_alloc && ret_rt == "Object" {
+            "ret.get_mut()"
+        } else if f.ret_alloc {
+            "*ret.get()"
+        } else if ret_rt == "Object" {
             "&mut ret"
         } else {
             "ret"
         };
         let push_fn = match ret_rt.as_str() {
-            "Buffer" | "Window" | "Tabpage" => "nlua_push_handle".to_owned(),
-            other => format!("nlua_push_{other}"),
+            "Buffer" | "Window" | "Tabpage" => "push_handle".to_owned(),
+            other => format!("push_{}", other.to_ascii_lowercase()),
         };
+        let push = |flags: i32| format!("{push_fn}(lua, {val_expr}, {flags});");
         if f.has_lua_imp {
             writeln!(
                 code,
-                "                if lua_gettop(lstate) == 0 {{ {push_fn}(lstate, {val_expr}, 3); }}"
+                "                if lua.get_top() == 0 {{ {} }}",
+                push(3)
             )
             .unwrap();
-        } else if let Some(kname) = ret_rt.strip_prefix("KeyDict_") {
-            writeln!(
-                code,
-                "                nlua_push_keydict(lstate, (&raw mut ret).cast(), (&raw const {kname}_table.0).cast::<Key>().cast_mut());"
-            )
-            .unwrap();
+        } else if ret_rt.starts_with("KeyDict_") {
+            code.push_str("                push_keydict(lua, &ret);\n");
         } else {
             let special = f.since.is_some_and(|s| s < 11);
             let flags = if special { 3 } else { 2 };
-            writeln!(
-                code,
-                "                {push_fn}(lstate, {val_expr}, {flags});"
-            )
-            .unwrap();
+            writeln!(code, "                {}", push(flags)).unwrap();
         }
-        code.push_str("                active_lstate = save_active_lstate;\n");
-        if f.ret_alloc {
-            writeln!(
-                code,
-                "                api_free_{}(ret);",
-                ret_rt.to_ascii_lowercase()
-            )
-            .unwrap();
-        }
+        code.push_str("                set_active(previous);\n");
     }
     code.push_str("            }\n");
 
@@ -1333,76 +1600,8 @@ fn emit_lua_api_fn(
     writeln!(
         code,
         "        }}\n\
-         \x20       nlua_api_finish(lstate, &mut arena, &mut err, err_param, {ret_count})\n\
-         \x20   }}\n\
+         \x20       nlua_api_finish(lua, arena, err, err_param, {ret_count})\n\
          }}\n"
     )
     .unwrap();
-}
-
-pub(super) fn render_extern_header_with_resolver(
-    extern_fns: &BTreeMap<String, (Vec<String>, String)>,
-    resolver: &DirectSymbolIndex,
-) -> String {
-    let mut direct = String::new();
-    let mut unresolved: Vec<(&String, &(Vec<String>, String))> = Vec::new();
-
-    for (fname, sig @ (params, ret)) in extern_fns {
-        if let Some(sym) = resolver.resolve_any_fn(fname)
-            && sym.mod_path.starts_with("crate::api")
-        {
-            let pstr = params
-                .iter()
-                .enumerate()
-                .map(|(i, t)| format!("a{i}: {t}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let ptypes = params.join(", ");
-            let args = (0..params.len())
-                .map(|i| format!("a{i}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            let ret_sig = if ret == "()" {
-                String::new()
-            } else {
-                format!(" -> {ret}")
-            };
-            writeln!(
-                direct,
-                "#[inline(always)]\n\
-                 #[allow(clippy::too_many_arguments)]\n\
-                 unsafe fn {fname}({pstr}){ret_sig} {{\n\
-                 \x20   let f: unsafe extern \"{abi}\" fn({ptypes}){ret_sig} =\n\
-                 \x20       unsafe {{ core::mem::transmute({mod_path}::{rust_name} as *const ()) }};\n\
-                 \x20   unsafe {{ f({args}) }}\n\
-                 }}",
-                abi = sym.abi,
-                mod_path = sym.mod_path,
-                rust_name = sym.rust_name,
-            )
-            .unwrap();
-        } else {
-            unresolved.push((fname, sig));
-        }
-    }
-
-    let mut header = direct;
-    if !unresolved.is_empty() {
-        header.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C-unwind\" {\n");
-        for (fname, (params, ret)) in unresolved {
-            let pstr = params
-                .iter()
-                .enumerate()
-                .map(|(i, t)| format!("a{i}: {t}"))
-                .collect::<Vec<_>>()
-                .join(", ");
-            if ret == "()" {
-                writeln!(header, "    fn {fname}({pstr});").unwrap();
-            } else {
-                writeln!(header, "    fn {fname}({pstr}) -> {ret};").unwrap();
-            }
-        }
-        header.push_str("}\n");
-    }
-    header
 }

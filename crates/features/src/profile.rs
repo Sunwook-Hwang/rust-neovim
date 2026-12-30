@@ -1,28 +1,51 @@
 //! Profiling arithmetic preserves Native wraparound and signed-duration conventions.
-type Clock = unsafe extern "C" fn() -> u64;
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_start(clock: Clock) -> u64 {
-    unsafe { clock() }
+type SafeClock = extern "C" fn() -> u64;
+pub extern "C" fn reovim_profile_start(clock: SafeClock) -> u64 {
+    clock()
 }
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_end(time: u64, clock: Clock) -> u64 {
-    unsafe { clock().wrapping_sub(time) }
+pub extern "C" fn reovim_profile_end(time: u64, clock: SafeClock) -> u64 {
+    clock().wrapping_sub(time)
 }
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_setlimit(milliseconds: i64, clock: Clock) -> u64 {
+#[inline]
+fn deadline_after_ms(now: u64, milliseconds: i64) -> u64 {
     if milliseconds <= 0 {
         return 0;
     }
     debug_assert!(milliseconds < i64::MAX / 1_000_000);
-    unsafe { clock().wrapping_add((milliseconds as u64).wrapping_mul(1_000_000)) }
+    now.wrapping_add((milliseconds as u64).wrapping_mul(1_000_000))
 }
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_passed_limit(time: u64, clock: Clock) -> bool {
-    time != 0 && unsafe { reovim_profile_cmp(clock(), time) < 0 }
+#[inline]
+fn is_past_deadline(now: u64, deadline: u64) -> bool {
+    deadline != 0 && reovim_profile_cmp(now, deadline) < 0
+}
+/// Computes elapsed nanoseconds since `start`, excluding `wait_end - wait_start` wait time.
+#[inline]
+const fn net_elapsed_ns(now: u64, start: u64, wait_end: u64, wait_start: u64) -> u64 {
+    now.wrapping_sub(start)
+        .wrapping_sub(wait_end.wrapping_sub(wait_start))
+}
+pub(crate) fn profile_setlimit_safe(milliseconds: i64, clock: SafeClock) -> u64 {
+    if milliseconds <= 0 {
+        return 0;
+    }
+    deadline_after_ms(clock(), milliseconds)
+}
+pub(crate) fn profile_passed_limit_safe(time: u64, clock: SafeClock) -> bool {
+    time != 0 && is_past_deadline(clock(), time)
+}
+pub extern "C" fn reovim_profile_setlimit(milliseconds: i64, clock: SafeClock) -> u64 {
+    if milliseconds <= 0 {
+        return 0;
+    }
+    let now = clock();
+    deadline_after_ms(now, milliseconds)
+}
+pub extern "C" fn reovim_profile_passed_limit(time: u64, clock: SafeClock) -> bool {
+    if time == 0 {
+        return false;
+    }
+    let now = clock();
+    is_past_deadline(now, time)
 }
 pub extern "C" fn reovim_profile_zero() -> u64 {
     0
@@ -47,23 +70,6 @@ pub extern "C" fn reovim_profile_self(own: u64, total: u64, children: u64) -> u6
         own.wrapping_add(total).wrapping_sub(children)
     }
 }
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_get_wait(wait: *const u64) -> u64 {
-    unsafe { *wait }
-}
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_set_wait(time: u64, wait: *mut u64) {
-    unsafe {
-        *wait = time;
-    }
-}
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_sub_wait(time: u64, total: u64, wait: *const u64) -> u64 {
-    unsafe { total.wrapping_sub((*wait).wrapping_sub(time)) }
-}
 pub extern "C" fn reovim_profile_equal(left: u64, right: u64) -> bool {
     left == right
 }
@@ -83,580 +89,606 @@ pub extern "C" fn reovim_profile_cmp(left: u64, right: u64) -> i32 {
         1
     }
 }
-use crate::ffi::libc_ext::snprintf;
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_msg(time: u64, buffer: *mut u8, size: usize) -> *const u8 {
-    unsafe {
-        snprintf(
-            buffer,
-            size,
-            c"%10.6lf".as_ptr().cast(),
-            reovim_profile_signed(time) as f64 / 1_000_000_000.0,
-        );
+/// Formats a profiling nanosecond duration into `out` as `%10.6f` with trailing NUL,
+/// returning the number of non-NUL bytes written.
+pub fn format_profile_time(time: u64, out: &mut [u8]) -> usize {
+    use core::fmt::Write;
+    if out.is_empty() {
+        return 0;
     }
-    buffer
+    struct SliceWriter<'a> {
+        buf: &'a mut [u8],
+        pos: usize,
+    }
+    impl Write for SliceWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let max = self.buf.len() - 1;
+            let avail = max.saturating_sub(self.pos);
+            let take = avail.min(s.len());
+            self.buf[self.pos..self.pos + take].copy_from_slice(&s.as_bytes()[..take]);
+            self.pos += take;
+            Ok(())
+        }
+    }
+    let mut writer = SliceWriter { buf: out, pos: 0 };
+    let seconds = reovim_profile_signed(time) as f64 / 1_000_000_000.0;
+    let _ = write!(writer, "{seconds:10.6}");
+    let len = writer.pos;
+    out[len] = 0;
+    len
 }
 
 use crate::profile_retired::{
-    func_tbl_get, get_current_funccal, hash_removed, os_hrtime, profile_fname, reovim_array_host,
-    reovim_profile_source_line, reovim_profile_wait_time, script_items, xcalloc, xfree,
+    get_current_funccal, profile_wait_time, reovim_profile_source_line, set_profile_fname,
 };
-use crate::value::expr_types::{Call, Function};
+use crate::value::expr_types::{Call, Function, FunctionProfile, LineProfile};
+use crate::value::function as functions;
 use core::{ffi::c_void, mem::size_of};
-#[repr(transparent)]
-pub struct ProfileHost(u8);
-/// # Safety
-/// Function and Native allocator share the audited user-function layout.
-pub unsafe extern "C" fn reovim_profile_function_init(
-    function: *mut Function,
-    _host: *const ProfileHost,
-) {
-    unsafe {
-        let fp = &mut *function;
-        if fp.profile_initialized == 0 {
-            let length = if fp.lines.len == 0 {
-                1
-            } else {
-                fp.lines.len as usize
-            };
-            fp.time_count = 0;
-            fp.time_self = 0;
-            fp.time_total = 0;
-            if fp.line_count.is_null() {
-                fp.line_count = xcalloc(length, size_of::<i32>()).cast();
-            }
-            if fp.line_total.is_null() {
-                fp.line_total = xcalloc(length, size_of::<u64>()).cast();
-            }
-            if fp.line_self.is_null() {
-                fp.line_self = xcalloc(length, size_of::<u64>()).cast();
-            }
-            fp.line_index = -1;
-            fp.profile_initialized = 1;
-        }
-        fp.profiling = 1;
+use reovim_base::uv_native::os::uv_hrtime;
+use std::ffi::CString;
+/// Pure Safe Rust helper: maps a 1-based source line to a 0-based function line index,
+/// backing up across null continuation slots.
+#[inline]
+pub(crate) fn resolve_func_line_index(lines: &[Option<CString>], line: i32) -> Option<i32> {
+    if line < 1 || (line as usize) > lines.len() {
+        return None;
     }
+    let mut idx = (line - 1) as usize;
+    while idx > 0 && lines[idx].is_none() {
+        idx -= 1;
+    }
+    Some(idx as i32)
 }
-/// # Safety
-/// Callback state borrows a valid Native function frame on the editor thread.
-pub unsafe extern "C" fn reovim_profile_function_line_start(
-    cookie: *mut c_void,
-    _host: *const ProfileHost,
-) {
-    unsafe {
-        let fp = &mut *(*cookie.cast::<Call>()).function;
-        // Native reads SOURCING_LNUM only after its profiling guard.
-        if fp.profiling != 0 {
-            let line = reovim_profile_source_line();
-            if line >= 1 && line <= fp.lines.len {
-                fp.line_index = line - 1;
-                while fp.line_index > 0
-                    && (*fp.lines.data.cast::<*mut u8>().add(fp.line_index as usize)).is_null()
-                {
-                    fp.line_index -= 1;
-                }
-                fp.line_executed = 0;
-                fp.line_start = os_hrtime();
-                fp.line_children = 0;
-                fp.line_wait = reovim_profile_wait_time;
-            }
+
+/// The profiler at work on the counters of a function.
+struct Counters<'a>(&'a mut FunctionProfile);
+
+impl Counters<'_> {
+    /// Initializes scalar profiling fields on first activation and enables profiling.
+    fn activate(&mut self) {
+        if self.0.profile_initialized == 0 {
+            self.0.time_count = 0;
+            self.0.time_self = 0;
+            self.0.time_total = 0;
+            self.0.line_index = -1;
+            self.0.profile_initialized = 1;
+        }
+        self.0.profiling = 1;
+    }
+
+    /// Starts profiling `line` (1-based).
+    fn start_line(&mut self, lines: &[Option<CString>], line: i32, now: u64, wait: u64) {
+        if self.0.profiling == 0 {
+            return;
+        }
+        if let Some(idx) = resolve_func_line_index(lines, line) {
+            self.0.line_index = idx;
+            self.0.line_executed = 0;
+            self.0.line_start = now;
+            self.0.line_children = 0;
+            self.0.line_wait = wait;
         }
     }
-}
-/// # Safety
-/// Cookie points to the Native function frame whose line is executing.
-pub unsafe extern "C" fn reovim_profile_function_line_exec(cookie: *mut c_void) {
-    unsafe {
-        let fp = &mut *(*cookie.cast::<Call>()).function;
-        if fp.profiling != 0 && fp.line_index >= 0 {
-            fp.line_executed = 1;
+
+    #[inline]
+    fn mark_line_exec(&mut self) {
+        if self.0.profiling != 0 && self.0.line_index >= 0 {
+            self.0.line_executed = 1;
         }
     }
-}
-/// # Safety
-/// Profiling arrays cover the current nonnegative line index.
-pub unsafe extern "C" fn reovim_profile_function_line_end(
-    cookie: *mut c_void,
-    _host: *const ProfileHost,
-) {
-    unsafe {
-        let fp = &mut *(*cookie.cast::<Call>()).function;
-        if fp.profiling != 0 && fp.line_index >= 0 {
-            if fp.line_executed != 0 {
-                let index = fp.line_index as usize;
-                *fp.line_count.add(index) = (*fp.line_count.add(index)).wrapping_add(1);
-                fp.line_start = os_hrtime().wrapping_sub(fp.line_start);
-                fp.line_start = fp
-                    .line_start
-                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(fp.line_wait));
-                *fp.line_total.add(index) = (*fp.line_total.add(index)).wrapping_add(fp.line_start);
-                *fp.line_self.add(index) =
-                    reovim_profile_self(*fp.line_self.add(index), fp.line_start, fp.line_children);
+
+    fn end_line(&mut self, now: u64, wait: u64) {
+        if self.0.profiling == 0 || self.0.line_index < 0 {
+            return;
+        }
+        let index = self.0.line_index as usize;
+        if self.0.line_executed != 0 {
+            let elapsed = net_elapsed_ns(now, self.0.line_start, wait, self.0.line_wait);
+            self.0.line_start = elapsed;
+            if let Some(line) = self.0.line_profile.get_mut(index) {
+                line.count = line.count.wrapping_add(1);
+                line.total = line.total.wrapping_add(elapsed);
+                line.own = reovim_profile_self(line.own, elapsed, self.0.line_children);
             }
-            fp.line_index = -1;
         }
+        self.0.line_index = -1;
     }
-}
-/// # Safety
-/// Both inputs are Native qsort pointers to valid function pointers.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_total_compare(
-    left: *const c_void,
-    right: *const c_void,
-) -> i32 {
-    unsafe {
-        reovim_profile_cmp(
-            (**left.cast::<*const Function>()).time_total,
-            (**right.cast::<*const Function>()).time_total,
-        )
+
+    #[inline]
+    fn record_child_elapsed(&mut self, elapsed: u64) {
+        self.0.time_children = self.0.time_children.wrapping_add(elapsed);
+        self.0.line_children = self.0.line_children.wrapping_add(elapsed);
     }
-}
-/// # Safety
-/// Both inputs are Native qsort pointers to valid function pointers.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_self_compare(
-    left: *const c_void,
-    right: *const c_void,
-) -> i32 {
-    unsafe {
-        reovim_profile_cmp(
-            (**left.cast::<*const Function>()).time_self,
-            (**right.cast::<*const Function>()).time_self,
-        )
-    }
-}
-/// # Safety
-/// The borrowed editor wait counter and clock remain valid for the call.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_input_start(wait: *mut u64, clock: Clock) {
-    unsafe {
-        *wait = clock();
-    }
-}
-/// # Safety
-/// Wait counters represent the paired input-start call on the editor thread.
-/// # Safety
-/// Native pointers and clock callbacks are valid for the editor-thread call.
-pub unsafe extern "C" fn reovim_profile_input_end(input: *mut u64, total: *mut u64, clock: Clock) {
-    unsafe {
-        *input = clock().wrapping_sub(*input);
-        *total = (*total).wrapping_add(*input);
+
+    fn reset(&mut self) {
+        if self.0.profile_initialized == 0 {
+            return;
+        }
+        self.0.profiling = 0;
+        self.0.time_count = 0;
+        self.0.time_total = 0;
+        self.0.time_self = 0;
+        self.0.time_children = 0;
+        self.0.line_profile.fill(LineProfile::default());
+        self.0.line_start = 0;
+        self.0.line_children = 0;
+        self.0.line_wait = 0;
+        self.0.line_index = -1;
+        self.0.line_executed = 0;
     }
 }
 
-use crate::garray::{self, GArray};
-#[repr(C)]
-struct Script {
-    variables: *mut c_void,
-    name: *mut u8,
-    lua: bool,
-    profiling: bool,
-    force: bool,
-    child: u64,
-    nesting: i32,
-    count: i32,
-    total: u64,
-    own: u64,
-    start: u64,
-    children: u64,
-    lines: GArray,
-    line_start: u64,
-    line_children: u64,
-    line_wait: u64,
-    line_index: i32,
-    line_executed: i32,
+/// Starts to profile a function.
+pub fn reovim_profile_function_init(function: &Function) {
+    let mut profile = function.profile.borrow_mut();
+    if profile.profile_initialized == 0 && profile.line_profile.is_empty() {
+        profile.line_profile = vec![LineProfile::default(); function.lines.len().max(1)];
+    }
+    Counters(&mut profile).activate();
 }
-#[repr(C)]
-struct ScriptLine {
-    count: i32,
-    total: u64,
-    own: u64,
+/// A line of `function` starts, which is the one that the source line says.
+pub fn reovim_profile_function_line_start(function: &Function) {
+    let mut profile = function.profile.borrow_mut();
+    // The source line is read only for a function that is profiled.
+    if profile.profiling != 0 {
+        let line = reovim_profile_source_line();
+        Counters(&mut profile).start_line(&function.lines, line, uv_hrtime(), profile_wait_time());
+    }
 }
-unsafe fn script() -> *mut Script {
-    unsafe {
-        let id = (*(&raw const crate::startup::globals_retired::current_sctx)
-            .cast::<crate::value::abi_types::ScriptContext>())
-        .id;
-        if id <= 0 || id > script_items.len {
-            core::ptr::null_mut()
-        } else {
-            *script_items.data.cast::<*mut Script>().add(id as usize - 1)
+/// The line of `function` that started has a command.
+pub fn reovim_profile_function_line_exec(function: &Function) {
+    Counters(&mut function.profile.borrow_mut()).mark_line_exec();
+}
+/// The line of `function` that started, if any, ends.
+pub fn reovim_profile_function_line_end(function: &Function) {
+    let mut profile = function.profile.borrow_mut();
+    if profile.profiling != 0 && profile.line_index >= 0 {
+        Counters(&mut profile).end_line(uv_hrtime(), profile_wait_time());
+    }
+}
+use crate::value::script_table::{self, Profile as Script};
+
+/// Records one completed line execution with `elapsed` total ns and `children` ns.
+fn record_exec(line: &mut LineProfile, elapsed: u64, children: u64) {
+    line.count = line.count.wrapping_add(1);
+    line.total = line.total.wrapping_add(elapsed);
+    line.own = reovim_profile_self(line.own, elapsed, children);
+}
+
+/// Records `exec` into `lines[idx]` and updates `line_start` when `idx` is in bounds.
+fn finish_script_line(
+    lines: &mut [LineProfile],
+    idx: usize,
+    exec: Option<(u64, u64)>,
+    line_start: &mut u64,
+) -> bool {
+    let Some(pp) = lines.get_mut(idx) else {
+        return false;
+    };
+    if let Some((elapsed, children)) = exec {
+        record_exec(pp, elapsed, children);
+        *line_start = elapsed;
+    }
+    true
+}
+
+/// The clocks and counters of a script that the profiler follows.
+trait ProfiledScript {
+    /// Ensures `self.lines` holds at least `count` zero-initialized `LineProfile` entries.
+    fn ensure_lines(&mut self, count: i32);
+    /// Records entry into a nested call from this script.
+    fn save_nesting(&mut self, now: u64);
+    /// Records return from a nested call back into this script.
+    fn restore_nesting(&mut self, now: u64, wait_delta: u64);
+    /// Starts timing for 1-based `line` (after `self.lines` has been grown by the boundary).
+    fn begin_line_timing(&mut self, line: i32, now: u64, wait: u64);
+    fn mark_line_exec(&mut self);
+    fn compute_line_exec(&self, now: u64, wait: u64) -> Option<(u64, u64)>;
+    /// Ends profiling the active line and accumulates its execution metrics into `lines`.
+    fn end_line(&mut self, lines: &mut [LineProfile], now: u64, wait: u64);
+    /// Ends profiling the active line using `self.lines`.
+    fn end_active_line(&mut self, now: u64, wait: u64);
+    /// Resets all scalar profiling counters on this script entry (caller clears `self.lines`).
+    fn reset_counters(&mut self);
+}
+
+impl ProfiledScript for Script {
+    fn ensure_lines(&mut self, count: i32) {
+        let count = count as usize;
+        if count > self.lines.len() {
+            self.lines.resize(count, LineProfile::default());
         }
     }
-}
-/// # Safety
-/// Script points to the Native scriptitem_T with a valid grow-array host.
-pub unsafe extern "C" fn reovim_profile_script_init(item: *mut c_void, _host: *const ProfileHost) {
-    unsafe {
-        let si = &mut *item.cast::<Script>();
-        si.count = 0;
-        si.total = 0;
-        si.own = 0;
-        garray::reovim_ga_init(
-            &raw const reovim_array_host,
-            &mut si.lines,
-            size_of::<ScriptLine>() as i32,
-            100,
-        );
-        si.line_index = -1;
-        si.profiling = true;
-        si.nesting = 0;
-    }
-}
-/// # Safety
-/// Current script storage and output timer are valid on the editor thread.
-pub unsafe extern "C" fn reovim_profile_script_save(time: *mut u64, _host: *const ProfileHost) {
-    unsafe {
-        let si = script();
-        if !si.is_null() && (*si).profiling {
-            let before = (*si).nesting;
-            (*si).nesting = before.wrapping_add(1);
+
+    #[inline]
+    fn save_nesting(&mut self, now: u64) {
+        if self.profiling {
+            let before = self.nesting;
+            self.nesting = before.wrapping_add(1);
             if before == 0 {
-                (*si).child = os_hrtime();
+                self.child = now;
             }
         }
-        *time = reovim_profile_wait_time;
     }
-}
-/// # Safety
-/// Timer corresponds to script_save; script scope may have changed as in Native.
-pub unsafe extern "C" fn reovim_profile_script_restore(
-    time: *const u64,
-    _host: *const ProfileHost,
-) {
-    unsafe {
-        let si = script();
-        if si.is_null() {
+
+    #[inline]
+    fn restore_nesting(&mut self, now: u64, wait_delta: u64) {
+        if self.profiling {
+            self.nesting = self.nesting.wrapping_sub(1);
+            if self.nesting == 0 {
+                let elapsed = net_elapsed_ns(now, self.child, wait_delta, 0);
+                self.child = elapsed;
+                self.children = self.children.wrapping_add(elapsed);
+                self.line_children = self.line_children.wrapping_add(elapsed);
+            }
+        }
+    }
+
+    #[inline]
+    fn begin_line_timing(&mut self, line: i32, now: u64, wait: u64) {
+        self.line_index = line - 1;
+        self.line_executed = 0;
+        self.line_start = now;
+        self.line_children = 0;
+        self.line_wait = wait;
+    }
+
+    #[inline]
+    fn mark_line_exec(&mut self) {
+        if self.profiling && self.line_index >= 0 {
+            self.line_executed = 1;
+        }
+    }
+
+    #[inline]
+    fn compute_line_exec(&self, now: u64, wait: u64) -> Option<(u64, u64)> {
+        (self.line_executed != 0).then(|| {
+            (
+                net_elapsed_ns(now, self.line_start, wait, self.line_wait),
+                self.line_children,
+            )
+        })
+    }
+
+    fn end_line(&mut self, lines: &mut [LineProfile], now: u64, wait: u64) {
+        if !self.profiling || self.line_index < 0 {
             return;
         }
-        let si = &mut *si;
-        if si.profiling {
-            si.nesting = si.nesting.wrapping_sub(1);
-            if si.nesting == 0 {
-                si.child = os_hrtime().wrapping_sub(si.child);
-                si.child = si
-                    .child
-                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(*time));
-                si.children = si.children.wrapping_add(si.child);
-                si.line_children = si.line_children.wrapping_add(si.child);
-            }
+        let exec = self.compute_line_exec(now, wait);
+        if finish_script_line(lines, self.line_index as usize, exec, &mut self.line_start) {
+            self.line_index = -1;
         }
     }
-}
-/// # Safety
-/// Native script arrays, source-line service and allocator follow the host layout.
-pub unsafe extern "C" fn reovim_profile_script_line_start(_host: *const ProfileHost) {
-    unsafe {
-        let item = script();
-        if item.is_null() {
+
+    fn end_active_line(&mut self, now: u64, wait: u64) {
+        if !self.profiling || self.line_index < 0 {
             return;
         }
-        let si = &mut *item;
-        if si.profiling {
-            let line = reovim_profile_source_line();
-            if line >= 1 {
-                garray::reovim_ga_grow(
-                    &raw const reovim_array_host,
-                    &mut si.lines,
-                    line - si.lines.len,
-                );
-                si.line_index = line - 1;
-                while si.lines.len <= si.line_index && si.lines.len < si.lines.maxlen {
-                    let pp = &mut *si
-                        .lines
-                        .data
-                        .cast::<ScriptLine>()
-                        .add(si.lines.len as usize);
-                    pp.count = 0;
-                    pp.total = 0;
-                    pp.own = 0;
-                    si.lines.len += 1;
-                }
-                si.line_executed = 0;
-                si.line_start = os_hrtime();
-                si.line_children = 0;
-                si.line_wait = reovim_profile_wait_time;
-            }
+        let exec = self.compute_line_exec(now, wait);
+        if finish_script_line(
+            &mut self.lines,
+            self.line_index as usize,
+            exec,
+            &mut self.line_start,
+        ) {
+            self.line_index = -1;
         }
     }
-}
-/// # Safety
-/// Current script is borrowed from the Native script table.
-pub unsafe extern "C" fn reovim_profile_script_line_exec(_host: *const ProfileHost) {
-    unsafe {
-        let item = script();
-        if !item.is_null() && (*item).profiling && (*item).line_index >= 0 {
-            (*item).line_executed = 1;
-        }
+
+    #[inline]
+    fn reset_counters(&mut self) {
+        self.profiling = false;
+        self.force = false;
+        self.child = 0;
+        self.nesting = 0;
+        self.count = 0;
+        self.total = 0;
+        self.own = 0;
+        self.start = 0;
+        self.children = 0;
+        self.line_start = 0;
+        self.line_children = 0;
+        self.line_wait = 0;
+        self.line_index = -1;
+        self.line_executed = 0;
     }
 }
-/// # Safety
-/// The current line index and ScriptLine allocation follow the Native guards.
-pub unsafe extern "C" fn reovim_profile_script_line_end(_host: *const ProfileHost) {
-    unsafe {
-        let item = script();
-        if item.is_null() {
-            return;
-        }
-        let si = &mut *item;
-        if si.profiling && si.line_index >= 0 && si.line_index < si.lines.len {
-            if si.line_executed != 0 {
-                let pp = &mut *si
-                    .lines
-                    .data
-                    .cast::<ScriptLine>()
-                    .add(si.line_index as usize);
-                pp.count = pp.count.wrapping_add(1);
-                si.line_start = os_hrtime().wrapping_sub(si.line_start);
-                si.line_start = si
-                    .line_start
-                    .wrapping_sub(reovim_profile_wait_time.wrapping_sub(si.line_wait));
-                pp.total = pp.total.wrapping_add(si.line_start);
-                pp.own = reovim_profile_self(pp.own, si.line_start, si.line_children);
-            }
-            si.line_index = -1;
-        }
-    }
+/// Runs `work`, which runs no commands, on what is counted for the running script.
+fn with_current_script<R>(work: impl FnOnce(&mut Script) -> R) -> Option<R> {
+    let script = script_table::find(reovim_base::editor_globals::CURRENT_SCRIPT.id())?;
+    Some(work(&mut script.profile.borrow_mut()))
 }
-/// # Safety
-/// Native current script ID, if positive, indexes initialized script storage.
-pub unsafe extern "C" fn reovim_profile_script_force(_host: *const ProfileHost) -> bool {
-    unsafe {
-        let id = (*(&raw const crate::startup::globals_retired::current_sctx)
-            .cast::<crate::value::abi_types::ScriptContext>())
-        .id;
-        if id > 0 {
-            (**script_items.data.cast::<*mut Script>().add(id as usize - 1)).force
+
+fn script_save_wait() -> u64 {
+    with_current_script(|si| {
+        let now = if si.profiling && si.nesting == 0 {
+            uv_hrtime()
         } else {
-            false
-        }
-    }
+            0
+        };
+        si.save_nesting(now);
+    });
+    profile_wait_time()
 }
-/// # Safety
-/// Timer points to writable storage; current-call callback returns the Native frame.
-pub unsafe extern "C" fn reovim_profile_child_enter(time: *mut u64, host: *const ProfileHost) {
-    unsafe {
-        let call = get_current_funccal();
-        if !call.is_null() && (*(*call).function).profiling != 0 {
-            (*call).profile_child = os_hrtime();
+
+fn script_restore_wait(saved_wait: u64) {
+    with_current_script(|si| {
+        if si.profiling {
+            let now = if si.nesting == 1 { uv_hrtime() } else { 0 };
+            let wait_delta = profile_wait_time().wrapping_sub(saved_wait);
+            si.restore_nesting(now, wait_delta);
         }
-        reovim_profile_script_save(time, host);
-    }
+    });
 }
-/// # Safety
-/// Timer is the paired child-enter timer on the Native editor thread.
-pub unsafe extern "C" fn reovim_profile_child_exit(time: *mut u64, host: *const ProfileHost) {
-    unsafe {
-        let call = get_current_funccal();
-        if !call.is_null() && (*(*call).function).profiling != 0 {
-            let fc = &mut *call;
-            fc.profile_child = os_hrtime().wrapping_sub(fc.profile_child);
-            fc.profile_child = fc
-                .profile_child
-                .wrapping_sub(reovim_profile_wait_time.wrapping_sub(*time));
-            let fp = &mut *fc.function;
-            fp.time_children = fp.time_children.wrapping_add(fc.profile_child);
-            fp.line_children = fp.line_children.wrapping_add(fc.profile_child);
+
+/// Saves the current profiled script's wait timer.
+pub(crate) fn reovim_profile_script_save() -> u64 {
+    script_save_wait()
+}
+/// Restores the current profiled script's wait timer from `saved`.
+pub(crate) fn reovim_profile_script_restore(saved: u64) {
+    script_restore_wait(saved);
+}
+/// Begins line timing for the current profiled script line.
+pub extern "C" fn reovim_profile_script_line_start() {
+    with_current_script(|si| {
+        if !si.profiling {
+            return;
         }
-        reovim_profile_script_restore(time, host);
+        let line = reovim_profile_source_line();
+        if line >= 1 {
+            si.ensure_lines(line);
+            si.begin_line_timing(line, uv_hrtime(), profile_wait_time());
+        }
+    });
+}
+/// Marks the current profiled script line as executed.
+pub extern "C" fn reovim_profile_script_line_exec() {
+    with_current_script(Script::mark_line_exec);
+}
+/// Ends line timing for the current profiled script line.
+pub extern "C" fn reovim_profile_script_line_end() {
+    with_current_script(|si| {
+        if si.profiling && si.line_index >= 0 {
+            si.end_active_line(uv_hrtime(), profile_wait_time());
+        }
+    });
+}
+/// Returns whether the currently executing script has forced profiling enabled.
+pub extern "C" fn reovim_profile_script_force() -> bool {
+    with_current_script(|si| si.force) == Some(true)
+}
+/// `prof_child_enter()`: the wait timer, which [`reovim_profile_child_exit`] gets back.
+pub(crate) fn reovim_profile_child_enter() -> u64 {
+    let now = uv_hrtime();
+    let wait = script_save_wait();
+    if let Some(call) = get_current_funccal()
+        && let Some(function) = &call.function
+        && function.profile.borrow().profiling != 0
+    {
+        call.profile_child.set(now);
     }
+    wait
+}
+/// `prof_child_exit()`.
+pub(crate) fn reovim_profile_child_exit(saved: u64) {
+    let now = uv_hrtime();
+    let wait_now = profile_wait_time();
+    if let Some(fc) = get_current_funccal()
+        && let Some(function) = &fc.function
+        && let mut profile = function.profile.borrow_mut()
+        && profile.profiling != 0
+    {
+        let elapsed = net_elapsed_ns(now, fc.profile_child.get(), wait_now, saved);
+        fc.profile_child.set(elapsed);
+        Counters(&mut profile).record_child_elapsed(elapsed);
+    }
+    script_restore_wait(saved);
 }
 
 pub mod startup;
 
-pub unsafe fn time_finish() {
-    unsafe {
-        startup::reovim_startup_finish(
-            (&raw const crate::profile_retired::reovim_startup_host).cast(),
-        )
-    }
-}
-pub use startup::{StartupHost, reovim_startup_finish, reovim_startup_message};
+pub use startup::reovim_startup_finish;
+pub use startup::reovim_startup_finish as time_finish;
 
-/// # Safety
-/// Native script/function tables and profile filename ownership match the host ABI.
-pub unsafe extern "C" fn reovim_profile_reset() {
-    unsafe {
-        let mut id = 1i32;
-        while id <= script_items.len {
-            let si = &mut **script_items.data.cast::<*mut Script>().add(id as usize - 1);
-            if si.profiling {
-                si.profiling = false;
-                si.force = false;
-                si.child = 0;
-                si.nesting = 0;
-                si.count = 0;
-                si.total = 0;
-                si.own = 0;
-                si.start = 0;
-                si.children = 0;
-                garray::reovim_ga_clear(&raw const reovim_array_host, &mut si.lines);
-                si.line_start = 0;
-                si.line_children = 0;
-                si.line_wait = 0;
-                si.line_index = -1;
-                si.line_executed = 0;
-            }
-            id += 1;
-        }
-        let table = func_tbl_get();
-        let mut todo = (*table).used;
-        let mut item = (*table).array;
-        while todo > 0 {
-            let key = (*item).key;
-            if !key.is_null() && key != &raw const hash_removed {
-                todo -= 1;
-                let fp = &mut *key
-                    .sub(core::mem::offset_of!(Function, name))
-                    .cast_mut()
-                    .cast::<Function>();
-                if fp.profile_initialized != 0 {
-                    fp.profiling = 0;
-                    fp.time_count = 0;
-                    fp.time_total = 0;
-                    fp.time_self = 0;
-                    fp.time_children = 0;
-                    let mut i = 0;
-                    while i < fp.lines.len {
-                        *fp.line_count.add(i as usize) = 0;
-                        *fp.line_total.add(i as usize) = 0;
-                        *fp.line_self.add(i as usize) = 0;
-                        i += 1;
-                    }
-                    fp.line_start = 0;
-                    fp.line_children = 0;
-                    fp.line_wait = 0;
-                    fp.line_index = -1;
-                    fp.line_executed = 0;
-                }
-            }
-            item = item.add(1);
-        }
-        xfree(profile_fname.cast());
-        profile_fname = core::ptr::null_mut();
-    }
-}
-/// # Safety
-/// Command-name table and mode use the Native profile completion storage.
-pub unsafe extern "C" fn reovim_profile_completion_name(
-    index: i32,
-    mode: i32,
-    names: *const *mut u8,
-) -> *mut u8 {
-    unsafe {
-        if mode == 0 {
-            *names.add(index as usize)
-        } else {
-            core::ptr::null_mut()
+/// Resets all script and function profiling counters and clears the profile output filename.
+pub extern "C" fn reovim_profile_reset() {
+    for script in script_table::all() {
+        let mut profile = script.profile.borrow_mut();
+        if profile.profiling {
+            profile.reset_counters();
+            profile.lines = Vec::new();
         }
     }
+    for function in functions::all() {
+        Counters(&mut function.profile.borrow_mut()).reset();
+    }
+    set_profile_fname(None);
 }
-/// # Safety
-/// Expansion offsets and enum values correspond to the Native expand_T layout.
-pub unsafe extern "C" fn reovim_profile_completion_context(
-    expansion: *mut c_void,
-    arg: *const u8,
-    mode: *mut i32,
-    offsets: *const usize,
-    contexts: *const i32,
+/// Parses `:profile <subcmd> <arg>` completion input into `(context_index, pattern_offset)`.
+///
+/// Context indices: `0` = profile subcommand, `1` = files, `2` = user function, `3` = nothing.
+pub(crate) fn parse_profile_completion_context(arg: &[u8]) -> (usize, usize) {
+    let end = arg
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(arg.len());
+    if end == arg.len() {
+        return (0, 0);
+    }
+    let word = &arg[..end];
+    let mut next = end;
+    while next < arg.len() && matches!(arg[next], b' ' | b'\t') {
+        next += 1;
+    }
+    if word == b"start" || word == b"file" {
+        (1, next)
+    } else if word == b"func" {
+        (2, next)
+    } else {
+        (3, 0)
+    }
+}
+
+/// Sets completion context and pattern slice for `:profile` command-line completion.
+pub(crate) fn reovim_profile_completion_context(
+    expansion: &reovim_base::expand::Expand,
+    arg: &core::ffi::CStr,
+    mode: &mut i32,
+    contexts: &[i32; 4],
 ) {
-    unsafe {
-        let context = expansion.byte_add(*offsets).cast::<i32>();
-        let pattern = expansion.byte_add(*offsets.add(1)).cast::<*mut u8>();
-        *context = *contexts;
-        *mode = 0;
-        *pattern = arg.cast_mut();
-        let end = crate::text::reovim_text_skiptowhite(arg);
-        if *end == 0 {
-            return;
-        }
-        let length = end.offset_from(arg) as usize;
-        let bytes = core::slice::from_raw_parts(arg, length);
-        if bytes == b"start" || bytes == b"file" {
-            *context = *contexts.add(1);
-            *pattern = crate::text::reovim_text_skipwhite(end);
-            return;
-        }
-        if bytes == b"func" {
-            *context = *contexts.add(2);
-            *pattern = crate::text::reovim_text_skipwhite(end);
-            return;
-        }
-        *context = *contexts.add(3);
-    }
+    *mode = 0;
+    let (ctx_index, pat_offset) = parse_profile_completion_context(arg.to_bytes());
+    expansion.complete(contexts[ctx_index], arg, pat_offset);
 }
 
 pub(crate) mod report;
 
-crate::foundations::layout!(
-    reovim_final_layout_57,
-    Script {
-        variables,
-        name,
-        lua,
-        profiling,
-        force,
-        child,
-        nesting,
-        count,
-        total,
-        own,
-        start,
-        children,
-        lines,
-        line_start,
-        line_children,
-        line_wait,
-        line_index,
-        line_executed
+pub(crate) use reovim_profile_child_enter as prof_child_enter;
+pub(crate) use reovim_profile_child_exit as prof_child_exit;
+pub use reovim_profile_script_line_end as script_line_end;
+pub use reovim_profile_script_line_start as script_line_start;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_profile_time_formats_seconds_and_truncates_safely() {
+        let mut buf = [0xAAu8; 50];
+        let len = format_profile_time(1_500_000_000, &mut buf);
+        assert_eq!(&buf[..len], b"  1.500000");
+        assert_eq!(buf[len], 0);
+
+        let len0 = format_profile_time(0, &mut buf);
+        assert_eq!(&buf[..len0], b"  0.000000");
+        assert_eq!(buf[len0], 0);
+
+        let mut tiny = [0xAAu8; 5];
+        let tiny_len = format_profile_time(1_500_000_000, &mut tiny);
+        assert_eq!(tiny_len, 4);
+        assert_eq!(&tiny[..4], b"  1.");
+        assert_eq!(tiny[4], 0);
+
+        let mut empty: [u8; 0] = [];
+        assert_eq!(format_profile_time(123, &mut empty), 0);
     }
-);
 
-crate::foundations::layout!(reovim_final_layout_58, ScriptLine { count, total, own });
-
-pub unsafe fn prof_child_enter(time: *mut u64) {
-    unsafe {
-        reovim_profile_child_enter(
-            time,
-            (&raw const crate::profile_retired::reovim_profile_host).cast(),
-        )
+    #[test]
+    fn parse_profile_completion_context_classifies_subcommands() {
+        assert_eq!(parse_profile_completion_context(b""), (0, 0));
+        assert_eq!(parse_profile_completion_context(b"start"), (0, 0));
+        assert_eq!(parse_profile_completion_context(b"start  out.log"), (1, 7));
+        assert_eq!(parse_profile_completion_context(b"file\tfoo.vim"), (1, 5));
+        assert_eq!(parse_profile_completion_context(b"func MyFunc"), (2, 5));
+        assert_eq!(parse_profile_completion_context(b"pause extra"), (3, 0));
+        assert_eq!(parse_profile_completion_context(b"unknown arg"), (3, 0));
     }
-}
 
-pub unsafe fn prof_child_exit(time: *mut u64) {
-    unsafe {
-        reovim_profile_child_exit(
-            time,
-            (&raw const crate::profile_retired::reovim_profile_host).cast(),
-        )
+    #[test]
+    fn profile_arithmetic_handles_edge_cases() {
+        assert_eq!(reovim_profile_divide(100, 0), 0);
+        assert_eq!(reovim_profile_divide(100, -1), 0);
+        assert_eq!(reovim_profile_divide(10, 4), 3);
+        assert_eq!(reovim_profile_self(5, 10, 12), 5);
+        assert_eq!(reovim_profile_self(5, 10, 4), 11);
+        assert_eq!(reovim_profile_cmp(10, 10), 0);
+        assert_eq!(reovim_profile_cmp(10, 20), 1);
+        assert_eq!(reovim_profile_cmp(20, 10), -1);
     }
-}
 
-pub unsafe fn profile_init(item: *mut c_void) {
-    unsafe {
-        reovim_profile_script_init(
-            item,
-            (&raw const crate::profile_retired::reovim_profile_host).cast(),
-        )
+    #[test]
+    fn script_line_record_exec_accumulates_count_total_and_self_time() {
+        let mut line = LineProfile::default();
+        record_exec(&mut line, 100, 30);
+        assert_eq!((line.count, line.total, line.own), (1, 100, 70));
+        record_exec(&mut line, 50, 80);
+        assert_eq!((line.count, line.total, line.own), (2, 150, 70));
     }
-}
 
-pub unsafe fn script_line_end() {
-    unsafe {
-        reovim_profile_script_line_end(
-            (&raw const crate::profile_retired::reovim_profile_host).cast(),
-        )
+    #[test]
+    fn script_nesting_and_reset_track_outermost_child_window() {
+        let mut si = Script {
+            profiling: true,
+            count: 2,
+            total: 500,
+            own: 200,
+            start: 10,
+            line_index: -1,
+            ..Script::default()
+        };
+        // Outer enter at t=100, inner enter at t=150 (ignored), inner exit, outer exit at t=300 with wait=40.
+        si.save_nesting(100);
+        assert_eq!((si.nesting, si.child), (1, 100));
+        si.save_nesting(150);
+        assert_eq!((si.nesting, si.child), (2, 100));
+        si.restore_nesting(250, 10);
+        assert_eq!((si.nesting, si.children), (1, 0));
+        si.restore_nesting(300, 40);
+        assert_eq!((si.nesting, si.children, si.line_children), (0, 160, 160));
+
+        si.reset_counters();
+        assert!(!si.profiling);
+        assert_eq!(
+            (si.count, si.total, si.own, si.children, si.line_index),
+            (0, 0, 0, 0, -1)
+        );
+
+        let lines = [Some(c"x".to_owned()), None, None];
+        assert_eq!(resolve_func_line_index(&lines, 0), None);
+        assert_eq!(resolve_func_line_index(&lines, 4), None);
+        assert_eq!(resolve_func_line_index(&lines, 3), Some(0));
+        assert_eq!(resolve_func_line_index(&lines, 1), Some(0));
+
+        si.begin();
+        let mut lines = [LineProfile::default(); 2];
+        si.begin_line_timing(2, 1000, 50);
+        si.mark_line_exec();
+        si.line_children = 100;
+        si.end_line(&mut lines, 1500, 150);
+        assert_eq!(si.line_index, -1);
+        assert_eq!(
+            (lines[1].count, lines[1].total, lines[1].own),
+            (1, 400, 300)
+        );
+
+        // Unexecuted line clears line_index without bumping counters.
+        si.begin_line_timing(1, 2000, 50);
+        si.end_line(&mut lines, 2500, 60);
+        assert_eq!(si.line_index, -1);
+        assert_eq!((lines[0].count, lines[0].total, lines[0].own), (0, 0, 0));
     }
-}
 
-pub unsafe fn script_line_start() {
-    unsafe {
-        reovim_profile_script_line_start(
-            (&raw const crate::profile_retired::reovim_profile_host).cast(),
-        )
+    #[test]
+    fn deadline_and_net_elapsed_helpers_preserve_wraparound() {
+        assert_eq!(deadline_after_ms(100, 0), 0);
+        assert_eq!(deadline_after_ms(100, -5), 0);
+        assert_eq!(deadline_after_ms(100, 2), 2_000_100);
+        assert!(!is_past_deadline(500, 0));
+        assert!(!is_past_deadline(100, 200));
+        assert!(is_past_deadline(250, 200));
+        assert_eq!(net_elapsed_ns(1_000, 200, 150, 50), 700);
+    }
+
+    #[test]
+    fn a_script_that_is_profiled_again_starts_without_lines() {
+        let mut si = Script {
+            child: 9,
+            nesting: 3,
+            count: 5,
+            total: 10,
+            own: 4,
+            lines: vec![LineProfile::default(); 7],
+            line_index: 2,
+            line_executed: 1,
+            ..Script::default()
+        };
+        si.begin();
+        assert!(si.profiling);
+        assert_eq!(
+            (si.count, si.total, si.own, si.nesting, si.line_index),
+            (0, 0, 0, 0, -1)
+        );
+        assert!(si.lines.is_empty());
     }
 }

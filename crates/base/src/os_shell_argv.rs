@@ -1,163 +1,156 @@
 //! Building and displaying shell argument vectors with Vim's quote rules.
 use crate::{
-    allocation::{xcalloc, xfree, xmalloc, xstrdup},
-    text::{length, reovim_text_skipwhite, reovim_text_strlcat},
-    text_unicode::reovim_text_unquote,
+    option_values,
+    text_unicode::{escape_chars, unquote},
 };
-use core::{
-    ffi::{CStr, c_char},
-    ptr,
-};
+use core::ffi::CStr;
+use std::ffi::CString;
 
-unsafe extern "C" fn alloc(size: usize) -> *mut u8 {
-    // SAFETY: forwards to editor allocator.
-    unsafe { xmalloc(size).cast() }
-}
-
-/// # Safety
-/// `text` and `esc_chars` are NUL-terminated; the returned allocation uses the editor allocator.
-pub unsafe fn escape_text(text: *const u8, esc_chars: *const u8, cc: c_char, bsl: bool) -> *mut u8 {
-    // SAFETY: caller guarantees `text` and `esc_chars` are valid NUL-terminated C strings.
-    unsafe { crate::upcalls::reovim_upcall_l0_escape_text(text, esc_chars, cc, bsl) }
-}
-unsafe extern "C" fn reovim_word_length(word: *const u8) -> usize {
-    unsafe {
-        let mut p = word;
-        let mut quoted = false;
-        while *p != 0 && (quoted || !matches!(*p, b' ' | b'\t')) {
-            if *p == b'"' {
-                quoted = !quoted;
-            } else if quoted && *p == b'\\' && *p.add(1) != 0 {
-                p = p.add(1);
-            }
-            p = p.add(1);
-        }
-        p.offset_from(word) as usize
-    }
-}
-unsafe extern "C" fn reovim_tokenize(mut p: *const u8, out: *mut *mut u8) -> usize {
-    unsafe {
-        let mut count = 0;
-        while *p != 0 {
-            let len = reovim_word_length(p);
-            if !out.is_null() {
-                *out.add(count) = reovim_text_unquote(p, len, alloc);
-            }
-            count += 1;
-            p = reovim_text_skipwhite(p.add(len));
-        }
-        count
-    }
-}
-unsafe extern "C" fn reovim_shell_xescape_xquote(cmd: *const u8) -> *mut u8 {
-    unsafe {
-        let p_sxq = *(&raw const crate::startup::globals_retired::p_sxq).cast::<*mut u8>();
-        let p_sxe = *(&raw const crate::startup::globals_retired::p_sxe).cast::<*mut u8>();
-        let quote = CStr::from_ptr(p_sxq.cast()).to_bytes();
-        if quote.is_empty() {
-            return xstrdup(cmd);
-        }
-        let text = if quote == b"(" && *p_sxe != 0 {
-            escape_text(cmd, p_sxe, b'^' as c_char, false)
-        } else {
-            cmd.cast_mut()
-        };
-        let suffix: &[u8] = match quote {
-            b"(" => b")",
-            b"\"(" => b")\"",
-            _ => quote,
-        };
-        let len = length(text);
-        let out = alloc(quote.len() + len + suffix.len() + 1);
-        ptr::copy_nonoverlapping(quote.as_ptr(), out, quote.len());
-        ptr::copy_nonoverlapping(text, out.add(quote.len()), len);
-        ptr::copy_nonoverlapping(suffix.as_ptr(), out.add(quote.len() + len), suffix.len());
-        *out.add(quote.len() + len + suffix.len()) = 0;
-        if text.cast_const() != cmd {
-            xfree(text.cast());
-        }
-        out
-    }
-}
-/// # Safety
-/// `cmd` and `extra_args` must be null or valid NUL-terminated strings.
-pub unsafe extern "C" fn reovim_shell_build_argv(cmd: *const u8, extra: *const u8) -> *mut *mut u8 {
-    unsafe {
-        let p_sh = *(&raw const crate::startup::globals_retired::p_sh).cast::<*mut u8>();
-        let p_shcf = *(&raw const crate::startup::globals_retired::p_shcf).cast::<*mut u8>();
-        let mut argc = reovim_tokenize(p_sh, ptr::null_mut());
-        if !cmd.is_null() {
-            argc += reovim_tokenize(p_shcf, ptr::null_mut());
-        }
-        let out = alloc((argc + 4) * size_of::<*mut u8>()).cast::<*mut u8>();
-        let mut i = reovim_tokenize(p_sh, out);
-        if !extra.is_null() {
-            *out.add(i) = xstrdup(extra);
+fn word_length(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    let mut quoted = false;
+    while i < bytes.len() && (quoted || !matches!(bytes[i], b' ' | b'\t')) {
+        if bytes[i] == b'"' {
+            quoted = !quoted;
+        } else if quoted && bytes[i] == b'\\' && i + 1 < bytes.len() {
             i += 1;
         }
-        if !cmd.is_null() {
-            i += reovim_tokenize(p_shcf, out.add(i));
-            *out.add(i) = reovim_shell_xescape_xquote(cmd);
-            i += 1;
-        }
-        *out.add(i) = ptr::null_mut();
-        debug_assert!(!(*out).is_null());
-        out
+        i += 1;
     }
+    i
 }
-/// # Safety
-/// `argv` must be null or a NUL-terminated array allocated by `reovim_shell_build_argv`.
-pub unsafe extern "C" fn reovim_shell_free_argv(argv: *mut *mut u8) {
-    unsafe {
-        if argv.is_null() {
-            return;
-        }
-        let mut p = argv;
-        while !(*p).is_null() {
-            xfree((*p).cast());
-            p = p.add(1);
-        }
-        xfree(argv.cast());
-    }
-}
-unsafe extern "C" fn reovim_shell_argv_to_str(mut argv: *const *const u8) -> *mut u8 {
-    unsafe {
-        let out = xcalloc(256, 1).cast::<u8>();
-        let mut used = 0;
-        while !(*argv).is_null() {
-            reovim_text_strlcat(out, c"'".as_ptr().cast(), 256);
-            reovim_text_strlcat(out, *argv, 256);
-            used = reovim_text_strlcat(out, c"' ".as_ptr().cast(), 256);
-            if used >= 256 {
-                ptr::copy_nonoverlapping(c"...".as_ptr().cast(), out.add(252), 4);
-                return out;
+
+fn tokenize_words(mut bytes: &[u8]) -> Vec<&[u8]> {
+    let mut words = Vec::new();
+    while !bytes.is_empty() {
+        let len = word_length(bytes);
+        words.push(&bytes[..len]);
+        let mut rest = &bytes[len..];
+        while let Some((&b, tail)) = rest.split_first() {
+            if matches!(b, b' ' | b'\t') {
+                rest = tail;
+            } else {
+                break;
             }
-            argv = argv.add(1);
         }
-        if used > 0 {
-            *out.add(used - 1) = 0;
-        }
-        out
+        bytes = rest;
+    }
+    words
+}
+
+#[inline]
+fn xquote_suffix(quote: &[u8]) -> &[u8] {
+    match quote {
+        b"(" => b")",
+        b"\"(" => b")\"",
+        _ => quote,
     }
 }
 
-/// # Safety
-/// Retains Neovim's `shell_build_argv` C entry point contract.
-pub unsafe extern "C" fn entry_shell_build_argv(
-    cmd: *const u8,
-    extra_args: *const u8,
-) -> *mut *mut u8 {
-    unsafe { reovim_shell_build_argv(cmd, extra_args) }
+fn format_argv_preview<'a>(args: impl IntoIterator<Item = &'a [u8]>) -> [u8; 256] {
+    let mut out = [0u8; 256];
+    let mut pos = 0usize;
+    for arg in args {
+        let needed = pos + 1 + arg.len() + 2;
+        if needed >= 256 {
+            // Match `strlcat` truncation into 256-byte buffer followed by `"..."` at 252..256.
+            for &b in b"'".iter().chain(arg.iter()).chain(b"' ".iter()) {
+                if pos < 252 {
+                    out[pos] = b;
+                    pos += 1;
+                }
+            }
+            out[252..256].copy_from_slice(b"...\0");
+            return out;
+        }
+        out[pos] = b'\'';
+        pos += 1;
+        out[pos..pos + arg.len()].copy_from_slice(arg);
+        pos += arg.len();
+        out[pos..pos + 2].copy_from_slice(b"' ");
+        pos += 2;
+    }
+    if pos > 0 {
+        // Strip trailing space.
+        out[pos - 1] = 0;
+    }
+    out
 }
 
-/// # Safety
-/// Retains Neovim's `shell_free_argv` C entry point contract.
-pub unsafe extern "C" fn entry_shell_free_argv(argv: *mut *mut u8) {
-    unsafe { reovim_shell_free_argv(argv) }
+/// `command` inside the quotes of 'shellxquote'; with `(` the characters of 'shellxescape' get a `^`.
+fn xquote(command: &[u8], quote: &[u8], escape: &[u8]) -> Vec<u8> {
+    if quote == b"(" && !escape.is_empty() {
+        let arabic = crate::live_state::arabic_shaping();
+        let escaped = escape_chars(command, escape, b'^', arabic);
+        [quote, &escaped, xquote_suffix(quote)].concat()
+    } else {
+        [quote, command, xquote_suffix(quote)].concat()
+    }
 }
 
-/// # Safety
-/// Retains Neovim's `shell_argv_to_str` C entry point contract.
-pub unsafe extern "C" fn entry_shell_argv_to_str(argv: *const *const u8) -> *mut u8 {
-    unsafe { reovim_shell_argv_to_str(argv) }
+/// The words of 'shell', `extra` and, for a `command`, the words of 'shellcmdflag' and the quoted
+/// command.
+fn shell_words(command: Option<&[u8]>, extra: Option<&[u8]>) -> Vec<Vec<u8>> {
+    let unquoted =
+        |words: &[u8]| -> Vec<Vec<u8>> { tokenize_words(words).into_iter().map(unquote).collect() };
+    let mut argv = unquoted(option_values::SHELL.read().to_bytes());
+    argv.extend(extra.map(<[u8]>::to_vec));
+    if let Some(command) = command {
+        argv.extend(unquoted(option_values::SHELLCMDFLAG.read().to_bytes()));
+        argv.push(xquote(
+            command,
+            option_values::SHELLXQUOTE.read().to_bytes(),
+            option_values::SHELLXESCAPE.read().to_bytes(),
+        ));
+    }
+    argv
+}
+
+/// The words that run `command` in 'shell' with `extra`, or 'shell' alone.
+pub fn shell_argv(command: Option<&CStr>, extra: Option<&CStr>) -> Vec<Vec<u8>> {
+    shell_words(command.map(CStr::to_bytes), extra.map(CStr::to_bytes))
+}
+
+/// What a message shows of the words of a command.
+pub fn shell_argv_to_str(argv: &[CString]) -> CString {
+    let preview = format_argv_preview(argv.iter().map(|word| word.to_bytes()));
+    CStr::from_bytes_until_nul(&preview)
+        .unwrap_or_default()
+        .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tokenize_xquote_and_preview_helpers() {
+        assert_eq!(
+            tokenize_words(b"sh -c \"echo \\\"hi\\\"\" \t end"),
+            vec![
+                &b"sh"[..],
+                &b"-c"[..],
+                &b"\"echo \\\"hi\\\"\""[..],
+                &b"end"[..]
+            ]
+        );
+
+        assert_eq!(xquote(b"ls", b"", b"&"), b"ls");
+        assert_eq!(xquote(b"ls", b"\"(", b"&"), b"\"(ls)\"");
+        assert_eq!(xquote(b"a&b", b"(", b""), b"(a&b)");
+        assert_eq!(
+            xquote("a&한|b".as_bytes(), b"(", b"&|"),
+            "(a^&한^|b)".as_bytes()
+        );
+
+        let preview = format_argv_preview([&b"sh"[..], &b"-c"[..], &b"echo hi"[..]]);
+        let nul = preview.iter().position(|&b| b == 0).unwrap();
+        assert_eq!(&preview[..nul], b"'sh' '-c' 'echo hi'");
+
+        let long = [b'a'; 300];
+        let truncated = format_argv_preview([&long[..]]);
+        assert_eq!(&truncated[252..256], b"...\0");
+        assert_eq!(truncated[0], b'\'');
+        assert_eq!(truncated[1], b'a');
+    }
 }

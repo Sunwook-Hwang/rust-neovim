@@ -1,165 +1,287 @@
 //! Cursor motion owns byte/line decisions; folding and viewport services retain their owner.
 use super::{Position, cursor};
-use core::{ffi::c_void, ptr};
-/// All of the former `MotionHost` fields are constants or direct calls now; the type is kept as an
-/// address token because `cursor/viewport/scroll.rs`, `value/marks.rs`, `value/window.rs` and
-/// `signs.rs` still name `reovim_insert_motion_host` and pass it to the motion kernels.
-pub type MotionHost = u8;
+use crate::cursor::{cluster_len_in_cstr, curbuf, ptr2cells_slice, with_buf_line, with_cursor_mut};
+use crate::fold::closed_fold;
+use reovim_base::live_state::CurrentView;
+use reovim_base::window_cursor::{
+    current, current_mut, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
+};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 /// `kOptVeFlagOnemore`.
 pub(crate) const ONEMORE: u32 = 8;
 /// `kOptFdoFlagAll`.
 pub(crate) const ALL_FOLDS: u32 = 1;
-/// `offsetof(win_T,w_buffer)`.
-pub(crate) const WINDOW_BUFFER: usize = 8;
-#[inline]
-pub(crate) unsafe fn fold(window: *mut c_void, line: i32, first: *mut i32, last: *mut i32) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_has(
-            window,
-            line,
-            first,
-            last,
-            &raw const super::reovim_fold_query_host,
-        )
-    }
+/// `BL_WHITE`: to the first character that is not a blank.
+const BL_WHITE: i32 = 1;
+/// `BL_SOL`: like `BL_WHITE`, but only when 'startofline' is set.
+const BL_SOL: i32 = 2;
+/// `BL_FIX`: not on the NUL when the line has only blanks.
+const BL_FIX: i32 = 4;
+const TAB: u8 = 9;
+
+pub(crate) fn window() -> *mut u8 {
+    current().as_ptr().cast()
 }
-#[inline]
-pub(crate) unsafe fn fold_window(
-    window: *mut c_void,
-    line: i32,
-    first: *mut i32,
-    last: *mut i32,
-    cache: bool,
-    info: *mut c_void,
-) -> bool {
-    unsafe {
-        crate::fold::reovim_fold_has_window(
-            window,
-            line,
-            first,
-            last,
-            cache,
-            info.cast(),
-            &raw const super::reovim_fold_query_host,
-        )
-    }
+
+/// The bytes of line `pos.line` of `buffer` from `pos` on; empty when the cursor is past the end.
+fn with_text_at<R>(buffer: LiveBuffer<'_>, pos: Position, f: impl FnOnce(&[u8]) -> R) -> R {
+    with_buf_line(buffer, pos.line, |text| {
+        f(usize::try_from(pos.col)
+            .ok()
+            .and_then(|col| text.get(col..))
+            .unwrap_or_default())
+    })
 }
-#[inline]
-pub(crate) unsafe fn virtual_flags(window: *mut c_void) -> u32 {
-    unsafe { crate::options::lifecycle::reovim_get_ve_flags(window) }
+
+/// Bytes from `pos` to the next character, composing characters included. A position inside the
+/// bytes of a character is left for the next byte, not for the end of that character.
+pub(super) fn character_len(pos: Position) -> i32 {
+    let arabic = reovim_base::live_state::arabic_shaping();
+    with_text_at(curbuf(), pos, |text| {
+        cluster_len_in_cstr(text, 0, arabic) as i32
+    })
 }
-#[inline]
-pub(crate) unsafe fn concealed(window: *mut c_void) -> bool {
-    unsafe { crate::upcalls_l4_display::reovim_upcall_l4d_decor_win_lines_concealed(window) }
-}
-#[inline]
-pub(crate) unsafe fn conceal_line(window: *mut c_void, row: i32, check_cursor: bool) -> bool {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let m = super::messages(e);
-        crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(window, row, check_cursor)
+
+/// Cells of the character that `text` starts with; a tab and an unprintable character count as one.
+fn character_cells(text: &[u8]) -> i32 {
+    let Some(&first) = text.first() else {
+        return 1;
+    };
+    let (_, character) = crate::utf8::decode_with_length_slice(text);
+    if first != TAB && crate::value::mbyte::isprintc_direct(character) {
+        ptr2cells_slice(text)
+    } else {
+        1
     }
 }
 
-unsafe fn window() -> *mut u8 {
-    unsafe { *crate::input::buffer::buffer_hf::current_window() as *mut u8 }
-}
-unsafe fn position(win: *mut c_void) -> *mut Position {
-    unsafe {
-        win.cast::<u8>()
-            .add(crate::input::buffer::WINDOW_CURSOR)
-            .cast()
+/// Column of the first character of `text` that is not a blank. With `on_text` a line of only
+/// blanks gives its last blank and not the end.
+fn first_nonblank(text: &[u8], on_text: bool) -> i32 {
+    let blanks = text
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    if on_text && blanks == text.len() {
+        blanks.saturating_sub(1) as i32
+    } else {
+        blanks as i32
     }
 }
-unsafe fn line_count(win: *mut c_void) -> i32 {
-    unsafe {
-        let buf = *win.cast::<u8>().add(WINDOW_BUFFER).cast::<*mut u8>();
-        *buf.add(crate::input::edit::arrow::LINE_COUNT_OFFSET)
-            .cast::<i32>()
-    }
-}
-macro_rules! motion {
- ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
- /// # Safety
- /// Native window, line storage and folding services obey their original motion contracts.
- #[unsafe(no_mangle)]
- pub unsafe extern "C" fn $name($($arg:$typ,)*host:*const MotionHost)->$ret{unsafe{let $h=&*host;$body}}
- };
-}
-motion!(reovim_beginline,(flags:i32)->(),_h,{
- let a=&crate::input::edit::retired::reovim_insert_arrow_host;let e=&crate::input::edit::retired::reovim_edit_host;
- if flags&2!=0&&*super::retired::p_sol()==0{crate::input::edit::lifecycle::advance(window().cast(),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());}else{
-  (*cursor(e)).col=0;(*cursor(e)).extra=0;
-  if flags&3!=0{let mut p=super::arrow::current_line(a);while matches!(*p,b' '|b'\t')&&!(flags&4!=0&&*p.add(1)==0){(*cursor(e)).col+=1;p=p.add(1);}}
-  *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
- }adjust_skip();
-});
-motion!(reovim_oneright,()->i32,_h,{
- let e=&crate::input::edit::retired::reovim_edit_host;
- if super::lifecycle::virtual_active(window().cast()){
-  let saved= *cursor(e);let p=super::lifecycle::cursor_text();let width=if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),(*(&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>()).chartab()){crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(),p)}else{1};
-  crate::input::edit::lifecycle::advance(window().cast(),crate::input::edit::lifecycle::visual_column()+width);*window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;
-  return i32::from(saved.col!=(*cursor(e)).col||saved.extra!=(*cursor(e)).extra);
- }
- // Resolve the window and viewport once: the per-step stores below would otherwise force the host chains to be reloaded.
- let win=window();let v=super::viewport(e);
- let p=super::lifecycle::cursor_text();if *p==0{return 0;}let length=crate::grapheme::reovim_utfc_ptr2len(p,crate::value::mbyte::retired::utf_composinglike);
- if *p.add(length as usize)==0&&virtual_flags(win.cast())&ONEMORE==0{return 0;}
- (*cursor(e)).col+=length;*win.add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;crate::cursor::viewport::reovim_adjust_skipcol(v);1
-});
-motion!(reovim_oneleft,()->i32,_h,{
- let e=&crate::input::edit::retired::reovim_edit_host;
- if super::lifecycle::virtual_active(window().cast()){
-  let v=crate::input::edit::lifecycle::visual_column();if v==0{return 0;}let mut width=1;
-  loop{crate::input::edit::lifecycle::advance(window().cast(),v-width);if crate::input::edit::lifecycle::visual_column()<v{break;}width+=1;}
-  if (*cursor(e)).extra==1{let p=super::lifecycle::cursor_text();if *p!=9&&crate::unicode::reovim_isprint(crate::utf8::reovim_utf_ptr2char(p),(*(&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>()).chartab())&&crate::value::expression::text::reovim_ptr2cells((&raw const crate::value::expression::text::retired::reovim_text_host).cast::<crate::value::expression::text::TextHost>(),p)>1{(*cursor(e)).extra=0;}}
-  *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;adjust_skip();return 1;
- }
- if (*cursor(e)).col==0{return 0;}
- // Resolve the viewport once: the per-step stores below would otherwise force the host chain to be reloaded.
- let v=super::viewport(e);
- *window().add(crate::input::edit::movement::SET_WANT_OFFSET).cast::<bool>()=true;(*cursor(e)).col-=1;if (*cursor(e)).col>0||(*cursor(e)).extra>1{super::lifecycle::adjust_cursor();}crate::cursor::viewport::reovim_adjust_skipcol(v);1
-});
-motion!(reovim_cursor_up_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),_h,{
- let mut n=count;let mut line=(*position(win)).line;
- if n>=line{line=1;}else if concealed(win){
-  fold(win,line,&mut line,ptr::null_mut());
-  loop{let old=n;n-=1;if old==0{break;}line-=1;if line<=1{break;}n+=i32::from(skip_conceal&&conceal_line(win,line-1,true));
-   if n>0||!(*crate::input::state::state_hf::mode()&16!=0||*(&raw const crate::startup::globals_retired::fdo_flags).cast::<u32>()&ALL_FOLDS!=0){fold(win,line,&mut line,ptr::null_mut());}
-  }line=line.max(1);
- }else{line-=n;}(*position(win)).line=line;
-});
-motion!(reovim_cursor_up,(count:i32,update:bool)->i32,h,{
- let e=&crate::input::edit::retired::reovim_edit_host;
- if count>0&&(*cursor(e)).line<=1{return 0;}reovim_cursor_up_inner(window().cast(),count,false,h);
- crate::input::edit::lifecycle::advance(window().cast(),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
-});
-motion!(reovim_cursor_down_inner,(win:*mut c_void,count:i32,skip_conceal:bool)->(),_h,{
- let mut n=count;let mut line=(*position(win)).line;let lines=line_count(win);
- if line+n>=lines{line=lines;}else if concealed(win){
-  loop{let old=n;n-=1;if old==0{break;}let mut last=0;if fold_window(win,line,ptr::null_mut(),&mut last,true,ptr::null_mut()){line=last+1;}else{line+=1;}
- if line>=lines{break;}n+=i32::from(skip_conceal&&conceal_line(win,line-1,true));}line=line.min(lines);
- }else{line+=n;}(*position(win)).line=line;
-});
-motion!(reovim_cursor_down,(count:i32,update:bool)->i32,h,{
- let e=&crate::input::edit::retired::reovim_edit_host;let mut line=(*cursor(e)).line;
- fold_window(window().cast(),line,ptr::null_mut(),&mut line,true,ptr::null_mut());if count>0&&line>=line_count(window().cast()){return 0;}
- reovim_cursor_down_inner(window().cast(),count,false,h);crate::input::edit::lifecycle::advance(window().cast(),*window().add(crate::input::edit::movement::WANT_OFFSET).cast::<i32>());if update{update_top(window().cast());}1
-});
 
+/// Moves the cursor to the start of its line, or as `flags` (`BL_*`) say.
+pub fn reovim_beginline(flags: i32) {
+    if flags & BL_SOL != 0 && !reovim_base::option_values::STARTOFLINE.get() {
+        super::lifecycle::advance(current(), current().curswant());
+    } else {
+        let mut pos = cursor();
+        pos.extra = 0;
+        pos.col = if flags & (BL_WHITE | BL_SOL) != 0 {
+            with_buf_line(curbuf(), pos.line, |text| {
+                first_nonblank(text, flags & BL_FIX != 0)
+            })
+        } else {
+            0
+        };
+        set_cursor(pos);
+        current_mut().set_curswant_outdated(true);
+    }
+    adjust_skip(current());
+}
+
+/// Moves the cursor one character to the right. False when it is on the last one already.
 #[inline]
-pub(crate) unsafe fn adjust_skip() {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let v = super::viewport(e);
-        crate::cursor::viewport::reovim_adjust_skipcol(v)
+pub fn reovim_oneright() -> bool {
+    oneright(CurrentView::get())
+}
+pub(crate) fn oneright(view: CurrentView<'_>) -> bool {
+    let win = view.window;
+    let old = win.cursor();
+    if super::lifecycle::virtual_active(win) {
+        let width = with_text_at(view.buffer, old, character_cells);
+        super::lifecycle::advance(win, super::lifecycle::visual_column() + width);
+        win.to_mut().set_curswant_outdated(true);
+        let new = win.cursor();
+        return (old.col, old.extra) != (new.col, new.extra);
+    }
+    let (length, last) = with_text_at(view.buffer, old, |text| match text {
+        [] => (0, true),
+        [_] => (1, true),
+        // Two ASCII characters: the common case needs no look at composing characters.
+        [0..=0x7f, 0..=0x7f, ..] => (1, false),
+        _ => {
+            let arabic = reovim_base::live_state::arabic_shaping();
+            let length = cluster_len_in_cstr(text, 0, arabic);
+            (length, length >= text.len())
+        }
+    });
+    if length == 0 || (last && win.virtual_edit_flags() & ONEMORE == 0) {
+        return false;
+    }
+    win.to_mut().set_cursor(Position {
+        col: old.col + length as i32,
+        ..old
+    });
+    win.to_mut().set_curswant_outdated(true);
+    adjust_skip(win);
+    true
+}
+
+/// Moves the cursor one character to the left. False when it is in the first column already.
+#[inline]
+pub fn reovim_oneleft() -> bool {
+    oneleft(CurrentView::get())
+}
+pub(crate) fn oneleft(view: CurrentView<'_>) -> bool {
+    let win = view.window;
+    if super::lifecycle::virtual_active(win) {
+        let old = super::lifecycle::visual_column();
+        if old == 0 {
+            return false;
+        }
+        // One step may stay on 'showbreak': go on until the column changes.
+        let mut width = 1;
+        loop {
+            super::lifecycle::advance(win, old - width);
+            if super::lifecycle::visual_column() < old {
+                break;
+            }
+            width += 1;
+        }
+        let pos = win.cursor();
+        if pos.extra == 1 && with_text_at(view.buffer, pos, character_cells) > 1 {
+            with_cursor_mut(win, |pos| pos.extra = 0);
+        }
+        win.to_mut().set_curswant_outdated(true);
+    } else {
+        let mut pos = win.cursor();
+        if pos.col == 0 {
+            return false;
+        }
+        win.to_mut().set_curswant_outdated(true);
+        pos.col -= 1;
+        // The column is on the last byte of the character now: go to its first one.
+        if pos.col > 0 || pos.extra > 1 {
+            crate::value::marks::adjust_mb_pos(view.buffer, &mut pos);
+        }
+        win.to_mut().set_cursor(pos);
+    }
+    adjust_skip(win);
+    true
+}
+
+/// The line `count` lines above `line` in `window`. A closed fold counts as one line, and with
+/// `skip_conceal` a concealed line does not count.
+pub(crate) fn line_above(
+    window: LiveWindow<'_>,
+    mut line: i32,
+    count: i32,
+    skip_conceal: bool,
+) -> i32 {
+    if count >= line {
+        return 1;
+    }
+    if !lines_concealed(window) {
+        return line - count;
+    }
+    let fold_start = |line| closed_fold(window, line).map_or(line, |(first, _)| first);
+    // A fold opens in a moment in Insert mode and when 'foldopen' has "all".
+    let opens = reovim_base::live_state::mode_state() & 16 != 0
+        || reovim_base::editor_globals::FDO_FLAGS.get() & ALL_FOLDS != 0;
+    line = fold_start(line);
+    let mut left = count;
+    while left != 0 {
+        left -= 1;
+        line -= 1;
+        if line <= 1 {
+            break;
+        }
+        left += i32::from(skip_conceal && conceal_line(window, line - 1, true));
+        if left > 0 || !opens {
+            line = fold_start(line);
+        }
+    }
+    line.max(1)
+}
+
+/// Like `line_above`, for the lines below.
+pub(crate) fn line_below(
+    window: LiveWindow<'_>,
+    mut line: i32,
+    count: i32,
+    skip_conceal: bool,
+) -> i32 {
+    let line_count = window.buffer().expect("live w_buffer").line_count();
+    if line + count >= line_count {
+        return line_count;
+    }
+    if !lines_concealed(window) {
+        return line + count;
+    }
+    let mut left = count;
+    while left != 0 {
+        left -= 1;
+        line = closed_fold(window, line).map_or(line, |(_, last)| last) + 1;
+        if line >= line_count {
+            break;
+        }
+        left += i32::from(skip_conceal && conceal_line(window, line - 1, true));
+    }
+    line.min(line_count)
+}
+
+/// Moves the cursor of `window` up; the column stays as it is.
+pub(crate) fn move_up(window: &mut LiveWindowMut<'_>, count: i32, skip_conceal: bool) {
+    let pos = window.as_ref().cursor();
+    let line = line_above(window.as_ref(), pos.line, count, skip_conceal);
+    window.set_cursor(Position { line, ..pos });
+}
+
+/// Moves the cursor of `window` down; the column stays as it is.
+pub(crate) fn move_down(window: &mut LiveWindowMut<'_>, count: i32, skip_conceal: bool) {
+    let pos = window.as_ref().cursor();
+    let line = line_below(window.as_ref(), pos.line, count, skip_conceal);
+    window.set_cursor(Position { line, ..pos });
+}
+
+/// Puts the cursor on `line`, in the column it wants to be in.
+fn go_to_line(win: LiveWindow<'_>, line: i32, update_topline: bool) {
+    // A fold or a concealed line on the way can have run a script.
+    let win = win.or_current();
+    with_cursor_mut(win, |pos| pos.line = line);
+    super::lifecycle::advance(win, win.curswant());
+    if update_topline {
+        crate::cursor::viewport::scroll::update_topline(win);
     }
 }
-#[inline]
-pub(crate) unsafe fn update_top(a0: *mut c_void) {
-    unsafe {
-        let e = &crate::input::edit::retired::reovim_edit_host;
-        let _v = super::viewport(e);
-        crate::cursor::viewport::scroll::reovim_update_topline(a0, crate::cursor::hosts::scroll())
+
+/// Moves the cursor `count` lines up. False when it is on the first line already.
+pub fn reovim_cursor_up(count: i32, update_topline: bool) -> bool {
+    let win = current();
+    let line = win.cursor().line;
+    if count > 0 && line <= 1 {
+        return false;
     }
+    go_to_line(win, line_above(win, line, count, false), update_topline);
+    true
 }
+
+/// Moves the cursor `count` lines down. False when it is on the last line already.
+pub fn reovim_cursor_down(count: i32, update_topline: bool) -> bool {
+    let mut win = current();
+    let line = win.cursor().line;
+    if count > 0 {
+        let last = closed_fold(win, line).map_or(line, |(_, last)| last);
+        // 'foldexpr' can have gone to another window.
+        win = win.or_current();
+        if last >= win.buffer().expect("live w_buffer").line_count() {
+            return false;
+        }
+    }
+    go_to_line(win, line_below(win, line, count, false), update_topline);
+    true
+}
+
+pub(crate) use crate::cursor::viewport::adjust_skip;
+use reovim_display::decoration::conceal_line;
+use reovim_display::decoration_lifecycle::lines_concealed;

@@ -3,1245 +3,654 @@
 pub mod retired;
 
 use super::*;
+#[cfg(unix)]
+use crate::ffi::libc_ext::nl_langinfo;
+use crate::unicode::CHARTAB;
 use crate::{grapheme, unicode, utf8, utf8proc};
+use reovim_base::{conversion::Conversion, encoding, mbyte::cluster_len};
+use utf8proc::unicode_property_bits;
+
+#[cfg(target_os = "macos")]
+const CODESET: i32 = 0;
+#[cfg(target_os = "linux")]
+const CODESET: i32 = 14;
+
+#[cfg(target_os = "macos")]
+const LC_CTYPE: i32 = 2;
+#[cfg(target_os = "linux")]
+const LC_CTYPE: i32 = 0;
+#[cfg(windows)]
+const LC_CTYPE: i32 = 2;
+
 #[inline]
-pub unsafe fn isprintc_direct(c: i32) -> bool {
-    unsafe {
-        if c < 0x100 {
-            c > 0
-                && (*crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab().add(c as usize) & 0x10)
-                    != 0
-        } else {
-            unicode::reovim_isprint(c, crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab())
-        }
-    }
+pub fn isprintc_direct(c: i32) -> bool {
+    CHARTAB.is_printable(c)
 }
 #[inline]
-pub unsafe fn ptr2cells_direct(p: *const u8) -> i32 {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) }
-}
-#[inline]
-pub unsafe fn iscomposing_legacy_direct(c: i32) -> bool {
+pub fn iscomposing_legacy_direct(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(utf8proc::category(c))
 }
-#[repr(C)]
-pub struct Encoding {
-    name: *const u8,
-    props: i32,
-    codepage: i32,
-}
-#[repr(C)]
-pub struct Alias {
-    name: *const u8,
-    canonical: i32,
-}
-#[repr(C)]
-pub struct Interval {
-    first: i32,
-    last: i32,
-}
 pub use reovim_text::regex_types::Position;
-#[repr(C)]
-pub struct Conversion {
-    pub kind: i32,
-    pub factor: i32,
-    fd: *mut c_void,
-    fail: bool,
+#[inline]
+pub fn cellwidths_generation() -> u64 {
+    crate::unicode::cellwidths_generation()
 }
-#[repr(C)]
-pub struct MbyteHost(pub u8);
-impl MbyteHost {
-    #[inline(always)]
-    pub fn arabic_shaping() -> bool {
-        unsafe {
-            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-                && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0
-        }
-    }
+
+#[inline(always)]
+pub fn arabic_shaping() -> bool {
+    reovim_base::live_state::arabic_shaping()
 }
-macro_rules! export {
-    ($symbol:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Borrowed host state and arguments satisfy the corresponding pinned C contract.
-        pub unsafe extern "C" fn $symbol($($arg: $ty,)* host: *const MbyteHost) -> $ret {
-            unsafe { $kernel(&*host, $($arg),*) }
-        }
-    };
+pub use reovim_base::cells::*;
+
+/// `mb_get_class()`: the class of the first character of `text` by 'iskeyword' of the current buffer.
+pub fn class(text: &[u8]) -> i32 {
+    let table = crate::value::window::host::curbuf_live().map_or([0; 4], |buffer| {
+        buffer.read(reovim_base::typed_refs::buf::CHARTAB)
+    });
+    unicode::mb_class_slice(text, &table, unicode_property_bits)
 }
-unsafe fn bytes_eq(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
-    }
-}
-unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
-    unsafe { s.iter().enumerate().all(|(i, c)| *p.add(i) == *c) }
-}
-unsafe fn duplicate(_h: &MbyteHost, s: *const u8) -> *mut u8 {
-    unsafe {
-        let n = garray::string_len(s);
-        let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(s, p, n + 1);
-        p
-    }
-}
-unsafe fn enc_canon_search(h: &MbyteHost, name: *const u8) -> i32 {
-    unsafe {
-        for i in 0..h.encodings_len() {
-            if bytes_eq(name, (*h.encodings().add(i)).name) {
-                return i as i32;
-            }
-        }
-        -1
-    }
-}
-unsafe fn enc_alias_search(h: &MbyteHost, name: *const u8) -> i32 {
-    unsafe {
-        let mut row = h.aliases();
-        while !(*row).name.is_null() {
-            if bytes_eq(name, (*row).name) {
-                return (*row).canonical;
-            }
-            row = row.add(1);
-        }
-        -1
-    }
-}
-unsafe fn enc_canon_props(h: &MbyteHost, name: *const u8) -> i32 {
-    unsafe {
-        let i = enc_canon_search(h, name);
-        if i >= 0 {
-            (*h.encodings().add(i as usize)).props
-        } else if prefix(name, b"2byte-") {
-            2
-        } else if prefix(name, b"8bit-") || prefix(name, b"iso-8859-") {
-            1
-        } else {
-            0
-        }
-    }
-}
-unsafe fn skip_encoding(p: *mut u8) -> *mut u8 {
-    unsafe {
-        if prefix(p, b"2byte-") {
-            p.add(6)
-        } else if prefix(p, b"8bit-") {
-            p.add(5)
-        } else {
-            p
-        }
-    }
-}
-unsafe fn enc_canonize(h: &MbyteHost, name: *mut u8) -> *mut u8 {
-    unsafe {
-        if bytes_eq(name, c"default".as_ptr().cast()) {
-            return duplicate(h, *h.default_encoding());
-        }
-        let n = garray::string_len(name);
-        let mut out = crate::allocation::xmalloc(n + 3).cast::<u8>();
-        for i in 0..n {
-            let c = *name.add(i);
-            *out.add(i) = if c == b'_' {
-                b'-'
-            } else {
-                c.to_ascii_lowercase()
-            };
-        }
-        *out.add(n) = 0;
-        let p = skip_encoding(out);
-        if prefix(p, b"microsoft-cp") {
-            ptr::copy(p.add(10), p, garray::string_len(p.add(10)) + 1);
-        }
-        if prefix(p, b"iso8859") {
-            ptr::copy(p.add(3), p.add(4), garray::string_len(p.add(3)) + 1);
-            *p.add(3) = b'-';
-        }
-        if prefix(p, b"iso-8859") && *p.add(8) != b'-' {
-            ptr::copy(p.add(8), p.add(9), garray::string_len(p.add(8)) + 1);
-            *p.add(8) = b'-';
-        }
-        if prefix(p, b"latin-") {
-            ptr::copy(p.add(6), p.add(5), garray::string_len(p.add(6)) + 1);
-        }
-        if enc_canon_search(h, p) >= 0 {
-            if p != out {
-                ptr::copy(p, out, garray::string_len(p) + 1);
-            }
-        } else {
-            let i = enc_alias_search(h, p);
-            if i >= 0 {
-                crate::allocation::xfree(out.cast());
-                out = duplicate(h, (*h.encodings().add(i as usize)).name);
-            }
-        }
-        out
-    }
-}
-unsafe fn enc_locale(h: &MbyteHost) -> *mut u8 {
-    unsafe {
-        let mut s = h.locale_codeset();
-        if s.is_null() || *s == 0 {
-            s = h.locale_setting();
-            if s.is_null() || *s == 0 {
-                s = h.getenv(c"LC_ALL".as_ptr().cast());
-                if !s.is_null() {
-                    s = h.getenv(c"LC_CTYPE".as_ptr().cast());
-                    if !s.is_null() {
-                        s = h.getenv(c"LANG".as_ptr().cast());
-                    }
-                }
-            }
-        }
-        if s.is_null() {
-            return ptr::null_mut();
-        }
-        let mut p = s;
-        while *p != 0 && *p != b'.' {
-            p = p.add(1);
-        }
-        let mut buf = [0u8; 50];
-        if *p == b'.'
-            && p.offset_from(s) > 2
-            && prefix_case(p.add(1), b"EUC")
-            && !h.locale_alnum(*p.add(4) as i32)
-            && *p.add(4) != b'-'
-            && *p.sub(3) == b'_'
+
+fn normalize_locale_encoding(locale: &[u8], is_alnum: impl Fn(u8) -> bool) -> [u8; 50] {
+    let mut buf = [0u8; 50];
+    let dot_idx = locale.iter().position(|&b| b == b'.');
+    if let Some(dot) = dot_idx {
+        let after = &locale[dot + 1..];
+        let next_after_euc = after.get(3).copied().unwrap_or(0);
+        if dot > 2
+            && after.len() >= 3
+            && after[..3].eq_ignore_ascii_case(b"EUC")
+            && !is_alnum(next_after_euc)
+            && next_after_euc != b'-'
+            && locale[dot - 3] == b'_'
         {
             buf[..4].copy_from_slice(b"euc-");
-            buf[4] = if (*p.sub(2)).is_ascii_alphanumeric() {
-                (*p.sub(2)).to_ascii_lowercase()
+            buf[4] = if locale[dot - 2].is_ascii_alphanumeric() {
+                locale[dot - 2].to_ascii_lowercase()
             } else {
                 0
             };
-            buf[5] = if (*p.sub(1)).is_ascii_alphanumeric() {
-                (*p.sub(1)).to_ascii_lowercase()
+            buf[5] = if locale[dot - 1].is_ascii_alphanumeric() {
+                locale[dot - 1].to_ascii_lowercase()
             } else {
                 0
             };
+            return buf;
+        }
+    }
+    let src = match dot_idx {
+        Some(dot) => &locale[dot + 1..],
+        None => locale,
+    };
+    for (&c, dest) in src.iter().zip(buf[..49].iter_mut()) {
+        if matches!(c, b'_' | b'-') {
+            *dest = b'-';
+        } else if c.is_ascii_alphanumeric() {
+            *dest = c.to_ascii_lowercase();
         } else {
-            if *p == b'.' {
-                s = p.add(1);
-            }
-            for (i, dest) in buf[..49].iter_mut().enumerate() {
-                let c = *s.add(i);
-                if matches!(c, b'_' | b'-') {
-                    *dest = b'-';
-                } else if c.is_ascii_alphanumeric() {
-                    *dest = c.to_ascii_lowercase();
-                } else {
-                    break;
-                }
-            }
+            break;
         }
-        enc_canonize(h, buf.as_mut_ptr())
+    }
+    buf
+}
+
+/// Canonicalizes an encoding name (`enc_canonize()`).
+pub fn enc_canonize(name: &[u8]) -> reovim_base::option_text::OptionText {
+    reovim_base::option_text::OptionText::copy_of(&encoding::canonize(name))
+}
+
+/// The encoding that the C library uses for characters. Empty when it has none.
+#[cfg(unix)]
+fn locale_codeset() -> Vec<u8> {
+    // SAFETY: `nl_langinfo()` returns a terminated string, which the next call may change.
+    unsafe { core::ffi::CStr::from_ptr(nl_langinfo(CODESET).cast()) }
+        .to_bytes()
+        .to_vec()
+}
+#[cfg(not(unix))]
+fn locale_codeset() -> Vec<u8> {
+    Vec::new()
+}
+
+/// `enc_locale()`: the canonical name of the encoding of the locale. `None` when the locale names
+/// none.
+pub fn enc_locale_bytes() -> Option<Vec<u8>> {
+    let mut name = locale_codeset();
+    if name.is_empty() {
+        name = crate::environment::locale::with_locale_val(LC_CTYPE, |locale| {
+            locale.map_or_else(Vec::new, |locale| locale.to_bytes().to_vec())
+        });
+    }
+    if name.is_empty() {
+        // As nvim does it: LANG is only read when both of the others are there.
+        let read = crate::environment::access::getenv_bytes;
+        name = read(c"LC_ALL")
+            .and_then(|_| read(c"LC_CTYPE"))
+            .and_then(|_| read(c"LANG"))?;
+    }
+    let name = normalize_locale_encoding(&name, |byte| byte.is_ascii_alphanumeric());
+    let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    Some(encoding::canonize(&name[..len]))
+}
+
+fn enc_locale() -> *mut u8 {
+    enc_locale_bytes().map_or(ptr::null_mut(), |name| reovim_base::c_memory::text(&name))
+}
+
+/// # Safety
+/// Borrowed host state satisfies the pinned C contract.
+pub extern "C" fn reovim_enc_locale() -> *mut u8 {
+    enc_locale()
+}
+/// 'casemap' bits. Without `CMP_INTERNAL`, case mapping depends on the C locale.
+pub const CMP_INTERNAL: u32 = 1;
+/// Current 'casemap' bits; a cache of case-mapped text must key on them.
+#[inline]
+pub fn cmp_flags() -> u32 {
+    reovim_base::editor_globals::CMP_FLAGS.get()
+}
+
+/// What the case and the borders of the characters of a text depend on besides the text. All that is
+/// kept of a comparison without case, or of a fuzzy match, has it in its key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CharacterKey {
+    casemap: u32,
+    arabic: bool,
+}
+
+impl CharacterKey {
+    /// `None` when the case is that of the C locale, which `:language` changes: then nothing is kept.
+    #[inline]
+    pub fn now() -> Option<Self> {
+        let casemap = cmp_flags();
+        (casemap & CMP_INTERNAL != 0).then(|| Self {
+            casemap,
+            arabic: arabic_shaping(),
+        })
     }
 }
-unsafe fn prefix_case(p: *const u8, s: &[u8]) -> bool {
-    unsafe {
-        s.iter()
-            .enumerate()
-            .all(|(i, c)| (*p.add(i)).eq_ignore_ascii_case(c))
+
+/// The locale that `tolower()` of the C library takes the case of a byte from, which `:language ctype`
+/// and `os.setlocale()` change. What is kept of a `strncasecmp_bytes()` has it in its key.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ByteCaseKey(Option<Box<core::ffi::CStr>>);
+
+impl ByteCaseKey {
+    pub fn now() -> Self {
+        crate::environment::locale::with_locale_val(LC_CTYPE, |name| Self(name.map(Into::into)))
     }
 }
-unsafe fn mb_toupper(h: &MbyteHost, c: i32) -> i32 {
-    unsafe {
-        let cmp_flags = *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>();
-        if c < 128 && cmp_flags & 2 != 0 {
-            return if (97..=122).contains(&c) { c - 32 } else { c };
-        }
-        if cmp_flags & 1 == 0 {
-            h.wide_upper(c)
-        } else if c < 128 {
-            h.ascii_upper(c)
+
+fn mb_case(c: i32, upper: bool) -> i32 {
+    let flags = cmp_flags();
+    if c < 128 && flags & 2 != 0 {
+        return if upper {
+            if (97..=122).contains(&c) { c - 32 } else { c }
+        } else if (65..=90).contains(&c) {
+            c + 32
         } else {
-            h.unicode_upper(c)
-        }
+            c
+        };
     }
-}
-unsafe fn mb_tolower(h: &MbyteHost, c: i32) -> i32 {
-    unsafe {
-        let cmp_flags = *(&raw const crate::startup::globals_retired::cmp_flags).cast::<u32>();
-        if c < 128 && cmp_flags & 2 != 0 {
-            return if (65..=90).contains(&c) { c + 32 } else { c };
-        }
-        if cmp_flags & 1 == 0 {
-            h.wide_lower(c)
-        } else if c < 128 {
-            h.ascii_lower(c)
+    if flags & 1 == 0 {
+        if upper {
+            retired::mbyte_hf::wide_upper(c)
         } else {
-            h.unicode_lower(c)
+            retired::mbyte_hf::wide_lower(c)
         }
-    }
-}
-unsafe fn schar_from_buf_first(h: &MbyteHost, buf: *const u8, len: usize, first: bool) -> u32 {
-    unsafe {
-        if first {
-            let mut prefixed = [0u8; 32];
-            prefixed[0] = b' ';
-            ptr::copy_nonoverlapping(buf, prefixed.as_mut_ptr().add(1), len);
-            h.store(prefixed.as_ptr(), len + 1)
+    } else if (0..128).contains(&c) {
+        if upper {
+            retired::mbyte_hf::ascii_upper(c as u8)
         } else {
-            h.store(buf, len)
+            retired::mbyte_hf::ascii_lower(c as u8)
         }
+    } else if c < 0 {
+        c
+    } else if upper {
+        retired::mbyte_hf::unicode_upper(c)
+    } else {
+        retired::mbyte_hf::unicode_lower(c)
     }
 }
-unsafe fn intable(_h: &MbyteHost, table: *const Interval, len: usize, c: i32) -> bool {
-    unsafe {
-        assert!(len > 0);
-        if c < (*table).first {
-            return false;
-        }
-        let mut low = 0;
-        let mut high = len;
-        while low < high {
-            let mid = low + (high - low) / 2;
-            let item = &*table.add(mid);
-            if item.last < c {
-                low = mid + 1;
-            } else if item.first > c {
-                high = mid;
-            } else {
-                return true;
-            }
-        }
-        false
-    }
+fn mb_toupper(c: i32) -> i32 {
+    mb_case(c, true)
 }
-unsafe fn utf_head_off(_h: &MbyteHost, base: *const u8, p: *const u8) -> i32 {
-    unsafe {
-        if *p < 128 {
-            return 0;
-        }
-        let mut start = p;
-        while start > base && *start & 0xc0 == 0x80 && p.offset_from(start) < 6 {
-            start = start.sub(1);
-        }
-        let last_len = utf8::lead_length(*start);
-        let mut current = utf8::reovim_utf_ptr2char_info(start, last_len);
-        if current < 0 || p.offset_from(start) as usize >= last_len {
-            return 0;
-        }
-        let end = start.add(last_len);
-        let mut bc = retired::reovim_mbyte_boundclass(current);
-        if bc == 4 || start == base {
-            return p.offset_from(start) as i32;
-        }
-        let mut current_pos = start;
-        let original = start;
-        loop {
-            if *start.sub(1) == 0 {
-                break;
-            }
-            start = start.sub(1);
-            if *start < 128 {
-                break;
-            }
-            while start > base && *start & 0xc0 == 0x80 && current_pos.offset_from(start) < 6 {
-                start = start.sub(1);
-            }
-            let len = utf8::lead_length(*start);
-            let previous = utf8::reovim_utf_ptr2char_info(start, len);
-            if previous < 0 || len < current_pos.offset_from(start) as usize {
-                start = current_pos;
-                break;
-            }
-            let prev_bc = retired::reovim_mbyte_boundclass(previous);
-            let always_break = (prev_bc != 13 && bc == 1)
-                || (2..=4).contains(&prev_bc)
-                || (bc == 19 && matches!(prev_bc, 1 | 19));
-            let arabic =
-                grapheme::reovim_arabic_combine(previous, current, MbyteHost::arabic_shaping());
-            if always_break && !arabic {
-                start = current_pos;
-                break;
-            }
-            if start == base {
-                break;
-            }
-            current_pos = start;
-            bc = prev_bc;
-            current = previous;
-        }
-        if start == original && last_len > p.offset_from(start) as usize {
-            return p.offset_from(start) as i32;
-        }
-        let mut q = start;
-        while q < p {
-            let len = grapheme::reovim_utfc_ptr2len_len(
-                q,
-                end.offset_from(q) as i32,
-                retired::utf_composinglike,
-            ) as usize;
-            if q.add(len) > p {
-                return p.offset_from(q) as i32;
-            }
-            q = q.add(len);
-        }
-        0
-    }
+fn mb_tolower(c: i32) -> i32 {
+    mb_case(c, false)
 }
-unsafe fn mb_off_next(h: &MbyteHost, base: *const u8, p: *const u8) -> i32 {
-    unsafe {
-        let off = utf_head_off(h, base, p);
-        if off == 0 {
-            0
-        } else {
-            grapheme::reovim_utfc_ptr2len(p.offset(-(off as isize)), retired::utf_composinglike)
-                - off
+/// Pure Safe Rust formatter for `ga` (`show_utf8`) hex byte dump of a UTF-8 cluster.
+fn format_utf8_hex_bytes(
+    bytes: &[u8],
+    mut char_len_at: impl FnMut(usize) -> usize,
+    max_len: usize,
+) -> Vec<u8> {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = Vec::with_capacity((bytes.len() * 4).min(max_len + 8));
+    let mut remaining = 0usize;
+    for (i, &raw) in bytes.iter().enumerate() {
+        if remaining == 0 {
+            if i > 0 {
+                out.extend_from_slice(b"+ ");
+            }
+            remaining = char_len_at(i).max(1);
+        }
+        let c = if raw == b'\n' { 0 } else { raw };
+        out.push(HEX[(c >> 4) as usize]);
+        out.push(HEX[(c & 0x0f) as usize]);
+        out.push(b' ');
+        remaining -= 1;
+        if out.len() > max_len {
+            break;
         }
     }
+    out
 }
-unsafe fn show_utf8(h: &MbyteHost) {
-    unsafe {
-        let line = h.cursor_text();
-        let len = grapheme::reovim_utfc_ptr2len(line, retired::utf_composinglike);
+
+pub use reovim_base::mbyte::head_off as utf_head_off_slice;
+
+/// Passes line `lnum` of `buf` (up to its first NUL) to `f`, which must not read or change another buffer line.
+pub(crate) fn with_buf_line<R>(
+    buf: reovim_base::typed_refs::LiveBuffer<'_>,
+    lnum: i32,
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    let mut f = Some(f);
+    let mut result = None;
+    crate::upcalls_l2_storage::reovim_upcall_l2s_ml_with_line(buf, lnum, &mut |raw| {
+        if let Some(f) = f.take() {
+            result = Some(f(reovim_base::text_scan::until_nul(raw)));
+        }
+    });
+    result.unwrap_or_else(|| f.take().unwrap()(&[]))
+}
+
+fn show_utf8() {
+    use reovim_base::typed_refs::win;
+    let Some(curwin) = crate::value::window::host::curwin_live() else {
+        return;
+    };
+    let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let cursor = curwin.read(win::CURSOR);
+    let formatted = with_buf_line(curbuf, cursor.line, |line| {
+        let start = (cursor.col.max(0) as usize).min(line.len());
+        let tail = &line[start..];
+        let len = cluster_len(tail);
         if len == 0 {
-            h.show(c"NUL".as_ptr().cast());
-            return;
+            return None;
         }
-        let io = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
-        let mut n = 0usize;
-        let mut remaining = 0;
-        let hex = b"0123456789abcdef";
-        for i in 0..len as usize {
-            if remaining == 0 {
-                if i > 0 {
-                    *io.add(n) = b'+';
-                    *io.add(n + 1) = b' ';
-                    n += 2;
-                }
-                remaining = utf8::reovim_utf_ptr2len(line.add(i));
-            }
-            let c = if *line.add(i) == 10 { 0 } else { *line.add(i) };
-            *io.add(n) = hex[(c >> 4) as usize];
-            *io.add(n + 1) = hex[(c & 15) as usize];
-            *io.add(n + 2) = b' ';
-            *io.add(n + 3) = 0;
-            n += 3;
-            remaining -= 1;
-            if n > crate::value::mbyte::retired::IOSIZE - 20 {
-                break;
-            }
+        let bytes = &tail[..len];
+        Some(format_utf8_hex_bytes(
+            bytes,
+            |i| utf8::decode_with_length_slice(&bytes[i..]).0,
+            crate::value::mbyte::retired::IOSIZE - 20,
+        ))
+    });
+    match formatted {
+        None => {
+            crate::message::msg_cstr(c"NUL", 0);
         }
-        h.show(io);
+        Some(formatted) => {
+            let mut buf = [0u8; crate::value::mbyte::retired::IOSIZE];
+            let copy_len = formatted.len().min(buf.len() - 1);
+            buf[..copy_len].copy_from_slice(&formatted[..copy_len]);
+            buf[copy_len] = 0;
+            let text = core::ffi::CStr::from_bytes_until_nul(&buf[..=copy_len]).unwrap_or(c"");
+            crate::message::msg_cstr(text, 0);
+        }
     }
 }
-unsafe fn mb_check_adjust_col(h: &MbyteHost, window: *mut c_void) {
-    unsafe {
-        let cursor = window
-            .cast::<u8>()
-            .add(h.window_cursor())
-            .cast::<Position>();
-        let old = (*cursor).col;
-        if old == 0 {
-            return;
-        }
-        let buffer = *window
-            .cast::<u8>()
-            .add(h.window_buffer())
-            .cast::<*mut c_void>();
-        let line = h.get_line(buffer, (*cursor).line);
-        let len = garray::string_len(line) as i32;
+
+pub extern "C" fn reovim_show_utf8() {
+    show_utf8();
+}
+
+/// Adjusts the window's cursor column onto a UTF-8 character boundary.
+pub fn mb_check_adjust_col(win: reovim_base::typed_refs::LiveWindow<'_>) {
+    use reovim_base::typed_refs::win as win_fields;
+    let mut cursor = win.read(win_fields::CURSOR);
+    let old = cursor.col;
+    if old == 0 {
+        return;
+    }
+    let Some(live_buf) = win.buffer() else {
+        return;
+    };
+    with_buf_line(live_buf, cursor.line, |line_bytes| {
+        let len = line_bytes.len() as i32;
         if len == 0 || old < 0 {
-            (*cursor).col = 0;
+            cursor.col = 0;
         } else {
             if old > len {
-                (*cursor).col = len - 1;
+                cursor.col = len - 1;
             }
-            (*cursor).col -= utf_head_off(h, line, line.offset((*cursor).col as isize));
+            cursor.col -= utf_head_off_slice(line_bytes, cursor.col as usize) as i32;
         }
-        let p = line.offset((*cursor).col as isize);
-        if (*cursor).extra == 1
-            && *p != 9
-            && h.print(utf8::reovim_utf_ptr2char(p))
-            && h.cells(p) > 1
+        let at = line_bytes.get(cursor.col as usize..).unwrap_or_default();
+        if cursor.extra == 1
+            && at.first() != Some(&b'\t')
+            && CHARTAB.is_printable(utf8::decode_with_length_slice(at).1)
+            && first_cells(at) > 1
         {
-            (*cursor).extra = 0;
+            cursor.extra = 0;
         }
+    });
+    win.to_mut().write(win_fields::CURSOR, cursor);
+}
+
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_toupper(c: i32) -> i32 {
+    mb_toupper(c)
+}
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_tolower(c: i32) -> i32 {
+    mb_tolower(c)
+}
+
+pub fn f_iconv(eval_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
+    ret_val.set_empty_string();
+    let mut string_buf = [0u8; 65];
+    let text = eval_args
+        .get(0)
+        .and_then(|v| v.str_bytes(&mut string_buf))
+        .unwrap_or(b"");
+    let encoding = |index| {
+        let mut buffer = [0u8; 65];
+        let name = eval_args
+            .get(index)
+            .and_then(|v| v.str_bytes(&mut buffer))
+            .unwrap_or(b"");
+        encoding::canonize(encoding::without_kind(name))
+    };
+    let (from, to) = (encoding(1), encoding(2));
+    match Conversion::new(&from, &to).unwrap_or_default() {
+        Conversion::None => ret_val.set_bytes(text),
+        conversion => match conversion.convert(text) {
+            Some(converted) => ret_val.set_bytes(&converted),
+            None => ret_val.set_empty_string(),
+        },
     }
 }
-export!(reovim_enc_canon_search, enc_canon_search, (name: *const u8) -> i32);
-export!(reovim_enc_alias_search, enc_alias_search, (name: *const u8) -> i32);
-export!(reovim_enc_canon_props, enc_canon_props, (name: *const u8) -> i32);
-export!(reovim_enc_canonize, enc_canonize, (name: *mut u8) -> *mut u8);
-export!(reovim_enc_locale, enc_locale, () -> *mut u8);
-export!(reovim_mb_toupper, mb_toupper, (c: i32) -> i32);
-export!(reovim_mb_tolower, mb_tolower, (c: i32) -> i32);
-export!(reovim_schar_from_buf_first, schar_from_buf_first, (buf: *const u8, len: usize, first: bool) -> u32);
-export!(reovim_intable, intable, (table: *const Interval, len: usize, c: i32) -> bool);
-export!(reovim_utf_head_off, utf_head_off, (base: *const u8, p: *const u8) -> i32);
-export!(reovim_mb_off_next, mb_off_next, (base: *const u8, p: *const u8) -> i32);
-export!(reovim_show_utf8, show_utf8, () -> ());
-export!(reovim_mb_check_adjust_col, mb_check_adjust_col, (window: *mut c_void) -> ());
-unsafe fn my_iconv_open(h: &MbyteHost, to: *mut u8, from: *mut u8) -> *mut c_void {
-    unsafe {
-        let bad = usize::MAX as *mut c_void;
-        if *h.iconv_status() == 2 {
-            return bad;
+/// Pure Safe Rust scanner returning the byte offset of the first illegal/overlong UTF-8 byte in `bytes`.
+fn find_illegal_utf8_offset(bytes: &[u8]) -> Option<usize> {
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            i += 1;
+            continue;
         }
-        let mut fd = h.iconv_open(skip_encoding(to), skip_encoding(from));
-        if fd != bad && *h.iconv_status() == 0 {
-            let mut buffer = [0u8; 400];
-            let mut p = buffer.as_mut_ptr();
-            let mut left = buffer.len();
-            h.iconv(fd, ptr::null_mut(), ptr::null_mut(), &mut p, &mut left);
-            if p.is_null() {
-                *h.iconv_status() = 2;
-                h.iconv_close(fd);
-                fd = bad;
-            } else {
-                *h.iconv_status() = 1;
-            }
+        let rest = &bytes[i..];
+        let (n, c) = utf8::decode_with_length_slice(rest);
+        let encoded = crate::text_unicode::reovim_text_charlen(c) as usize;
+        if n == 1 || encoded != n {
+            return Some(i);
         }
-        fd
+        i += n;
     }
+    None
 }
-unsafe fn convert_setup_ext(
-    h: &MbyteHost,
-    conv: *mut Conversion,
-    from: *mut u8,
-    from_unicode: bool,
-    to: *mut u8,
-    to_unicode: bool,
-) -> i32 {
-    unsafe {
-        if (*conv).kind == 5 && (*conv).fd != usize::MAX as *mut c_void {
-            h.iconv_close((*conv).fd);
-        }
-        *conv = Conversion {
-            kind: 0,
-            factor: 1,
-            fd: ptr::null_mut(),
-            fail: false,
-        };
-        if from.is_null() || *from == 0 || to.is_null() || *to == 0 || bytes_eq(from, to) {
-            return 1;
-        }
-        let a = enc_canon_props(h, from);
-        let b = enc_canon_props(h, to);
-        let from_utf8 = if from_unicode { a & 4 != 0 } else { a == 4 };
-        let to_utf8 = if to_unicode { b & 4 != 0 } else { b == 4 };
-        if a & 0x200 != 0 && to_utf8 {
-            (*conv).kind = 1;
-            (*conv).factor = 2;
-        } else if a & 0x400 != 0 && to_utf8 {
-            (*conv).kind = 2;
-            (*conv).factor = 3;
-        } else if from_utf8 && b & 0x200 != 0 {
-            (*conv).kind = 3;
-        } else if from_utf8 && b & 0x400 != 0 {
-            (*conv).kind = 4;
-        } else {
-            (*conv).fd = my_iconv_open(
-                h,
-                if to_utf8 {
-                    c"utf-8".as_ptr().cast_mut().cast()
-                } else {
-                    to
-                },
-                if from_utf8 {
-                    c"utf-8".as_ptr().cast_mut().cast()
-                } else {
-                    from
-                },
-            );
-            if (*conv).fd != usize::MAX as *mut c_void {
-                (*conv).kind = 5;
-                (*conv).factor = 4;
-            }
-        }
-        i32::from((*conv).kind != 0)
+
+fn utf_find_illegal() {
+    use reovim_base::typed_refs::{buf, win};
+    let Some(mut curwin) = crate::value::window::host::curwin_live_mut() else {
+        return;
+    };
+    let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let saved = curwin.read(win::CURSOR);
+    let mut conv = Conversion::None;
+    let fenc_bytes = curbuf.read_cstr_bytes(buf::FILEENCODING);
+    if encoding::props(&fenc_bytes) & 1 != 0 {
+        // "enc" is utf-8 and "fenc" is an 8-bit encoding: look for what cannot be written.
+        conv = Conversion::new(
+            reovim_base::option_values::ENCODING.read().to_bytes(),
+            &fenc_bytes,
+        )
+        .unwrap_or_default();
     }
-}
-unsafe fn iconv_string(
-    h: &MbyteHost,
-    conv: *const Conversion,
-    text: *const u8,
-    len: usize,
-    unconverted: *mut usize,
-    converted: *mut usize,
-) -> *mut u8 {
-    unsafe {
-        let _values = &*h.values();
-        let mut from = text;
-        let mut left = len;
-        let mut capacity = 0;
-        let mut done = 0;
-        let mut result: *mut u8 = ptr::null_mut();
-        let mut out;
-        loop {
-            if capacity == 0 || h.get_errno() == *h.errnos() {
-                capacity += left * 2 + 40;
-                let new = crate::allocation::xmalloc(capacity).cast::<u8>();
-                if done > 0 {
-                    ptr::copy_nonoverlapping(result, new, done);
-                }
-                crate::allocation::xfree(result.cast());
-                result = new;
-            }
-            out = result.add(done);
-            let mut room = capacity - done - 2;
-            if h.iconv((*conv).fd, &mut from, &mut left, &mut out, &mut room) != usize::MAX {
-                *out = 0;
-                break;
-            }
-            let error = h.get_errno();
-            let invalid = error == *h.errnos().add(1);
-            if !(*conv).fail && !unconverted.is_null() && invalid {
-                *out = 0;
-                *unconverted = left;
-                break;
-            } else if !(*conv).fail && (invalid || error == *h.errnos().add(2)) {
-                *out = b'?';
-                out = out.add(1);
-                if retired::utf_ptr2cells(from) > 1 {
-                    *out = b'?';
-                    out = out.add(1);
-                }
-                let n = grapheme::reovim_utfc_ptr2len_len(
-                    from,
-                    left as i32,
-                    retired::utf_composinglike,
-                ) as usize;
-                from = from.add(n);
-                left -= n;
-            } else if error != *h.errnos() {
-                crate::allocation::xfree(result.cast());
-                result = ptr::null_mut();
-                break;
-            }
-            done = out.offset_from(result) as usize;
-        }
-        if !converted.is_null() && !result.is_null() {
-            *converted = out.offset_from(result) as usize;
-        }
-        result
+    let mut pos = saved;
+    pos.extra = 0;
+    curwin.write(win::CURSOR, pos);
+    enum ScanStep {
+        Found(i32),
+        Continue,
+        Abort,
     }
-}
-unsafe fn string_convert_ext(
-    h: &MbyteHost,
-    conv: *const Conversion,
-    text: *mut u8,
-    lenp: *mut usize,
-    unconverted: *mut usize,
-) -> *mut u8 {
-    unsafe {
-        let len = if lenp.is_null() {
-            garray::string_len(text)
-        } else {
-            *lenp
-        };
-        if len == 0 {
-            return duplicate(h, c"".as_ptr().cast());
-        }
-        let kind = (*conv).kind;
-        if kind == 5 {
-            return iconv_string(h, conv, text, len, unconverted, lenp);
-        }
-        let factor = match kind {
-            1 => 2,
-            2 => 3,
-            3 | 4 => 1,
-            _ => return ptr::null_mut(),
-        };
-        let _values = &*h.values();
-        let result = crate::allocation::xmalloc(len * factor + 1).cast::<u8>();
-        let mut dst = result;
-        if kind <= 2 {
-            let prefix = crate::text_unicode::ascii_run(text, len);
-            ptr::copy_nonoverlapping(text, dst, prefix);
-            dst = dst.add(prefix);
-            for i in prefix..len {
-                let c = *text.add(i) as i32;
-                let c = if kind == 2 {
-                    match c {
-                        0xa4 => 0x20ac,
-                        0xa6 => 0x160,
-                        0xa8 => 0x161,
-                        0xb4 => 0x17d,
-                        0xb8 => 0x17e,
-                        0xbc => 0x152,
-                        0xbd => 0x153,
-                        0xbe => 0x178,
-                        _ => c,
-                    }
-                } else {
-                    c
+    loop {
+        let step = with_buf_line(curbuf, pos.line, |line| {
+            let start = (pos.col.max(0) as usize).min(line.len());
+            let raw_bytes = &line[start..];
+            let converted_buf;
+            let line_bytes = if !conv.is_none() {
+                let Some(buf) = conv.convert(raw_bytes) else {
+                    return ScanStep::Abort;
                 };
-                dst = dst.add(crate::unicode::reovim_utf_char2bytes(c, dst) as usize);
-            }
-        } else {
-            let mut i = 0;
-            while i < len {
-                let n = utf8::reovim_utf_ptr2len_len(text.add(i), (len - i) as i32);
-                if n == 0 {
-                    *dst = 0;
-                    dst = dst.add(1);
-                } else if n == 1 {
-                    let expected = retired::utf8len_tab_zero[*text.add(i) as usize] as usize;
-                    if expected == 0 {
-                        crate::allocation::xfree(result.cast());
-                        return ptr::null_mut();
-                    }
-                    if !unconverted.is_null() && expected > len - i {
-                        *unconverted = len - i;
-                        break;
-                    }
-                    *dst = *text.add(i);
-                    dst = dst.add(1);
-                } else {
-                    let mut c = utf8::reovim_utf_ptr2char(text.add(i));
-                    if kind == 4 {
-                        c = match c {
-                            0x20ac => 0xa4,
-                            0x160 => 0xa6,
-                            0x161 => 0xa8,
-                            0x17d => 0xb4,
-                            0x17e => 0xb8,
-                            0x152 => 0xbc,
-                            0x153 => 0xbd,
-                            0x178 => 0xbe,
-                            0xa4 | 0xa6 | 0xa8 | 0xb4 | 0xb8 | 0xbc | 0xbd | 0xbe => 0x100,
-                            _ => c,
-                        };
-                    }
-                    if !retired::utf_iscomposing_legacy(c) {
-                        if c < 256 {
-                            *dst = c as u8;
-                            dst = dst.add(1);
-                        } else if (*conv).fail {
-                            crate::allocation::xfree(result.cast());
-                            return ptr::null_mut();
-                        } else {
-                            *dst = 0xbf;
-                            dst = dst.add(1);
-                            if h.char_cells(c) > 1 {
-                                *dst = b'?';
-                                dst = dst.add(1);
-                            }
-                        }
-                    }
-                    i += n as usize - 1;
+                converted_buf = buf;
+                match converted_buf.iter().position(|&b| b == 0) {
+                    Some(nul) => &converted_buf[..nul],
+                    None => &converted_buf[..],
                 }
-                i += 1;
+            } else {
+                raw_bytes
+            };
+            let Some(off) = find_illegal_utf8_offset(line_bytes) else {
+                return ScanStep::Continue;
+            };
+            let delta = if conv.is_none() {
+                off as i32
+            } else {
+                let mut remaining = off;
+                let mut cursor_off = 0usize;
+                let mut delta = 0i32;
+                while cursor_off < raw_bytes.len() && remaining > 0 {
+                    remaining -= 1;
+                    let n = utf8::decode_with_length_slice(&raw_bytes[cursor_off..]).0;
+                    cursor_off += n;
+                    delta += n as i32;
+                }
+                delta
+            };
+            ScanStep::Found(delta)
+        });
+        match step {
+            ScanStep::Found(delta) => {
+                pos.col += delta;
+                curwin.write(win::CURSOR, pos);
+                return;
             }
+            ScanStep::Abort => break,
+            ScanStep::Continue => {}
         }
-        *dst = 0;
-        if !lenp.is_null() {
-            *lenp = dst.offset_from(result) as usize;
+        if pos.line == curbuf.line_count() {
+            break;
         }
-        result
+        pos.line += 1;
+        pos.col = 0;
+        curwin.write(win::CURSOR, pos);
+    }
+    curwin.write(win::CURSOR, saved);
+    retired::mbyte_hf::beep();
+}
+
+pub extern "C" fn reovim_utf_find_illegal() {
+    utf_find_illegal();
+}
+
+pub fn f_getcellwidths(_args: EvalArgs<'_>, ret_val: &mut ValueMut<'_>) {
+    let rows = with_width_table(|table| table.intervals.to_vec());
+    let Some(outer) = ret_val.alloc_list(rows.len() as isize) else {
+        return;
+    };
+    for row in rows {
+        let inner = outer.append_new_list(3);
+        inner.append_number(row.first);
+        inner.append_number(row.last);
+        inner.append_number(i64::from(row.width));
     }
 }
-unsafe fn as_string(h: &MbyteHost, value: *const Value, buf: *mut u8) -> *const u8 {
-    unsafe {
-        let s = value_string(&*h.values(), value, buf);
-        if s.is_null() {
-            (*h.values()).empty()
-        } else {
-            s
+/// Pure Safe Rust validation error for `setcellwidths()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum CellWidthError {
+    EndBeforeStart(i64),
+    InvalidWidth(i64),
+    BelowAscii,
+    Overlap(i64),
+}
+
+impl CellWidthError {
+    pub(super) fn to_code_and_arg(self) -> (i32, i64) {
+        match self {
+            Self::EndBeforeStart(index) => (3, index),
+            Self::InvalidWidth(index) => (4, index),
+            Self::BelowAscii => (5, 0),
+            Self::Overlap(first) => (6, first),
         }
     }
 }
-unsafe fn f_iconv(h: &MbyteHost, args: *mut Value, ret: *mut Value, _data: *mut c_void) {
-    unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        let mut string_buf = [0u8; 65];
-        let text = as_string(h, args, string_buf.as_mut_ptr());
-        let mut from_buf = [0u8; 65];
-        let from = enc_canonize(
-            h,
-            skip_encoding(as_string(h, args.add(1), from_buf.as_mut_ptr()).cast_mut()),
+
+/// Pure Safe Rust validation of a single `[start, end, width]` cellwidth row.
+pub(super) fn validate_cellwidth_row(
+    start: i64,
+    end: i64,
+    width: i64,
+    index: i64,
+) -> Result<unicode::CellInterval, CellWidthError> {
+    if start < 128 {
+        return Err(CellWidthError::BelowAscii);
+    }
+    if end < start {
+        return Err(CellWidthError::EndBeforeStart(index));
+    }
+    if !(1..=2).contains(&width) {
+        return Err(CellWidthError::InvalidWidth(index));
+    }
+    Ok(unicode::CellInterval {
+        first: start,
+        last: end,
+        width: width as i8,
+    })
+}
+
+/// Pure Safe Rust sort and overlap check for `setcellwidths()` intervals.
+pub(super) fn sort_and_verify_cellwidths(
+    rows: &mut [unicode::CellInterval],
+) -> Result<(), CellWidthError> {
+    rows.sort_unstable_by_key(|r| r.first);
+    for pair in rows.windows(2) {
+        if pair[1].first <= pair[0].last {
+            return Err(CellWidthError::Overlap(pair[1].first));
+        }
+    }
+    Ok(())
+}
+
+fn lowercase(character: i32) -> bool {
+    mb_toupper(character) != character
+}
+fn uppercase(character: i32) -> bool {
+    mb_tolower(character) != character
+}
+fn alphabetic(character: i32) -> bool {
+    lowercase(character) || uppercase(character)
+}
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_islower(character: i32) -> bool {
+    lowercase(character)
+}
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_isupper(character: i32) -> bool {
+    uppercase(character)
+}
+#[allow(non_snake_case)]
+pub extern "C" fn reovim_mb_isalpha(character: i32) -> bool {
+    alphabetic(character)
+}
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all as changed_windows;
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CellWidthError, find_illegal_utf8_offset, format_utf8_hex_bytes, normalize_locale_encoding,
+        sort_and_verify_cellwidths, validate_cellwidth_row,
+    };
+
+    #[test]
+    fn normalize_locale_encoding_handles_euc_and_codeset_suffix() {
+        let euc = normalize_locale_encoding(b"ja_JP.euc", |b| b.is_ascii_alphanumeric());
+        let euc_str = core::ffi::CStr::from_bytes_until_nul(&euc)
+            .unwrap()
+            .to_bytes();
+        assert_eq!(euc_str, b"euc-jp");
+
+        let utf8 = normalize_locale_encoding(b"en_US.UTF_8@euro", |b| b.is_ascii_alphanumeric());
+        let utf8_str = core::ffi::CStr::from_bytes_until_nul(&utf8)
+            .unwrap()
+            .to_bytes();
+        assert_eq!(utf8_str, b"utf-8");
+
+        let plain = normalize_locale_encoding(b"UTF_8", |b| b.is_ascii_alphanumeric());
+        let plain_str = core::ffi::CStr::from_bytes_until_nul(&plain)
+            .unwrap()
+            .to_bytes();
+        assert_eq!(plain_str, b"utf-8");
+    }
+
+    #[test]
+    fn format_utf8_hex_bytes_formats_clusters_newlines_and_truncates() {
+        assert_eq!(format_utf8_hex_bytes(b"A", |_| 1, 100), b"41 ");
+        assert_eq!(format_utf8_hex_bytes(b"\n", |_| 1, 100), b"00 ");
+        // 'e' + U+0301 (0xcc 0x81)
+        let cluster = [b'e', 0xcc, 0x81];
+        assert_eq!(
+            format_utf8_hex_bytes(&cluster, |i| if i == 0 { 1 } else { 2 }, 100),
+            b"65 + cc 81 "
         );
-        let mut to_buf = [0u8; 65];
-        let to = enc_canonize(
-            h,
-            skip_encoding(as_string(h, args.add(2), to_buf.as_mut_ptr()).cast_mut()),
+        // Truncates once length exceeds max_len.
+        assert_eq!(
+            format_utf8_hex_bytes(&cluster, |i| if i == 0 { 1 } else { 2 }, 3),
+            b"65 + cc "
         );
-        let mut conv = Conversion {
-            kind: 0,
-            factor: 0,
-            fd: ptr::null_mut(),
-            fail: false,
-        };
-        convert_setup_ext(h, &mut conv, from, true, to, true);
-        (*ret).data.string = if conv.kind == 0 {
-            duplicate(h, text)
-        } else {
-            string_convert_ext(h, &conv, text.cast_mut(), ptr::null_mut(), ptr::null_mut())
-        };
-        convert_setup_ext(h, &mut conv, ptr::null_mut(), true, ptr::null_mut(), true);
-        crate::allocation::xfree(from.cast());
-        crate::allocation::xfree(to.cast());
     }
-}
-unsafe fn cursor(h: &MbyteHost) -> *mut Position {
-    unsafe {
-        (*h.current_win())
-            .cast::<u8>()
-            .add(h.window_cursor())
-            .cast()
-    }
-}
-unsafe fn utf_find_illegal(h: &MbyteHost) {
-    unsafe {
-        let saved = ptr::read(cursor(h));
-        let mut conv = Conversion {
-            kind: 0,
-            factor: 0,
-            fd: ptr::null_mut(),
-            fail: false,
-        };
-        let curbuf = (&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
-        let buffer = *curbuf;
-        let encoding = *buffer
-            .cast::<u8>()
-            .add(h.buffer_encoding())
-            .cast::<*mut u8>();
-        if enc_canon_props(h, encoding) & 1 != 0 {
-            let p_enc = *(&raw const crate::startup::globals_retired::p_enc).cast::<*mut u8>();
-            convert_setup_ext(h, &mut conv, p_enc, true, encoding, true);
-        }
-        let mut allocated: *mut u8 = ptr::null_mut();
-        (*cursor(h)).extra = 0;
-        'scan: {
-            loop {
-                let mut text = h.cursor_text();
-                if conv.kind != 0 {
-                    crate::allocation::xfree(allocated.cast());
-                    allocated =
-                        string_convert_ext(h, &conv, text, ptr::null_mut(), ptr::null_mut());
-                    if allocated.is_null() {
-                        break;
-                    }
-                    text = allocated;
-                }
-                while *text != 0 {
-                    let (n, c) = utf8::decode_with_length(text);
-                    let encoded = crate::text_unicode::reovim_text_charlen(c) as usize;
-                    if *text >= 128 && (n == 1 || encoded != n) {
-                        if conv.kind == 0 {
-                            (*cursor(h)).col += text.offset_from(h.cursor_text()) as i32;
-                        } else {
-                            let mut remaining = text.offset_from(allocated) as i32;
-                            let mut original = h.cursor_text();
-                            while *original != 0 && remaining > 0 {
-                                remaining -= 1;
-                                let n = utf8::reovim_utf_ptr2len(original);
-                                original = original.add(n as usize);
-                                (*cursor(h)).col += n;
-                            }
-                        }
-                        break 'scan;
-                    }
-                    text = text.add(n);
-                }
-                if (*cursor(h)).line == *(*curbuf).cast::<u8>().add(h.buffer_lines()).cast::<i32>()
-                {
-                    break;
-                }
-                (*cursor(h)).line += 1;
-                (*cursor(h)).col = 0;
-            }
-            ptr::write(cursor(h), saved);
-            h.beep();
-        }
-        crate::allocation::xfree(allocated.cast());
-        convert_setup_ext(h, &mut conv, ptr::null_mut(), true, ptr::null_mut(), true);
-    }
-}
-export!(reovim_my_iconv_open, my_iconv_open, (to: *mut u8, from: *mut u8) -> *mut c_void);
-export!(reovim_convert_setup_ext, convert_setup_ext, (conv: *mut Conversion, from: *mut u8, from_unicode: bool, to: *mut u8, to_unicode: bool) -> i32);
-export!(reovim_iconv_string, iconv_string, (conv: *const Conversion, text: *const u8, len: usize, unconverted: *mut usize, converted: *mut usize) -> *mut u8);
-export!(reovim_string_convert_ext, string_convert_ext, (conv: *const Conversion, text: *mut u8, len: *mut usize, unconverted: *mut usize) -> *mut u8);
-export!(reovim_f_iconv, f_iconv, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
-export!(reovim_utf_find_illegal, utf_find_illegal, () -> ());
 
-unsafe fn f_getcellwidths(h: &MbyteHost, _args: *mut Value, ret: *mut Value, _data: *mut c_void) {
-    unsafe {
-        let v = &*h.values();
-        list_alloc_ret(v, ret, *h.widths_len() as isize);
-        for i in 0..*h.widths_len() {
-            let row = (*h.widths()).add(i);
-            let list = list_alloc(v, 3);
-            list_append_number(v, list, (*row).first);
-            list_append_number(v, list, (*row).last);
-            list_append_number(v, list, (*row).width as i64);
-            list_append_list(v, (*ret).data.list, list);
-        }
-    }
-}
-unsafe fn f_setcellwidths(h: &MbyteHost, args: *mut Value, _ret: *mut Value, _data: *mut c_void) {
-    unsafe {
-        if (*args).kind != LIST || (*args).data.list.is_null() {
-            h.width_error(0, 0);
-            return;
-        }
-        let list = (*args).data.list;
-        let len = (*list).len as usize;
-        let mut rows = Vec::<*mut List>::with_capacity(len);
-        let mut item = (*list).first;
-        let mut index = 0;
-        while !item.is_null() {
-            let value = &raw const (*item).value;
-            if (*value).kind != LIST || (*value).data.list.is_null() {
-                h.width_error(1, index);
-                return;
-            }
-            let row = (*value).data.list;
-            rows.push(row);
-            let mut number = (*row).first;
-            let mut count = 0;
-            let mut start = 0;
-            while !number.is_null() {
-                if (*number).value.kind != NUMBER {
-                    break;
-                }
-                let n = (*number).value.data.number;
-                if count == 0 {
-                    start = n;
-                    if n < 128 {
-                        h.width_error(5, 0);
-                        return;
-                    }
-                } else if count == 1 && n < start {
-                    h.width_error(3, index);
-                    return;
-                } else if count == 2 && !(1..=2).contains(&n) {
-                    h.width_error(4, index);
-                    return;
-                }
-                number = (*number).next;
-                count += 1;
-            }
-            if count != 3 {
-                h.width_error(2, index);
-                return;
-            }
-            index += 1;
-            item = (*item).next;
-        }
-        fn cmp_cellwidth_row(a: &*mut u8, b: &*mut u8) -> core::cmp::Ordering {
-            // SAFETY: Both pointers are valid `*mut List` entries with initialized `first` items.
-            unsafe {
-                let ka = (*(*a.cast::<List>()).first).value.data.number;
-                let kb = (*(*b.cast::<List>()).first).value.data.number;
-                ka.cmp(&kb)
-            }
-        }
-        // SAFETY: `*mut List` and `*mut u8` have identical pointer layout; sharing the
-        // `fn(&*mut u8, &*mut u8)` comparator avoids a dedicated `core::slice::sort` instantiation.
-        let raw_rows =
-            core::slice::from_raw_parts_mut(rows.as_mut_ptr().cast::<*mut u8>(), rows.len());
-        let cmp: fn(&*mut u8, &*mut u8) -> core::cmp::Ordering = cmp_cellwidth_row;
-        raw_rows.sort_unstable_by(cmp);
-        let _v = &*h.values();
-        let table = if len == 0 {
-            ptr::null_mut()
-        } else {
-            crate::allocation::xmalloc(len * core::mem::size_of::<unicode::CellInterval>())
-                .cast::<unicode::CellInterval>()
-        };
-        for (i, row) in rows.iter().enumerate() {
-            let first = (**row).first;
-            let n = (*first).value.data.number;
-            if i > 0 && n <= (*table.add(i - 1)).last {
-                h.width_error(6, n);
-                crate::allocation::xfree(table.cast());
-                return;
-            }
-            (*table.add(i)).first = n;
-            let last = (*first).next;
-            (*table.add(i)).last = (*last).value.data.number;
-            (*table.add(i)).width = (*(*last).next).value.data.number as i8;
-        }
-        drop(rows);
-        let old = *h.widths();
-        let old_len = *h.widths_len();
-        *h.widths() = table;
-        *h.widths_len() = len;
-        let error = h.check_options();
-        if !error.is_null() {
-            (crate::value::typval_retired::reovim_value_message)(error);
-            *h.widths() = old;
-            *h.widths_len() = old_len;
-            crate::allocation::xfree(table.cast());
-            return;
-        }
-        crate::allocation::xfree(old.cast());
-        h.changed_windows();
-        h.redraw();
-    }
-}
-export!(reovim_f_getcellwidths, f_getcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
-export!(reovim_f_setcellwidths, f_setcellwidths, (args: *mut Value, ret: *mut Value, data: *mut c_void) -> ());
+    #[test]
+    fn cellwidth_validation_sorting_and_overlap_detection() {
+        assert_eq!(
+            validate_cellwidth_row(0x7f, 0x80, 2, 0).err(),
+            Some(CellWidthError::BelowAscii)
+        );
+        assert_eq!(
+            validate_cellwidth_row(0x200, 0x1ff, 2, 3).err(),
+            Some(CellWidthError::EndBeforeStart(3))
+        );
+        assert_eq!(
+            validate_cellwidth_row(0x200, 0x210, 3, 4).err(),
+            Some(CellWidthError::InvalidWidth(4))
+        );
 
-unsafe fn encoding_name(h: &MbyteHost, index: i32) -> *mut u8 {
-    unsafe {
-        if index >= h.encodings_len() as i32 {
-            ptr::null_mut()
-        } else {
-            (*h.encodings().add(index as usize)).name.cast_mut()
-        }
+        let mut rows = vec![
+            validate_cellwidth_row(0x300, 0x310, 2, 0).unwrap(),
+            validate_cellwidth_row(0x100, 0x1ff, 1, 1).unwrap(),
+        ];
+        assert_eq!(sort_and_verify_cellwidths(&mut rows), Ok(()));
+        assert_eq!((rows[0].first, rows[1].first), (0x100, 0x300));
+
+        let mut overlapping = vec![
+            validate_cellwidth_row(0x100, 0x200, 2, 0).unwrap(),
+            validate_cellwidth_row(0x200, 0x250, 1, 1).unwrap(),
+        ];
+        assert_eq!(
+            sort_and_verify_cellwidths(&mut overlapping),
+            Err(CellWidthError::Overlap(0x200))
+        );
     }
-}
-export!(reovim_get_encoding_name,encoding_name,(index:i32)->*mut u8);
-unsafe fn previous_pointer(h: &MbyteHost, base: *mut u8, text: *mut u8) -> *mut u8 {
-    unsafe {
-        if text > base {
-            text.sub(utf_head_off(h, base, text.sub(1)) as usize + 1)
-        } else {
-            text
-        }
-    }
-}
-export!(reovim_mb_prevptr,previous_pointer,(base:*mut u8,text:*mut u8)->*mut u8);
-unsafe fn lowercase(h: &MbyteHost, character: i32) -> bool {
-    unsafe { mb_toupper(h, character) != character }
-}
-unsafe fn uppercase(h: &MbyteHost, character: i32) -> bool {
-    unsafe { mb_tolower(h, character) != character }
-}
-unsafe fn alphabetic(h: &MbyteHost, character: i32) -> bool {
-    unsafe { lowercase(h, character) || uppercase(h, character) }
-}
-export!(reovim_mb_islower,lowercase,(character:i32)->bool);
-export!(reovim_mb_isupper,uppercase,(character:i32)->bool);
-export!(reovim_mb_isalpha,alphabetic,(character:i32)->bool);
-/// # Safety
-/// The comparator's two slots address nonempty lists with numeric first items.
-pub unsafe extern "C" fn reovim_tv_nr_compare(left: *const c_void, right: *const c_void) -> i32 {
-    unsafe {
-        let a = (*(**left.cast::<*const List>()).first).value.data.number;
-        let b = (*(**right.cast::<*const List>()).first).value.data.number;
-        if a == b {
-            0
-        } else if a > b {
-            1
-        } else {
-            -1
-        }
-    }
-}
 
-pub type WideToBytes = unsafe extern "C" fn(*const u16, i32, *mut u8, i32) -> i32;
-pub type BytesToWide = unsafe extern "C" fn(*const u8, i32, *mut u16, i32) -> i32;
-pub type ConversionError = unsafe extern "C" fn() -> i32;
-/// # Safety
-/// Native UTF-16 input, OS conversion service and allocation ownership are valid.
-pub unsafe extern "C" fn reovim_utf16_to_utf8(
-    input: *const u16,
-    length: i32,
-    output: *mut *mut u8,
-    convert: WideToBytes,
-    error: ConversionError,
-    host: *const crate::allocation::AllocationHost,
-) -> i32 {
-    unsafe {
-        let count = convert(input, length, ptr::null_mut(), 0);
-        if count == 0 {
-            *output = ptr::null_mut();
-            return error();
-        }
-        *output = crate::allocation::reovim_xmalloc(count as usize + 1, host).cast();
-        let actual = convert(input, length, *output, count);
-        if actual == 0 {
-            crate::allocation::reovim_xfree((*output).cast(), host);
-            *output = ptr::null_mut();
-            return error();
-        }
-        *(*output).add(actual as usize) = 0;
-        0
-    }
-}
-/// # Safety
-/// Native byte input, Windows conversion service and allocation ownership are valid.
-pub unsafe extern "C" fn reovim_utf8_to_utf16(
-    input: *const u8,
-    length: i32,
-    output: *mut *mut u16,
-    convert: BytesToWide,
-    error: ConversionError,
-    host: *const crate::allocation::AllocationHost,
-) -> i32 {
-    unsafe {
-        let count = convert(input, length, ptr::null_mut(), 0);
-        if count == 0 {
-            *output = ptr::null_mut();
-            return error();
-        }
-        *output = crate::allocation::reovim_xmalloc(
-            core::mem::size_of::<u16>() * (count as usize + 1),
-            host,
-        )
-        .cast();
-        let actual = convert(input, length, *output, count);
-        if actual == 0 {
-            crate::allocation::reovim_xfree((*output).cast(), host);
-            *output = ptr::null_mut();
-            return error();
-        }
-        *(*output).add(actual as usize) = 0;
-        0
-    }
-}
-
-#[cfg(windows)]
-#[link(name = "kernel32")]
-unsafe extern "system" {
-    fn MultiByteToWideChar(
-        code_page: u32,
-        flags: u32,
-        multi_byte_str: *const u8,
-        cb_multi_byte: i32,
-        wide_char_str: *mut u16,
-        cch_wide_char: i32,
-    ) -> i32;
-    fn WideCharToMultiByte(
-        code_page: u32,
-        flags: u32,
-        wide_char_str: *const u16,
-        cch_wide_char: i32,
-        multi_byte_str: *mut u8,
-        cb_multi_byte: i32,
-        default_char: *const u8,
-        used_default_char: *mut i32,
-    ) -> i32;
-    fn GetLastError() -> u32;
-}
-
-#[cfg(windows)]
-const CP_UTF8: u32 = 65001;
-
-#[cfg(windows)]
-unsafe extern "C" fn windows_wide_to_bytes(
-    input: *const u16,
-    length: i32,
-    output: *mut u8,
-    capacity: i32,
-) -> i32 {
-    unsafe {
-        WideCharToMultiByte(
-            CP_UTF8,
-            0,
-            input,
-            length,
-            output,
-            capacity,
-            ptr::null(),
-            ptr::null_mut(),
-        )
-    }
-}
-
-#[cfg(windows)]
-unsafe extern "C" fn windows_bytes_to_wide(
-    input: *const u8,
-    length: i32,
-    output: *mut u16,
-    capacity: i32,
-) -> i32 {
-    unsafe { MultiByteToWideChar(CP_UTF8, 0, input, length, output, capacity) }
-}
-
-#[cfg(windows)]
-unsafe extern "C" fn windows_conversion_error() -> i32 {
-    unsafe { crate::filesystem::translate_sys_error(GetLastError() as i32) }
-}
-
-#[cfg(windows)]
-pub(crate) unsafe fn utf16_to_utf8(input: *const u16, length: i32, output: *mut *mut u8) -> i32 {
-    unsafe {
-        reovim_utf16_to_utf8(
-            input,
-            length,
-            output,
-            windows_wide_to_bytes,
-            windows_conversion_error,
-            crate::allocation::host(),
-        )
-    }
-}
-
-#[cfg(windows)]
-pub(crate) unsafe fn utf8_to_utf16(input: *const u8, length: i32, output: *mut *mut u16) -> i32 {
-    unsafe {
-        reovim_utf8_to_utf16(
-            input,
-            length,
-            output,
-            windows_bytes_to_wide,
-            windows_conversion_error,
-            crate::allocation::host(),
-        )
-    }
-}
-/// # Safety
-/// Both strings and native comparison/decomposition callbacks are valid.
-pub unsafe extern "C" fn reovim_mb_strcmp_ic(
-    ignore_case: bool,
-    left: *const u8,
-    right: *const u8,
-    flags: i32,
-    decompose: crate::text_unicode::Decompose,
-    compare: unsafe extern "C" fn(*const u8, *const u8) -> i32,
-) -> i32 {
-    unsafe {
-        if ignore_case {
-            crate::text_unicode::reovim_text_utf_compare(
-                left,
-                right,
-                i32::MAX as usize,
-                i32::MAX as usize,
-                flags,
-                decompose,
-            )
-        } else {
-            compare(left, right)
-        }
-    }
-}
-
-impl MbyteHost {
-    #[inline]
-    pub(crate) unsafe fn cursor_text(&self) -> *mut u8 {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_get_cursor_pos_ptr() }
-    }
-    #[inline]
-    pub(crate) unsafe fn changed_windows(&self) {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_window_setting_all() }
-    }
-}
-
-pub unsafe fn convert_setup(conv: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
-    unsafe { reovim_convert_setup_ext(conv, from, true, to, true, crate::host_tables::mbyte()) }
-}
-
-pub unsafe fn string_convert(conv: *const Conversion, text: *mut u8, len: *mut usize) -> *mut u8 {
-    unsafe {
-        reovim_string_convert_ext(
-            conv,
-            text,
-            len,
-            core::ptr::null_mut(),
-            crate::host_tables::mbyte(),
-        )
-    }
-}
-
-pub mod direct {
-    use super::{c_void, reovim_mb_check_adjust_col};
-
-    pub unsafe fn mb_check_adjust_col(window: *mut c_void) {
-        unsafe { reovim_mb_check_adjust_col(window, crate::host_tables::mbyte()) }
+    #[test]
+    fn find_illegal_utf8_offset_works() {
+        assert_eq!(find_illegal_utf8_offset(b"hello world"), None);
+        assert_eq!(find_illegal_utf8_offset("한글 é".as_bytes()), None);
+        assert_eq!(find_illegal_utf8_offset(b"abc\xffdef"), Some(3));
+        assert_eq!(find_illegal_utf8_offset(b"\xc0\xaf"), Some(0));
     }
 }

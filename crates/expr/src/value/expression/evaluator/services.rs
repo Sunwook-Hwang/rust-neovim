@@ -1,36 +1,124 @@
 //! Dialog and library builtin argument control leaves platform calls at the host boundary.
 use super::*;
-const DIALOG_TYPES: [i32; 5] = [0, 1, 4, 3, 2];
-macro_rules! service {
- ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Native values and platform services follow pinned builtin argument contracts.
-  pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
- };
+
+pub fn reovim_f_confirm(args: &mut [Value], ret: &mut Value) {
+    let mut msgbuf = [0u8; 65];
+    let mut buttonbuf = [0u8; 65];
+    let mut typebuf = [0u8; 65];
+    let mut default = 1;
+    let mut error = false;
+
+    let msg_cstr = safe_tv::get_string_buf(&args[0], &mut msgbuf);
+    if msg_cstr.is_none() {
+        error = true;
+    }
+    let mut btn_cstr = None;
+    if let Some(arg1) = args.get(1) {
+        btn_cstr = safe_tv::get_string_buf(arg1, &mut buttonbuf);
+        if btn_cstr.is_none() {
+            error = true;
+        }
+        if let Some(arg2) = args.get(2) {
+            let (val, err) = safe_tv::get_number_checked(arg2);
+            default = val as i32;
+            if err {
+                error = true;
+            }
+            if let Some(arg3) = args.get(3)
+                && safe_tv::get_string_buf(arg3, &mut typebuf).is_none()
+            {
+                // The type picks an icon in a GUI; the message grid has none.
+                error = true;
+            }
+        }
+    }
+    if btn_cstr.is_none_or(|b| b.to_bytes().is_empty()) {
+        btn_cstr = Some(c"&Ok");
+    }
+    if !error {
+        let choice = services_funcs_retired::service_dialog(msg_cstr, btn_cstr, default);
+        ValueMut::from_value(ret).set_number(i64::from(choice));
+    }
 }
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LibcallOutput {
+    String,
+    Number,
 }
-service!(f_confirm,reovim_f_confirm,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values();let mut msgbuf=[0u8;65];let mut buttonbuf=[0u8;65];let mut typebuf=[0u8;65];let mut buttons=ptr::null();let mut default=1;let mut kind=DIALOG_TYPES[0];let mut error=false;let message=crate::value::reovim_tv_get_string_buf_chk(v,args,msgbuf.as_mut_ptr());if message.is_null(){error=true;}
-  if (*args.add(1)).kind!=UNKNOWN{buttons=crate::value::reovim_tv_get_string_buf_chk(v,args.add(1),buttonbuf.as_mut_ptr());if buttons.is_null(){error=true;}
-if (*args.add(2)).kind!=UNKNOWN{default=crate::value::reovim_tv_get_number_chk(v,args.add(2),&mut error) as i32;if (*args.add(3)).kind!=UNKNOWN{let type_string=crate::value::reovim_tv_get_string_buf_chk(v,args.add(3),typebuf.as_mut_ptr());if type_string.is_null(){error=true;}else{kind=match (*type_string).to_ascii_uppercase(){b'E'=>DIALOG_TYPES[1],b'Q'=>DIALOG_TYPES[2],b'I'=>DIALOG_TYPES[3],b'W'=>DIALOG_TYPES[4],b'G'=>DIALOG_TYPES[0],_=>kind};}}}}
-  if buttons.is_null() || *buttons==0{buttons=crate::value::typval_retired::reovim_value_translate(c"&Ok".as_ptr().cast());}
-if !error{(*ret).data.number=i64::from(services_funcs_retired::reovim_service_dialog(kind,message,buttons,default));}
- }
-});
-service!(libcall_common,reovim_libcall_common,(h,args:*mut Value,ret:*mut Value,output_kind:i32)->(),{
- unsafe{let _v=values();(*ret).kind=output_kind;if output_kind!=NUMBER{(*ret).data.string=ptr::null_mut();}
-if vars::retired::reovim_evaluator_host.secure(){return;}
-if (*args).kind!=STRING || (*args.add(1)).kind!=STRING{return;}
-  let library=(*args).data.string;let function=(*args.add(1)).data.string;let string=if (*args.add(2)).kind==STRING{(*args.add(2)).data.string}else{ptr::null_mut()};let input=(*args.add(2)).data.number as i32;let output=if output_kind==STRING{ptr::addr_of_mut!((*ret).data.string)}else{ptr::null_mut()};let mut number=0;
-  if !funcs_retired::native::os_libcall(library,function,string,input,output,&mut number){(crate::value::typval_retired::reovim_value_string_error)(c"E364: Library call failed for \"%s()\"".as_ptr().cast(),function);return;}
-if output_kind==NUMBER{(*ret).data.number=i64::from(number);}
- }
-});
-service!(f_libcall,reovim_f_libcall,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{libcall_common(args,ret,STRING)}});
-service!(f_libcallnr,reovim_f_libcallnr,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{libcall_common(args,ret,NUMBER)}});
+
+#[inline]
+fn libcall_int_arg(arg: &Value) -> i32 {
+    match arg.scalar_snapshot() {
+        Some(crate::value::ScalarSnapshot::Number(n)) => n as i32,
+        Some(crate::value::ScalarSnapshot::Bool(b)) => b,
+        _ => 0,
+    }
+}
+
+fn libcall_common(args: &[Value], ret: &mut Value, output_kind: LibcallOutput) {
+    let mut ret_mut = ValueMut::from_value(ret);
+    match output_kind {
+        LibcallOutput::Number => ret_mut.set_number(0),
+        LibcallOutput::String => ret_mut.set_empty_string(),
+    }
+    if safe_tv::is_secure() {
+        return;
+    }
+    let arg0 = TypvalRef::from_ref(&args[0]);
+    let arg1 = TypvalRef::from_ref(&args[1]);
+    if arg0.kind() != reovim_features::safe_facade::TypvalKind::String
+        || arg1.kind() != reovim_features::safe_facade::TypvalKind::String
+    {
+        return;
+    }
+    let library = args[0].as_text();
+    let function = args[1].as_text();
+    let string = (args[2].kind() == crate::value::STRING)
+        .then(|| args[2].as_text())
+        .flatten();
+    let input = libcall_int_arg(&args[2]);
+    let want_string = matches!(output_kind, LibcallOutput::String);
+    let Some(result) =
+        funcs_retired::native::os_libcall(library, function, string, input, want_string)
+    else {
+        safe_tv::emit_string_error(
+            c"E364: Library call failed for \"%s()\"",
+            safe_tv::get_string(&args[1]),
+        );
+        return;
+    };
+    match result {
+        crate::os_libcall::LibcallValue::Number(number) => ret_mut.set_number(i64::from(number)),
+        crate::os_libcall::LibcallValue::String(out_str) => {
+            ret_mut.set_owned_string(out_str);
+        }
+    }
+}
+
+pub fn reovim_f_libcall(args: &mut [Value], ret: &mut Value) {
+    libcall_common(args, ret, LibcallOutput::String);
+}
+
+pub fn reovim_f_libcallnr(args: &mut [Value], ret: &mut Value) {
+    libcall_common(args, ret, LibcallOutput::Number);
+}
 
 #[path = "services_funcs_retired.rs"]
 pub(crate) mod services_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{Value, libcall_int_arg};
+    use crate::value::ScalarSnapshot;
+
+    #[test]
+    fn libcall_int_arg_extracts_number_and_bool_scalars() {
+        let num = Value::from_scalar(ScalarSnapshot::Number(42), 0);
+        let bool_true = Value::from_scalar(ScalarSnapshot::Bool(1), 0);
+        let flt = Value::from_scalar(ScalarSnapshot::Float(3.5), 0);
+        assert_eq!(libcall_int_arg(&num), 42);
+        assert_eq!(libcall_int_arg(&bool_true), 1);
+        assert_eq!(libcall_int_arg(&flt), 0);
+    }
+}

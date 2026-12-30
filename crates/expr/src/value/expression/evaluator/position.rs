@@ -1,160 +1,285 @@
 //! Vim position conversion shares Rust list and Unicode traversal.
 use super::retired::hosts;
 use super::*;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_place;
+use reovim_state::typed_refs::{Field, LiveBuffer, LiveWindow, win};
 pub type PositionHost = u8;
-/// `offsetof(win_T, w_buffer)`, `w_cursor`, `w_topline`, `w_botline`;
-/// `offsetof(buf_T, b_ml.ml_line_count)`
-pub(super) const OFFSETS: [usize; 5] = [8, 136, 364, 608, 8];
-/// `offsetof(fmark_T, fnum)`
-const MARK_NUMBER: usize = 12;
 
-unsafe fn characters(buffer: *mut u8, line: i32) -> i32 {
-    unsafe {
-        let _e = &*(*crate::host_tables::evaluator()).expression();
-        crate::text_unicode::reovim_text_clusters(
-            crate::storage::memline::native::ml_get_buf(buffer.cast(), line),
-            0,
-            false,
-            hosts::utf8proc_grapheme_break_stateful,
-            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-                && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
-        )
+#[inline]
+fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
+    reovim_base::grapheme::cluster_len(bytes, arabic).max(usize::from(!bytes.is_empty()))
+}
+
+fn count_clusters_bytes(bytes: &[u8], arabic: bool) -> i32 {
+    let mut offset = if bytes.len() >= 8 && bytes[..8].iter().all(|&b| b < 128) {
+        // A following combining character may attach to the last ASCII base.
+        reovim_base::text_unicode::ascii_run_bytes(bytes) - 1
+    } else {
+        0
+    };
+    let mut count = offset as i32;
+    while let Some(rest) = bytes.get(offset..).filter(|r| !r.is_empty()) {
+        offset += cluster_len_bytes(rest, arabic);
+        count = count.wrapping_add(1);
+    }
+    count
+}
+
+fn characters(buffer: LiveBuffer<'_>, line: i32) -> i32 {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::storage::memline::with_buf_line(buffer, line, |bytes| {
+        count_clusters_bytes(bytes, arabic)
+    })
+}
+
+fn line_length(buffer: LiveBuffer<'_>, line: i32, charcol: bool) -> i32 {
+    if charcol {
+        characters(buffer, line)
+    } else {
+        crate::storage::memline::buf_line_len(buffer, line)
     }
 }
-/// # Safety
-/// Native window/mark layouts and persistent position storage obey var2fpos.
-pub unsafe extern "C" fn reovim_var2fpos(
-    _host: *const PositionHost,
-    tv: *const Value,
+
+fn byteidx_to_charidx_buf(buffer: LiveBuffer<'_>, line: i32, byte_col: i32) -> i32 {
+    if !buffer.is_loaded() {
+        return -1;
+    }
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let clamped_line = line.min(buffer.line_count());
+    crate::storage::memline::with_buf_line(buffer, clamped_line, |bytes| {
+        parser::byteidx_to_charidx_bytes(bytes, byte_col, |rest| cluster_len_bytes(rest, arabic))
+    })
+}
+
+#[inline]
+fn from_base_pos(pos: reovim_base::Position) -> Position {
+    Position {
+        line: pos.line,
+        column: pos.col,
+        added: pos.extra,
+    }
+}
+
+#[inline]
+fn window_cursor_pos(win: LiveWindow<'_>) -> Position {
+    from_base_pos(win.read(win::CURSOR))
+}
+
+#[inline]
+fn finalize_charcol(mut pos: Position, charcol: bool, buf: LiveBuffer<'_>) -> Position {
+    if charcol {
+        pos.column = byteidx_to_charidx_buf(buf, pos.line, pos.column);
+    }
+    pos
+}
+
+fn var2fpos_list(tv: &Value, buf: LiveBuffer<'_>, charcol: bool) -> Option<Position> {
+    let values = safe_tv::list_values(tv);
+    let mut iter = values.iter();
+    let line = TypvalRef::from_ref(iter.next()?).get_number_checked()? as i32;
+    if line <= 0 || line > buf.line_count() {
+        return None;
+    }
+    let item1_ref = TypvalRef::from_ref(iter.next()?);
+    let mut col = item1_ref.get_number_checked()? as i32;
+    let length = line_length(buf, line, charcol);
+    if item1_ref.is_dollar_string() {
+        col = length + 1;
+    }
+    if col == 0 || col > length + 1 {
+        return None;
+    }
+    let added = iter
+        .next()
+        .and_then(|item2| TypvalRef::from_ref(item2).get_number_checked())
+        .unwrap_or(0) as i32;
+    Some(Position {
+        line,
+        column: col.wrapping_sub(1),
+        added,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NamePosTarget {
+    Cursor,
+    Visual,
+    Mark { name: i32, write_fnum: bool },
+    WindowTop,
+    WindowBottom,
+    LastLine,
+    LineEnd,
+}
+
+fn parse_name_target(name: &[u8], dollar: bool) -> Option<NamePosTarget> {
+    if name.starts_with(b".") {
+        Some(NamePosTarget::Cursor)
+    } else if name == b"v" {
+        Some(NamePosTarget::Visual)
+    } else if let Some(&mark_byte) = name.strip_prefix(b"'").and_then(|rest| rest.first()) {
+        Some(NamePosTarget::Mark {
+            name: i32::from(mark_byte),
+            write_fnum: mark_byte.is_ascii_uppercase() || mark_byte.is_ascii_digit(),
+        })
+    } else if name == b"'" {
+        Some(NamePosTarget::Mark {
+            name: 0,
+            write_fnum: false,
+        })
+    } else {
+        match name {
+            [b'w', b'0', ..] if dollar => Some(NamePosTarget::WindowTop),
+            [b'w', b'$', ..] if dollar => Some(NamePosTarget::WindowBottom),
+            [b'$', ..] => Some(if dollar {
+                NamePosTarget::LastLine
+            } else {
+                NamePosTarget::LineEnd
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The position that a value names (`"."`, `"'a"`, `[lnum, col]`...) in the buffer of `window`, and
+/// the number of its file if it is a global mark. `dollar` as in `line()`: `"$"` is the last line.
+pub(crate) fn var2fpos(
+    tv: &Value,
     dollar: bool,
-    number: *mut i32,
     charcol: bool,
-    window: *mut u8,
-) -> *mut Position {
-    unsafe {
-        let ev = crate::host_tables::evaluator();
-        let v = &crate::value::typval_retired::reovim_value_host;
-        let pos = (&raw mut hosts::reovim_position_result).cast::<Position>();
-        let buffer = *window.add(OFFSETS[0]).cast::<*mut u8>();
-        if (*tv).kind == LIST {
-            let list = (*tv).data.list;
-            if list.is_null() {
-                return ptr::null_mut();
-            }
-            let mut error = false;
-            (*pos).line = crate::value::reovim_tv_list_find_nr(v, list, 0, &mut error) as i32;
-            if error || (*pos).line <= 0 || (*pos).line > *buffer.add(OFFSETS[4]).cast::<i32>() {
-                return ptr::null_mut();
-            }
-            (*pos).column = crate::value::reovim_tv_list_find_nr(v, list, 1, &mut error) as i32;
-            if error {
-                return ptr::null_mut();
-            }
-            let length = if charcol {
-                characters(buffer, (*pos).line)
+    window: LiveWindow<'_>,
+) -> Option<(Position, Option<i32>)> {
+    let buffer = window.buffer()?;
+    if tv.kind() == LIST {
+        return var2fpos_list(tv, buffer, charcol).map(|position| (position, None));
+    }
+    let mut number_text = [0u8; 65];
+    let name = safe_tv::get_string_buf(tv, &mut number_text)?;
+    let position = match parse_name_target(name.to_bytes(), dollar)? {
+        NamePosTarget::Cursor => named_position(window_cursor_pos(window), charcol, buffer)?,
+        NamePosTarget::Visual => {
+            let visual_here = reovim_base::editor_globals::visual_active()
+                && crate::value::window::host::curwin_live() == Some(window);
+            let position = if visual_here {
+                from_base_pos(reovim_base::editor_globals::VISUAL.get())
             } else {
-                crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*pos).line)
+                window_cursor_pos(window)
             };
-            let item = crate::value::reovim_tv_list_find(v, list, 1);
-            if !item.is_null()
-                && (*item).value.kind == STRING
-                && !(*item).value.data.string.is_null()
-                && std::ffi::CStr::from_ptr((*item).value.data.string.cast()).to_bytes() == b"$"
-            {
-                (*pos).column = length + 1;
-            }
-            if (*pos).column == 0 || (*pos).column > length + 1 {
-                return ptr::null_mut();
-            }
-            (*pos).column -= 1;
-            (*pos).added = crate::value::reovim_tv_list_find_nr(v, list, 2, &mut error) as i32;
-            if error {
-                (*pos).added = 0;
-            }
-            return pos;
+            named_position(position, charcol, buffer)?
         }
-        let mut buf = [0u8; 65];
-        let name = crate::value::reovim_tv_get_string_buf_chk(v, tv, buf.as_mut_ptr());
-        if name.is_null() {
-            return ptr::null_mut();
-        }
-        (*pos).line = 0;
-        let cursor = window.add(OFFSETS[1]).cast::<Position>();
-        if *name == b'.' {
-            ptr::copy(cursor, pos, 1);
-        } else if *name == b'v' && *name.add(1) == 0 {
-            ptr::copy(
-                if hosts::visual_active() && window == hosts::curwin().cast::<u8>() {
-                    (&raw const hosts::VIsual).cast::<Position>()
-                } else {
-                    cursor
-                },
-                pos,
-                1,
-            );
-        } else if *name == b'\'' {
-            let markname = i32::from(*name.add(1));
-            let mark = hosts::reovim_position_mark(buffer.cast(), window.cast(), markname);
-            if mark.is_null() || (*mark.cast::<Position>()).line <= 0 {
-                return ptr::null_mut();
+        NamePosTarget::Mark { name, write_fnum } => {
+            let (position, file) = reovim_upcall_l5e_m_place(buffer.raw(), window.raw(), name)?;
+            if position.line <= 0 {
+                return None;
             }
-            ptr::copy(mark.cast::<Position>(), pos, 1);
-            if (markname as u8).is_ascii_uppercase() || (markname as u8).is_ascii_digit() {
-                *number = *mark.add(MARK_NUMBER).cast::<i32>();
+            let position = finalize_charcol(from_base_pos(position), charcol, buffer);
+            return Some((position, write_fnum.then_some(file)));
+        }
+        NamePosTarget::WindowTop => {
+            check_cursor(window);
+            update_top(window);
+            line_start(window.topline().max(1))
+        }
+        NamePosTarget::WindowBottom => {
+            check_cursor(window);
+            validate_bottom(window);
+            line_start((window.botline() - 1).max(0))
+        }
+        NamePosTarget::LastLine => line_start(buffer.line_count()),
+        NamePosTarget::LineEnd => {
+            let line = window.read(win::CURSOR).line;
+            Position {
+                column: line_length(buffer, line, charcol),
+                ..line_start(line)
             }
         }
-        if (*pos).line != 0 {
-            if charcol {
-                (*pos).column = parser::reovim_buf_byteidx_to_charidx(
-                    ev,
-                    buffer.cast(),
-                    (*pos).line,
-                    (*pos).column,
-                );
-            }
-            return pos;
-        }
-        (*pos).added = 0;
-        if *name == b'w' && dollar {
-            check_cursor(window.cast());
-            (*pos).column = 0;
-            if *name.add(1) == b'0' {
-                update_top(window.cast());
-                (*pos).line = (*window.add(OFFSETS[2]).cast::<i32>()).max(1);
-                return pos;
-            } else if *name.add(1) == b'$' {
-                validate_bottom(window.cast());
-                let bottom = *window.add(OFFSETS[3]).cast::<i32>();
-                (*pos).line = if bottom > 0 { bottom - 1 } else { 0 };
-                return pos;
-            }
-        } else if *name == b'$' {
-            if dollar {
-                (*pos).line = *buffer.add(OFFSETS[4]).cast::<i32>();
-                (*pos).column = 0;
-            } else {
-                (*pos).line = (*cursor).line;
-                (*pos).column = if charcol {
-                    characters(buffer, (*cursor).line)
-                } else {
-                    crate::storage::memline::native::ml_get_buf_len(buffer.cast(), (*cursor).line)
-                };
-            }
-            return pos;
-        }
-        ptr::null_mut()
+    };
+    Some((position, None))
+}
+
+fn named_position(position: Position, charcol: bool, buffer: LiveBuffer<'_>) -> Option<Position> {
+    (position.line != 0).then(|| finalize_charcol(position, charcol, buffer))
+}
+
+fn line_start(line: i32) -> Position {
+    Position {
+        line,
+        column: 0,
+        added: 0,
     }
 }
 
-#[inline]
-unsafe fn check_cursor(a0: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_moved(a0) }
-}
-#[inline]
-unsafe fn update_top(a0: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(a0) }
-}
-#[inline]
-unsafe fn validate_bottom(a0: *mut c_void) {
-    unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(a0) }
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor_moved as check_cursor;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline as update_top;
+use crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win as validate_bottom;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn count_clusters_handles_ascii_combining_and_arabic() {
+        assert_eq!(count_clusters_bytes(b"", false), 0);
+        assert_eq!(count_clusters_bytes(b"hello", false), 5);
+        assert_eq!(count_clusters_bytes(b"abcdefghij", false), 10);
+        assert_eq!(count_clusters_bytes(b"e\xcc\x81a", false), 2);
+        assert_eq!(count_clusters_bytes(b"abcdefge\xcc\x81", false), 8);
+        assert_eq!(
+            count_clusters_bytes("\u{0644}\u{0627}".as_bytes(), false),
+            2
+        );
+        assert_eq!(count_clusters_bytes("\u{0644}\u{0627}".as_bytes(), true), 1);
+    }
+
+    #[test]
+    fn parse_name_target_matches_vim_position_specs() {
+        assert_eq!(parse_name_target(b".", false), Some(NamePosTarget::Cursor));
+        assert_eq!(
+            parse_name_target(b".extra", true),
+            Some(NamePosTarget::Cursor)
+        );
+        assert_eq!(parse_name_target(b"v", false), Some(NamePosTarget::Visual));
+        assert_eq!(parse_name_target(b"v2", false), None);
+        assert_eq!(
+            parse_name_target(b"'a", false),
+            Some(NamePosTarget::Mark {
+                name: i32::from(b'a'),
+                write_fnum: false,
+            })
+        );
+        assert_eq!(
+            parse_name_target(b"'A", false),
+            Some(NamePosTarget::Mark {
+                name: i32::from(b'A'),
+                write_fnum: true,
+            })
+        );
+        assert_eq!(
+            parse_name_target(b"'0", false),
+            Some(NamePosTarget::Mark {
+                name: i32::from(b'0'),
+                write_fnum: true,
+            })
+        );
+        assert_eq!(
+            parse_name_target(b"'", false),
+            Some(NamePosTarget::Mark {
+                name: 0,
+                write_fnum: false,
+            })
+        );
+        assert_eq!(parse_name_target(b"w0", false), None);
+        assert_eq!(
+            parse_name_target(b"w0", true),
+            Some(NamePosTarget::WindowTop)
+        );
+        assert_eq!(parse_name_target(b"w$", false), None);
+        assert_eq!(
+            parse_name_target(b"w$", true),
+            Some(NamePosTarget::WindowBottom)
+        );
+        assert_eq!(parse_name_target(b"$", false), Some(NamePosTarget::LineEnd));
+        assert_eq!(parse_name_target(b"$", true), Some(NamePosTarget::LastLine));
+        assert_eq!(parse_name_target(b"", false), None);
+        assert_eq!(parse_name_target(b"foo", true), None);
+    }
 }

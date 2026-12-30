@@ -7,85 +7,54 @@ mod profile;
 mod render;
 pub(crate) mod retired;
 mod startup;
+mod state;
 mod style;
+mod tty;
 
-pub(crate) use attrs::reovim_tui_add_url;
-pub(crate) use life::{reovim_tui_free_all_mem, reovim_tui_start, reovim_tui_stop};
-pub(crate) use render::events::{
-    reovim_tui_grid_resize, reovim_tui_is_stopped, reovim_tui_raw_line,
-};
+pub(crate) use attrs::add_url;
+pub(crate) use life::{Started, free_all_mem, handle_tui_startup_timeout, start, stop};
+pub(crate) use state::{Tui, with_active};
+pub(crate) use style::chdir;
 
-use crate::event::loop_state::{read, write};
-use core::{ffi::c_void, ptr};
-use std::io::Write;
+use crate::{runtime_rs::uv::error::UvError, terminfo::entries::Cap};
+use core::ffi::{CStr, c_void};
+use std::borrow::Cow;
 
-type Tui = *mut c_void;
-#[repr(C)]
-pub(super) struct Modes {
-    pub(super) sync_mode: usize,
-    pub(super) margins: usize,
-    pub(super) resize_enabled: usize,
-    pub(super) grapheme: usize,
-    pub(super) theme: usize,
-    pub(super) resize: usize,
-    pub(super) attr: usize,
-    pub(super) underline: usize,
-    pub(super) encoding: usize,
-    pub(super) primary_cb: usize,
-    pub(super) mouse: usize,
-    pub(super) mouse_move: usize,
-    pub(super) underline_style: i32,
-    pub(super) out: unsafe extern "C" fn(Tui, *const u8, usize),
-    pub(super) flush: unsafe extern "C" fn(Tui),
-    pub(super) set_if_empty: unsafe extern "C" fn(Tui, i32, *const u8),
-}
-#[cfg(unix)]
-use crate::ffi::libc_ext::tcgetattr;
-/// `&p_ttimeout`
-const P_TTIMEOUT: *const i32 = (&raw const crate::startup::globals_retired::p_ttimeout).cast();
-/// `&p_ttm`
-const P_TTM: *const i64 = (&raw const crate::startup::globals_retired::p_ttm).cast();
-unsafe fn out(tui: Tui, bytes: &[u8]) {
-    unsafe {
-        (retired::modes().out)(tui, bytes.as_ptr(), bytes.len());
-    }
-}
-unsafe fn mode_sequence(tui: Tui, mode: i32, suffix: &[u8]) {
-    let mut buf = [0u8; 16];
-    let mut bytes = &mut buf[..];
-    write!(bytes, "\x1b[?{mode}").unwrap();
-    bytes.write_all(suffix).unwrap();
-    let n = 16 - bytes.len();
-    unsafe {
-        out(tui, &buf[..n]);
-    }
+#[track_caller]
+fn log(level: i32, func: &CStr, message: core::fmt::Arguments<'_>) {
+    let line = core::panic::Location::caller().line();
+    crate::logging::log_line(level, func, line, true, message);
 }
 
-unsafe extern "C" fn reovim_tui_request_term_mode(tui: Tui, mode: i32) {
-    unsafe {
-        mode_sequence(tui, mode, b"$p");
-    }
+fn uv_message(code: i32) -> Cow<'static, str> {
+    UvError(code).text().to_string_lossy()
 }
-unsafe extern "C" fn reovim_tui_set_term_mode(tui: Tui, mode: i32, set: bool) {
-    unsafe {
-        mode_sequence(tui, mode, if set { b"h" } else { b"l" });
-    }
+
+/// The value of environment variable `name`, unless unset or empty.
+fn env(name: &str) -> Option<Vec<u8>> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(std::ffi::OsString::into_encoded_bytes)
 }
-unsafe extern "C" fn reovim_tui_handle_term_mode(tui: Tui, mode: i32, state: i32) {
-    unsafe {
-        let h = retired::modes();
-        let detected = matches!(state, 1..=3);
+
+impl Tui {
+    fn request_term_mode(&mut self, mode: i32) {
+        self.out_fmt(format_args!("\x1b[?{mode}$p"));
+    }
+    fn set_term_mode(&mut self, mode: i32, set: bool) {
+        self.out_fmt(format_args!("\x1b[?{mode}{}", if set { 'h' } else { 'l' }));
+    }
+
+    pub(crate) fn handle_term_mode(&mut self, mode: i32, state: i32) {
         if !matches!(state, 0..=4) {
             return;
         }
-        if !*(&raw const crate::startup::globals_retired::nvim_testing).cast::<bool>() {
+        let detected = matches!(state, 1..=3);
+        if !reovim_base::editor_globals::nvim_testing() {
             let status = if detected { "detected" } else { "unavailable" };
-            crate::logging::log_fmt(
+            log(
                 3,
-                ptr::null(),
                 c"tui_handle_term_mode",
-                line!(),
-                true,
                 format_args!("TUI: terminal mode {mode} {status}, state {state}"),
             );
         }
@@ -93,105 +62,86 @@ unsafe extern "C" fn reovim_tui_handle_term_mode(tui: Tui, mode: i32, state: i32
             return;
         }
         match mode {
-            2026 => write(tui, h.sync_mode, true),
-            69 => write(tui, h.margins, true),
+            2026 => self.has_sync_mode = true,
+            69 => self.has_left_and_right_margin_mode = true,
             2027 | 2031 | 2048 => {
                 if state == 2 {
-                    reovim_tui_set_term_mode(tui, mode, true);
-                    let offset = match mode {
-                        2027 => h.grapheme,
-                        2031 => h.theme,
-                        _ => h.resize,
-                    };
-                    write(tui, offset, true);
+                    self.set_term_mode(mode, true);
+                    match mode {
+                        2027 => self.mode_grapheme_clusters = true,
+                        2031 => self.mode_theme_updates = true,
+                        _ => self.mode_resize_events = true,
+                    }
                 }
                 if mode == 2048 {
-                    write(tui, h.resize_enabled, true);
+                    self.resize_events_enabled = true;
                 }
             }
             _ => {}
         }
     }
-}
-unsafe extern "C" fn reovim_tui_query_extended_underline(tui: Tui) {
-    unsafe {
-        out(tui, b"\x1b[0m\x1b[4:3m\x1bP$qm\x1b\\");
-        write(tui, retired::modes().attr, -1i32);
+
+    fn query_extended_underline(&mut self) {
+        self.out(b"\x1b[0m\x1b[4:3m\x1bP$qm\x1b\\");
+        self.forget_attrs();
     }
-}
-unsafe extern "C" fn reovim_tui_enable_extended_underline(tui: Tui) {
-    unsafe {
-        let h = retired::modes();
-        (h.set_if_empty)(tui, h.underline_style, c"\x1b[4:%p1%dm".as_ptr().cast());
-        write(tui, h.underline, true);
+    pub(crate) fn enable_extended_underline(&mut self) {
+        self.ti
+            .set_if_missing(Cap::SetUnderlineStyle, c"\x1b[4:%p1%dm");
+        self.can_set_underline_color = true;
     }
-}
-unsafe extern "C" fn reovim_tui_query_kitty_keyboard(tui: Tui) {
-    unsafe {
-        write(
-            tui,
-            retired::modes().primary_cb,
-            Some(reovim_tui_set_key_encoding as unsafe extern "C" fn(Tui)),
-        );
-        out(tui, b"\x1b[?u\x1b[c");
+
+    fn query_kitty_keyboard(&mut self) {
+        self.input.on_primary_attributes(set_key_encoding_cb);
+        self.out(b"\x1b[?u\x1b[c");
     }
-}
-unsafe extern "C" fn reovim_tui_set_key_encoding(tui: Tui) {
-    unsafe {
-        match read::<i32>(tui, retired::modes().encoding) {
-            1 => out(tui, b"\x1b[>3u"),
-            2 => out(tui, b"\x1b[>4;2m"),
+    fn set_key_encoding(&mut self) {
+        match self.input.key_encoding() {
+            1 => self.out(b"\x1b[>3u"),
+            2 => self.out(b"\x1b[>4;2m"),
             _ => {}
         }
     }
-}
-unsafe extern "C" fn reovim_tui_reset_key_encoding(tui: Tui) {
-    unsafe {
-        match read::<i32>(tui, retired::modes().encoding) {
-            1 => out(tui, b"\x1b[<u"),
-            2 => out(tui, b"\x1b[>4;0m"),
+    fn reset_key_encoding(&mut self) {
+        match self.input.key_encoding() {
+            1 => self.out(b"\x1b[<u"),
+            2 => self.out(b"\x1b[>4;0m"),
             _ => {}
         }
     }
-}
-unsafe extern "C" fn reovim_tui_query_bg_color_noflush(tui: Tui) {
-    unsafe {
-        out(tui, b"\x1b]11;?\x07\x1b[5n");
+
+    fn query_bg_color_noflush(&mut self) {
+        self.out(b"\x1b]11;?\x07\x1b[5n");
     }
-}
-unsafe extern "C" fn reovim_tui_query_bg_color(tui: Tui) {
-    unsafe {
-        reovim_tui_query_bg_color_noflush(tui);
-        (retired::modes().flush)(tui);
+    pub(crate) fn query_bg_color(&mut self) {
+        self.query_bg_color_noflush();
+        self.flush_buf();
     }
-}
-unsafe extern "C" fn reovim_tui_mouse_on(tui: Tui) {
-    unsafe {
-        let h = retired::modes();
-        if read::<bool>(tui, h.mouse) {
+
+    pub(crate) fn mouse_on(&mut self) {
+        if self.mouse_enabled {
             return;
         }
-        reovim_tui_set_term_mode(tui, 1002, true);
-        reovim_tui_set_term_mode(tui, 1006, true);
-        if read::<bool>(tui, h.mouse_move) {
-            reovim_tui_set_term_mode(tui, 1003, true);
+        self.set_term_mode(1002, true);
+        self.set_term_mode(1006, true);
+        if self.mouse_move_enabled {
+            self.set_term_mode(1003, true);
         }
-        write(tui, h.mouse, true);
+        self.mouse_enabled = true;
     }
-}
-unsafe extern "C" fn reovim_tui_mouse_off(tui: Tui) {
-    unsafe {
-        let h = retired::modes();
-        if !read::<bool>(tui, h.mouse) {
+    pub(crate) fn mouse_off(&mut self) {
+        if !self.mouse_enabled {
             return;
         }
-        if read::<bool>(tui, h.mouse_move) {
-            reovim_tui_set_term_mode(tui, 1003, false);
+        if self.mouse_move_enabled {
+            self.set_term_mode(1003, false);
         }
-        reovim_tui_set_term_mode(tui, 1002, false);
-        reovim_tui_set_term_mode(tui, 1006, false);
-        write(tui, h.mouse, false);
+        self.set_term_mode(1002, false);
+        self.set_term_mode(1006, false);
+        self.mouse_enabled = false;
     }
 }
 
-pub(crate) use life::handle_tui_startup_timeout;
+fn set_key_encoding_cb() {
+    with_active(Tui::set_key_encoding);
+}

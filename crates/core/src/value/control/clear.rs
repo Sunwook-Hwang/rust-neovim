@@ -1,315 +1,334 @@
-//! Iterative value release uses the original inline conversion frames and allocator.
+//! Iterative value release using an owned typed frame stack (`Vec<ClearFrame>`).
+//!
+//! A container is taken apart here when the value has the only reference to it: from then on its frame
+//! has that one. So the depth of the data costs no depth of the stack.
+//!
+//! The walk visits only the values that may have others below them. A number, a text or a Blob goes
+//! together with the container that holds it.
+use super::expr_types::Partial;
 use super::*;
-use crate::value::expr_types::{
-    ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
-    ConversionValue,
-};
-use crate::viml_vec::{self as viml, Vector};
-use core::mem::MaybeUninit;
-type Stack = Vector<ConversionValue, 8>;
 
-unsafe fn push(stack: *mut Stack, frame: ConversionValue) -> *mut ConversionValue {
-    unsafe {
-        viml::push(stack, frame);
-        (*stack).items.add((*stack).size - 1)
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PartialClearStage {
+    Args,
+    Dict,
+    End,
+}
+
+impl PartialClearStage {
+    #[inline]
+    fn next(self) -> Option<Self> {
+        match self {
+            Self::Args => Some(Self::Dict),
+            Self::Dict => Some(Self::End),
+            Self::End => None,
+        }
     }
 }
-unsafe fn dict_frame(stack: *mut Stack, value: *mut Value, location: *mut *mut Dict, copy_id: i32) {
-    unsafe {
-        let dict = *location;
-        let saved = (*dict).copy_id;
-        (*dict).copy_id = copy_id;
-        let frame = push(
-            stack,
-            ConversionValue {
-                kind: 0,
-                value,
-                copy_id: saved,
-                data: ConversionPayload {
-                    dict: ConversionDict {
-                        dict,
-                        location,
-                        slot: (*dict).table.array,
-                        todo: (*dict).table.used,
-                    },
-                },
-            },
-        );
-        reovim_value_clear_dict_start(value, location, ptr::null(), frame);
+
+enum ClearFrame {
+    Dict {
+        dict: OwnedDict,
+        at: usize,
+    },
+    List {
+        list: OwnedList,
+        at: usize,
+    },
+    Partial {
+        partial: Partial,
+        stage: PartialClearStage,
+    },
+    Arguments(std::vec::IntoIter<Value>),
+}
+
+impl Value {
+    /// Whether there can be nothing below this value: its container can release it. False for a value of
+    /// unknown kind, which the walk reports.
+    #[inline]
+    pub(in crate::value) fn is_leaf(&self) -> bool {
+        matches!(self.kind(), NUMBER | FLOAT | BOOL | SPECIAL | STRING | BLOB)
+    }
+
+    /// Whether nothing is below this value now: a leaf or a container without items. However many have it, its
+    /// end is no recursion.
+    #[inline]
+    fn holds_nothing(&self) -> bool {
+        match self {
+            Self::List(_, list) => list.get().is_none_or(|list| list.is_empty()),
+            Self::Dict(_, dict) => dict.get().is_none_or(|dict| dict.is_empty()),
+            _ => self.is_leaf(),
+        }
+    }
+
+    /// Whether this is a List, a Dictionary or a Blob, which has a lock of its own.
+    #[inline]
+    pub(in crate::value) fn is_container(&self) -> bool {
+        matches!(self.kind(), LIST | DICT | BLOB)
+    }
+
+    /// Whether nothing below this value goes with it: it is a leaf, an empty container or one that others have
+    /// too.
+    ///
+    /// Only a container whose last reference goes is looked into. So nobody can have borrowed it: who does
+    /// has a reference.
+    #[inline]
+    pub(in crate::value) fn takes_nothing_along(&self) -> bool {
+        match self {
+            Self::List(_, list) => list
+                .get()
+                .is_none_or(|list| list.references() > 1 || list.is_empty()),
+            Self::Dict(_, dict) => dict
+                .get()
+                .is_none_or(|dict| dict.references() > 1 || dict.is_empty()),
+            _ => self.is_leaf(),
+        }
     }
 }
-// A shared container is detached without constructing a frame that would be
-// immediately popped. Empty containers skip copy-ID checking in Native too.
+
+/// Where the walk through `list`, whose last reference goes, begins. `None` when it can be dropped as it is:
+/// nothing is below any of its values. A container that others have as well is not passed over, for the
+/// others can be later values of this list. On its own, so that a shared or an empty container does not pay
+/// for the loop.
+#[inline(never)]
+fn first_in_list(list: &List) -> Option<usize> {
+    list.look().first(|value| !value.holds_nothing())
+}
+
+/// The same for the items of a dictionary.
+#[inline(never)]
+fn first_in_dict(dict: &Dict) -> Option<usize> {
+    let items = dict.look();
+    let mut entries = items.table().entries_from(0);
+    let first = entries.find(|(_, item, _)| !item.value.holds_nothing());
+    first.map(|entry| entry.0)
+}
+
+/// What the walk through `list` begins with. `None`, with the list released, when it needs none.
 #[inline]
-unsafe fn detach_shared(value: *mut Value, copy_id: i32) -> bool {
-    unsafe {
-        let detached = match (*value).kind {
-            LIST => {
-                let list = (*value).data.list;
-                if !list.is_null()
-                    && (*list).refs > 1
-                    && ((*list).len == 0 || (*list).copy_id != copy_id)
-                {
-                    (*list).refs -= 1;
-                    (*value).data.list = ptr::null_mut();
-                    true
-                } else {
-                    false
-                }
-            }
-            DICT => {
-                let dict = (*value).data.dict;
-                if !dict.is_null()
-                    && (*dict).refs > 1
-                    && ((*dict).table.used == 0 || (*dict).copy_id != copy_id)
-                {
-                    (*dict).refs -= 1;
-                    (*value).data.dict = ptr::null_mut();
-                    true
-                } else {
-                    false
-                }
-            }
-            _ => false,
-        };
-        if detached {
-            (*value).lock = 0;
-        }
-        detached
+fn walk_through(list: OwnedList) -> Option<ClearFrame> {
+    if list.references() > 1 || list.is_empty() {
+        return None;
     }
+    let at = first_in_list(&list)?;
+    Some(ClearFrame::List { list, at })
 }
-unsafe fn one(h: &ControlHost, stack: *mut Stack, value: *mut Value, copy_id: i32) -> bool {
-    unsafe {
-        // UNKNOWN is an error inside containers; only top-level clear accepts it.
-        if (*value).kind != UNKNOWN && clear_scalar(value) {
-            return true;
-        }
-        if detach_shared(value, copy_id) {
-            return true;
-        }
-        let _v = &*h.values();
-        match (*value).kind {
-            STRING => {
-                crate::allocation::xfree((*value).data.string.cast());
-                (*value).data.string = ptr::null_mut();
-                (*value).lock = 0;
-            }
-            BLOB => {
-                reovim_tv_blob_unref(h.values(), (*value).data.blob);
-                (*value).data.blob = ptr::null_mut();
-                (*value).lock = 0;
-            }
-            FUNC | PARTIAL => {
-                let partial = (*value).data.pointer.cast::<Partial>();
-                let name = if (*value).kind == PARTIAL {
-                    if partial.is_null() {
-                        ptr::null_mut()
-                    } else {
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_x_partial_name(partial)
-                    }
-                } else {
-                    (*value).data.string
-                };
-                if reovim_value_clear_func_start(h, value, name) == 1 {
-                    return true;
-                }
-                if (*value).kind == FUNC {
-                    reovim_value_clear_func_end(h, value, copy_id);
-                } else {
-                    push(
-                        stack,
-                        ConversionValue {
-                            kind: 3,
-                            value,
-                            copy_id: copy_id.wrapping_sub(1),
-                            data: ConversionPayload {
-                                partial: ConversionPartial { stage: 0, partial },
-                            },
-                        },
-                    );
-                }
-            }
-            LIST => {
-                let list = (*value).data.list;
-                if list_len(list) == 0 {
-                    reovim_tv_list_unref(h.values(), list);
-                    (*value).data.list = ptr::null_mut();
-                    (*value).lock = 0;
-                } else if (*list).copy_id != copy_id {
-                    let saved = (*list).copy_id;
-                    (*list).copy_id = copy_id;
-                    let frame = push(
-                        stack,
-                        ConversionValue {
-                            kind: 1,
-                            value,
-                            copy_id: saved,
-                            data: ConversionPayload {
-                                list: ConversionList {
-                                    list,
-                                    item: (*list).first,
-                                },
-                            },
-                        },
-                    );
-                    reovim_value_clear_list_start(value, frame);
-                }
-            }
-            DICT => {
-                let location = ptr::addr_of_mut!((*value).data.dict);
-                if dict_len(*location) == 0 {
-                    reovim_value_clear_empty_dict(h, value, location);
-                } else if (**location).copy_id != copy_id {
-                    dict_frame(stack, value, location, copy_id);
-                }
-            }
-            UNKNOWN => {
-                crate::message::retired::msg::internal_error(
-                    c"_typval_encode_nothing_convert_one_value()"
-                        .as_ptr()
-                        .cast(),
-                );
-                return false;
-            }
-            _ => unreachable!(),
-        }
-        true
+
+/// The same for a dictionary.
+#[inline]
+fn walk_through_dict(dict: OwnedDict) -> Option<ClearFrame> {
+    if dict.references() > 1 || dict.is_empty() {
+        return None;
     }
+    let at = first_in_dict(&dict)?;
+    Some(ClearFrame::Dict { dict, at })
 }
-/// # Safety
-/// Value owns its Native references, and host callbacks/allocator remain live
-/// throughout release. Container graph may contain shared or cyclic references.
-pub unsafe extern "C" fn reovim_value_clear_full(
-    host: *const ControlHost,
-    value: *mut Value,
-) -> i32 {
-    unsafe {
-        if clear_scalar(value) {
-            return 1;
+
+/// The frame that takes the container of `value` apart. `None` when what is there could be dropped as
+/// it is: it has nothing below it, or others refer to that as well.
+fn frame_for(value: &mut Value) -> Option<ClearFrame> {
+    match value {
+        Value::List(_, list) => walk_through(list.take()?),
+        Value::Dict(_, dict) => walk_through_dict(dict.take()?),
+        Value::Rare(_, rare) => {
+            let partial = rare.take()?.into_last_partial()?;
+            let stage = PartialClearStage::Args;
+            Some(ClearFrame::Partial { partial, stage })
         }
-        let h = &*host;
-        let copy_id = crate::upcalls_l4_eval::reovim_upcall_l4e_x_get_copy_id();
-        if detach_shared(value, copy_id) {
-            return 1;
-        }
-        if (*value).kind == PARTIAL {
-            let partial = (*value).data.pointer.cast::<Partial>();
-            // A stored name is a pure borrow. A function-name callback may
-            // reenter, so that case retains the complete dispatch below.
-            if !partial.is_null() && (*partial).refs > 1 && !(*partial).name.is_null() {
-                return reovim_value_clear_func_start(h, value, (*partial).name);
-            }
-        }
-        // A function name has no child frames. Keep copy-ID and callbacks in
-        // Native order, including the end dispatch after possible reentry.
-        if (*value).kind == FUNC {
-            let name = (*value).data.string;
-            if reovim_value_clear_func_start(h, value, name) != 1 {
-                reovim_value_clear_func_end(h, value, copy_id);
-            }
-            return 1;
-        }
-        let mut storage = MaybeUninit::<Stack>::uninit();
-        let stack = storage.as_mut_ptr();
-        viml::initialize(stack);
-        let mut ok = one(h, stack, value, copy_id);
-        while ok && (*stack).size != 0 {
-            let frame = (*stack).items.add((*stack).size - 1);
-            let leaf = match (*frame).kind {
-                0 => {
-                    let data = (*frame).data.dict;
-                    if data.todo == 0 {
-                        (*stack).size -= 1;
-                        (*data.dict).copy_id = (*frame).copy_id;
-                        reovim_value_clear_dict_end(h, (*frame).value, data.location, ptr::null());
-                        continue;
-                    }
-                    let mut slot = data.slot;
-                    while (*slot).key.is_null() || (*slot).key == (*h.values()).removed() {
-                        slot = slot.add(1);
-                    }
-                    let item = dict_slot_item(slot);
-                    (*frame).data.dict.slot = slot.add(1);
-                    (*frame).data.dict.todo -= 1;
-                    ptr::addr_of_mut!((*item).value)
-                }
-                1 => {
-                    let data = (*frame).data.list;
-                    if data.item.is_null() {
-                        (*stack).size -= 1;
-                        (*data.list).copy_id = (*frame).copy_id;
-                        reovim_value_clear_list_end(h, (*frame).value);
-                        continue;
-                    }
-                    (*frame).data.list.item = (*data.item).next;
-                    ptr::addr_of_mut!((*data.item).value)
-                }
-                3 => {
-                    let data = (*frame).data.partial;
-                    match data.stage {
-                        0 => {
-                            (*frame).data.partial.stage = 1;
-                            if !data.partial.is_null() && (*data.partial).argc > 0 {
-                                let argv = (*data.partial).argv;
-                                push(
-                                    stack,
-                                    ConversionValue {
-                                        kind: 4,
-                                        value: ptr::null_mut(),
-                                        copy_id: copy_id.wrapping_sub(1),
-                                        data: ConversionPayload {
-                                            arguments: ConversionArguments {
-                                                argument: argv,
-                                                argv,
-                                                todo: (*data.partial).argc as usize,
-                                            },
-                                        },
-                                    },
-                                );
-                            }
-                        }
-                        1 => {
-                            (*frame).data.partial.stage = 2;
-                            if !data.partial.is_null() {
-                                let location = ptr::addr_of_mut!((*data.partial).dict);
-                                if !(*location).is_null() {
-                                    if dict_len(*location) == 0 {
-                                        reovim_value_clear_empty_dict(h, ptr::null_mut(), location);
-                                    } else if (**location).copy_id != copy_id {
-                                        dict_frame(stack, ptr::null_mut(), location, copy_id);
-                                    }
-                                }
-                            }
-                        }
-                        2 => {
-                            reovim_value_clear_func_end(h, (*frame).value, copy_id);
-                            (*stack).size -= 1;
-                        }
-                        _ => unreachable!(),
-                    }
-                    continue;
-                }
-                4 => {
-                    let data = (*frame).data.arguments;
-                    if data.todo == 0 {
-                        (*stack).size -= 1;
-                        continue;
-                    }
-                    (*frame).data.arguments.argument = data.argument.add(1);
-                    (*frame).data.arguments.todo -= 1;
-                    data.argument
-                }
-                _ => unreachable!(),
-            };
-            // Never retain a frame reference across allocator/callback execution.
-            ok = one(h, stack, leaf, copy_id);
-        }
-        viml::destroy(stack);
-        i32::from(ok)
+        _ => None,
     }
 }
 
-pub unsafe fn tv_clear(value: *mut Value) {
-    let result = unsafe { reovim_value_clear_full(crate::host_tables::value_control(), value) };
-    debug_assert_eq!(result, 1);
+/// Releases the container that `value` has. The value is empty when that begins.
+#[inline]
+pub(in crate::value) fn release_container(value: &mut Value) {
+    if let Value::List(_, list) = value {
+        // Most of these need no walk, and then no room for a frame.
+        if let Some(frame) = list.take().and_then(walk_through) {
+            release_graph(frame);
+        }
+    } else if let Some(frame) = frame_for(value) {
+        release_graph(frame);
+    }
+}
+
+/// Releases what `first` has and what only that refers to. On its own, so that the release of a number
+/// or of a shared container, which is most of them, does not pay for the frame of the loop.
+#[inline(never)]
+fn release_graph(first: ClearFrame) {
+    let mut stack = vec![first];
+    // What a failed call left in a container has no kind. It is reported once.
+    let mut reported = false;
+    while let Some(frame) = stack.last_mut() {
+        let mut value = match frame {
+            ClearFrame::Dict { dict, at } => {
+                let next = {
+                    let mut items = dict.change();
+                    let place = {
+                        let mut entries = items.table().entries_from(*at);
+                        let next = entries.find(|(_, item, _)| !item.value.is_leaf());
+                        next.map(|entry| entry.0)
+                    };
+                    *at = place.map_or(0, |place| place + 1);
+                    let item = place.and_then(|place| items.item_at_mut(place));
+                    item.map(|item| core::mem::replace(&mut item.value, Value::number(0)))
+                };
+                let Some(next) = next else {
+                    stack.pop();
+                    continue;
+                };
+                next
+            }
+            ClearFrame::List { list, at } => {
+                let next = {
+                    let mut values = list.items.change();
+                    let skip = values.iter_from(*at).position(|value| !value.is_leaf());
+                    *at += skip.map_or(0, |skip| skip + 1);
+                    let slot = skip.and_then(|_| values.get_mut(*at - 1));
+                    slot.map(|slot| core::mem::replace(slot, Value::number(0)))
+                };
+                let Some(next) = next else {
+                    stack.pop();
+                    continue;
+                };
+                next
+            }
+            ClearFrame::Partial { partial, stage } => {
+                let cur_stage = *stage;
+                if let Some(next_stage) = cur_stage.next() {
+                    *stage = next_stage;
+                }
+                match cur_stage {
+                    PartialClearStage::Args => {
+                        let args = core::mem::take(&mut partial.args);
+                        if !args.is_empty() {
+                            stack.push(ClearFrame::Arguments(args.into_iter()));
+                        }
+                    }
+                    PartialClearStage::Dict => {
+                        let mut dict = partial.dict.take().map_or_else(Value::unknown, Value::from);
+                        stack.extend(frame_for(&mut dict));
+                    }
+                    PartialClearStage::End => {
+                        stack.pop();
+                    }
+                }
+                continue;
+            }
+            ClearFrame::Arguments(args) => {
+                let Some(next) = args.next() else {
+                    stack.pop();
+                    continue;
+                };
+                next
+            }
+        };
+        // Nothing is borrowed from `stack` any more, so it may grow.
+        if value.kind() == UNKNOWN {
+            if !core::mem::replace(&mut reported, true) {
+                let place = c"_typval_encode_nothing_convert_one_value()";
+                crate::message::internal_error(place);
+            }
+            continue;
+        }
+        stack.extend(frame_for(&mut value));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PartialClearStage;
+    use crate::value::Value;
+    use crate::value::expr_types::Partial;
+    use crate::value::function::{FunctionName, PartialFunction};
+    use crate::value::shared::{OwnedDict, OwnedList};
+    use reovim_base::heap_text::HeapText;
+
+    #[test]
+    fn partial_clear_stage_advances_in_order() {
+        assert_eq!(
+            PartialClearStage::Args.next(),
+            Some(PartialClearStage::Dict)
+        );
+        assert_eq!(PartialClearStage::Dict.next(), Some(PartialClearStage::End));
+        assert_eq!(PartialClearStage::End.next(), None);
+    }
+
+    #[test]
+    fn a_deep_nesting_goes_without_recursion() {
+        let kept = OwnedList::new();
+        let mut value = Value::from(kept.clone());
+        for _ in 0..200_000 {
+            let list = OwnedList::new();
+            list.append_owned(value);
+            value = list.into();
+        }
+        value.clear();
+        assert_eq!(kept.references(), 1);
+    }
+
+    /// A list in a list and so on, and the one at the bottom.
+    fn deep() -> (OwnedList, OwnedList) {
+        let kept = OwnedList::new();
+        let mut list = kept.clone();
+        for _ in 0..200_000 {
+            let outer = OwnedList::new();
+            outer.append_owned(list.into());
+            list = outer;
+        }
+        (list, kept)
+    }
+
+    /// Whatever has the last reference, and however it goes: its values go by the walk.
+    #[test]
+    fn a_deep_nesting_that_nobody_clears_goes_without_recursion() {
+        let ends: [fn(OwnedList); 8] = [
+            drop,
+            |list| drop(Value::from(list)),
+            |list| drop(vec![Value::number(1), list.into()]),
+            |list| drop(Some(Box::new([Value::from(list), Value::unknown()]))),
+            |list| {
+                let dict = OwnedDict::new();
+                dict.insert(b"a", list.into());
+                drop(dict);
+            },
+            |list| {
+                let mut partial = Partial::of(PartialFunction::Named(FunctionName::counted(
+                    HeapText::copy_of(b""),
+                )));
+                partial.args = vec![list.into()];
+                drop(partial);
+            },
+            |list| {
+                // A reader is the last one that has the values.
+                let values = list.items.read();
+                drop(list);
+                drop(values);
+            },
+            |list| {
+                let outer = OwnedList::new();
+                outer.append_owned(list.into());
+                drop(outer.items.replace(0, Value::number(1)));
+            },
+        ];
+        for end in ends {
+            let (list, kept) = deep();
+            end(list);
+            assert_eq!(kept.references(), 1);
+        }
+    }
+
+    #[test]
+    fn a_container_that_a_list_has_twice_is_no_recursion() {
+        let kept = OwnedList::new();
+        let mut value = Value::from(kept.clone());
+        for _ in 0..200_000 {
+            let list = OwnedList::new();
+            list.append_owned(value.duplicate());
+            list.append_owned(value);
+            value = list.into();
+        }
+        value.clear();
+        assert_eq!(kept.references(), 1);
+    }
 }

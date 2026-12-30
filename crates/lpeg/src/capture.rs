@@ -24,14 +24,16 @@
 //!   capture and calls the function with the accumulator and the values of
 //!   each following capture.
 
-use mlua::{Lua, MultiValue, Value};
-
+use super::api::shown_name;
 use super::compile::Program;
-use super::tree::Cap;
-use super::{LpErr, State, call_function, type_name};
+use super::stack::{MatchError, Stack, Type};
+use super::tree::{Cap, Key};
+
+/// A longer capture is never a full one in LPeg (`UCHAR_MAX`).
+const MAX_FULL: usize = 255;
 
 /// Maximum nesting of captures during evaluation.
-const MAX_NEST: u32 = 200;
+const MAX_NEST: u32 = 201;
 
 /// Kind of a capture-list entry.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -59,17 +61,44 @@ pub(crate) struct Entry {
     pub n: u32,
 }
 
-/// Evaluates captures.
-pub(crate) struct Eval<'a> {
-    pub lua: &'a Lua,
-    pub st: &'a State,
+/// Evaluates captures. Their values are pushed on the Lua stack.
+pub(crate) struct Eval<'a, S> {
+    pub stack: S,
+    pub frame: Frame,
     pub caps: &'a [Entry],
     pub subject: &'a [u8],
     pub prog: &'a Program,
-    pub dynvals: &'a [Value],
-    pub args: &'a [Value],
-    pub out: Vec<Value>,
-    depth: u32,
+    pub depth: u32,
+    /// Top of the stack below the first value that an accumulator capture may
+    /// replace.
+    pub base: i32,
+    /// Whether an accumulator capture has replaced a value.
+    pub accumulated: bool,
+    /// Where the capture evaluated last ends. Next to the number of values in
+    /// the results it would take them out of the registers.
+    pub end: usize,
+}
+
+/// Where the match function keeps its values on the Lua stack: the call's
+/// arguments, the pattern's environment with its Lua values, two slots the original uses for its
+/// own bookkeeping, then the values of match-time captures.
+#[derive(Clone, Copy)]
+pub(crate) struct Frame {
+    pub arguments: i32,
+}
+
+impl Frame {
+    /// Arguments of `lpeg.match` before the ones `lpeg.Carg` counts.
+    const FIXED: i32 = 3;
+
+    pub fn environment(self) -> i32 {
+        self.arguments + 1
+    }
+
+    /// Index of the last slot below the match-time values.
+    pub fn dynamic_base(self) -> i32 {
+        self.arguments + 4
+    }
 }
 
 /// One entry of a string capture's index.
@@ -81,32 +110,39 @@ struct StrCap {
     simple: bool,
 }
 
-impl<'a> Eval<'a> {
-    pub fn new(
-        lua: &'a Lua,
-        st: &'a State,
-        caps: &'a [Entry],
-        subject: &'a [u8],
-        prog: &'a Program,
-        dynvals: &'a [Value],
-        args: &'a [Value],
-    ) -> Eval<'a> {
-        Eval {
-            lua,
-            st,
-            caps,
-            subject,
-            prog,
-            dynvals,
-            args,
-            out: Vec::new(),
-            depth: 0,
+impl<'a, S: Stack> Eval<'a, S> {
+    fn reserve(&self) -> Result<(), MatchError> {
+        if self.stack.reserve(4) {
+            Ok(())
+        } else {
+            Err("stack overflow (too many captures)".into())
         }
+    }
+
+    /// Pushes a value a capture was built with.
+    pub fn push_constant(&self, constant: Key) {
+        if constant.0 == 0 {
+            self.stack.push_nil();
+        } else {
+            let environment = self.frame.environment();
+            self.stack.raw_geti(environment, i32::from(constant.0));
+        }
+    }
+
+    /// Calls the function at `function` with the values above it.
+    pub fn call(&self, function: i32) -> i32 {
+        self.call_with(function, self.stack.top() - function)
+    }
+
+    /// Calls the function at `function` with the `arguments` values above it.
+    fn call_with(&self, function: i32, arguments: i32) -> i32 {
+        self.stack.call(arguments);
+        self.stack.top() - function + 1
     }
 
     /// Evaluates the captures in `from..to` (complete captures at the
     /// same level), appending their values to `out`.
-    pub fn eval_range(&mut self, from: usize, to: usize) -> Result<(), LpErr> {
+    pub fn eval_range(&mut self, from: usize, to: usize) -> Result<(), MatchError> {
         let mut i = from;
         while i < to {
             self.push_capture(&mut i)?;
@@ -114,9 +150,10 @@ impl<'a> Eval<'a> {
         Ok(())
     }
 
-    fn sub(&self, start: usize, end: usize) -> Result<Value, LpErr> {
-        let s = &self.subject[start.min(self.subject.len())..end.min(self.subject.len())];
-        Ok(Value::String(self.lua.create_string(s)?))
+    fn sub(&self, start: usize, end: usize) {
+        let len = self.subject.len();
+        self.stack
+            .push_bytes(&self.subject[start.min(len)..end.min(len)]);
     }
 
     fn cap_def(&self, e: &Entry) -> &'a Cap {
@@ -157,47 +194,48 @@ impl<'a> Eval<'a> {
     }
 
     /// Evaluates the nested captures of the capture at `*i`, advancing past
-    /// it. Returns the number of values pushed and the end position.
-    fn push_nested(&mut self, i: &mut usize) -> Result<(usize, usize), LpErr> {
+    /// it. Returns the number of values pushed.
+    fn push_nested(&mut self, i: &mut usize) -> Result<usize, MatchError> {
         let e = self.caps[*i];
         *i += 1;
         if e.kind != Kind::Open {
-            return Ok((0, e.pos + e.len));
+            self.end = e.pos + e.len;
+            return Ok(0);
         }
         let mut n = 0;
         while self.caps[*i].kind != Kind::Close {
-            n += self.push_capture(i)?.0;
+            n += self.push_capture(i)?;
         }
-        let end = self.caps[*i].pos;
+        self.end = self.caps[*i].pos;
         *i += 1;
-        Ok((n, end))
+        Ok(n)
     }
 
     /// Like [`push_nested`](Self::push_nested), but pushes the whole match
     /// when there are no nested values.
-    fn push_nested_or_match(&mut self, i: &mut usize) -> Result<(usize, usize), LpErr> {
+    fn push_nested_or_match(&mut self, i: &mut usize) -> Result<usize, MatchError> {
         let start = self.caps[*i].pos;
-        let (n, end) = self.push_nested(i)?;
+        let n = self.push_nested(i)?;
         if n == 0 {
-            let v = self.sub(start, end)?;
-            self.out.push(v);
-            return Ok((1, end));
+            self.sub(start, self.end);
+            return Ok(1);
         }
-        Ok((n, end))
+        Ok(n)
     }
 
     /// Pushes the values of the capture at `*i` and advances past it.
-    /// Returns the number of values and the end position.
-    pub fn push_capture(&mut self, i: &mut usize) -> Result<(usize, usize), LpErr> {
-        if self.depth >= MAX_NEST || !super::stack_ok() {
-            return Err(LpErr::Msg("subcapture nesting too deep".into()));
+    /// Returns the number of values.
+    pub fn push_capture(&mut self, i: &mut usize) -> Result<usize, MatchError> {
+        self.reserve()?;
+        let e = self.caps[*i];
+        if self.depth >= MAX_NEST || e.kind == Kind::Open && !super::stack_ok() {
+            return Err("subcapture nesting too deep".into());
         }
-        // Before mlua runs out of slots for the values' references (a
-        // panic past about 10^6): the Lua stack would overflow anyway.
-        if self.out.len() > super::api::MAX_RESULTS {
-            return Err(LpErr::Raw(Value::String(
-                self.lua.create_string("stack overflow")?,
-            )));
+        if e.kind == Kind::Full && matches!(self.cap_def(&e), Cap::Simple) {
+            *i += 1;
+            self.end = e.pos + e.len;
+            self.sub(e.pos, self.end);
+            return Ok(1);
         }
         self.depth += 1;
         let r = self.push_capture_inner(i);
@@ -205,134 +243,164 @@ impl<'a> Eval<'a> {
         r
     }
 
-    fn push_capture_inner(&mut self, i: &mut usize) -> Result<(usize, usize), LpErr> {
+    fn push_capture_inner(&mut self, i: &mut usize) -> Result<usize, MatchError> {
         let e = self.caps[*i];
         match e.kind {
             Kind::Dyn => {
                 *i += 1;
-                let (a, b) = (e.idx as usize, e.idx as usize + e.n as usize);
-                self.out.extend_from_slice(&self.dynvals[a..b]);
-                return Ok((e.n as usize, e.pos + e.len));
+                let first = self.frame.dynamic_base() + 1 + e.idx as i32;
+                for index in first..first + e.n as i32 {
+                    self.reserve()?;
+                    self.stack.push_copy(index);
+                }
+                self.end = e.pos + e.len;
+                return Ok(e.n as usize);
             }
             Kind::Close => {
                 *i += 1;
-                return Ok((0, e.pos));
+                self.end = e.pos;
+                return Ok(0);
             }
             _ => {}
         }
         match self.cap_def(&e) {
             Cap::Simple => {
-                let slot = self.out.len();
-                let (n, end) = self.push_nested(i)?;
-                self.out.insert(slot, self.sub(e.pos, end)?);
-                Ok((n + 1, end))
+                let slot = self.stack.top() + 1;
+                let n = self.push_nested(i)?;
+                self.sub(e.pos, self.end);
+                self.stack.insert(slot);
+                Ok(n + 1)
             }
             Cap::Position => {
-                let end = self.skip(i);
-                self.out.push(Value::Integer(e.pos as i64 + 1));
-                Ok((1, end))
+                self.end = self.skip(i);
+                self.stack.push_number((e.pos + 1) as f64);
+                Ok(1)
             }
-            Cap::Const(vals) => {
-                let end = self.skip(i);
-                for value in vals.iter() {
-                    self.out.push(value.get()?);
+            Cap::Const(values) => {
+                self.end = self.skip(i);
+                for value in values.iter() {
+                    self.reserve()?;
+                    self.push_constant(*value);
                 }
-                Ok((vals.len(), end))
+                Ok(values.len())
             }
             Cap::Arg(k) => {
-                let end = self.skip(i);
-                let k = *k as usize;
-                match self.args.get(k - 1) {
-                    Some(v) => self.out.push(v.clone()),
-                    None => {
-                        return Err(LpErr::Msg(format!(
-                            "reference to absent extra argument #{k}"
-                        )));
-                    }
+                self.end = self.skip(i);
+                let index = Frame::FIXED + *k as i32;
+                if index > self.frame.arguments {
+                    return Err(format!("reference to absent extra argument #{k}").into());
                 }
-                Ok((1, end))
+                self.stack.push_copy(index);
+                Ok(1)
             }
             Cap::Back(key) => {
-                let g = self.find_back(*i, &key.get()?)?;
+                let mut group = self.find_back(*i, *key)?;
                 let end = self.skip(i);
-                let mut j = g;
-                let (n, _) = self.push_nested_or_match(&mut j)?;
-                Ok((n, end))
+                let n = self.push_nested_or_match(&mut group)?;
+                self.end = end;
+                Ok(n)
             }
             Cap::Group(None) | Cap::RunTime(_) => self.push_nested_or_match(i),
             Cap::Group(Some(_)) => {
-                let end = self.skip(i);
-                Ok((0, end))
+                self.end = self.skip(i);
+                Ok(0)
             }
             Cap::Table => self.table(i),
             Cap::Subst => self.subst(i),
-            Cap::Fold(f) => self.fold(i, &f.get()?),
+            Cap::Fold(f) => self.fold(i, *f),
             Cap::Accumulator(function) => {
-                let base = self.out.len();
-                let previous = base.checked_sub(1).ok_or_else(|| {
-                    LpErr::Msg("no previous value for accumulator capture".into())
-                })?;
-                let (_, end) = self.push_nested_or_match(i)?;
-                let mut arguments: MultiValue = self.out.drain(base..).collect();
-                arguments.push_front(self.out[previous].clone());
-                let results = call_function(&self.st.pcall, &function.get()?, arguments)?;
-                self.out[previous] = results.into_iter().next().unwrap_or(Value::Nil);
-                Ok((0, end))
+                let previous = self.stack.top();
+                if previous <= self.base {
+                    return Err("no previous value for accumulator capture".into());
+                }
+                self.push_constant(*function);
+                self.stack.push_copy(previous);
+                self.push_nested_or_match(i)?;
+                self.call(previous + 1);
+                self.stack.set_top(previous + 1);
+                self.stack.replace(previous);
+                self.accumulated = true;
+                Ok(0)
             }
             Cap::Num(k) => {
                 let k = *k as usize;
                 if k == 0 {
-                    let end = self.skip(i);
-                    return Ok((0, end));
+                    self.end = self.skip(i);
+                    return Ok(0);
                 }
-                let base = self.out.len();
-                let (n, end) = self.push_nested_or_match(i)?;
+                let first = self.stack.top() + 1;
+                let n = self.push_nested_or_match(i)?;
                 if k > n {
-                    return Err(LpErr::Msg(format!("no capture '{k}'")));
+                    return Err(format!("no capture '{k}'").into());
                 }
-                let v = self.out[base + k - 1].clone();
-                self.out.truncate(base);
-                self.out.push(v);
-                Ok((1, end))
+                self.stack.push_copy(first + k as i32 - 1);
+                self.stack.replace(first);
+                self.stack.set_top(first);
+                Ok(1)
             }
-            Cap::Str(fmt) => self.string(i, fmt),
-            Cap::Query(t) => {
-                let base = self.out.len();
-                let (_, end) = self.push_nested_or_match(i)?;
-                let key = self.out[base].clone();
-                self.out.truncate(base);
-                let v = self.st.index(t.get()?, key)?;
-                if v.is_nil() {
-                    return Ok((0, end));
+            Cap::Str(format) => self.string(i, self.prog.text(*format)),
+            Cap::Query(table) => {
+                let first = self.stack.top() + 1;
+                self.push_nested_or_match(i)?;
+                self.stack.set_top(first);
+                self.push_constant(*table);
+                self.stack.insert(first);
+                if self.stack.type_at(first) == Type::Table && !self.stack.has_metatable(first) {
+                    self.stack.raw_get(first);
+                } else {
+                    self.stack.get(first);
                 }
-                self.out.push(v);
-                Ok((1, end))
+                self.stack.replace(first);
+                if self.stack.type_at(first) == Type::Nil {
+                    self.stack.set_top(first - 1);
+                    return Ok(0);
+                }
+                Ok(1)
             }
-            Cap::Func(f) => {
-                let base = self.out.len();
-                let (_, end) = self.push_nested_or_match(i)?;
-                let args: MultiValue = self.out.drain(base..).collect();
-                let res = call_function(&self.st.pcall, &f.get()?, args)?;
-                let n = res.len();
-                self.out.extend(res);
-                Ok((n, end))
+            Cap::Func(function) => {
+                let first = self.stack.top() + 1;
+                self.push_constant(*function);
+                let n = self.push_nested_or_match(i)?;
+                Ok(self.call_with(first, n as i32) as usize)
             }
         }
     }
 
-    fn is_group_named(&self, e: &Entry, key: &Value) -> Result<bool, LpErr> {
+    /// Whether `e` is a group named by the value on the top of the stack.
+    fn is_group_named(&self, e: &Entry) -> bool {
+        let stack = self.stack;
+        let key = stack.top();
         if !matches!(e.kind, Kind::Open | Kind::Full) {
-            return Ok(false);
+            return false;
         }
         match self.cap_def(e) {
-            Cap::Group(Some(group)) => self.st.equal(group.get()?, key.clone()),
-            Cap::Group(None) => Ok(key.is_nil()),
-            _ => Ok(false),
+            Cap::Group(Some(group)) => {
+                self.push_constant(*group);
+                let kind = stack.type_at(key);
+                let equal = if stack.raw_equal(key, key + 1) {
+                    true
+                } else if kind == Type::Cdata
+                    || stack.type_at(key + 1) == Type::Cdata
+                    || kind == stack.type_at(key + 1)
+                        && matches!(kind, Type::Table | Type::Userdata)
+                {
+                    // LuaJIT also applies equality metamethods.
+                    stack.equal(key, key + 1)
+                } else {
+                    false
+                };
+                stack.set_top(key);
+                equal
+            }
+            Cap::Group(None) => stack.type_at(key) == Type::Nil,
+            _ => false,
         }
     }
 
     /// Finds the group a back reference at `i` refers to.
-    fn find_back(&self, i: usize, key: &Value) -> Result<usize, LpErr> {
+    fn find_back(&self, i: usize, key: Key) -> Result<usize, MatchError> {
+        self.push_constant(key);
+        let slot = self.stack.top();
         let mut j = i;
         while j > 0 {
             j -= 1;
@@ -355,163 +423,170 @@ impl<'a> Eval<'a> {
                             _ => {}
                         }
                     }
-                    if self.is_group_named(&self.caps[k], key)? {
-                        return Ok(k);
-                    }
                     j = k;
                 }
-                Kind::Full => {
-                    if self.is_group_named(&e, key)? {
-                        return Ok(j);
-                    }
-                }
+                Kind::Full => {}
                 // An open entry here encloses the reference.
-                Kind::Open | Kind::Dyn => {}
+                Kind::Open | Kind::Dyn => continue,
+            }
+            if self.is_group_named(&self.caps[j]) {
+                self.stack.set_top(slot - 1);
+                return Ok(j);
             }
         }
-        let name = super::key_name(self.lua, key);
-        Err(LpErr::Msg(format!("back reference '{name}' not found")))
+        let name = match self.stack.type_at(slot) {
+            Type::String | Type::Number => shown_name(self.stack.bytes_at(slot)),
+            _ => b"(null)",
+        };
+        Err([b"back reference '", name, b"' not found"].concat().into())
     }
 
-    fn table(&mut self, i: &mut usize) -> Result<(usize, usize), LpErr> {
+    fn table(&mut self, i: &mut usize) -> Result<usize, MatchError> {
         let entry = self.caps[*i];
-        let table_slot = self.out.len();
-        self.out.push(Value::Table(self.lua.create_table()?));
+        self.stack.new_table();
+        let table = self.stack.top();
         *i += 1;
         if entry.kind != Kind::Open {
-            return Ok((1, entry.pos + entry.len));
+            self.end = entry.pos + entry.len;
+            return Ok(1);
         }
-        let mut index = 1i64;
+        let mut length = 0;
         while self.caps[*i].kind != Kind::Close {
             let capture = self.caps[*i];
-            let base = self.out.len();
             if capture.kind != Kind::Dyn
                 && let Cap::Group(Some(key)) = self.cap_def(&capture)
             {
-                self.out.push(key.get()?);
-                let (count, _) = self.push_nested_or_match(i)?;
-                if count > 0 {
-                    let Value::Table(table) = &self.out[table_slot] else {
-                        return Err(self.invalid_table_capture(table_slot));
-                    };
-                    table.set(self.out[base].clone(), self.out[base + 1].clone())?;
+                self.push_constant(*key);
+                let n = self.push_nested_or_match(i)?;
+                self.table_slot(table)?;
+                if n > 1 {
+                    self.stack.set_top(table + 2);
                 }
-                self.out.truncate(base);
+                self.stack.raw_set(table);
             } else {
-                let (count, _) = self.push_capture(i)?;
+                let count = self.push_capture(i)? as i32;
                 if count > 0 {
-                    let Value::Table(table) = &self.out[table_slot] else {
-                        return Err(self.invalid_table_capture(table_slot));
-                    };
-                    let table = table.clone();
-                    for value in self.out.drain(base..) {
-                        table.raw_set(index, value)?;
-                        index += 1;
-                    }
+                    self.table_slot(table)?;
                 }
+                for index in (1..=count).rev() {
+                    self.stack.raw_seti(table, length + index);
+                }
+                length += count;
             }
         }
+        self.end = self.caps[*i].pos;
         *i += 1;
-        Ok((1, self.caps[*i - 1].pos))
+        Ok(1)
     }
 
-    fn invalid_table_capture(&self, slot: usize) -> LpErr {
-        let kind = super::type_name(&self.out[slot]);
-        LpErr::Msg(format!("attempt to index a {kind} value"))
-    }
-
-    /// Appends the string form of a capture value (strings and numbers).
-    fn append_value(&self, buf: &mut Vec<u8>, v: &Value, what: &str) -> Result<(), LpErr> {
-        match v {
-            Value::String(s) => buf.extend_from_slice(&s.as_bytes()),
-            Value::Integer(_) | Value::Number(_) => {
-                if let Some(s) = self.lua.coerce_string(v.clone())? {
-                    buf.extend_from_slice(&s.as_bytes());
-                }
-            }
-            _ => {
-                return Err(LpErr::Msg(format!(
-                    "invalid {what} value (a {})",
-                    type_name(v)
-                )));
-            }
+    /// An accumulator capture may have replaced the table.
+    fn table_slot(&self, table: i32) -> Result<(), MatchError> {
+        if !self.accumulated {
+            return Ok(());
         }
-        Ok(())
+        match self.stack.type_at(table) {
+            Type::Table => Ok(()),
+            kind => Err(format!("attempt to index a {} value", kind.name()).into()),
+        }
     }
 
-    fn subst(&mut self, i: &mut usize) -> Result<(usize, usize), LpErr> {
+    /// Appends the string form of the value at `index` (strings and numbers).
+    fn append_value(&self, buf: &mut Vec<u8>, index: i32, what: &str) -> Result<(), MatchError> {
+        match self.stack.type_at(index) {
+            Type::String | Type::Number => {
+                buf.extend_from_slice(self.stack.bytes_at(index));
+                Ok(())
+            }
+            kind => Err(format!("invalid {what} value (a {})", kind.name()).into()),
+        }
+    }
+
+    fn subst(&mut self, i: &mut usize) -> Result<usize, MatchError> {
         let e = self.caps[*i];
         *i += 1;
         if e.kind != Kind::Open {
-            let end = e.pos + e.len;
-            let v = self.sub(e.pos, end)?;
-            self.out.push(v);
-            return Ok((1, end));
+            self.end = e.pos + e.len;
+            self.sub(e.pos, self.end);
+            return Ok(1);
         }
         let mut buf = Vec::new();
         let mut cur = e.pos;
         while self.caps[*i].kind != Kind::Close {
             let capture = self.caps[*i];
             if capture.kind != Kind::Dyn && matches!(self.cap_def(&capture), Cap::Accumulator(_)) {
-                return Err(LpErr::Msg(
-                    "invalid context for an accumulator capture".into(),
-                ));
+                return Err("invalid context for an accumulator capture".into());
             }
             let start = capture.pos;
-            let base = self.out.len();
-            let (n, end) = self.push_capture(i)?;
+            if capture.kind != Kind::Dyn
+                && let Cap::Str(format) = self.cap_def(&capture)
+            {
+                let format = self.prog.text(*format);
+                buf.extend_from_slice(&self.subject[cur.min(start)..start]);
+                cur = self.append_string(i, format, &mut buf)?;
+                continue;
+            }
+            let base = self.stack.top();
+            let n = self.push_capture(i)?;
             if start > cur {
                 buf.extend_from_slice(&self.subject[cur..start]);
                 cur = start;
             }
             if n > 0 {
-                let v = self.out[base].clone();
-                self.append_value(&mut buf, &v, "replacement")?;
-                cur = cur.max(end);
+                self.append_value(&mut buf, base + 1, "replacement")?;
+                cur = cur.max(self.end);
             }
-            self.out.truncate(base);
+            self.stack.set_top(base);
         }
         let end = self.caps[*i].pos;
         *i += 1;
         if end > cur {
             buf.extend_from_slice(&self.subject[cur..end]);
         }
-        self.out.push(Value::String(self.lua.create_string(&buf)?));
-        Ok((1, end))
+        self.stack.push_bytes(&buf);
+        self.end = end;
+        Ok(1)
     }
 
-    fn fold(&mut self, i: &mut usize, f: &Value) -> Result<(usize, usize), LpErr> {
+    fn fold(&mut self, i: &mut usize, function: Key) -> Result<usize, MatchError> {
         let e = self.caps[*i];
         *i += 1;
-        let no_init = || LpErr::Msg("no initial value for fold capture".into());
-        if e.kind != Kind::Open || self.caps[*i].kind == Kind::Close {
+        let no_init = || "no initial value for fold capture".into();
+        // LPeg takes the entry after the one of the fold. When that is a full
+        // capture, it is the next one at the same level.
+        if e.kind != Kind::Open && e.len >= MAX_FULL
+            || self
+                .caps
+                .get(*i)
+                .is_none_or(|next| next.kind == Kind::Close)
+        {
             return Err(no_init());
         }
-        let base = self.out.len();
-        let (n, _) = self.push_capture(i)?;
+        let accumulator = self.stack.top() + 1;
+        let n = self.push_capture(i)?;
         if n == 0 {
             return Err(no_init());
         }
-        self.out.truncate(base + 1);
-        let mut acc = self.out.pop().unwrap_or(Value::Nil);
-        while self.caps[*i].kind != Kind::Close {
-            let b = self.out.len();
-            self.push_capture(i)?;
-            let mut args: MultiValue = self.out.drain(b..).collect();
-            args.push_front(acc);
-            let res = call_function(&self.st.pcall, f, args)?;
-            acc = res.into_iter().next().unwrap_or(Value::Nil);
+        self.stack.set_top(accumulator);
+        if e.kind != Kind::Open {
+            self.end = e.pos + e.len;
+            return Ok(1);
         }
-        let end = self.caps[*i].pos;
+        while self.caps[*i].kind != Kind::Close {
+            self.push_constant(function);
+            self.stack.insert(accumulator);
+            self.push_capture(i)?;
+            self.call(accumulator);
+            self.stack.set_top(accumulator);
+        }
+        self.end = self.caps[*i].pos;
         *i += 1;
-        self.out.push(acc);
-        Ok((1, end))
+        Ok(1)
     }
 
     /// Collects the nested captures a string capture can refer to.
-    fn collect_strcaps(&self, i: &mut usize, list: &mut Vec<StrCap>) -> Result<(), LpErr> {
+    fn collect_strcaps(&self, i: &mut usize, list: &mut Vec<StrCap>) -> Result<(), MatchError> {
         if !super::stack_ok() {
-            return Err(LpErr::Msg("subcapture nesting too deep".into()));
+            return Err("subcapture nesting too deep".into());
         }
         // `*i` is the first nested entry; stop at the closing entry.
         while self.caps[*i].kind != Kind::Close {
@@ -519,7 +594,7 @@ impl<'a> Eval<'a> {
             let idx = *i;
             let simple = c.kind != Kind::Dyn && matches!(self.cap_def(&c), Cap::Simple);
             let slot = list.len();
-            if slot < 10 {
+            if slot < 9 {
                 list.push(StrCap {
                     idx,
                     start: c.pos,
@@ -536,21 +611,31 @@ impl<'a> Eval<'a> {
             } else {
                 self.skip(i)
             };
-            if slot < 10 {
+            if slot < 9 {
                 list[slot].end = end;
             }
         }
         Ok(())
     }
 
-    fn string(&mut self, i: &mut usize, fmt: &[u8]) -> Result<(usize, usize), LpErr> {
+    fn string(&mut self, i: &mut usize, fmt: &[u8]) -> Result<usize, MatchError> {
+        let mut buf = Vec::with_capacity(fmt.len());
+        self.end = self.append_string(i, fmt, &mut buf)?;
+        self.stack.push_bytes(&buf);
+        Ok(1)
+    }
+
+    /// Appends the text of the string capture at `*i` and advances past it.
+    /// Returns its end position.
+    fn append_string(
+        &mut self,
+        i: &mut usize,
+        fmt: &[u8],
+        buf: &mut Vec<u8>,
+    ) -> Result<usize, MatchError> {
         let e = self.caps[*i];
-        let mut list = vec![StrCap {
-            idx: *i,
-            start: e.pos,
-            end: e.pos,
-            simple: true,
-        }];
+        // The captures `%1` to `%9` stand for.
+        let mut list = Vec::new();
         *i += 1;
         let end = if e.kind == Kind::Open {
             self.collect_strcaps(i, &mut list)?;
@@ -560,8 +645,6 @@ impl<'a> Eval<'a> {
         } else {
             e.pos + e.len
         };
-        list[0].end = end;
-        let mut buf = Vec::with_capacity(fmt.len());
         let mut k = 0;
         while k < fmt.len() {
             let c = fmt[k];
@@ -581,33 +664,32 @@ impl<'a> Eval<'a> {
                 continue;
             }
             let l = (d - b'0') as usize;
-            if l >= list.len() {
-                return Err(LpErr::Msg(format!("invalid capture index ({l})")));
+            if l == 0 {
+                buf.extend_from_slice(&self.subject[e.pos..end]);
+                continue;
             }
-            let sc = list[l];
-            if l == 0 || sc.simple {
+            let Some(&sc) = list.get(l - 1) else {
+                return Err(format!("invalid capture index ({l})").into());
+            };
+            if sc.simple {
                 buf.extend_from_slice(&self.subject[sc.start..sc.end]);
             } else {
-                let base = self.out.len();
+                let base = self.stack.top();
                 let mut j = sc.idx;
                 let capture = self.caps[j];
                 if capture.kind != Kind::Dyn
                     && matches!(self.cap_def(&capture), Cap::Accumulator(_))
                 {
-                    return Err(LpErr::Msg(
-                        "invalid context for an accumulator capture".into(),
-                    ));
+                    return Err("invalid context for an accumulator capture".into());
                 }
-                let (n, _) = self.push_capture(&mut j)?;
+                let n = self.push_capture(&mut j)?;
                 if n == 0 {
-                    return Err(LpErr::Msg(format!("no values in capture index {l}")));
+                    return Err(format!("no values in capture index {l}").into());
                 }
-                let v = self.out[base].clone();
-                self.out.truncate(base);
-                self.append_value(&mut buf, &v, "capture")?;
+                self.append_value(buf, base + 1, "capture")?;
+                self.stack.set_top(base);
             }
         }
-        self.out.push(Value::String(self.lua.create_string(&buf)?));
-        Ok((1, end))
+        Ok(end)
     }
 }

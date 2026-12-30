@@ -148,7 +148,9 @@ fn replay(cases: &str) -> Vec<u8> {
                 parser = Parser::new();
                 parser.utf8 = w[1] != "0";
             }
-            "push" => parser.feed(&unhex(w[1]), &mut rec),
+            "push" => {
+                parser.feed(&unhex(w[1]), &mut rec);
+            }
             "pushfile" => {
                 let data = std::fs::read(dir.join(w[1])).expect("read recording");
                 let chunk: usize = w[2].parse().expect("chunk");

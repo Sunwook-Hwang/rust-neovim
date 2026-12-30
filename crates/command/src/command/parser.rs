@@ -2,902 +2,984 @@
 use super::ex_docmd_retired::parser_native as native;
 use super::{
     arguments::{
-        reovim_cmd_check_nextcmd, reovim_cmd_checkforcmd, reovim_cmd_has_expr_args,
-        reovim_cmd_parse_bang, reovim_cmd_parse_register,
+        checkforcmd_match, reovim_cmd_has_expr_args, reovim_cmd_parse_register, should_parse_bang,
+        skipwhite_offset,
     },
-    dispatch::{NativeModifiers, reovim_undo_cmdmod},
-    filename::{reovim_append_command, reovim_separate_nextcmd},
-    lines::reovim_cmd_getline_equal,
+    dispatch::{NativeModifiers, Shown, reovim_undo_cmdmod},
+    filename::{append_command_into, reovim_separate_nextcmd},
     lookup::reovim_cmd_after_range,
-    operations::cursor,
     ranges::{
-        Exarg, lines, read, reovim_cmd_all_range, reovim_cmd_current_tab,
-        reovim_cmd_current_window, reovim_cmd_default_range, reovim_cmd_parse_count,
-        reovim_cmd_set_address,
+        AddrDomain, Exarg, current_tab_nr, current_tab_number, current_window_number,
+        curwin_arglist_len, last_loaded_buffer, lines, reovim_cmd_addr_error,
+        reovim_cmd_address_domain, reovim_cmd_all_range, reovim_cmd_buffer_count,
+        reovim_cmd_default_range, reovim_cmd_parse_count, tab_count, window_count,
     },
-    substitution::reovim_vimgrep_pattern,
+    substitution::{find_vimgrep_pattern, skip_pattern},
 };
-use crate::command::ex_docmd_retired::dispatch_native;
-use crate::{allocation::reovim_xstrdup, garray::string_len, text::reovim_text_skipwhite};
-use core::{ffi::c_void, ptr};
+use crate::ex_eval::is_no_modifier;
+pub(super) use crate::value::expression::evaluator::expression_length;
+use crate::{
+    regex::{Match, Program},
+    value::{ex_command::AddressRequest, mbyte::Position, window::host},
+};
+use core::{ffi::CStr, mem::MaybeUninit, ptr};
+use reovim_base::{
+    errors::E_INVRANGE,
+    ex_scan::{skip_colon_white, skip_ex_range},
+    line_source::{LineText, SourceKind},
+    window_cursor,
+};
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::win;
+use std::{borrow::Cow, ffi::CString};
+/// Whether `e` was typed at the `:` prompt of Ex mode.
+#[cold]
+fn reads_from_ex_prompt(e: &ExCommand<'_>) -> bool {
+    e.source()
+        .is_some_and(|source| source.kind() == SourceKind::ExPrompt)
+}
+#[derive(Default)]
 #[repr(C)]
 pub struct ParseInfo {
     pub modifiers: NativeModifiers,
     pub file: bool,
     pub bar: bool,
 }
-fn parser_error_text(kind: i32) -> *const u8 {
-    match kind {
-        0 => c"E16: Invalid range".as_ptr().cast(),
-        1 => c"E464: Ambiguous use of user-defined command"
-            .as_ptr()
-            .cast(),
-        2 => c"E492: Not an editor command".as_ptr().cast(),
-        3 => c"E477: No ! allowed".as_ptr().cast(),
-        4 => c"E481: No range allowed".as_ptr().cast(),
-        5 => c"E10: \\ should be followed by /, ? or &".as_ptr().cast(),
-        _ => c"E1247: Line number out of range".as_ptr().cast(),
-    }
-}
-unsafe fn parse_c_atoi(mut p: *const u8) -> i32 {
-    unsafe {
-        let mut acc: i64 = 0;
-        while (*p).is_ascii_digit() {
-            acc = acc.wrapping_mul(10).wrapping_add(i64::from(*p - b'0'));
-            p = p.add(1);
-        }
-        acc as i32
-    }
-}
+const E_LINE_NUMBER_OUT_OF_RANGE: &CStr = c"E1247: Line number out of range";
+/// The command that an empty line in Ex mode runs.
+static EXMODE_PLUS: &CStr = c"+";
+pub(super) const E_AMBIGUOUS: &CStr = c"E464: Ambiguous use of user-defined command";
+pub(super) const E_NOT_A_COMMAND: &CStr = c"E492: Not an editor command";
 fn id(i: usize) -> i32 {
     native::id(i)
 }
-fn ends(c: u8) -> bool {
+/// Whether `c` ends a command, so that a modifier has nothing to modify.
+fn ends_command(c: u8) -> bool {
     matches!(c, 0 | b'|' | b'"' | b'\n')
 }
-/// # Safety
-/// The host command identifiers describe the live Native command table.
-pub unsafe extern "C" fn reovim_skip_command(e: *const Exarg) -> bool {
-    unsafe {
-        (*e).skip != 0
-            && ((*e).cmdidx < 0
-                || (*e).cmdidx as usize >= native::SKIP_COUNT
-                || native::skip_flag((*e).cmdidx as usize) == 0)
+/// Returns whether command `e` should be skipped while inside a false conditional branch.
+pub fn reovim_skip_command(e: &Exarg) -> bool {
+    e.skip != 0
+        && (e.cmdidx < 0
+            || e.cmdidx as usize >= native::SKIP_COUNT
+            || native::skip_flag(e.cmdidx as usize) == 0)
+}
+/// The modifiers in front of a command.
+#[derive(Default)]
+pub(super) struct Modifiers {
+    shown: Shown,
+    /// The allocated pattern of `:filter` and its program, which is absent for a wrong pattern.
+    filter: Option<(crate::allocation::HeapText, Option<Program>)>,
+}
+
+impl Modifiers {
+    /// Puts them into `running`, which has none yet.
+    pub(super) fn store(self, running: &mut NativeModifiers) {
+        running.shown = self.shown;
+        if let Some((pattern, prog)) = self.filter {
+            let extra = running.extra();
+            extra.filter_pattern = Some(pattern);
+            extra.filter_match = Some(Box::new(Match::new(prog, false)));
+        }
     }
 }
-/// # Safety
-/// Command storage permits the original visual-range rewrite; modifiers are writable and search callbacks may reenter Native.
-pub unsafe extern "C-unwind" fn reovim_parse_modifiers(
-    e: *mut Exarg,
-    error: *mut *const u8,
-    mods: *mut NativeModifiers,
+
+/// What stands after the modifiers of a command line.
+enum AfterModifiers {
+    Command,
+    /// An empty line typed in Ex mode, which means `:+`.
+    Plus,
+    Nothing,
+    /// No command here; the next one is at this place.
+    Next(Option<usize>),
+    /// The range of a `:tab` is wrong.
+    BadTab(Option<&'static CStr>),
+}
+
+/// Reads the modifiers in front of the command (nvim's `parse_command_modifiers()`) and moves the
+/// command line past them. `Ok(false)` when no command follows. `mods` stays `None` for a line that
+/// starts with its command.
+#[inline]
+pub(super) fn reovim_parse_modifiers(
+    e: &mut ExCommand<'_>,
+    mods: &mut Option<Modifiers>,
     skip_only: bool,
-) -> i32 {
-    unsafe {
-        let r = &*dispatch_native::range();
-        let original = (*e).cmd;
-        let mut start = ptr::null_mut();
-        let mut plus = false;
-        ptr::write_bytes(mods, 0, 1);
-        let visual = b"'<,'>"
-            .iter()
-            .enumerate()
-            .all(|(i, b)| *original.add(i) == *b);
-        if visual {
-            let p = reovim_text_skipwhite(original.add(5));
-            if !matches!(*p, 0 | b'|') {
-                (*e).cmd = original.add(5);
-                start = (*e).cmd;
+) -> Result<bool, Option<&'static CStr>> {
+    let bytes = e.cmd();
+    let blanks = skipwhite_offset(bytes);
+    if is_no_modifier(&bytes[blanks..]) {
+        if blanks != 0 {
+            e.advance_cmd(blanks, None);
+        }
+        return Ok(true);
+    }
+    parse_some_modifiers(e, mods.insert(Modifiers::default()), skip_only)
+}
+
+const _: () = {
+    let mut i = 0;
+    while i < MODIFIERS.len() {
+        assert!(!is_no_modifier(MODIFIERS[i].0));
+        i += 1;
+    }
+};
+
+#[inline(never)]
+fn parse_some_modifiers(
+    e: &mut ExCommand<'_>,
+    mods: &mut Modifiers,
+    skip_only: bool,
+) -> Result<bool, Option<&'static CStr>> {
+    const VISUAL: &[u8] = b"'<,'>";
+    let text = e.cmd_text();
+    let bytes = text.to_bytes();
+    let visual = bytes
+        .strip_prefix(VISUAL)
+        .is_some_and(|rest| !matches!(rest.get(skipwhite_offset(rest)), None | Some(b'|')));
+    let start = if visual { VISUAL.len() } else { 0 };
+    let mut at = start;
+    // The patterns of `:filter` end in a NUL from here on: the first and the last one.
+    let mut ends = None;
+    let after = scan_modifiers(e, text, &mut at, &mut ends, mods, skip_only);
+    if !skip_only && matches!(after, AfterModifiers::Plus | AfterModifiers::Nothing) {
+        super::ex_docmd_retired::set_ex_pressedreturn(true);
+    }
+    match after {
+        AfterModifiers::Command if visual && at == start => at = 0,
+        AfterModifiers::Command if visual => {
+            // The range goes behind the modifiers, with a colon over the blank between them.
+            let colon = at - 1;
+            let mut moved = bytes[start..colon].to_vec();
+            moved.push(b':');
+            moved.extend_from_slice(VISUAL);
+            e.overwrite_cmd(&moved);
+            // Only the modifiers move, not the pattern of a last `:filter` that has no command.
+            let moved_end = |end| if end < at { end - start } else { end };
+            // A pattern that ended in that blank has no end now, as in nvim.
+            ends = match ends {
+                Some((first, _)) if first == colon => None,
+                Some((first, last)) if last == colon => Some((first - start, first - start)),
+                ends => ends.map(|(first, last)| (moved_end(first), moved_end(last))),
+            };
+            at -= start;
+        }
+        AfterModifiers::Next(next) => e.set_next_in_cmd(next),
+        _ => {}
+    }
+    e.advance_cmd(at, ends);
+    match after {
+        AfterModifiers::Command => Ok(true),
+        AfterModifiers::Plus => {
+            e.set_cmd_constant(if visual { c"'<,'>+" } else { EXMODE_PLUS });
+            Ok(true)
+        }
+        AfterModifiers::Nothing | AfterModifiers::Next(_) => Ok(false),
+        AfterModifiers::BadTab(error) => Err(error),
+    }
+}
+
+/// Moves the command line past the modifiers without a use of them.
+pub(crate) fn skip_modifiers(e: &mut ExCommand<'_>) {
+    // Whether a command follows is up to the caller, who looks at the text.
+    let _ = reovim_parse_modifiers(e, &mut None, true);
+}
+
+/// Moves `at` along `text`, the command line of `e`, past the modifiers.
+fn scan_modifiers(
+    e: &ExCommand<'_>,
+    text: LineText<'_>,
+    at: &mut usize,
+    ends: &mut Option<(usize, usize)>,
+    mods: &mut Modifiers,
+    skip_only: bool,
+) -> AfterModifiers {
+    let bytes = text.to_bytes();
+    let byte = |at: usize| bytes.get(at).copied().unwrap_or(0);
+    'modifier: loop {
+        while matches!(byte(*at), b' ' | b'\t' | b':') {
+            *at += 1;
+        }
+        if is_no_modifier(&bytes[*at..]) {
+            return AfterModifiers::Command;
+        }
+        match byte(*at) {
+            b'"' => {
+                let rest = &bytes[*at..];
+                let end = rest.iter().position(|&b| b == b'\n');
+                return AfterModifiers::Next(end.map(|end| *at + end + 1));
             }
+            b'\n' => return AfterModifiers::Next(Some(*at + 1)),
+            0 => {
+                let plus = reovim_base::editor_globals::exmode_active()
+                    && reads_from_ex_prompt(e)
+                    && has_next_line();
+                return if plus {
+                    AfterModifiers::Plus
+                } else {
+                    AfterModifiers::Nothing
+                };
+            }
+            _ => {}
+        }
+        let after = |from: usize, name: &[u8], min: i32| {
+            after_command_name(&bytes[from..], name, min).map(|len| from + len)
+        };
+        // Most commands have no range, and no range starts with a letter.
+        let name_at = if byte(*at).is_ascii_alphabetic() {
+            *at
+        } else {
+            *at + skip_ex_range(&bytes[*at..]).0
+        };
+        // Ordered rules preserve abbreviation precedence without allocating.
+        for (name, min, split, index) in modifiers_starting_with(byte(name_at)) {
+            if let Some(next) = after(*at, name, *min) {
+                if *split {
+                    mods.shown.split |= id(*index);
+                } else {
+                    mods.shown.flags |= id(*index);
+                }
+                *at = next;
+                continue 'modifier;
+            }
+        }
+        match byte(name_at) {
+            b'f' => {
+                let Some(mut from) = after(name_at, b"filter", 4) else {
+                    return AfterModifiers::Command;
+                };
+                if byte(from) == b'!' {
+                    mods.shown.filter_force = true;
+                    from += 1;
+                    from += skipwhite_offset(&bytes[from..]);
+                }
+                if ends_command(byte(from)) {
+                    return AfterModifiers::Command;
+                }
+                let Some(pattern) = find_vimgrep_pattern(text.after(from).into(), !skip_only)
+                else {
+                    return AfterModifiers::Command;
+                };
+                if !skip_only && from + pattern.end < bytes.len() {
+                    let end = from + pattern.end;
+                    *ends = Some((ends.map_or(end, |(first, _)| first), end));
+                }
+                if from + pattern.next >= bytes.len() {
+                    return AfterModifiers::Command;
+                }
+                if !skip_only {
+                    let pattern = &bytes[from + pattern.start..from + pattern.end];
+                    let filter = compile_filter(pattern);
+                    let wrong = filter.1.is_none();
+                    mods.filter = Some(filter);
+                    if wrong {
+                        return AfterModifiers::Command;
+                    }
+                }
+                *at = from + pattern.next;
+            }
+            b'h' => match after(name_at, b"hide", 3) {
+                Some(next) if name_at == *at && !ends_command(byte(next)) => {
+                    *at = next;
+                    mods.shown.flags |= id(10);
+                }
+                _ => return AfterModifiers::Command,
+            },
+            b's' => {
+                let Some(next) = after(*at, b"silent", 3) else {
+                    return AfterModifiers::Command;
+                };
+                *at = next;
+                mods.shown.flags |= id(15);
+                if byte(next) == b'!' && !matches!(bytes[next - 1], b' ' | b'\t') {
+                    *at = next + 1 + skipwhite_offset(&bytes[next + 1..]);
+                    mods.shown.flags |= id(16);
+                }
+            }
+            b't' => {
+                let Some(next) = after(name_at, b"tab", 3) else {
+                    return AfterModifiers::Command;
+                };
+                if !skip_only {
+                    let tabs = AddressRequest {
+                        command: Some(e.cmdidx),
+                        domain: AddrDomain::Tabs as i32,
+                        skip: e.skip != 0,
+                        silent: false,
+                        to_other_file: false,
+                        count: 1,
+                    };
+                    let (nr, len) = match reovim_get_address(text.after(*at), &tabs) {
+                        Ok(address) => address,
+                        Err(error) => return AfterModifiers::BadTab(error),
+                    };
+                    let Some(tab) = tab_after(nr) else {
+                        *at += len;
+                        return AfterModifiers::BadTab(Some(E_INVRANGE));
+                    };
+                    mods.shown.tab = tab;
+                }
+                *at = next;
+            }
+            b'v' => {
+                let Some(next) = after(name_at, b"verbose", 4) else {
+                    return AfterModifiers::Command;
+                };
+                mods.shown.verbose = if byte(*at).is_ascii_digit() {
+                    reovim_base::text::atoi(&bytes[*at..]).wrapping_add(1)
+                } else {
+                    2
+                };
+                *at = next;
+            }
+            _ => return AfterModifiers::Command,
+        }
+    }
+}
+
+/// The length of the command name at the start of `text`, `name` or an abbreviation of at least
+/// `min` letters, with the blanks after it.
+fn after_command_name(text: &[u8], name: &[u8], min: i32) -> Option<usize> {
+    // Most commands differ at the second letter: do not look at the rest of those.
+    if min > 1 && !text.is_empty() && text.get(1) != name.get(1) {
+        return None;
+    }
+    let len = checkforcmd_match(text, name, min)?;
+    Some(len + skipwhite_offset(&text[len..]))
+}
+
+/// The allocated pattern of `:filter` and its program.
+#[cold]
+fn compile_filter(pattern: &[u8]) -> (crate::allocation::HeapText, Option<Program>) {
+    let copy = crate::allocation::HeapText::copy_of(pattern);
+    let program = Program::compile(&copy, id(20));
+    (copy, program)
+}
+
+/// A command modifier: its name, the shortest abbreviation, whether it sets a split flag, and which.
+type ModifierName = (&'static [u8], i32, bool, usize);
+/// Those with the same first letter are together, the one an abbreviation means first.
+const MODIFIERS: &[ModifierName] = &[
+    (b"aboveleft", 3, true, 0),
+    (b"belowright", 3, true, 1),
+    (b"browse", 3, false, 2),
+    (b"botright", 2, true, 3),
+    (b"confirm", 4, false, 4),
+    (b"horizontal", 3, true, 9),
+    (b"keepmarks", 3, false, 5),
+    (b"keepalt", 5, false, 6),
+    (b"keeppatterns", 5, false, 7),
+    (b"keepjumps", 5, false, 8),
+    (b"lockmarks", 3, false, 11),
+    (b"leftabove", 5, true, 0),
+    (b"noautocmd", 3, false, 12),
+    (b"noswapfile", 3, false, 13),
+    (b"rightbelow", 6, true, 1),
+    (b"sandbox", 3, false, 14),
+    (b"topleft", 2, true, 19),
+    (b"unsilent", 3, false, 17),
+    (b"vertical", 4, true, 18),
+];
+/// Where the names with each first letter begin and end in `MODIFIERS`. Every command that runs is
+/// looked up here, and most are no modifier.
+const MODIFIERS_BY_INITIAL: [(u8, u8); 26] = {
+    let mut ranges = [(0, 0); 26];
+    let mut i = 0;
+    while i < MODIFIERS.len() {
+        let letter = (MODIFIERS[i].0[0] - b'a') as usize;
+        if ranges[letter].1 == 0 {
+            ranges[letter].0 = i as u8;
+        }
+        assert!(i == 0 || MODIFIERS[i - 1].0[0] <= MODIFIERS[i].0[0]);
+        i += 1;
+        ranges[letter].1 = i as u8;
+    }
+    ranges
+};
+fn modifiers_starting_with(first: u8) -> &'static [ModifierName] {
+    match MODIFIERS_BY_INITIAL.get(usize::from(first.wrapping_sub(b'a'))) {
+        Some(&(start, end)) => &MODIFIERS[usize::from(start)..usize::from(end)],
+        None => &[],
+    }
+}
+/// Whether the cursor is above the last line: an empty line typed in Ex mode goes to the next one.
+#[cold]
+#[inline(never)]
+fn has_next_line() -> bool {
+    crate::value::window::host::curwin_live()
+        .is_some_and(|window| window.read(win::CURSOR).line < lines())
+}
+/// The tab page `:tab` puts a window after, `nr` or, for `i32::MAX`, the current one.
+#[cold]
+#[inline(never)]
+fn tab_after(nr: i32) -> Option<i32> {
+    if nr == i32::MAX {
+        return Some(current_tab_nr(reovim_base::live_state::current_tab()) + 1);
+    }
+    (0..=current_tab_nr(None)).contains(&nr).then(|| nr + 1)
+}
+/// The lines a command is for, while its addresses are read.
+struct AddressRange {
+    line1: i32,
+    line2: i32,
+    count: i32,
+    /// An address before a `;` moved the cursor.
+    cursor_moved: bool,
+}
+
+/// Reads the addresses in front of the command (nvim's `parse_cmd_address()`) and moves the command
+/// line past them, as far as they are right.
+pub(crate) fn reovim_parse_address(
+    e: &mut ExCommand<'_>,
+    silent: bool,
+) -> Result<(), Option<&'static CStr>> {
+    let text = e.cmd();
+    let mut at = skipwhite_offset(text);
+    if e.addr_count == 0 && text.get(at).is_some_and(u8::is_ascii_alphabetic) {
+        // No address starts with a letter: the range is the default one.
+        let line = reovim_cmd_default_range(e);
+        if at != 0 {
+            e.advance_cmd(at, None);
+        }
+        e.set_line2(line);
+        e.set_line1(line);
+        return Ok(());
+    }
+    let mut range = AddressRange {
+        line1: e.line1,
+        line2: e.line2,
+        count: e.addr_count,
+        cursor_moved: false,
+    };
+    let result = parse_addresses(e, e.cmd_text(), &mut at, &mut range, silent);
+    if at != 0 {
+        e.advance_cmd(at, None);
+    }
+    e.set_line1(range.line1);
+    e.set_line2(range.line2);
+    e.set_addr_count(range.count);
+    if range.cursor_moved {
+        native::check_cursor(super::ranges::live_window());
+    }
+    result
+}
+
+/// Out of line: most commands have no address, and this one needs many registers.
+#[inline(never)]
+fn parse_addresses(
+    e: &ExCommand<'_>,
+    text: LineText<'_>,
+    at: &mut usize,
+    range: &mut AddressRange,
+    silent: bool,
+) -> Result<(), Option<&'static CStr>> {
+    let bytes = text.to_bytes();
+    let addr = AddrDomain::from_raw(e.addr_type);
+    let mut request = AddressRequest {
+        command: Some(e.cmdidx),
+        domain: e.addr_type,
+        skip: e.skip != 0,
+        silent,
+        to_other_file: false,
+        count: 0,
+    };
+    let mut number;
+    loop {
+        range.line1 = range.line2;
+        range.line2 = reovim_cmd_default_range(e);
+        request.to_other_file = range.count == 0;
+        request.count += 1;
+        let len;
+        (number, len) = reovim_get_address(text.after(*at), &request)?;
+        *at += len;
+        let next = bytes.get(*at);
+        if number != i32::MAX {
+            range.line2 = number;
+        } else if next == Some(&b'%') {
+            *at += 1;
+            if let Some((first, last)) = whole_range(e.cmdidx, addr)? {
+                (range.line1, range.line2) = (first, last);
+            }
+            range.count += 1;
+        } else if next == Some(&b'*') {
+            if addr != Some(AddrDomain::Lines) {
+                return Err(Some(E_INVRANGE));
+            }
+            *at += 1;
+            if !request.skip {
+                let buffer = super::ranges::live_buffer().raw();
+                let line = |name| {
+                    marked_line(super::ex_docmd_retired::mark_get_visual(
+                        buffer,
+                        i32::from(name),
+                    ))
+                };
+                (range.line1, range.line2) = (line(b'<')?, line(b'>')?);
+                range.count += 1;
+            }
+        }
+        range.count += 1;
+        match bytes.get(*at) {
+            Some(b';') => {
+                if !request.skip {
+                    window_cursor::set_cursor_line(range.line2);
+                    if range.line2 > 0 {
+                        native::check_cursor(super::ranges::live_window());
+                    } else {
+                        host::check_cursor_col(super::ranges::live_window());
+                    }
+                    range.cursor_moved = true;
+                }
+            }
+            Some(b',') => {}
+            _ => break,
+        }
+        *at += 1;
+    }
+    if range.count == 1 {
+        range.line1 = range.line2;
+        if number == i32::MAX {
+            range.count = 0;
+        }
+    }
+    Ok(())
+}
+
+/// What `%` means in `domain`; `None` where it leaves the range as it is.
+fn whole_range(
+    cmdidx: i32,
+    domain: Option<AddrDomain>,
+) -> Result<Option<(i32, i32)>, Option<&'static CStr>> {
+    let last = || last_address(Some(cmdidx), domain);
+    Ok(Some(match domain {
+        Some(AddrDomain::Lines | AddrDomain::Other) => (1, lines()),
+        Some(AddrDomain::Loaded | AddrDomain::Buffers) => {
+            let mut first = host::firstbuf_live().expect("firstbuf is non-null");
+            while domain == Some(AddrDomain::Loaded) && !first.is_loaded() {
+                let Some(next) = first.next() else { break };
+                first = next;
+            }
+            (first.number(), last().unwrap_or_default())
+        }
+        // No builtin command takes '%' with window/tab addresses.
+        Some(AddrDomain::Windows | AddrDomain::Tabs) if cmdidx >= 0 => {
+            return Err(Some(E_INVRANGE));
+        }
+        Some(AddrDomain::Windows | AddrDomain::Tabs) => (1, last().unwrap_or_default()),
+        Some(AddrDomain::Relative | AddrDomain::Unsigned | AddrDomain::Quickfix) => {
+            return Err(Some(E_INVRANGE));
+        }
+        Some(AddrDomain::Arguments) => {
+            let len = curwin_arglist_len();
+            (i32::from(len != 0), len)
+        }
+        Some(AddrDomain::Valid) => (1, last().unwrap_or(1)),
+        // ADDR_NONE gives its error later if a range was found.
+        Some(AddrDomain::None) | None => return Ok(None),
+    }))
+}
+/// What the user is told when a command does not run.
+pub type CommandError = Cow<'static, CStr>;
+
+/// `message` with the command line it is about behind it, cut like any other message.
+pub(super) fn error_with_command(message: &CStr, command: &[u8]) -> CommandError {
+    let mut text = vec![0; super::ex_docmd_retired::filename_native::IO_SIZE];
+    let message = message.to_bytes();
+    let length = message.len().min(text.len() - 1);
+    text[..length].copy_from_slice(&message[..length]);
+    append_command_into(&mut text, command);
+    let end = text.iter().position(|&byte| byte == 0);
+    text.truncate(end.unwrap_or(text.len()));
+    Cow::Owned(CString::new(text).unwrap_or_default())
+}
+
+/// Reads the first command of the text of `e`, a new record, without running it (nvim's
+/// `parse_cmdline()`). On failure gives the text of the error if there is one.
+pub fn reovim_parse_cmdline(
+    e: &mut ExCommand<'_>,
+    info: &mut ParseInfo,
+) -> Result<(), Option<CommandError>> {
+    let saved_return = super::ex_docmd_retired::ex_pressedreturn();
+    let saved_cursor = window_cursor::cursor();
+    super::ex_docmd_retired::save_last_search_pattern();
+    e.set_line1(1);
+    e.set_line2(1);
+    let start = e.cmd().len();
+    let mut mods = None;
+    let parsed = reovim_parse_modifiers(e, &mut mods, false);
+    if let Some(mods) = mods {
+        mods.store(&mut info.modifiers);
+    }
+    let no_modifiers = e.cmd().len() == start;
+    let result = if parsed != Ok(true) && no_modifiers {
+        Err(None)
+    } else {
+        parse_after_modifiers(e, no_modifiers)
+    };
+    let result = result.map_err(|text| text.or(parsed.err().flatten().map(Cow::Borrowed)));
+    if result.is_ok() {
+        info.file = e.argt & id(28) as u32 != 0;
+        info.bar = e.argt & id(25) as u32 != 0;
+    } else {
+        reovim_undo_cmdmod(&mut info.modifiers);
+    }
+    super::ex_docmd_retired::set_ex_pressedreturn(saved_return);
+    window_cursor::set_cursor(saved_cursor);
+    super::ex_docmd_retired::restore_last_search_pattern();
+    result
+}
+
+fn parse_after_modifiers(
+    e: &mut ExCommand<'_>,
+    no_modifiers: bool,
+) -> Result<(), Option<CommandError>> {
+    let after_name = reovim_cmd_after_range(e).ok_or(Some(E_AMBIGUOUS.into()))?;
+    e.set_arg_in_cmd(after_name);
+    let unknown = (e.cmdidx == id(21)).then(|| e.cmd().to_vec());
+    if let Some(domain) = reovim_cmd_address_domain(e.cmdidx, || Some(e.arg())) {
+        e.set_addr_type(domain);
+    }
+    reovim_parse_address(e, true).map_err(|text| text.map(Cow::Borrowed))?;
+    e.advance_cmd(skip_colon_white(e.cmd(), true), None);
+    match e.cmd().first() {
+        Some(b'"') => return Err(None),
+        None if e.addr_count == 0 && no_modifiers => return Err(None),
+        None if e.cmdidx == id(21) => {
+            e.set_arg_in_cmd(0);
+            if e.addr_count > 0 {
+                e.set_argt(id(22) as u32);
+            } else {
+                e.set_argt(0);
+                e.set_addr_type(11);
+            }
+            return Ok(());
+        }
+        _ => {}
+    }
+    if let Some(command) = unknown {
+        return Err(Some(error_with_command(E_NOT_A_COMMAND, &command)));
+    }
+    take_bang(e);
+    if e.cmdidx == id(24) {
+        e.set_forceit(0);
+    }
+    if e.argt & id(25) as u32 != 0 {
+        reovim_separate_nextcmd(e);
+    } else if reovim_cmd_has_expr_args(e.cmdidx) {
+        end_after_expressions(e);
+    }
+    if e.argt & id(26) as u32 == 0 && e.forceit != 0 {
+        return Err(Some(c"E477: No ! allowed".into()));
+    }
+    if e.argt & id(22) as u32 == 0 && e.addr_count > 0 {
+        return Err(Some(c"E481: No range allowed".into()));
+    }
+    if e.argt & id(27) as u32 != 0 && e.addr_count == 0 {
+        e.set_lines(reovim_cmd_all_range(e));
+    }
+    reovim_cmd_parse_register(e);
+    reovim_cmd_parse_count(e, false).map_err(|text| Some(text.into()))?;
+    e.skip_before_next(|text| skip_colon_white(text, true));
+    Ok(())
+}
+
+/// Takes the `!` behind the command name and moves the argument to its first letter. The flags of
+/// a builtin command are known from here on.
+pub(super) fn take_bang(e: &mut ExCommand<'_>) {
+    let bang = should_parse_bang(e.cmdidx, e.first_of_arg());
+    e.set_forceit(i32::from(bang));
+    if bang {
+        e.advance_arg(1);
+    }
+    if e.cmdidx >= 0 {
+        e.set_argt(super::lookup::commands()[e.cmdidx as usize].flags);
+    }
+    if e.cmdidx != id(23) {
+        e.skip_in_arg(|byte| matches!(byte, b' ' | b'\t'));
+    }
+}
+
+/// Ends the argument of a command that takes expressions before the next command.
+fn end_after_expressions(e: &mut ExCommand<'_>) {
+    let mut at = 0;
+    while !matches!(e.arg().get(at), None | Some(b'|' | b'\n')) {
+        reovim_base::editor_globals::add_emsg_skip(1);
+        let length = expression_length(e.argument_text().after(at));
+        reovim_base::editor_globals::add_emsg_skip(-1);
+        at += length.max(1);
+    }
+    if at < e.arg().len() {
+        e.end_arg_before_next(at);
+    }
+}
+
+/// Value of `.`, and the base of a bare `+N`/`-N`, in `domain` (nvim's `get_address()`). Only the
+/// quickfix domains need the command, and an address outside a command never has them.
+fn current_address(cmdidx: Option<i32>, domain: Option<AddrDomain>) -> i32 {
+    let window = super::ranges::live_window();
+    match domain {
+        Some(AddrDomain::Lines | AddrDomain::Other) => window.read(win::CURSOR).line,
+        Some(AddrDomain::Windows) => current_window_number(),
+        Some(AddrDomain::Arguments) => window.read(win::ARG_INDEX) + 1,
+        Some(AddrDomain::Loaded | AddrDomain::Buffers) => super::ranges::live_buffer().number(),
+        Some(AddrDomain::Tabs) => current_tab_number(),
+        Some(AddrDomain::Quickfix) => {
+            cmdidx.map_or(0, |cmd| super::ex_docmd_retired::qf_get_cur_idx(cmd) as i32)
+        }
+        Some(AddrDomain::Valid) => {
+            cmdidx.map_or(0, |cmd| super::ex_docmd_retired::qf_get_cur_valid_idx(cmd))
+        }
+        Some(AddrDomain::Relative) => 1,
+        Some(AddrDomain::Unsigned | AddrDomain::None) | None => 0,
+    }
+}
+
+/// Value of `$` in `domain` (nvim's `get_address()`); `None` where `$` is not an address.
+fn last_address(cmdidx: Option<i32>, domain: Option<AddrDomain>) -> Option<i32> {
+    Some(match domain? {
+        AddrDomain::Lines | AddrDomain::Other => lines(),
+        AddrDomain::Windows => window_count(),
+        AddrDomain::Arguments => curwin_arglist_len(),
+        AddrDomain::Loaded => last_loaded_buffer().or_else(host::firstbuf_live)?.number(),
+        AddrDomain::Buffers => host::lastbuf_live()?.number(),
+        AddrDomain::Tabs => tab_count(),
+        // Every entry counts for ADDR_QUICKFIX; only valid entries (or, for
+        // :cfdo/:lfdo, files) for ADDR_QUICKFIX_VALID.
+        AddrDomain::Quickfix => (super::ex_docmd_retired::qf_get_size(cmdidx?) as i32).max(1),
+        AddrDomain::Valid => (super::ex_docmd_retired::qf_get_valid_size(cmdidx?) as i32).max(1),
+        AddrDomain::Relative | AddrDomain::Unsigned | AddrDomain::None => return None,
+    })
+}
+/// Reads the address at the start of `text` (nvim's `get_address()`): its line, `i32::MAX` when
+/// there is none, and its length with the blanks around it. A failure without text has already
+/// been reported, or is reported by nobody.
+pub(crate) fn reovim_get_address(
+    text: LineText<'_>,
+    request: &AddressRequest,
+) -> Result<(i32, usize), Option<&'static CStr>> {
+    let AddressRequest {
+        command,
+        domain,
+        skip,
+        silent,
+        to_other_file,
+        count,
+    } = *request;
+    let bytes = text.to_bytes();
+    let byte = |at: usize| bytes.get(at).copied().unwrap_or(0);
+    let mut at = skipwhite_offset(bytes);
+    let addr = AddrDomain::from_raw(domain);
+    let only_lines = || match addr {
+        Some(AddrDomain::Lines) => Ok(()),
+        _ => Err(Some(reovim_cmd_addr_error(addr))),
+    };
+    let mut line = i32::MAX;
+    loop {
+        match byte(at) {
+            kind @ (b'.' | b'$') => {
+                at += 1;
+                if matches!(
+                    addr,
+                    Some(AddrDomain::Relative | AddrDomain::Unsigned | AddrDomain::None)
+                ) {
+                    return Err(Some(reovim_cmd_addr_error(addr)));
+                }
+                line = if kind == b'$' {
+                    last_address(command, addr).unwrap_or(line)
+                } else {
+                    current_address(command, addr)
+                };
+            }
+            b'\'' => {
+                let name = byte(at + 1);
+                if name == 0 {
+                    return Err(None);
+                }
+                only_lines()?;
+                at += 2;
+                if !skip {
+                    let flag = id(if to_other_file && byte(at) == 0 {
+                        29
+                    } else {
+                        30
+                    });
+                    let buffer = super::ranges::live_buffer();
+                    let mark = native::mark_get(
+                        buffer.raw(),
+                        Some(super::ranges::live_window().raw()),
+                        flag,
+                        i32::from(name as i8),
+                    );
+                    line = if mark.is_some_and(|mark| mark.number != buffer.number()) {
+                        super::ex_docmd_retired::mark_move_to(mark, 0);
+                        window_cursor::cursor().line
+                    } else {
+                        marked_line(mark)?
+                    };
+                }
+            }
+            delimiter @ (b'/' | b'?') => {
+                at += 1;
+                only_lines()?;
+                if skip {
+                    at += skip_pattern(
+                        text.after(at).into(),
+                        delimiter,
+                        crate::options::magic_isset(),
+                    );
+                    at += usize::from(byte(at) == delimiter);
+                } else {
+                    let (found, len) =
+                        search_address(text.after(at).into(), delimiter, line, silent)?;
+                    line = found;
+                    at += len;
+                }
+            }
+            b'\\' => {
+                at += 1;
+                only_lines()?;
+                let direction = byte(at);
+                let pattern = match direction {
+                    b'&' => id(35),
+                    b'?' | b'/' => id(36),
+                    _ => return Err(Some(c"E10: \\ should be followed by /, ? or &")),
+                };
+                if !skip {
+                    line = search_last_pattern(direction == b'?', pattern, line).ok_or(None)?;
+                }
+                at += 1;
+            }
+            b'0'..=b'9' => {
+                let (number, len) = reovim_base::text::getdigits_i64_bytes(&bytes[at..], 0);
+                line = number as i32;
+                at += len;
+            }
+            _ => {}
         }
         loop {
-            while matches!(*(*e).cmd, b' ' | b'\t' | b':') {
-                (*e).cmd = (*e).cmd.add(1);
-            }
-            if *(*e).cmd == 0
-                && *dispatch_native::exmode()
-                && reovim_cmd_getline_equal((*e).ea_getline, (*e).cookie, native::ex_getter())
-                && (*cursor(&*dispatch_native::operations())).line < lines(r)
-            {
-                (*e).cmd = dispatch_native::exmode_plus();
-                plus = true;
-                if !skip_only {
-                    *native::pressed_return() = true;
+            at += skipwhite_offset(&bytes[at..]);
+            let sign = match byte(at) {
+                sign @ (b'-' | b'+') => {
+                    at += 1;
+                    sign
                 }
-                break;
-            }
-            match *(*e).cmd {
-                b'"' => {
-                    let mut p = (*e).cmd;
-                    while !matches!(*p, 0 | b'\n') {
-                        p = p.add(1);
-                    }
-                    (*e).nextcmd = if *p == 0 { ptr::null_mut() } else { p.add(1) };
-                    return 0;
-                }
-                b'\n' => {
-                    (*e).nextcmd = (*e).cmd.add(1);
-                    return 0;
-                }
-                0 => {
-                    if !skip_only {
-                        *native::pressed_return() = true;
-                    }
-                    return 0;
-                }
-                _ => {}
-            }
-            let mut p = super::reovim_ex_range((*e).cmd, ptr::null_mut(), 0);
-            // Ordered rules preserve abbreviation precedence without allocating or crossing C for byte parsing.
-            let mut matched = false;
-            for (name, min, split, index) in MODIFIERS {
-                if *p == name[0] && reovim_cmd_checkforcmd(&raw mut (*e).cmd, name.as_ptr(), *min) {
-                    if *split {
-                        (*mods).split |= id(*index);
-                    } else {
-                        (*mods).flags |= id(*index);
-                    }
-                    matched = true;
-                    break;
-                }
-            }
-            if matched {
-                continue;
-            }
-            match *p {
-                b'f' => {
-                    if !reovim_cmd_checkforcmd(&mut p, c"filter".as_ptr().cast(), 4) || ends(*p) {
-                        break;
-                    }
-                    if *p == b'!' {
-                        (*mods).filter_force = true;
-                        p = reovim_text_skipwhite(p.add(1));
-                        if ends(*p) {
-                            break;
-                        }
-                    }
-                    let mut pattern = ptr::null_mut();
-                    p = reovim_vimgrep_pattern(
-                        p,
-                        if skip_only {
-                            ptr::null_mut()
-                        } else {
-                            &mut pattern
-                        },
-                        ptr::null_mut(),
-                    );
-                    if p.is_null() || *p == 0 {
-                        break;
-                    }
-                    if !skip_only {
-                        (*mods).filter_pattern =
-                            reovim_xstrdup(pattern, (*(*r.lookup()).arguments()).allocation());
-                        let prog = super::ex_docmd_retired::vim_regcomp(pattern, id(20));
-                        ptr::addr_of_mut!((*(*mods).filter_match.as_mut_ptr()).prog).write(prog);
-                        if prog.is_null() {
-                            break;
-                        }
-                    }
-                    (*e).cmd = p;
-                    continue;
-                }
-                b'h' => {
-                    if p != (*e).cmd
-                        || !reovim_cmd_checkforcmd(&mut p, c"hide".as_ptr().cast(), 3)
-                        || ends(*p)
-                    {
-                        break;
-                    }
-                    (*e).cmd = p;
-                    (*mods).flags |= id(10);
-                    continue;
-                }
-                b's' => {
-                    if !reovim_cmd_checkforcmd(&raw mut (*e).cmd, c"silent".as_ptr().cast(), 3) {
-                        break;
-                    }
-                    (*mods).flags |= id(15);
-                    if *(*e).cmd == b'!' && !matches!(*(*e).cmd.sub(1), b' ' | b'\t') {
-                        (*e).cmd = reovim_text_skipwhite((*e).cmd.add(1));
-                        (*mods).flags |= id(16);
-                    }
-                    continue;
-                }
-                b't' => {
-                    if !reovim_cmd_checkforcmd(&mut p, c"tab".as_ptr().cast(), 3) {
-                        break;
-                    }
-                    if !skip_only {
-                        let nr = reovim_get_address(
-                            e,
-                            &raw mut (*e).cmd,
-                            5,
-                            (*e).skip != 0,
-                            skip_only,
-                            0,
-                            1,
-                            error,
-                        );
-                        if (*e).cmd.is_null() {
-                            return 0;
-                        }
-                        if nr == i32::MAX {
-                            (*mods).tab = reovim_cmd_current_tab(*r.tab(), r) + 1;
-                        } else {
-                            if nr < 0 || nr > reovim_cmd_current_tab(ptr::null(), r) {
-                                *error = parser_error_text(0);
-                                return 0;
-                            }
-                            (*mods).tab = nr + 1;
-                        }
-                    }
-                    (*e).cmd = p;
-                    continue;
-                }
-                b'v' => {
-                    if !reovim_cmd_checkforcmd(&mut p, c"verbose".as_ptr().cast(), 4) {
-                        break;
-                    }
-                    (*mods).verbose = if (*(*e).cmd).is_ascii_digit() {
-                        parse_c_atoi((*e).cmd).wrapping_add(1)
-                    } else {
-                        2
-                    };
-                    (*e).cmd = p;
-                    continue;
-                }
+                b'0'..=b'9' => b'+',
                 _ => break,
-            }
-        }
-        if !start.is_null() {
-            if (*e).cmd > start {
-                if plus {
-                    let len = string_len(start);
-                    ptr::copy(start, original, len);
-                    ptr::copy_nonoverlapping(c" *+".as_ptr().cast::<u8>(), original.add(len), 4);
-                } else {
-                    ptr::copy(start, start.sub(5), (*e).cmd.offset_from(start) as usize);
-                    (*e).cmd = (*e).cmd.sub(5);
-                    ptr::copy_nonoverlapping(b":'<,'>".as_ptr(), (*e).cmd.sub(1), 6);
-                }
-            } else {
-                (*e).cmd = if plus {
-                    c"'<,'>+".as_ptr().cast_mut().cast()
-                } else {
-                    original
-                };
-            }
-        } else if plus {
-            (*e).cmd = dispatch_native::exmode_plus();
-        }
-        1
-    }
-}
-
-const MODIFIERS: &[(&[u8], i32, bool, usize)] = &[
-    (b"aboveleft\0", 3, true, 0),
-    (b"belowright\0", 3, true, 1),
-    (b"browse\0", 3, false, 2),
-    (b"botright\0", 2, true, 3),
-    (b"confirm\0", 4, false, 4),
-    (b"keepmarks\0", 3, false, 5),
-    (b"keepalt\0", 5, false, 6),
-    (b"keeppatterns\0", 5, false, 7),
-    (b"keepjumps\0", 5, false, 8),
-    (b"horizontal\0", 3, true, 9),
-    (b"lockmarks\0", 3, false, 11),
-    (b"leftabove\0", 5, true, 0),
-    (b"noautocmd\0", 3, false, 12),
-    (b"noswapfile\0", 3, false, 13),
-    (b"rightbelow\0", 6, true, 1),
-    (b"sandbox\0", 3, false, 14),
-    (b"unsilent\0", 3, false, 17),
-    (b"vertical\0", 4, true, 18),
-    (b"topleft\0", 2, true, 19),
-];
-/// # Safety
-/// Address callbacks preserve Native search/mark state; buffer/window chains and Exarg remain live.
-pub unsafe extern "C-unwind" fn reovim_parse_address(
-    e: *mut Exarg,
-    error: *mut *const u8,
-    silent: bool,
-) -> i32 {
-    unsafe {
-        let r = &*dispatch_native::range();
-        let mut count = 1;
-        let mut number;
-        let mut check = false;
-        let result = 'parse: {
-            loop {
-                (*e).line1 = (*e).line2;
-                (*e).line2 = reovim_cmd_default_range(e, r);
-                (*e).cmd = reovim_text_skipwhite((*e).cmd);
-                number = reovim_get_address(
-                    e,
-                    &raw mut (*e).cmd,
-                    (*e).addr_type,
-                    (*e).skip != 0,
-                    silent,
-                    i32::from((*e).addr_count == 0),
-                    count,
-                    error,
-                );
-                count += 1;
-                if (*e).cmd.is_null() {
-                    break 'parse 0;
-                }
-                if number == i32::MAX {
-                    match *(*e).cmd {
-                        b'%' => {
-                            (*e).cmd = (*e).cmd.add(1);
-                            match (*e).addr_type {
-                                0 | 10 => {
-                                    (*e).line1 = 1;
-                                    (*e).line2 = lines(r);
-                                }
-                                3 => {
-                                    let mut b = *r.first_buffer();
-                                    while !read::<*mut c_void>(b, 0, r).is_null()
-                                        && read::<*mut c_void>(b, 2, r).is_null()
-                                    {
-                                        b = read(b, 0, r);
-                                    }
-                                    (*e).line1 = read(b, 3, r);
-                                    b = *r.last_buffer();
-                                    while !read::<*mut c_void>(b, 1, r).is_null()
-                                        && read::<*mut c_void>(b, 2, r).is_null()
-                                    {
-                                        b = read(b, 1, r);
-                                    }
-                                    (*e).line2 = read(b, 3, r);
-                                }
-                                4 => {
-                                    (*e).line1 = read(*r.first_buffer(), 3, r);
-                                    (*e).line2 = read(*r.last_buffer(), 3, r);
-                                }
-                                1 | 5 => {
-                                    if (*e).cmdidx >= 0 {
-                                        *error = parser_error_text(0);
-                                        break 'parse 0;
-                                    }
-                                    (*e).line1 = 1;
-                                    (*e).line2 = if (*e).addr_type == 1 {
-                                        reovim_cmd_current_window(ptr::null(), r)
-                                    } else {
-                                        reovim_cmd_current_tab(ptr::null(), r)
-                                    };
-                                }
-                                6 | 9 | 8 => {
-                                    *error = parser_error_text(0);
-                                    break 'parse 0;
-                                }
-                                2 => {
-                                    let len = read::<i32>(read(*r.window(), 8, r), 9, r);
-                                    (*e).line1 = i32::from(len != 0);
-                                    (*e).line2 = len;
-                                }
-                                7 => {
-                                    (*e).line1 = 1;
-                                    let size = super::ex_docmd_retired::qf_get_size(e) as i32;
-                                    (*e).line2 = if size == 0 { 1 } else { size };
-                                }
-                                _ => {}
-                            }
-                            (*e).addr_count += 1;
-                        }
-                        b'*' => {
-                            if (*e).addr_type != 0 {
-                                *error = parser_error_text(0);
-                                break 'parse 0;
-                            }
-                            (*e).cmd = (*e).cmd.add(1);
-                            if (*e).skip == 0 {
-                                let mark = super::ex_docmd_retired::mark_get_visual(
-                                    *r.buffer(),
-                                    i32::from(b'<'),
-                                );
-                                if !native::mark_check(mark, error) {
-                                    break 'parse 0;
-                                }
-                                assert!(!mark.is_null());
-                                (*e).line1 = *mark
-                                    .cast::<u8>()
-                                    .add(native::MARK_LINE_OFFSET)
-                                    .cast::<i32>();
-                                let mark = super::ex_docmd_retired::mark_get_visual(
-                                    *r.buffer(),
-                                    i32::from(b'>'),
-                                );
-                                if !native::mark_check(mark, error) {
-                                    break 'parse 0;
-                                }
-                                assert!(!mark.is_null());
-                                (*e).line2 = *mark
-                                    .cast::<u8>()
-                                    .add(native::MARK_LINE_OFFSET)
-                                    .cast::<i32>();
-                                (*e).addr_count += 1;
-                            }
-                        }
-                        _ => {}
-                    }
-                } else {
-                    (*e).line2 = number;
-                }
-                (*e).addr_count += 1;
-                if *(*e).cmd == b';' {
-                    if (*e).skip == 0 {
-                        (*cursor(&*dispatch_native::operations())).line = (*e).line2;
-                        if (*e).line2 > 0 {
-                            native::check_cursor(*r.window());
-                        } else {
-                            (*crate::host_tables::window()).check_cursor_col(*r.window());
-                        }
-                        check = true;
-                    }
-                } else if *(*e).cmd != b',' {
-                    break;
-                }
-                (*e).cmd = (*e).cmd.add(1);
-            }
-            if (*e).addr_count == 1 {
-                (*e).line1 = (*e).line2;
-                if number == i32::MAX {
-                    (*e).addr_count = 0;
-                }
-            }
-            1
-        };
-        if check {
-            native::check_cursor(*r.window());
-        }
-        result
-    }
-}
-/// # Safety
-/// Writable command storage, output structs and host globals obey the Native parse_cmdline contract.
-pub unsafe extern "C-unwind" fn reovim_parse_cmdline(
-    cmdline: *mut *mut u8,
-    e: *mut Exarg,
-    info: *mut ParseInfo,
-    error: *mut *const u8,
-) -> bool {
-    unsafe {
-        let r = &*dispatch_native::range();
-        let a = (*r.lookup()).arguments();
-        let saved_return = *native::pressed_return();
-        let saved_cursor = *cursor(&*dispatch_native::operations());
-        super::ex_docmd_retired::save_last_search_pattern();
-        ptr::write_bytes(info, 0, 1);
-        ptr::write_bytes(e, 0, 1);
-        (*e).line1 = 1;
-        (*e).line2 = 1;
-        (*e).cmd = *cmdline;
-        (*e).cmdlinep = cmdline;
-        let original = (*e).cmd;
-        let mods = ptr::addr_of_mut!((*info).modifiers);
-        let result = 'parse: {
-            let parsed = reovim_parse_modifiers(e, error, mods, false);
-            let after = (*e).cmd;
-            if parsed == 0 && after == original {
-                break 'parse false;
-            }
-            let mut p = reovim_cmd_after_range(e.cast(), r.lookup());
-            if p.is_null() {
-                *error = parser_error_text(1);
-                break 'parse false;
-            }
-            reovim_cmd_set_address(e, p, r);
-            if reovim_parse_address(e, error, true) == 0 {
-                break 'parse false;
-            }
-            (*e).cmd = super::colon_white((*e).cmd, true);
-            if *(*e).cmd == b'"' || (*(*e).cmd == 0 && (*e).addr_count == 0 && after == *cmdline) {
-                break 'parse false;
-            }
-            if *(*e).cmd == 0 && (*e).cmdidx == id(21) {
-                (*e).arg = (*e).cmd;
-                if (*e).addr_count > 0 {
-                    (*e).argt = id(22) as u32;
-                } else {
-                    (*e).argt = 0;
-                    (*e).addr_type = 11;
-                }
-                break 'parse true;
-            }
-            if (*e).cmdidx == id(21) {
-                let message = parser_error_text(2);
-                let len = string_len(message)
-                    .min(crate::command::ex_docmd_retired::filename_native::IO_SIZE - 1);
-                ptr::copy_nonoverlapping(
-                    message,
-                    crate::command::ex_docmd_retired::filename_native::io(),
-                    len,
-                );
-                *crate::command::ex_docmd_retired::filename_native::io().add(len) = 0;
-                reovim_append_command(if after.is_null() { *cmdline } else { after });
-                *error = crate::command::ex_docmd_retired::filename_native::io();
-                break 'parse false;
-            }
-            (*e).forceit = i32::from(reovim_cmd_parse_bang(e.cast(), &mut p, a));
-            if (*e).cmdidx >= 0 {
-                (*e).argt = (*(*r.lookup()).commands().add((*e).cmdidx as usize)).flags;
-            }
-            (*e).arg = if (*e).cmdidx == id(23) {
-                p
-            } else {
-                reovim_text_skipwhite(p)
             };
-            if (*e).cmdidx == id(24) && (*e).forceit != 0 {
-                (*e).forceit = 0;
+            if line == i32::MAX {
+                line = current_address(command, addr);
             }
-            if (*e).argt & id(25) as u32 != 0 {
-                reovim_separate_nextcmd(e);
-            } else if reovim_cmd_has_expr_args((*e).cmdidx, a) {
-                let mut p = (*e).arg;
-                while !matches!(*p, 0 | b'|' | b'\n') {
-                    let before = p;
-                    *native::message_skip() += 1;
-                    super::ex_docmd_retired::skip_expr(&mut p, ptr::null_mut());
-                    *native::message_skip() -= 1;
-                    if p == before {
-                        p = p.add(1);
-                    }
+            let delta = if byte(at).is_ascii_digit() {
+                let (delta, len) =
+                    reovim_base::text::getdigits_i32_bytes(&bytes[at..], false, i32::MAX);
+                if delta == i32::MAX {
+                    return Err(Some(E_LINE_NUMBER_OUT_OF_RANGE));
                 }
-                if matches!(*p, b'|' | b'\n') {
-                    (*e).nextcmd = reovim_cmd_check_nextcmd(p);
-                    *p = 0;
-                }
-            }
-            if (*e).argt & id(26) as u32 == 0 && (*e).forceit != 0 {
-                *error = parser_error_text(3);
-                break 'parse false;
-            }
-            if (*e).argt & id(22) as u32 == 0 && (*e).addr_count > 0 {
-                *error = parser_error_text(4);
-                break 'parse false;
-            }
-            if (*e).argt & id(27) as u32 != 0 && (*e).addr_count == 0 {
-                reovim_cmd_all_range(e, r);
-            }
-            reovim_cmd_parse_register(e.cast(), a);
-            if reovim_cmd_parse_count(e, error, false, r) == 0 {
-                break 'parse false;
-            }
-            if !(*e).nextcmd.is_null() {
-                (*e).nextcmd = super::colon_white((*e).nextcmd, true);
-            }
-            (*info).file = (*e).argt & id(28) as u32 != 0;
-            (*info).bar = (*e).argt & id(25) as u32 != 0;
-            true
-        };
-        if !result {
-            reovim_undo_cmdmod(mods);
-        }
-        *native::pressed_return() = saved_return;
-        *cursor(&*dispatch_native::operations()) = saved_cursor;
-        super::ex_docmd_retired::restore_last_search_pattern();
-        result
-    }
-}
-
-unsafe fn current_address(e: *mut Exarg, domain: i32) -> i32 {
-    unsafe {
-        let r = &*dispatch_native::range();
-        match domain {
-            0 | 10 => (*cursor(&*dispatch_native::operations())).line,
-            1 => reovim_cmd_current_window(*r.window(), r),
-            2 => read::<i32>(*r.window(), 7, r) + 1,
-            3 | 4 => read(*r.buffer(), 3, r),
-            5 => reovim_cmd_current_tab(*r.tab(), r),
-            8 => crate::command::ex_docmd_retired::qf_get_cur_idx(e) as i32,
-            7 => super::ex_docmd_retired::qf_get_cur_valid_idx(e),
-            6 => 1,
-            _ => 0,
-        }
-    }
-}
-/// # Safety
-/// Search and mark callbacks may switch the current window/buffer; cursor restoration reads live host state after each callback.
-pub unsafe extern "C-unwind" fn reovim_get_address(
-    e: *mut Exarg,
-    output: *mut *mut u8,
-    domain: i32,
-    skip: bool,
-    silent: bool,
-    other: i32,
-    address_count: i32,
-    error: *mut *const u8,
-) -> i32 {
-    unsafe {
-        use super::ranges::{reovim_cmd_addr_error, reovim_cmd_buffer_count};
-        use crate::value::{
-            expression::text::{reovim_getdigits, reovim_getdigits_int32},
-            mbyte::Position,
-        };
-        let r = &*dispatch_native::range();
-        let mut cmd = reovim_text_skipwhite(*output);
-        let mut line = i32::MAX;
-        'address: loop {
-            match *cmd {
-                b'.' | b'$' => {
-                    let last = *cmd == b'$';
-                    cmd = cmd.add(1);
-                    if matches!(domain, 11 | 6 | 9) {
-                        *error = reovim_cmd_addr_error(domain, r);
-                        cmd = ptr::null_mut();
-                        break;
-                    }
-                    line = if !last {
-                        current_address(e, domain)
-                    } else {
-                        match domain {
-                            0 | 10 => lines(r),
-                            1 => reovim_cmd_current_window(ptr::null(), r),
-                            2 => read::<i32>(read(*r.window(), 8, r), 9, r),
-                            3 => {
-                                let mut b = *r.last_buffer();
-                                while read::<*mut c_void>(b, 2, r).is_null() {
-                                    let previous = read::<*mut c_void>(b, 1, r);
-                                    if previous.is_null() {
-                                        break;
-                                    }
-                                    b = previous;
-                                }
-                                read(b, 3, r)
-                            }
-                            4 => read(*r.last_buffer(), 3, r),
-                            5 => reovim_cmd_current_tab(ptr::null(), r),
-                            8 => {
-                                // every entry counts here; the range host only has the valid size
-                                let size = super::ex_docmd_retired::qf_get_size(e) as i32;
-                                if size == 0 { 1 } else { size }
-                            }
-                            7 => {
-                                let size = super::ex_docmd_retired::qf_get_size(e) as i32;
-                                if size == 0 { 1 } else { size }
-                            }
-                            _ => line,
-                        }
-                    };
-                }
-                b'\'' => {
-                    cmd = cmd.add(1);
-                    if *cmd == 0 {
-                        cmd = ptr::null_mut();
-                        break;
-                    }
-                    if domain != 0 {
-                        *error = reovim_cmd_addr_error(domain, r);
-                        cmd = ptr::null_mut();
-                        break;
-                    }
-                    if skip {
-                        cmd = cmd.add(1);
-                    } else {
-                        let flag = if other != 0 && *cmd.add(1) == 0 {
-                            id(29)
-                        } else {
-                            id(30)
-                        };
-                        let mark = native::mark_get(
-                            *r.buffer(),
-                            *r.window(),
-                            ptr::null_mut(),
-                            flag,
-                            i32::from(*cmd as i8),
-                        );
-                        cmd = cmd.add(1);
-                        if !mark.is_null()
-                            && *mark
-                                .cast::<u8>()
-                                .add(native::MARK_NUMBER_OFFSET)
-                                .cast::<i32>()
-                                != *(*r.buffer())
-                                    .cast::<u8>()
-                                    .add(native::BUFFER_HANDLE_OFFSET)
-                                    .cast::<i32>()
-                        {
-                            super::ex_docmd_retired::mark_move_to(mark, 0);
-                            line = (*cursor(&*dispatch_native::operations())).line;
-                        } else {
-                            if !native::mark_check(mark, error) {
-                                cmd = ptr::null_mut();
-                                break;
-                            }
-                            assert!(!mark.is_null());
-                            line = *mark
-                                .cast::<u8>()
-                                .add(native::MARK_LINE_OFFSET)
-                                .cast::<i32>();
-                        }
-                    }
-                }
-                b'/' | b'?' => {
-                    let direction = i32::from(*cmd);
-                    cmd = cmd.add(1);
-                    if domain != 0 {
-                        *error = reovim_cmd_addr_error(domain, r);
-                        cmd = ptr::null_mut();
-                        break;
-                    }
-                    if skip {
-                        cmd = native::skip_regexp(
-                            cmd,
-                            direction,
-                            i32::from(crate::options::magic_isset()),
-                        );
-                        if i32::from(*cmd) == direction {
-                            cmd = cmd.add(1);
-                        }
-                    } else {
-                        let saved = *cursor(&*dispatch_native::operations());
-                        if line > 0 && line != i32::MAX {
-                            (*cursor(&*dispatch_native::operations())).line = line.min(lines(r));
-                        }
-                        (*cursor(&*dispatch_native::operations())).col = if direction
-                            == i32::from(b'/')
-                            && (*cursor(&*dispatch_native::operations())).line > 0
-                        {
-                            id(31)
-                        } else {
-                            0
-                        };
-                        *native::search_length() = 0;
-                        let flags = if silent { id(32) } else { id(33) | id(34) };
-                        if super::ex_docmd_retired::do_search(
-                            ptr::null_mut(),
-                            direction,
-                            direction,
-                            cmd,
-                            string_len(cmd),
-                            1,
-                            flags,
-                            ptr::null_mut(),
-                        ) == 0
-                        {
-                            *cursor(&*dispatch_native::operations()) = saved;
-                            cmd = ptr::null_mut();
-                            break;
-                        }
-                        line = (*cursor(&*dispatch_native::operations())).line;
-                        *cursor(&*dispatch_native::operations()) = saved;
-                        cmd = cmd.add(*native::search_length() as usize);
-                    }
-                }
-                b'\\' => {
-                    cmd = cmd.add(1);
-                    if domain != 0 {
-                        *error = reovim_cmd_addr_error(domain, r);
-                        cmd = ptr::null_mut();
-                        break;
-                    }
-                    let pattern = match *cmd {
-                        b'&' => id(35),
-                        b'?' | b'/' => id(36),
-                        _ => {
-                            *error = parser_error_text(5);
-                            cmd = ptr::null_mut();
-                            break;
-                        }
-                    };
-                    if !skip {
-                        let mut pos = Position {
-                            line: if line != i32::MAX {
-                                line
-                            } else {
-                                (*cursor(&*dispatch_native::operations())).line
-                            },
-                            col: if *cmd != b'?' { id(31) } else { 0 },
-                            extra: 0,
-                        };
-                        let direction = if *cmd == b'?' { id(37) } else { id(38) };
-                        if super::ex_docmd_retired::searchit(
-                            *r.window(),
-                            *r.buffer(),
-                            &mut pos,
-                            ptr::null_mut(),
-                            direction,
-                            c"".as_ptr().cast_mut().cast(),
-                            0,
-                            1,
-                            id(34),
-                            pattern,
-                            ptr::null_mut(),
-                        ) != 0
-                        {
-                            line = pos.line;
-                        } else {
-                            cmd = ptr::null_mut();
-                            break;
-                        }
-                    }
-                    cmd = cmd.add(1);
+                at += len;
+                delta
+            } else {
+                1
+            };
+            match addr {
+                Some(AddrDomain::Relative) => return Err(Some(E_INVRANGE)),
+                Some(AddrDomain::Loaded | AddrDomain::Buffers) => {
+                    let offset = if sign == b'-' { -delta } else { delta };
+                    line = reovim_cmd_buffer_count(domain, line, offset);
                 }
                 _ => {
-                    if (*cmd).is_ascii_digit() {
-                        line = reovim_getdigits(r.text(), &mut cmd, false, 0) as i32;
-                    }
-                }
-            }
-            loop {
-                cmd = reovim_text_skipwhite(cmd);
-                if !matches!(*cmd, b'-' | b'+') && !(*cmd).is_ascii_digit() {
-                    break;
-                }
-                if line == i32::MAX {
-                    line = current_address(e, domain);
-                }
-                let sign = if (*cmd).is_ascii_digit() {
-                    b'+'
-                } else {
-                    let c = *cmd;
-                    cmd = cmd.add(1);
-                    c
-                };
-                let delta = if !(*cmd).is_ascii_digit() {
-                    1
-                } else {
-                    let n = reovim_getdigits_int32(r.text(), &mut cmd, false, i32::MAX);
-                    if n == i32::MAX {
-                        *error = parser_error_text(6);
-                        cmd = ptr::null_mut();
-                        break 'address;
-                    }
-                    n
-                };
-                if domain == 6 {
-                    *error = parser_error_text(0);
-                    cmd = ptr::null_mut();
-                    break 'address;
-                }
-                if matches!(domain, 3 | 4) {
-                    line = reovim_cmd_buffer_count(
-                        domain,
-                        line,
-                        if sign == b'-' { -delta } else { delta },
-                        r,
-                    );
-                } else {
-                    if domain == 0 && matches!(sign, b'-' | b'+') && address_count >= 2 {
-                        crate::command::ex_docmd_retired::hasFolding(
-                            *r.window(),
+                    if addr == Some(AddrDomain::Lines) && count >= 2 {
+                        crate::fold::has_folding(
+                            super::ranges::live_window(),
                             line,
-                            ptr::null_mut(),
-                            &mut line,
+                            None,
+                            Some(&mut line),
                         );
                     }
                     if sign == b'-' {
                         line = line.wrapping_sub(delta);
+                    } else if line >= 0 && delta >= i32::MAX - line {
+                        return Err(Some(E_LINE_NUMBER_OUT_OF_RANGE));
                     } else {
-                        if line >= 0 && delta >= i32::MAX - line {
-                            *error = parser_error_text(6);
-                            cmd = ptr::null_mut();
-                            break 'address;
-                        }
                         line = line.wrapping_add(delta);
                     }
                 }
             }
-            if !matches!(*cmd, b'/' | b'?') {
-                break;
-            }
         }
-        *output = cmd;
-        line
+        if !matches!(byte(at), b'/' | b'?') {
+            return Ok((line, at));
+        }
     }
 }
 
-/// # Safety
-/// Command is NUL terminated; message callbacks follow Native display ordering.
-pub unsafe extern "C-unwind" fn reovim_verify_command(cmd: *const u8) {
-    unsafe {
-        if core::ffi::CStr::from_ptr(cmd.cast()).to_bytes() != b"smile" {
-            return;
-        }
-        for text in SMILE {
-            native::message(text.as_ptr(), id(39));
-        }
+/// The line where the pattern at the start of `text` matches, from `line` on when there is one, and
+/// the length of the pattern with its offset.
+fn search_address(
+    text: &CStr,
+    delimiter: u8,
+    line: i32,
+    silent: bool,
+) -> Result<(i32, usize), Option<&'static CStr>> {
+    let saved = window_cursor::cursor();
+    let mut from = saved;
+    if line > 0 && line != i32::MAX {
+        from.line = line.min(lines());
+    }
+    from.col = if delimiter == b'/' && from.line > 0 {
+        id(31)
+    } else {
+        0
+    };
+    window_cursor::set_cursor(from);
+    reovim_base::editor_globals::set_searchcmdlen(0);
+    let flags = if silent { id(32) } else { id(33) | id(34) };
+    let direction = i32::from(delimiter);
+    let found =
+        crate::search::patterns::do_search(None, direction, direction, text, 1, flags, None);
+    let line = window_cursor::cursor().line;
+    window_cursor::set_cursor(saved);
+    if found == 0 {
+        return Err(None);
+    }
+    let len = reovim_base::editor_globals::searchcmdlen();
+    let len = usize::try_from(len).unwrap_or(0).min(text.count_bytes());
+    Ok((line, len))
+}
+
+/// The line where the last pattern of kind `pattern` matches, from `line` on when there is one.
+fn search_last_pattern(backwards: bool, pattern: i32, line: i32) -> Option<i32> {
+    let mut pos = Position {
+        line: if line != i32::MAX {
+            line
+        } else {
+            window_cursor::cursor().line
+        },
+        col: if backwards { 0 } else { id(31) },
+        extra: 0,
+    };
+    let query = crate::search::patterns::SearchQuery {
+        win: crate::value::window::host::curwin_live(),
+        buf: crate::value::window::host::curbuf_live(),
+        dir: id(if backwards { 37 } else { 38 }),
+        // The last pattern.
+        pat: b"",
+        saved_len: 0,
+        count: 1,
+        options: id(34),
+        pat_use: pattern,
+    };
+    let found = crate::search::patterns::searchit(query, &mut pos, None, None);
+    (found != 0).then_some(pos.line)
+}
+
+/// Emits the `:smile` banner when `cmd` is `"smile"`.
+pub fn reovim_verify_command(cmd: &[u8]) {
+    if cmd != b"smile" {
+        return;
+    }
+    for text in SMILE {
+        crate::message::msg_cstr(
+            core::ffi::CStr::from_bytes_until_nul(text).unwrap_or_default(),
+            id(39),
+        );
     }
 }
 const SMILE:&[&[u8]]=&[
@@ -1044,3 +1126,9 @@ b",@###############################i                                            
 b"n@@@@@@@#########################+                                                                   `##\0",
 b"`      `.:.`.,:iii;;;;;;;;iii;;;:`       `.``                                                        `nW\0",
 ];
+
+/// The line of a mark that a range names, or the message that tells why it has none.
+fn marked_line(mark: Option<reovim_base::Mark>) -> Result<i32, Option<&'static core::ffi::CStr>> {
+    native::mark_check(mark.as_ref())?;
+    Ok(mark.map_or(0, |mark| mark.position.line))
+}

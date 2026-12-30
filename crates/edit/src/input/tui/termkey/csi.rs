@@ -25,8 +25,8 @@
 
 use super::{
     EVENT_PRESS, EVENT_RELEASE, EVENT_REPEAT, EVENT_UNKNOWN, FLAG_CONVERTKP, Key, KeyInfo, KeyKind,
-    KeySym, MOD_ALT, MOD_SHIFT, MouseEvent, MouseKind, RES_AGAIN, RES_EOF, RES_ERROR, RES_KEY,
-    RES_NONE, TermKey,
+    KeySym, MOD_ALT, MOD_SHIFT, MouseEvent, MouseKind, RES_AGAIN, RES_EOF, RES_KEY, RES_NONE,
+    TermKey,
 };
 
 /// Fixed-capacity stack buffer for CSI subparameters (up to 8).
@@ -98,9 +98,12 @@ pub(crate) struct CsiParam<'a> {
 }
 
 impl CsiParam<'_> {
-    pub(crate) fn interpret(&self, max_subparams: usize) -> Option<(i32, SubParams)> {
+    /// The number and its sub-parameters. A sequence that was cut has other bytes in it; they count as
+    /// digits, as in nvim. So every parameter has a value, and no sequence stays in the buffer as an
+    /// error that nothing consumes.
+    pub(crate) fn interpret(&self, max_subparams: usize) -> (i32, SubParams) {
         let Some(bytes) = self.bytes else {
-            return Some((-1, SubParams::default()));
+            return (-1, SubParams::default());
         };
         let cap = max_subparams.min(8);
         let mut main_val: i32 = 0;
@@ -121,17 +124,16 @@ impl CsiParam<'_> {
                 count += 1;
                 continue;
             }
-            if !c.is_ascii_digit() {
-                return None;
-            }
-            arg = arg.wrapping_mul(10).wrapping_add(i32::from(c - b'0'));
+            arg = arg
+                .wrapping_mul(10)
+                .wrapping_add(i32::from(c) - i32::from(b'0'));
         }
         if count == 0 {
             main_val = arg;
         } else if count <= cap {
             subparams.push(arg);
         }
-        Some((main_val, subparams))
+        (main_val, subparams)
     }
 }
 
@@ -340,7 +342,8 @@ fn csifunc_info(number: i32) -> KeyInfo {
     }
 }
 
-pub(crate) fn parse_csi(buf: &[u8], introlen: usize) -> Result<(usize, CsiParams<'_>, u32), i32> {
+/// The length, the parameters and the command of a CSI sequence; `None` while its end is missing.
+pub(crate) fn parse_csi(buf: &[u8], introlen: usize) -> Option<(usize, CsiParams<'_>, u32)> {
     let mut csi_end = introlen;
     while csi_end < buf.len() {
         if (0x40..0x80).contains(&buf[csi_end]) {
@@ -349,7 +352,7 @@ pub(crate) fn parse_csi(buf: &[u8], introlen: usize) -> Result<(usize, CsiParams
         csi_end += 1;
     }
     if csi_end >= buf.len() {
-        return Err(RES_AGAIN);
+        return None;
     }
 
     let mut command = u32::from(buf[csi_end]);
@@ -392,14 +395,12 @@ pub(crate) fn parse_csi(buf: &[u8], introlen: usize) -> Result<(usize, CsiParams
         });
     }
 
-    Ok((csi_end + 1, params, command))
+    Some((csi_end + 1, params, command))
 }
 
 fn handle_csi_ss3_full(key: &mut Key, cmd: u32, params: &[CsiParam]) -> i32 {
     if params.len() > 1 && params[1].bytes.is_some() {
-        let Some((arg, subs)) = params[1].interpret(1) else {
-            return RES_ERROR;
-        };
+        let (arg, subs) = params[1].interpret(1);
         if let Some(&sub) = subs.first() {
             key.event = parse_key_event(sub);
             if key.event == EVENT_UNKNOWN {
@@ -431,9 +432,7 @@ fn handle_csifunc(tk: &TermKey, key: &mut Key, params: &[CsiParam]) -> i32 {
         return RES_NONE;
     }
     if params.len() > 1 && params[1].bytes.is_some() {
-        let Some((arg1, subs)) = params[1].interpret(1) else {
-            return RES_ERROR;
-        };
+        let (arg1, subs) = params[1].interpret(1);
         if let Some(&sub) = subs.first() {
             key.event = parse_key_event(sub);
             if key.event == EVENT_UNKNOWN {
@@ -446,14 +445,10 @@ fn handle_csifunc(tk: &TermKey, key: &mut Key, params: &[CsiParam]) -> i32 {
     }
 
     key.kind = KeyKind::Keysym as i32;
-    let Some((arg0, _)) = params[0].interpret(0) else {
-        return RES_ERROR;
-    };
+    let (arg0, _) = params[0].interpret(0);
 
     if arg0 == 27 && params.len() > 2 && params[2].bytes.is_some() {
-        let Some((arg2, _)) = params[2].interpret(0) else {
-            return RES_ERROR;
-        };
+        let (arg2, _) = params[2].interpret(0);
         let mod_bits = key.modifiers;
         tk.emit_codepoint(arg2, key);
         key.modifiers |= mod_bits;
@@ -480,9 +475,7 @@ fn handle_csi_u(tk: &TermKey, key: &mut Key, cmd: u32, params: &[CsiParam]) -> i
         return RES_NONE;
     }
     if params.len() > 1 && params[1].bytes.is_some() {
-        let Some((arg1, subs)) = params[1].interpret(1) else {
-            return RES_ERROR;
-        };
+        let (arg1, subs) = params[1].interpret(1);
         if let Some(&sub) = subs.first() {
             key.event = parse_key_event(sub);
             if key.event == EVENT_UNKNOWN {
@@ -494,9 +487,7 @@ fn handle_csi_u(tk: &TermKey, key: &mut Key, cmd: u32, params: &[CsiParam]) -> i
         key.modifiers = 0;
     }
 
-    let Some((arg0, _)) = params[0].interpret(0) else {
-        return RES_ERROR;
-    };
+    let (arg0, _) = params[0].interpret(0);
     let mod_bits = key.modifiers;
     key.kind = KeyKind::Keysym as i32;
     tk.emit_codepoint(arg0, key);
@@ -515,9 +506,7 @@ fn handle_csi_m(key: &mut Key, cmd: u32, params: &[CsiParam]) -> i32 {
     }
     let mut args = [0i32; 3];
     for (i, slot) in args.iter_mut().enumerate() {
-        let Some((v, _)) = params[i].interpret(0) else {
-            return RES_ERROR;
-        };
+        let (v, _) = params[i].interpret(0);
         *slot = v;
     }
     if initial == 0 || initial == u32::from(b'<') {
@@ -543,12 +532,8 @@ fn handle_csi_r(key: &mut Key, cmd: u32, params: &[CsiParam]) -> i32 {
         if params.len() < 2 {
             return RES_NONE;
         }
-        let Some((arg0, _)) = params[0].interpret(0) else {
-            return RES_ERROR;
-        };
-        let Some((arg1, _)) = params[1].interpret(0) else {
-            return RES_ERROR;
-        };
+        let (arg0, _) = params[0].interpret(0);
+        let (arg1, _) = params[1].interpret(0);
         key.kind = KeyKind::Position as i32;
         key.code = 0;
         key_set_linecol(key, arg1, arg0);
@@ -566,12 +551,8 @@ fn handle_csi_y(key: &mut Key, cmd: u32, params: &[CsiParam]) -> i32 {
     if params.len() < 2 {
         return RES_NONE;
     }
-    let Some((arg0, _)) = params[0].interpret(0) else {
-        return RES_ERROR;
-    };
-    let Some((arg1, _)) = params[1].interpret(0) else {
-        return RES_ERROR;
-    };
+    let (arg0, _) = params[0].interpret(0);
+    let (arg1, _) = params[1].interpret(0);
     key.kind = KeyKind::ModeReport as i32;
     let bytes = [
         ((cmd >> 8) & 0xff) as u8,
@@ -584,18 +565,13 @@ fn handle_csi_y(key: &mut Key, cmd: u32, params: &[CsiParam]) -> i32 {
 }
 
 fn peekkey_csi_csi(tk: &mut TermKey, introlen: usize, key: &mut Key, force: bool) -> (i32, usize) {
-    let parsed = parse_csi(tk.active_slice(), introlen);
-    let (csi_len, params, cmd) = match parsed {
-        Ok(v) => v,
-        Err(RES_AGAIN) => {
-            if !force {
-                return (RES_AGAIN, 0);
-            }
-            tk.emit_codepoint(i32::from(b'['), key);
-            key.modifiers |= MOD_ALT;
-            return (RES_KEY, introlen);
+    let Some((csi_len, params, cmd)) = parse_csi(tk.active_slice(), introlen) else {
+        if !force {
+            return (RES_AGAIN, 0);
         }
-        Err(e) => return (e, 0),
+        tk.emit_codepoint(i32::from(b'['), key);
+        key.modifiers |= MOD_ALT;
+        return (RES_KEY, introlen);
     };
 
     if cmd == u32::from(b'M') && params.len() < 3 {
@@ -739,15 +715,15 @@ mod tests {
         assert_eq!(params.len(), 2);
         assert_eq!(params[0].bytes, Some(&b"1"[..]));
         assert_eq!(params[1].bytes, Some(&b"5:2"[..]));
-        let (main, subs) = params[1].interpret(1).expect("interpret");
+        let (main, subs) = params[1].interpret(1);
         assert_eq!(main, 5);
         assert_eq!(subs.as_slice(), &[2]);
 
         // Empty parameters yield None bytes -> main value -1, no subparams.
         let (_, empty_params, _) = parse_csi(b"\x1b[;3~", 2).expect("empty param");
         assert_eq!(empty_params.len(), 2);
-        assert_eq!(empty_params[0].interpret(1).expect("p0").0, -1);
-        assert_eq!(empty_params[1].interpret(1).expect("p1").0, 3);
+        assert_eq!(empty_params[0].interpret(1).0, -1);
+        assert_eq!(empty_params[1].interpret(1).0, 3);
 
         // Parameter count is capped at 16 (matching libtermkey).
         let many = b"\x1b[1;2;3;4;5;6;7;8;9;10;11;12;13;14;15;16;17;18m";
@@ -755,14 +731,19 @@ mod tests {
         assert_eq!(many_len, many.len());
         assert_eq!(many_cmd, u32::from(b'm'));
         assert_eq!(many_params.len(), 16);
-        assert_eq!(many_params[0].interpret(0).expect("first").0, 1);
-        assert_eq!(many_params[15].interpret(0).expect("sixteenth").0, 16);
+        assert_eq!(many_params[0].interpret(0).0, 1);
+        assert_eq!(many_params[15].interpret(0).0, 16);
+
+        // Bytes of a cut sequence count as digits, as in nvim: 5 and CTRL-C is 5.
+        let (_, cut, cmd) = parse_csi(b"\x1b[97;5\x03u", 2).expect("cut");
+        assert_eq!((cut.len(), cmd), (2, u32::from(b'u')));
+        assert_eq!(cut[1].interpret(1).0, 5);
 
         // Subparameters capped cleanly at 8.
         let p = CsiParam {
             bytes: Some(b"10:1:2:3:4:5:6:7:8:9"),
         };
-        let (v, s) = p.interpret(8).expect("subparams");
+        let (v, s) = p.interpret(8);
         assert_eq!(v, 10);
         assert_eq!(s.as_slice(), &[1, 2, 3, 4, 5, 6, 7, 8]);
     }

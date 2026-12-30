@@ -1,26 +1,16 @@
 //! Highlight key dictionaries retain Native optional-key masks and error ordering.
 use super::*;
+use reovim_base::text_scan::until_nul;
+use reovim_state::highlight::HighlightError;
 pub use reovim_state::highlight::core::dictionary::KeyHighlight;
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct KeyTerm {
-    pub bold: bool,
-    pub standout: bool,
-    pub strikethrough: bool,
-    pub underline: bool,
-    pub undercurl: bool,
-    pub underdouble: bool,
-    pub underdotted: bool,
-    pub underdashed: bool,
-    pub italic: bool,
-    pub reverse: bool,
-    pub altfont: bool,
-    pub dim: bool,
-    pub blink: bool,
-    pub conceal: bool,
-    pub overline: bool,
-    pub nocombine: bool,
+use reovim_state::script::{
+    api_value::{ApiValue, string_bytes, text_bytes, text_or_null},
+    keyset::KeyDict_highlight_cterm as KeyTerm,
+};
+pub(super) fn empty_key_highlight() -> KeyHighlight {
+    KeyHighlight::default()
 }
+
 const FLAG_NAMES: [&::core::ffi::CStr; 19] = [
     c"reverse",
     c"bold",
@@ -46,360 +36,413 @@ const FLAGS: [i32; 19] = [
     1, 2, 4, 8, 16, 24, 32, 40, 64, 128, 256, 512, 0x8000, 0x10000, 0x20000, 0x1000, 0x800, 0x400,
     0x2000,
 ];
-unsafe fn has(d: *const KeyHighlight, index: usize, _h: &super::Host) -> bool {
-    unsafe { (*d).present & super::retired::MASKS[index] != 0 }
-}
-/// # Safety
-/// Object strings are NUL-terminated; error and group services follow Native contracts.
-pub unsafe fn object_to_color(
-    value: ApiObject,
-    key: *const u8,
-    rgb: bool,
-    error: *mut ApiError,
-    _h: &super::Host,
-) -> i32 {
-    unsafe {
-        match value.kind {
-            2 => value.data.integer as i32,
-            4 => {
-                let text = value.data.string;
-                if text.size == 0
-                    || crate::ffi::libc_ext::strcasecmp(text.data, c"NONE".as_ptr().cast()) == 0
-                {
-                    return -1;
-                }
-                let color = if rgb {
-                    let mut dummy = 0;
-                    crate::upcalls_l4_display::reovim_upcall_l4d_hg_name_to_color(
-                        text.data, &mut dummy,
-                    )
-                } else {
-                    crate::upcalls_l4_display::reovim_upcall_l4d_hg_name_to_ctermcolor(text.data)
-                };
-                if color < 0 {
-                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
-                        error,
-                        0,
-                        c"highlight color".as_ptr().cast(),
-                        text.data,
-                    );
-                }
-                color
-            }
-            _ => {
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
-                    error,
-                    1,
-                    key,
-                    ptr::null(),
-                );
-                0
-            }
-        }
-    }
-}
-/// # Safety
-/// Key dictionary/base/error are Native-compatible and valid through conversion callbacks.
-pub unsafe fn dict2hlattrs(
-    d: *mut KeyHighlight,
-    rgb: bool,
-    link: *mut i32,
-    base: *const HlAttrs,
-    error: *mut ApiError,
-    h: &super::Host,
-) -> HlAttrs {
-    unsafe {
-        let empty = empty_attrs();
-        let b = if base.is_null() { empty } else { *base };
-        let (mut fg, mut bg, mut sp, mut blend) =
-            (b.rgb_fg_color, b.rgb_bg_color, b.rgb_sp_color, b.hl_blend);
-        let mut termfg = if b.cterm_fg_color == 0 {
-            -1
-        } else {
-            b.cterm_fg_color as i32 - 1
-        };
-        let mut termbg = if b.cterm_bg_color == 0 {
-            -1
-        } else {
-            b.cterm_bg_color as i32 - 1
-        };
-        let (mut mask, mut termmask) = (b.rgb_ae_attr, b.cterm_ae_attr);
-        let values = [
-            (*d).reverse,
-            (*d).bold,
-            (*d).italic,
-            (*d).underline,
-            (*d).undercurl,
-            (*d).underdouble,
-            (*d).underdotted,
-            (*d).underdashed,
-            (*d).standout,
-            (*d).strikethrough,
-            (*d).altfont,
-            (*d).dim,
-            (*d).blink,
-            (*d).conceal,
-            (*d).overline,
-            (*d).fg_indexed,
-            (*d).bg_indexed,
-            (*d).nocombine,
-            (*d).default,
-        ];
-        for i in 0..19 {
-            if (!rgb && matches!(i, 15 | 16)) || !has(d, i, h) {
-                continue;
-            }
-            let flag = FLAGS[i];
-            let clear = if flag & 0x38 != 0 { 0x38 } else { flag };
-            if values[i] {
-                mask = (mask & !clear) | flag;
-            } else if mask & clear == flag {
-                mask &= !clear;
-            }
-        }
-        for (short, long, target) in [(19, 20, &mut fg), (21, 22, &mut bg), (23, 24, &mut sp)] {
-            let (value, key) = match short {
-                19 => {
-                    if has(d, short, h) {
-                        ((*d).fg, c"fg")
-                    } else {
-                        ((*d).foreground, c"foreground")
-                    }
-                }
-                21 => {
-                    if has(d, short, h) {
-                        ((*d).bg, c"bg")
-                    } else {
-                        ((*d).background, c"background")
-                    }
-                }
-                _ => {
-                    if has(d, short, h) {
-                        ((*d).sp, c"sp")
-                    } else {
-                        ((*d).special, c"special")
-                    }
-                }
-            };
-            if has(d, short, h) || has(d, long, h) {
-                *target = object_to_color(value, key.as_ptr().cast(), rgb || short == 23, error, h);
-            }
-            if (*error).kind != -1 {
-                return empty;
-            }
-        }
-        if has(d, 25, h) {
-            if !(0..=100).contains(&(*d).blend) {
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
-                    error,
-                    2,
-                    c"blend".as_ptr().cast(),
-                    ptr::null(),
-                );
-                return empty;
-            }
-            blend = (*d).blend as i32;
-        }
-        if has(d, 26, h) || has(d, 27, h) {
-            if link.is_null() {
-                let key = if has(d, 27, h) {
-                    c"link_global"
-                } else {
-                    c"link"
-                };
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_hl_dictionary_error(
-                    error,
-                    3,
-                    key.as_ptr().cast(),
-                    ptr::null(),
-                );
-                return empty;
-            }
-            if has(d, 27, h) {
-                *link = (*d).link_global as i32;
-                mask |= 0x4000;
-            } else {
-                *link = (*d).link as i32;
-            }
-            if (*error).kind != -1 {
-                return empty;
-            }
-        }
-        let provided = has(d, 28, h);
-        if provided {
-            let mut t: KeyTerm = mem::zeroed();
-            if !super::retired::reovim_hl_cterm_definition(&mut t, (*d).cterm, error) {
-                return empty;
-            }
-            termmask = 0;
-            let values = [
-                t.reverse,
-                t.bold,
-                t.italic,
-                t.underline,
-                t.undercurl,
-                t.underdouble,
-                t.underdotted,
-                t.underdashed,
-                t.standout,
-                t.strikethrough,
-                t.altfont,
-                t.dim,
-                t.blink,
-                t.conceal,
-                t.overline,
-                t.nocombine,
-            ];
-            for (i, on) in values.into_iter().enumerate() {
-                if on {
-                    let flag = FLAGS[if i == 15 { 17 } else { i }];
-                    if flag & 0x38 != 0 {
-                        termmask &= !0x38;
-                    }
-                    termmask |= flag;
-                }
-            }
-        }
-        if has(d, 29, h) {
-            termfg = object_to_color((*d).ctermfg, c"ctermfg".as_ptr().cast(), false, error, h);
-            if (*error).kind != -1 {
-                return empty;
-            }
-        }
-        if has(d, 30, h) {
-            termbg = object_to_color((*d).ctermbg, c"ctermbg".as_ptr().cast(), false, error, h);
-            if (*error).kind != -1 {
-                return empty;
-            }
-        }
-        let mut result = empty;
-        if rgb {
-            if !provided {
-                termmask = mask;
-            }
-            result.rgb_ae_attr = mask;
-            result.rgb_bg_color = bg;
-            result.rgb_fg_color = fg;
-            result.rgb_sp_color = sp;
-            result.hl_blend = blend;
-            result.cterm_bg_color = if termbg == -1 {
-                0
-            } else {
-                termbg.wrapping_add(1) as i16
-            };
-            result.cterm_fg_color = if termfg == -1 {
-                0
-            } else {
-                termfg.wrapping_add(1) as i16
-            };
-            result.cterm_ae_attr = termmask;
-        } else {
-            result.cterm_bg_color = if bg == -1 {
-                0
-            } else {
-                bg.wrapping_add(1) as i16
-            };
-            result.cterm_fg_color = if fg == -1 {
-                0
-            } else {
-                fg.wrapping_add(1) as i16
-            };
-            result.cterm_ae_attr = mask;
-        }
-        result
-    }
-}
-/// # Safety
-/// Dictionaries provide Native capacity24; output keys borrow static text.
-pub unsafe fn hlattrs2dict(
-    dict: *mut ApiDict,
-    attrs: *mut ApiDict,
-    value: HlAttrs,
-    rgb: bool,
-    short: bool,
-    _h: &super::Host,
-) {
-    unsafe { write_hlattrs_dict(dict, attrs, value, rgb, short) }
+#[inline]
+fn is_none_color_name(bytes: &[u8]) -> bool {
+    bytes.is_empty() || until_nul(bytes).eq_ignore_ascii_case(b"NONE")
 }
 
-unsafe fn write_hlattrs_dict(
-    dict: *mut ApiDict,
-    attrs: *mut ApiDict,
+fn apply_highlight_flags(mut mask: i32, dict: &KeyHighlight, rgb: bool) -> i32 {
+    let values = [
+        dict.reverse,
+        dict.bold,
+        dict.italic,
+        dict.underline,
+        dict.undercurl,
+        dict.underdouble,
+        dict.underdotted,
+        dict.underdashed,
+        dict.standout,
+        dict.strikethrough,
+        dict.altfont,
+        dict.dim,
+        dict.blink,
+        dict.conceal,
+        dict.overline,
+        dict.fg_indexed,
+        dict.bg_indexed,
+        dict.nocombine,
+        dict.default_,
+    ];
+    for (i, on) in values.into_iter().enumerate() {
+        if (!rgb && matches!(i, 15 | 16)) || dict.present & super::retired::MASKS[i] == 0 {
+            continue;
+        }
+        let flag = FLAGS[i];
+        let clear = if flag & 0x38 != 0 { 0x38 } else { flag };
+        if on {
+            mask = (mask & !clear) | flag;
+        } else if mask & clear == flag {
+            mask &= !clear;
+        }
+    }
+    mask
+}
+
+fn key_term_to_mask(t: &KeyTerm) -> i32 {
+    let mut termmask = 0;
+    let values = [
+        t.reverse,
+        t.bold,
+        t.italic,
+        t.underline,
+        t.undercurl,
+        t.underdouble,
+        t.underdotted,
+        t.underdashed,
+        t.standout,
+        t.strikethrough,
+        t.altfont,
+        t.dim,
+        t.blink,
+        t.conceal,
+        t.overline,
+        t.nocombine,
+    ];
+    for (i, on) in values.into_iter().enumerate() {
+        if on {
+            let flag = FLAGS[if i == 15 { 17 } else { i }];
+            if flag & 0x38 != 0 {
+                termmask &= !0x38;
+            }
+            termmask |= flag;
+        }
+    }
+    termmask
+}
+
+fn has(d: &KeyHighlight, index: usize) -> bool {
+    d.present & super::retired::MASKS[index] != 0
+}
+/// The color that `value`, given for `key`, names: -1 for none of them. With `rgb` false a color of the
+/// terminal.
+pub fn object_to_color(
+    value: &ApiObject,
+    key: &::core::ffi::CStr,
+    rgb: bool,
+    error: &mut ApiError,
+) -> i32 {
+    match ApiValue::decode(value) {
+        Some(ApiValue::Integer(number)) => number as i32,
+        Some(ApiValue::String(text)) => {
+            if is_none_color_name(string_bytes(text)) {
+                return -1;
+            }
+            // Like the C string, the name ends at its first NUL.
+            let name = text_bytes(text);
+            let color = if rgb {
+                crate::highlight_group::color_by_name(name).0
+            } else {
+                crate::highlight_group::retired::name_to_ctermcolor_bytes(name)
+            };
+            if color < 0 {
+                highlight_error(error, HighlightError::Color(text_or_null(text)));
+            }
+            color
+        }
+        _ => {
+            highlight_error(error, HighlightError::ColorType(key));
+            0
+        }
+    }
+}
+#[inline]
+fn decode_cterm_color(color: i16) -> i32 {
+    if color == 0 { -1 } else { i32::from(color) - 1 }
+}
+
+#[inline]
+fn encode_cterm_color(color: i32) -> i16 {
+    if color == -1 {
+        0
+    } else {
+        color.wrapping_add(1) as i16
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ParsedHighlightColors {
+    rgb: bool,
+    has_cterm_flags: bool,
+    mask: i32,
+    termmask: i32,
+    fg: i32,
+    bg: i32,
+    sp: i32,
+    blend: i32,
+    termfg: i32,
+    termbg: i32,
+}
+
+fn build_hlattrs(parsed: ParsedHighlightColors) -> HlAttrs {
+    let mut result = empty_attrs();
+    if parsed.rgb {
+        result.rgb_ae_attr = parsed.mask;
+        result.rgb_bg_color = parsed.bg;
+        result.rgb_fg_color = parsed.fg;
+        result.rgb_sp_color = parsed.sp;
+        result.hl_blend = parsed.blend;
+        result.cterm_bg_color = encode_cterm_color(parsed.termbg);
+        result.cterm_fg_color = encode_cterm_color(parsed.termfg);
+        result.cterm_ae_attr = if parsed.has_cterm_flags {
+            parsed.termmask
+        } else {
+            parsed.mask
+        };
+    } else {
+        result.cterm_bg_color = encode_cterm_color(parsed.bg);
+        result.cterm_fg_color = encode_cterm_color(parsed.fg);
+        result.cterm_ae_attr = parsed.mask;
+    }
+    result
+}
+
+/// The attributes that the definition `d` describes, on top of `base`. A link goes to `link`; without
+/// one it is an error.
+pub fn dict2hlattrs(
+    d: &KeyHighlight,
+    rgb: bool,
+    link: Option<&mut i32>,
+    base: Option<&HlAttrs>,
+    error: &mut ApiError,
+) -> HlAttrs {
+    let empty = empty_attrs();
+    let b = base.copied().unwrap_or(empty);
+    let (mut fg, mut bg, mut sp, mut blend) =
+        (b.rgb_fg_color, b.rgb_bg_color, b.rgb_sp_color, b.hl_blend);
+    let mut termfg = decode_cterm_color(b.cterm_fg_color);
+    let mut termbg = decode_cterm_color(b.cterm_bg_color);
+    let (mut mask, mut termmask) = (b.rgb_ae_attr, b.cterm_ae_attr);
+    mask = apply_highlight_flags(mask, d, rgb);
+    for (short, long, target) in [(19, 20, &mut fg), (21, 22, &mut bg), (23, 24, &mut sp)] {
+        let (value, key) = match short {
+            19 => {
+                if has(d, short) {
+                    (&d.fg, c"fg")
+                } else {
+                    (&d.foreground, c"foreground")
+                }
+            }
+            21 => {
+                if has(d, short) {
+                    (&d.bg, c"bg")
+                } else {
+                    (&d.background, c"background")
+                }
+            }
+            _ => {
+                if has(d, short) {
+                    (&d.sp, c"sp")
+                } else {
+                    (&d.special, c"special")
+                }
+            }
+        };
+        if has(d, short) || has(d, long) {
+            *target = object_to_color(value, key, rgb || short == 23, error);
+        }
+        if error.kind != -1 {
+            return empty;
+        }
+    }
+    if has(d, 25) {
+        if !(0..=100).contains(&d.blend) {
+            highlight_error(error, HighlightError::Blend);
+            return empty;
+        }
+        blend = d.blend as i32;
+    }
+    if has(d, 26) || has(d, 27) {
+        let Some(link) = link else {
+            let key = if has(d, 27) { c"link_global" } else { c"link" };
+            highlight_error(error, HighlightError::Link(key));
+            return empty;
+        };
+        if has(d, 27) {
+            *link = d.link_global as i32;
+            mask |= 0x4000;
+        } else {
+            *link = d.link as i32;
+        }
+        if error.kind != -1 {
+            return empty;
+        }
+    }
+    let provided = has(d, 28);
+    if provided {
+        let mut t = KeyTerm::default();
+        if !super::retired::dict_to_key(&mut t, d.cterm, error) {
+            return empty;
+        }
+        termmask = key_term_to_mask(&t);
+    }
+    if has(d, 29) {
+        termfg = object_to_color(&d.ctermfg, c"ctermfg", false, error);
+        if error.kind != -1 {
+            return empty;
+        }
+    }
+    if has(d, 30) {
+        termbg = object_to_color(&d.ctermbg, c"ctermbg", false, error);
+        if error.kind != -1 {
+            return empty;
+        }
+    }
+    build_hlattrs(ParsedHighlightColors {
+        rgb,
+        has_cterm_flags: provided,
+        mask,
+        termmask,
+        fg,
+        bg,
+        sp,
+        blend,
+        termfg,
+        termbg,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HlDictValue {
+    Bool(bool),
+    Int(i64),
+}
+
+/// Hands each `hlattrs2dict` entry of `value` to `add`, in the order of the dictionary.
+#[inline(always)]
+fn for_each_hlattrs_entry(
     value: HlAttrs,
     rgb: bool,
     short: bool,
+    mut add: impl FnMut(bool, &'static ::core::ffi::CStr, HlDictValue),
 ) {
-    unsafe {
-        let attrs = if attrs.is_null() { dict } else { attrs };
-        debug_assert!((*dict).capacity >= 24 && (*attrs).capacity >= 24);
-        let mask = if rgb {
-            value.rgb_ae_attr
+    let mask = if rgb {
+        value.rgb_ae_attr
+    } else {
+        value.cterm_ae_attr
+    };
+    let names = if mask == 0 { 0 } else { 15 };
+    for (i, (&flag, &name)) in FLAGS[..names].iter().zip(&FLAG_NAMES).enumerate() {
+        let selected = if matches!(i, 3..=7) {
+            mask & 0x38 == flag
         } else {
-            value.cterm_ae_attr
+            mask & flag != 0
         };
-        for i in 0..15 {
-            let flag = FLAGS[i];
-            let selected = if matches!(i, 3..=7) {
-                mask & 0x38 == flag
-            } else {
-                mask & flag != 0
-            };
-            if selected {
-                put(attrs, FLAG_NAMES[i].as_ptr().cast(), boolean(true));
-            }
+        if selected {
+            add(true, name, HlDictValue::Bool(true));
         }
-        if mask & 0x400 != 0 {
-            put(attrs, c"nocombine".as_ptr().cast(), boolean(true));
-        }
-        if rgb {
-            for (color, small, long) in [
-                (value.rgb_fg_color, c"fg", c"foreground"),
-                (value.rgb_bg_color, c"bg", c"background"),
-                (value.rgb_sp_color, c"sp", c"special"),
-            ] {
-                if color != -1 {
-                    put(
-                        dict,
-                        if short { small } else { long }.as_ptr().cast(),
-                        integer(color as i64),
-                    );
-                }
-            }
-            if mask & 0x1000 != 0 {
-                put(dict, c"fg_indexed".as_ptr().cast(), boolean(true));
-            }
-            if mask & 0x800 != 0 {
-                put(dict, c"bg_indexed".as_ptr().cast(), boolean(true));
-            }
-        } else {
-            if value.cterm_fg_color != 0 {
-                put(
-                    dict,
-                    if short { c"ctermfg" } else { c"foreground" }
-                        .as_ptr()
-                        .cast(),
-                    integer(value.cterm_fg_color as i64 - 1),
-                );
-            }
-            if value.cterm_bg_color != 0 {
-                put(
-                    dict,
-                    if short { c"ctermbg" } else { c"background" }
-                        .as_ptr()
-                        .cast(),
-                    integer(value.cterm_bg_color as i64 - 1),
+    }
+    if mask & 0x400 != 0 {
+        add(true, c"nocombine", HlDictValue::Bool(true));
+    }
+    if rgb {
+        for (color, small, long) in [
+            (value.rgb_fg_color, c"fg", c"foreground"),
+            (value.rgb_bg_color, c"bg", c"background"),
+            (value.rgb_sp_color, c"sp", c"special"),
+        ] {
+            if color != -1 {
+                add(
+                    false,
+                    if short { small } else { long },
+                    HlDictValue::Int(i64::from(color)),
                 );
             }
         }
-        if value.hl_blend > -1 && (rgb || !short) {
-            put(
-                dict,
-                c"blend".as_ptr().cast(),
-                integer(value.hl_blend as i64),
+        if mask & 0x1000 != 0 {
+            add(false, c"fg_indexed", HlDictValue::Bool(true));
+        }
+        if mask & 0x800 != 0 {
+            add(false, c"bg_indexed", HlDictValue::Bool(true));
+        }
+    } else {
+        if value.cterm_fg_color != 0 {
+            add(
+                false,
+                if short { c"ctermfg" } else { c"foreground" },
+                HlDictValue::Int(i64::from(value.cterm_fg_color) - 1),
+            );
+        }
+        if value.cterm_bg_color != 0 {
+            add(
+                false,
+                if short { c"ctermbg" } else { c"background" },
+                HlDictValue::Int(i64::from(value.cterm_bg_color) - 1),
             );
         }
     }
+    if value.hl_blend > -1 && (rgb || !short) {
+        add(false, c"blend", HlDictValue::Int(i64::from(value.hl_blend)));
+    }
 }
+
+/// [`for_each_hlattrs_entry`] with the pairs of the dictionary; the first argument of `add` tells whether
+/// it is one of the flags, which can have a dictionary of their own.
+#[inline]
+pub(crate) fn for_each_hlattrs_pair(
+    value: HlAttrs,
+    rgb: bool,
+    short: bool,
+    mut add: impl FnMut(bool, ApiPair),
+) {
+    for_each_hlattrs_entry(value, rgb, short, |to_attrs, key, value| {
+        add(to_attrs, value.pair(key));
+    });
+}
+
+/// The most entries that `value` gives: one for each bit of its flags, three colors and "blend".
+pub(crate) fn hlattrs_room(value: HlAttrs, rgb: bool) -> usize {
+    let mask = if rgb {
+        value.rgb_ae_attr
+    } else {
+        value.cterm_ae_attr
+    };
+    mask.count_ones() as usize + 4
+}
+
+/// Whether a flag of `mask` is in the dictionary.
+pub(crate) fn has_listed_flags(mask: i32) -> bool {
+    let listed = FLAGS[..15].iter().fold(0x400, |all, flag| all | flag);
+    mask & listed != 0
+}
+
+impl HlDictValue {
+    fn pair(self, key: &'static ::core::ffi::CStr) -> ApiPair {
+        let value = match self {
+            Self::Bool(b) => boolean(b),
+            Self::Int(i) => integer(i),
+        };
+        pair(key, value)
+    }
+}
+
+/// The `hlattrs2dict` pairs of `value` as one flat dictionary; keys borrow static text.
+pub fn hlattrs_pairs(value: HlAttrs, rgb: bool, short: bool) -> impl Iterator<Item = ApiPair> {
+    let mut pairs = Vec::with_capacity(hlattrs_room(value, rgb));
+    for_each_hlattrs_pair(value, rgb, short, |_, pair| pairs.push(pair));
+    pairs.into_iter()
+}
+
+/// Writes the entries of `value` straight into the slots of the dictionary, the flags into those of
+/// `attrs_target` when there is one.
+pub(super) fn write_hlattrs_to_slices(
+    value: HlAttrs,
+    rgb: bool,
+    short: bool,
+    (dict_slots, dict_size): HlDictSlots<'_>,
+    mut attrs_target: Option<HlDictSlots<'_>>,
+) {
+    for_each_hlattrs_entry(value, rgb, short, |to_attrs, key, value| {
+        let (slots, size) = match &mut attrs_target {
+            Some((slots, size)) if to_attrs => (&mut **slots, &mut **size),
+            _ => (&mut *dict_slots, &mut *dict_size),
+        };
+        slots[*size].write(value.pair(key));
+        *size += 1;
+    });
+}
+
+/// The slots of a dictionary with room for the entries, and how many are taken.
+pub(super) type HlDictSlots<'a> = (&'a mut [mem::MaybeUninit<ApiPair>], &'a mut usize);
 
 #[cfg(test)]
 mod tests {
@@ -407,43 +450,161 @@ mod tests {
 
     #[test]
     fn hlattrs2dict_emits_expected_rgb_and_cterm_entries() {
-        unsafe {
-            let mut items = [ApiPair {
-                key: ApiString {
-                    data: ptr::null_mut(),
-                    size: 0,
-                },
-                value: ApiObject {
-                    kind: 0,
-                    data: ApiData { integer: 0 },
-                },
-            }; 24];
-            let mut dict = ApiDict {
-                size: 0,
-                capacity: 24,
-                items: items.as_mut_ptr(),
-            };
-            let mut attrs = empty_attrs();
-            attrs.rgb_ae_attr = FLAGS[1]; // bold
-            attrs.rgb_fg_color = 0x112233;
-            attrs.hl_blend = 25;
-            write_hlattrs_dict(&mut dict, ptr::null_mut(), attrs, true, true);
-            assert_eq!(dict.size, 3);
-            assert_eq!(
-                ::core::ffi::CStr::from_ptr(items[0].key.data.cast()).to_bytes(),
-                b"bold"
-            );
-            assert!(items[0].value.data.boolean);
-            assert_eq!(
-                ::core::ffi::CStr::from_ptr(items[1].key.data.cast()).to_bytes(),
-                b"fg"
-            );
-            assert_eq!(items[1].value.data.integer, 0x112233);
-            assert_eq!(
-                ::core::ffi::CStr::from_ptr(items[2].key.data.cast()).to_bytes(),
-                b"blend"
-            );
-            assert_eq!(items[2].value.data.integer, 25);
+        let mut attrs = empty_attrs();
+        attrs.rgb_ae_attr = FLAGS[1]; // bold
+        attrs.rgb_fg_color = 0x112233;
+        attrs.hl_blend = 25;
+        attrs.cterm_ae_attr = FLAGS[2]; // italic
+        attrs.cterm_fg_color = 4; // color 3
+        attrs.cterm_bg_color = 1; // color 0
+
+        let entries = |rgb| {
+            let mut entries = Vec::new();
+            for_each_hlattrs_entry(attrs, rgb, true, |to_attrs, key, value| {
+                entries.push((to_attrs, key, value));
+            });
+            assert!(entries.len() <= hlattrs_room(attrs, rgb));
+            entries
+        };
+        assert_eq!(
+            entries(true),
+            [
+                (true, c"bold", HlDictValue::Bool(true)),
+                (false, c"fg", HlDictValue::Int(0x112233)),
+                (false, c"blend", HlDictValue::Int(25)),
+            ]
+        );
+        assert_eq!(
+            entries(false),
+            [
+                (true, c"italic", HlDictValue::Bool(true)),
+                (false, c"ctermfg", HlDictValue::Int(3)),
+                (false, c"ctermbg", HlDictValue::Int(0)),
+            ]
+        );
+        assert!(has_listed_flags(attrs.cterm_ae_attr) && !has_listed_flags(0x2000));
+    }
+
+    #[test]
+    fn build_hlattrs_and_cterm_codecs_roundtrip() {
+        assert_eq!(decode_cterm_color(0), -1);
+        assert_eq!(decode_cterm_color(1), 0);
+        assert_eq!(decode_cterm_color(256), 255);
+        assert_eq!(encode_cterm_color(-1), 0);
+        assert_eq!(encode_cterm_color(0), 1);
+        assert_eq!(encode_cterm_color(255), 256);
+
+        let rgb_attrs = build_hlattrs(ParsedHighlightColors {
+            rgb: true,
+            has_cterm_flags: false,
+            mask: FLAGS[1],
+            termmask: 0,
+            fg: 0x010203,
+            bg: -1,
+            sp: 0x040506,
+            blend: 15,
+            termfg: 5,
+            termbg: -1,
+        });
+        assert_eq!(rgb_attrs.rgb_ae_attr, FLAGS[1]);
+        assert_eq!(rgb_attrs.cterm_ae_attr, FLAGS[1]);
+        assert_eq!(rgb_attrs.rgb_fg_color, 0x010203);
+        assert_eq!(rgb_attrs.rgb_bg_color, -1);
+        assert_eq!(rgb_attrs.rgb_sp_color, 0x040506);
+        assert_eq!(rgb_attrs.hl_blend, 15);
+        assert_eq!(rgb_attrs.cterm_fg_color, 6);
+        assert_eq!(rgb_attrs.cterm_bg_color, 0);
+    }
+
+    #[test]
+    fn is_none_color_name_matches_empty_and_case_insensitive_none() {
+        assert!(is_none_color_name(b""));
+        assert!(is_none_color_name(b"NONE"));
+        assert!(is_none_color_name(b"none"));
+        assert!(is_none_color_name(b"NoNe"));
+        assert!(!is_none_color_name(b"NONE1"));
+        assert!(!is_none_color_name(b"#ff0000"));
+    }
+
+    #[test]
+    fn key_term_to_mask_packs_flags_and_last_underline_style_wins() {
+        let term = KeyTerm {
+            bold: true,
+            standout: false,
+            strikethrough: true,
+            underline: true,
+            undercurl: false,
+            underdouble: false,
+            underdotted: true,
+            underdashed: false,
+            italic: true,
+            reverse: false,
+            altfont: false,
+            dim: false,
+            blink: false,
+            conceal: false,
+            overline: false,
+            nocombine: true,
+        };
+        let mask = key_term_to_mask(&term);
+        assert_ne!(mask & 2, 0); // bold
+        assert_ne!(mask & 4, 0); // italic
+        assert_ne!(mask & 128, 0); // strikethrough
+        assert_ne!(mask & 0x400, 0); // nocombine
+        assert_eq!(mask & 0x38, 32); // underdotted replaced underline
+    }
+
+    #[test]
+    fn empty_key_highlight_key_term_default_and_recursive_guard_safe() {
+        let kh = empty_key_highlight();
+        assert_eq!(kh.present, 0);
+        assert!(!kh.bold && !kh.fallback && !kh.default_);
+        assert_eq!((kh.link, kh.link_global, kh.blend), (0, 0, 0));
+        assert!(kh.cterm.items.is_null());
+        assert_eq!(kh.cterm.size, 0);
+        assert!(kh.url.data.is_null());
+        assert_eq!(kh.url.size, 0);
+
+        let term = KeyTerm::default();
+        assert_eq!(key_term_to_mask(&term), 0);
+
+        let base = super::super::namespace_recursive_load();
+        {
+            let _g1 = super::super::NamespaceRecursiveGuard::enter();
+            assert_eq!(super::super::namespace_recursive_load(), base + 1);
+            {
+                let _g2 = super::super::NamespaceRecursiveGuard::enter();
+                assert_eq!(super::super::namespace_recursive_load(), base + 2);
+            }
+            assert_eq!(super::super::namespace_recursive_load(), base + 1);
         }
+        assert_eq!(super::super::namespace_recursive_load(), base);
+    }
+
+    #[test]
+    fn write_hlattrs_to_slices_routes_flat_and_split_entries() {
+        let mut attrs = empty_attrs();
+        attrs.rgb_ae_attr = FLAGS[1] | FLAGS[2]; // bold + italic (2 attr entries)
+        attrs.rgb_fg_color = 0x112233; // 1 color entry
+        attrs.hl_blend = 25; // 1 blend entry
+
+        let mut flat_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
+        let mut flat_size = 0;
+        write_hlattrs_to_slices(attrs, true, true, (&mut flat_slots, &mut flat_size), None);
+        assert_eq!(flat_size, 4);
+
+        let mut dict_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
+        let mut dict_size = 0;
+        let mut attr_slots = [const { mem::MaybeUninit::<ApiPair>::uninit() }; 24];
+        let mut attr_size = 0;
+        write_hlattrs_to_slices(
+            attrs,
+            true,
+            true,
+            (&mut dict_slots, &mut dict_size),
+            Some((&mut attr_slots, &mut attr_size)),
+        );
+        assert_eq!(dict_size, 2);
+        assert_eq!(attr_size, 2);
     }
 }

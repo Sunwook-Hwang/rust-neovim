@@ -26,11 +26,8 @@
 //! Pure-Rust MessagePack tokenizer, converter, object parser stack, and RPC framing.
 //!
 //! Replaces vendored `neovim/src/mpack/{mpack_core,conv,object,rpc,lmpack}.c`.
-//! All parsing, encoding, number conversion, and RPC session state logic is safe Rust;
-//! `unsafe` is confined to thin C-pointer adapters for existing `#[repr(C)]` callers and
-//! the LuaJIT C API boundary in [`lua`].
-
-use core::{ffi::c_void, ptr};
+//! Parsing, encoding, number conversion and the RPC session state are safe Rust over slices. The
+//! LuaJIT C API boundary is in the crate `reovim-lua`.
 
 pub const MPACK_EXCEPTION: i32 = -1;
 pub const MPACK_OK: i32 = 0;
@@ -71,20 +68,13 @@ pub struct Value {
     pub hi: u32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union TokenData {
-    pub value: Value,
-    pub chunk_ptr: *const u8,
-    pub ext_type: i32,
-}
-
-#[repr(C)]
+/// A token. The bytes of a `MPACK_TOKEN_CHUNK` are the first `length` bytes of the input that it was read from.
 #[derive(Clone, Copy)]
 pub struct Token {
     pub kind: i32,
     pub length: u32,
-    pub data: TokenData,
+    /// The bits of a number. An extension has its type in `lo`.
+    pub value: Value,
 }
 
 impl Default for Token {
@@ -92,35 +82,16 @@ impl Default for Token {
         Self {
             kind: 0,
             length: 0,
-            data: TokenData {
-                value: Value { lo: 0, hi: 0 },
-            },
+            value: Value { lo: 0, hi: 0 },
         }
     }
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union NodeData {
-    pub pointer: *mut c_void,
-    pub unsigned: u64,
-    pub signed: i64,
-    pub float: f64,
-}
-
-impl Default for NodeData {
-    fn default() -> Self {
-        Self { unsigned: 0 }
-    }
-}
-
-#[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Node {
     pub token: Token,
     pub position: usize,
     pub key_visited: i32,
-    pub data: [NodeData; 2],
 }
 
 #[repr(C)]
@@ -131,6 +102,16 @@ pub struct UnpackerReader {
     pub ppos: usize,
     pub plen: usize,
     pub passthrough: u32,
+}
+
+impl UnpackerReader {
+    /// Reset streaming reader state without reallocating.
+    #[inline]
+    pub fn reset(&mut self) {
+        self.ppos = 0;
+        self.plen = 0;
+        self.passthrough = 0;
+    }
 }
 
 impl Default for UnpackerReader {
@@ -145,20 +126,6 @@ impl Default for UnpackerReader {
     }
 }
 
-#[repr(C)]
-pub struct Parser {
-    pub data: NodeData,
-    pub size: u32,
-    pub capacity: u32,
-    pub status: i32,
-    pub exiting: i32,
-    pub tokbuf: UnpackerReader,
-    pub items: [Node; MPACK_MAX_OBJECT_DEPTH as usize + 1],
-}
-
-/// Parser enter/exit walk callback matching `mpack_walk_cb`.
-pub type Walk = unsafe extern "C" fn(*mut Parser, *mut Node);
-
 // ---------------------------------------------------------------------------
 // Safe Rust conversion helpers (port of conv.c)
 // ---------------------------------------------------------------------------
@@ -168,9 +135,7 @@ pub fn pack_nil() -> Token {
     Token {
         kind: MPACK_TOKEN_NIL,
         length: 0,
-        data: TokenData {
-            value: Value { lo: 0, hi: 0 },
-        },
+        value: Value { lo: 0, hi: 0 },
     }
 }
 
@@ -179,11 +144,9 @@ pub fn pack_boolean(v: bool) -> Token {
     Token {
         kind: MPACK_TOKEN_BOOLEAN,
         length: 1,
-        data: TokenData {
-            value: Value {
-                lo: u32::from(v),
-                hi: 0,
-            },
+        value: Value {
+            lo: u32::from(v),
+            hi: 0,
         },
     }
 }
@@ -193,11 +156,9 @@ pub fn pack_uint(v: u64) -> Token {
     Token {
         kind: MPACK_TOKEN_UINT,
         length: 0,
-        data: TokenData {
-            value: Value {
-                lo: v as u32,
-                hi: (v >> 32) as u32,
-            },
+        value: Value {
+            lo: v as u32,
+            hi: (v >> 32) as u32,
         },
     }
 }
@@ -220,20 +181,16 @@ pub fn pack_float_fast(v: f64) -> Token {
         Token {
             kind: MPACK_TOKEN_FLOAT,
             length: 4,
-            data: TokenData {
-                value: Value { lo: bits, hi: 0 },
-            },
+            value: Value { lo: bits, hi: 0 },
         }
     } else {
         let bits = v.to_bits();
         Token {
             kind: MPACK_TOKEN_FLOAT,
             length: 8,
-            data: TokenData {
-                value: Value {
-                    lo: bits as u32,
-                    hi: (bits >> 32) as u32,
-                },
+            value: Value {
+                lo: bits as u32,
+                hi: (bits >> 32) as u32,
             },
         }
     }
@@ -275,11 +232,9 @@ pub fn pack_number(v: f64) -> Token {
         Token {
             kind: MPACK_TOKEN_SINT,
             length,
-            data: TokenData {
-                value: Value {
-                    lo: tc_lo,
-                    hi: tc_hi,
-                },
+            value: Value {
+                lo: tc_lo,
+                hi: tc_hi,
             },
         }
     } else {
@@ -295,9 +250,7 @@ pub fn pack_number(v: f64) -> Token {
         Token {
             kind: MPACK_TOKEN_UINT,
             length,
-            data: TokenData {
-                value: Value { lo, hi },
-            },
+            value: Value { lo, hi },
         }
     };
 
@@ -312,9 +265,7 @@ pub fn pack_str(len: u32) -> Token {
     Token {
         kind: MPACK_TOKEN_STR,
         length: len,
-        data: TokenData {
-            value: Value { lo: 0, hi: 0 },
-        },
+        value: Value { lo: 0, hi: 0 },
     }
 }
 
@@ -323,9 +274,7 @@ pub fn pack_bin(len: u32) -> Token {
     Token {
         kind: MPACK_TOKEN_BIN,
         length: len,
-        data: TokenData {
-            value: Value { lo: 0, hi: 0 },
-        },
+        value: Value { lo: 0, hi: 0 },
     }
 }
 
@@ -334,7 +283,10 @@ pub fn pack_ext(ext_type: i32, len: u32) -> Token {
     Token {
         kind: MPACK_TOKEN_EXT,
         length: len,
-        data: TokenData { ext_type },
+        value: Value {
+            lo: ext_type as u32,
+            hi: 0,
+        },
     }
 }
 
@@ -343,9 +295,7 @@ pub fn pack_array(len: u32) -> Token {
     Token {
         kind: MPACK_TOKEN_ARRAY,
         length: len,
-        data: TokenData {
-            value: Value { lo: 0, hi: 0 },
-        },
+        value: Value { lo: 0, hi: 0 },
     }
 }
 
@@ -354,16 +304,20 @@ pub fn pack_map(len: u32) -> Token {
     Token {
         kind: MPACK_TOKEN_MAP,
         length: len,
-        data: TokenData {
-            value: Value { lo: 0, hi: 0 },
-        },
+        value: Value { lo: 0, hi: 0 },
     }
 }
 
 #[inline]
 fn token_value(t: Token) -> Value {
-    // SAFETY: Primitive tokens (BOOL/UINT/SINT/FLOAT) always store `data.value`.
-    unsafe { t.data.value }
+    t.value
+}
+
+/// Extract the extension type tag from an `MPACK_TOKEN_EXT` token.
+#[inline]
+pub fn token_ext_type(t: Token) -> i32 {
+    debug_assert_eq!(t.kind, MPACK_TOKEN_EXT);
+    t.value.lo as i32
 }
 
 #[inline]
@@ -436,9 +390,7 @@ fn make_value_token(kind: i32, length: u32, lo: u32, hi: u32) -> Token {
     Token {
         kind,
         length,
-        data: TokenData {
-            value: Value { lo, hi },
-        },
+        value: Value { lo, hi },
     }
 }
 
@@ -447,7 +399,10 @@ fn make_blob_token(kind: i32, length: u32, ext_type: i32) -> Token {
     Token {
         kind,
         length,
-        data: TokenData { ext_type },
+        value: Value {
+            lo: ext_type as u32,
+            hi: 0,
+        },
     }
 }
 
@@ -633,9 +588,7 @@ pub fn read_slice(tb: &mut UnpackerReader, buf: &[u8]) -> (i32, usize, Token) {
         let tok = Token {
             kind: MPACK_TOKEN_CHUNK,
             length: len,
-            data: TokenData {
-                chunk_ptr: buf.as_ptr(),
-            },
+            ..Token::default()
         };
         return (MPACK_OK, len as usize, tok);
     }
@@ -768,8 +721,7 @@ pub fn write_token(tok: &Token, out: &mut Vec<u8>) -> i32 {
             }
         }
         MPACK_TOKEN_EXT => {
-            // SAFETY: EXT tokens always store `data.ext_type`.
-            let ext_type = unsafe { tok.data.ext_type };
+            let ext_type = token_ext_type(*tok);
             let t = ext_type as u8;
             let len = tok.length;
             match len {
@@ -1023,202 +975,125 @@ impl RpcSession {
 }
 
 // ---------------------------------------------------------------------------
-// Thin C-ABI-compatible adapters for existing #[repr(C)] call sites
+// Safe Rust parser stack helpers
 // ---------------------------------------------------------------------------
 
-/// # Safety
-/// `reader` must be a valid writable pointer to an `UnpackerReader`.
+impl Node {
+    #[inline]
+    fn reset_for_push(&mut self) {
+        self.position = 0;
+        self.key_visited = 0;
+    }
+}
+
+/// Returns `true` when `node` has consumed all expected child elements or chunk bytes.
 #[inline]
-pub unsafe fn tokbuf_init(reader: *mut UnpackerReader) {
-    unsafe {
-        (*reader).ppos = 0;
-        (*reader).plen = 0;
-        (*reader).passthrough = 0;
-    }
+pub fn node_is_complete(node: &Node) -> bool {
+    !(node.token.kind > MPACK_TOKEN_CHUNK && node.position < node.token.length as usize)
 }
 
-/// # Safety
-/// `data`, `size`, and `token` must be valid non-null pointers, and `*data` must
-/// be readable for `*size` bytes.
+/// Advance `parent`'s child/byte progress after popping `popped`.
 #[inline]
-pub unsafe fn rtoken(data: *mut *const u8, size: *mut usize, token: *mut Token) -> i32 {
-    unsafe {
-        let slice = if *size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(*data, *size)
-        };
-        let (st, n, tok) = rtoken_slice(slice);
-        *data = (*data).add(n);
-        *size -= n;
-        *token = tok;
-        st
+pub fn advance_parent_after_pop(parent: &mut Node, popped: &Node) {
+    if parent.position == usize::MAX {
+        return;
     }
-}
-
-/// # Safety
-/// `reader`, `data`, `size`, and `token` must be valid non-null pointers, and
-/// `*data` must be readable for `*size` bytes.
-#[inline]
-pub unsafe fn read(
-    reader: *mut UnpackerReader,
-    data: *mut *const u8,
-    size: *mut usize,
-    token: *mut Token,
-) -> i32 {
-    unsafe {
-        let slice = if *size == 0 {
-            &[]
-        } else {
-            core::slice::from_raw_parts(*data, *size)
-        };
-        let (st, n, tok) = read_slice(&mut *reader, slice);
-        *data = (*data).add(n);
-        *size -= n;
-        *token = tok;
-        st
-    }
-}
-
-/// # Safety
-/// `parser` must point to a `Parser` struct with at least `capacity + 1` nodes
-/// (or `MPACK_MAX_OBJECT_DEPTH + 1` when `capacity == 0`).
-pub unsafe fn parser_init(parser: *mut Parser, capacity: u32) {
-    unsafe {
-        tokbuf_init(&raw mut (*parser).tokbuf);
-        (*parser).data.pointer = ptr::null_mut();
-        (*parser).capacity = if capacity != 0 {
-            capacity
-        } else {
-            MPACK_MAX_OBJECT_DEPTH
-        };
-        (*parser).size = 0;
-        (*parser).exiting = 0;
-        let items_ptr = (*parser).items.as_mut_ptr();
-        ptr::write_bytes(items_ptr, 0, (*parser).capacity as usize + 1);
-        (*items_ptr).position = usize::MAX;
-        (*parser).status = 0;
-    }
-}
-
-unsafe fn parser_push(parser: *mut Parser) -> *mut Node {
-    unsafe {
-        let idx = (*parser).size as usize + 1;
-        let top = (*parser).items.as_mut_ptr().add(idx);
-        (*top).data[0].pointer = ptr::null_mut();
-        (*top).data[1].pointer = ptr::null_mut();
-        (*top).position = 0;
-        (*top).key_visited = 0;
-        (*parser).size += 1;
-        top
-    }
-}
-
-unsafe fn parser_pop(parser: *mut Parser) -> *mut Node {
-    unsafe {
-        let top = (*parser).items.as_mut_ptr().add((*parser).size as usize);
-        if (*top).token.kind > MPACK_TOKEN_CHUNK && (*top).position < (*top).token.length as usize {
-            return ptr::null_mut();
+    if popped.token.kind == MPACK_TOKEN_CHUNK {
+        parent.position += popped.token.length as usize;
+    } else if parent.token.kind == MPACK_TOKEN_MAP {
+        if parent.key_visited != 0 {
+            parent.position += 1;
         }
-        let prev = top.sub(1);
-        if (*prev).position != usize::MAX {
-            if (*top).token.kind == MPACK_TOKEN_CHUNK {
-                (*prev).position += (*top).token.length as usize;
-            } else if (*prev).token.kind == MPACK_TOKEN_MAP {
-                if (*prev).key_visited != 0 {
-                    (*prev).position += 1;
+        parent.key_visited = i32::from(parent.key_visited == 0);
+    } else {
+        parent.position += 1;
+    }
+}
+
+/// Push a fresh node onto the parser stack slice and return its 1-based slot index.
+#[inline]
+pub fn parser_push_in_slice(items: &mut [Node], size: &mut u32) -> usize {
+    let idx = *size as usize + 1;
+    items[idx].reset_for_push();
+    *size += 1;
+    idx
+}
+
+/// Pop the top node if complete, updating its parent's progress, and return the popped slot index.
+#[inline]
+pub fn parser_pop_in_slice(items: &mut [Node], size: &mut u32) -> Option<usize> {
+    let top_idx = *size as usize;
+    if !node_is_complete(&items[top_idx]) {
+        return None;
+    }
+    let popped = items[top_idx];
+    advance_parent_after_pop(&mut items[top_idx - 1], &popped);
+    *size -= 1;
+    Some(top_idx)
+}
+
+/// Pure Safe Rust msgpack value skipper matching `mpack_parse(..., nop, nop)`.
+pub fn skip_value_slice(buf: &[u8]) -> (i32, usize) {
+    let mut reader = UnpackerReader::default();
+    let mut stack = [0usize; MPACK_MAX_OBJECT_DEPTH as usize + 1];
+    stack[0] = 1;
+    let mut depth = 0usize;
+    let mut pos = 0usize;
+
+    while pos < buf.len() {
+        let (status, n, tok) = read_slice(&mut reader, &buf[pos..]);
+        if status == MPACK_EOF {
+            pos += n;
+            continue;
+        }
+        if status == MPACK_ERROR {
+            return (MPACK_ERROR, pos);
+        }
+        pos += n;
+
+        match tok.kind {
+            MPACK_TOKEN_ARRAY if tok.length > 0 => {
+                if depth + 1 > MPACK_MAX_OBJECT_DEPTH as usize {
+                    return (MPACK_NOMEM, pos);
                 }
-                (*prev).key_visited = i32::from((*prev).key_visited == 0);
-            } else {
-                (*prev).position += 1;
-            }
-        }
-        (*parser).size -= 1;
-        top
-    }
-}
-
-unsafe fn parse_tok(parser: *mut Parser, tok: Token, enter: Walk, exit: Walk) -> i32 {
-    unsafe {
-        if (*parser).status == MPACK_EXCEPTION {
-            return MPACK_EXCEPTION;
-        }
-        if (*parser).exiting == 0 {
-            if (*parser).size == (*parser).capacity {
-                return MPACK_NOMEM;
-            }
-            let n = parser_push(parser);
-            (*n).token = tok;
-            enter(parser, n);
-            if (*parser).status == MPACK_EXCEPTION {
-                return MPACK_EXCEPTION;
-            }
-            (*parser).exiting = 1;
-            return MPACK_EOF;
-        }
-        (*parser).exiting = 0;
-        loop {
-            let n = parser_pop(parser);
-            if n.is_null() {
-                break;
-            }
-            exit(parser, n);
-            if (*parser).status == MPACK_EXCEPTION {
-                return MPACK_EXCEPTION;
-            }
-            if (*parser).size == 0 {
-                return MPACK_OK;
-            }
-        }
-        MPACK_EOF
-    }
-}
-
-/// # Safety
-/// `parser`, `data`, and `size` must be valid non-null pointers, and `*data` must
-/// be readable for `*size` bytes.
-pub unsafe fn parse(
-    parser: *mut Parser,
-    data: *mut *const u8,
-    size: *mut usize,
-    enter: Walk,
-    exit: Walk,
-) -> i32 {
-    unsafe {
-        let mut status = MPACK_EOF;
-        if (*parser).status == MPACK_EXCEPTION {
-            return MPACK_EXCEPTION;
-        }
-        while *size != 0 && status != 0 {
-            let mut tok = Token::default();
-            let buf_save = *data;
-            let len_save = *size;
-            status = read(&raw mut (*parser).tokbuf, data, size, &raw mut tok);
-            if status == MPACK_EOF {
+                stack[depth] -= 1;
+                depth += 1;
+                stack[depth] = tok.length as usize;
                 continue;
             }
-            if status == MPACK_ERROR {
-                *data = buf_save;
-                *size = len_save;
-                break;
-            }
-            loop {
-                status = parse_tok(parser, tok, enter, exit);
-                if (*parser).status == MPACK_EXCEPTION {
-                    return MPACK_EXCEPTION;
+            MPACK_TOKEN_MAP if tok.length > 0 => {
+                if depth + 1 > MPACK_MAX_OBJECT_DEPTH as usize {
+                    return (MPACK_NOMEM, pos);
                 }
-                if (*parser).exiting == 0 {
-                    break;
-                }
+                stack[depth] -= 1;
+                depth += 1;
+                stack[depth] = (tok.length as usize).saturating_mul(2);
+                continue;
             }
-            if status == MPACK_NOMEM {
-                *data = buf_save;
-                *size = len_save;
-                break;
+            MPACK_TOKEN_STR | MPACK_TOKEN_BIN | MPACK_TOKEN_EXT if tok.length > 0 => {
+                // `read_slice` has set `reader.passthrough = tok.length`; wait for chunks.
+                continue;
+            }
+            MPACK_TOKEN_CHUNK => {
+                if reader.passthrough > 0 {
+                    continue;
+                }
+                stack[depth] -= 1;
+            }
+            _ => {
+                stack[depth] -= 1;
             }
         }
-        status
+
+        while stack[depth] == 0 {
+            if depth == 0 {
+                return (MPACK_OK, pos);
+            }
+            depth -= 1;
+        }
     }
+
+    (MPACK_EOF, pos)
 }
 
 #[cfg(test)]
@@ -1254,6 +1129,7 @@ mod tests {
             pos += step;
             while !slice.is_empty() {
                 let (st, n, tok) = read_slice(&mut reader, slice);
+                let consumed = &slice[..n];
                 slice = &slice[n..];
                 if st == MPACK_EOF {
                     break;
@@ -1286,7 +1162,7 @@ mod tests {
                         }
                     }
                     MPACK_TOKEN_EXT => {
-                        let ext = unsafe { tok.data.ext_type };
+                        let ext = token_ext_type(tok);
                         events.push(DecodedEvent::Ext(ext, tok.length));
                         if tok.length > 0 {
                             cur_bytes = Some((tok.length as usize, Vec::new()));
@@ -1295,12 +1171,10 @@ mod tests {
                         }
                     }
                     MPACK_TOKEN_CHUNK => {
-                        let chunk = unsafe {
-                            core::slice::from_raw_parts(tok.data.chunk_ptr, tok.length as usize)
-                        };
+                        assert_eq!(tok.length as usize, consumed.len());
                         let (rem, buf) = cur_bytes.as_mut().expect("chunk without header");
-                        buf.extend_from_slice(chunk);
-                        *rem -= chunk.len();
+                        buf.extend_from_slice(consumed);
+                        *rem -= consumed.len();
                         if *rem == 0 {
                             let (_, done) = cur_bytes.take().unwrap();
                             events.push(DecodedEvent::Bytes(done));
@@ -1419,5 +1293,44 @@ mod tests {
         let mut msg = RpcMessage::default();
         assert_eq!(sess.receive_tok(pack_array(4), &mut msg), MPACK_EOF);
         assert_eq!(sess.receive_tok(pack_ext(1, 2), &mut msg), MPACK_RPC_ETYPE);
+    }
+
+    #[test]
+    fn parser_stack_slice_tracks_map_and_chunk_progress() {
+        let mut items = [Node::default(); 8];
+        items[0].position = usize::MAX;
+        let mut size = 0u32;
+
+        // Push a 1-entry map: incomplete until both key and value are popped.
+        let map_idx = parser_push_in_slice(&mut items, &mut size);
+        assert_eq!(map_idx, 1);
+        items[map_idx].token = pack_map(1);
+        assert_eq!(parser_pop_in_slice(&mut items, &mut size), None);
+
+        // Push key (uint) -> completes immediately, toggles map's key_visited.
+        let key_idx = parser_push_in_slice(&mut items, &mut size);
+        items[key_idx].token = pack_uint(7);
+        assert_eq!(parser_pop_in_slice(&mut items, &mut size), Some(2));
+        assert_eq!(items[map_idx].key_visited, 1);
+        assert_eq!(items[map_idx].position, 0);
+
+        // Push value (3-byte str) + 3-byte chunk -> completes str, then completes map.
+        let str_idx = parser_push_in_slice(&mut items, &mut size);
+        items[str_idx].token = pack_str(3);
+        assert_eq!(parser_pop_in_slice(&mut items, &mut size), None);
+
+        let chunk_idx = parser_push_in_slice(&mut items, &mut size);
+        items[chunk_idx].token = Token {
+            kind: MPACK_TOKEN_CHUNK,
+            length: 3,
+            ..Token::default()
+        };
+        assert_eq!(parser_pop_in_slice(&mut items, &mut size), Some(3));
+        assert_eq!(items[str_idx].position, 3);
+        assert_eq!(parser_pop_in_slice(&mut items, &mut size), Some(2));
+        assert_eq!(items[map_idx].position, 1);
+        assert_eq!(items[map_idx].key_visited, 0);
+        assert_eq!(parser_pop_in_slice(&mut items, &mut size), Some(1));
+        assert_eq!(size, 0);
     }
 }

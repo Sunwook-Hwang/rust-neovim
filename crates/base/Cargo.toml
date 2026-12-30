@@ -9,6 +9,7 @@ publish = false
 alloc-hooks = []
 
 [dependencies]
+memchr = "2.8"
 
 [dev-dependencies]
 # `allocation::mimalloc_option_tests` calls mimalloc; reovim-core links it in production.

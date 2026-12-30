@@ -2,29 +2,13 @@
 //! callbacks, and the `wait()` table wrapper.
 #![allow(non_upper_case_globals)]
 pub(super) use super::*;
-pub(super) use crate::message::FormatArg;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `offsetof(Loop, events)`, `offsetof(Loop, closing)`.
-pub(super) const LOOP_EVENTS: usize = 1072;
-pub(super) const LOOP_CLOSING: usize = 1924;
-
-/// `dummy_timer_due_cb()`: the `wait()` timer tick.
-pub unsafe extern "C" fn reovim_wait_timer_due(watcher: *mut c_void, _data: *mut c_void) {
-    unsafe { super::reovim_wait_due(watcher) }
-}
-/// `dummy_timer_close_cb()`: frees the closed `wait()` timer.
-pub unsafe extern "C" fn reovim_wait_timer_closed(watcher: *mut c_void, _data: *mut c_void) {
-    unsafe { super::reovim_wait_closed(watcher) }
-}
 /// `semsg(_(e_invargval), argument)`.
-pub unsafe extern "C" fn reovim_wait_invalid(argument: *const u8) {
-    unsafe {
-        crate::message::semsg_fmt((&raw const e_invargval).cast(), &[FormatArg::Str(argument)]);
-    }
+pub(super) fn wait_invalid(argument: &'static core::ffi::CStr) {
+    crate::value::expression::safe_tv::emit_string_error(
+        c"E475: Invalid value for argument %s",
+        argument,
+    );
 }
-
-funcs_retired::builtin_wrappers!(@nohost;
-    f_wait => super::reovim_wait_builtin,
-);

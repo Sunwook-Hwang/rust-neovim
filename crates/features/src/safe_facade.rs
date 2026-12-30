@@ -1,0 +1,400 @@
+//! Shared Safe Rust facades over borrowed Neovim `Value` (`typval_T`), `Dict` (`dict_T`),
+//! and `List` (`list_T`) structures.
+//!
+//! These facades isolate raw-pointer / union-tag checks to a single well-audited boundary so
+//! callers across `reovim-features`, `reovim-expr`, and `reovim-command` can write 100% Safe Rust
+//! logic with 0-unsafe unit tests.
+
+use crate::value::list_items::Values;
+use crate::value::{
+    BLOB, BOOL, DICT, Dict, DictItems, FLOAT, FUNC, LIST, List, NUMBER, PARTIAL, SPECIAL, STRING,
+    UNKNOWN, Value,
+};
+use core::ffi::CStr;
+use std::rc::Rc;
+
+/// Typed discriminant for `Value::kind` (`VarType`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(i32)]
+pub enum TypvalKind {
+    Unknown = UNKNOWN,
+    Number = NUMBER,
+    String = STRING,
+    Func = FUNC,
+    List = LIST,
+    Dict = DICT,
+    Float = FLOAT,
+    Bool = BOOL,
+    Special = SPECIAL,
+    Partial = PARTIAL,
+    Blob = BLOB,
+}
+
+impl TypvalKind {
+    /// Converts a raw `Value::kind` tag into `TypvalKind`.
+    #[inline]
+    pub const fn from_raw(raw: i32) -> Option<Self> {
+        match raw {
+            UNKNOWN => Some(Self::Unknown),
+            NUMBER => Some(Self::Number),
+            STRING => Some(Self::String),
+            FUNC => Some(Self::Func),
+            LIST => Some(Self::List),
+            DICT => Some(Self::Dict),
+            FLOAT => Some(Self::Float),
+            BOOL => Some(Self::Bool),
+            SPECIAL => Some(Self::Special),
+            PARTIAL => Some(Self::Partial),
+            BLOB => Some(Self::Blob),
+            _ => None,
+        }
+    }
+
+    /// Returns the raw C enum integer tag.
+    #[inline]
+    pub const fn as_raw(self) -> i32 {
+        self as i32
+    }
+}
+
+/// Safe read-only view over a borrowed Vimscript `Value` (`typval_T`).
+#[derive(Clone, Copy)]
+pub struct TypvalRef<'a>(&'a Value);
+
+impl<'a> TypvalRef<'a> {
+    /// Wraps a safe Rust reference to a `Value`.
+    #[inline]
+    pub const fn from_ref(value: &'a Value) -> Self {
+        Self(value)
+    }
+
+    /// Returns the underlying `&Value` reference.
+    #[inline]
+    pub const fn as_raw(&self) -> &'a Value {
+        self.0
+    }
+
+    /// Returns the typed discriminant (`TypvalKind::Unknown` for unrecognized tags).
+    #[inline]
+    pub fn kind(&self) -> TypvalKind {
+        match TypvalKind::from_raw(self.0.kind()) {
+            Some(k) => k,
+            None => TypvalKind::Unknown,
+        }
+    }
+
+    /// Returns the lock level (`VAR_LOCKED` / `VAR_FIXED`).
+    #[inline]
+    pub const fn lock(&self) -> i32 {
+        self.0.lock()
+    }
+
+    /// Returns `true` when the value is `VAR_UNKNOWN`.
+    #[inline]
+    pub fn is_unknown(&self) -> bool {
+        self.0.kind() == UNKNOWN
+    }
+
+    /// Returns `true` for container/callable/special values that may hold GC references
+    /// (everything other than `NUMBER`, `STRING`, and `FLOAT`).
+    #[inline]
+    pub fn is_complex(&self) -> bool {
+        !matches!(self.0.kind(), NUMBER | STRING | FLOAT)
+    }
+
+    /// Extracts the `i64` payload when `kind == NUMBER`.
+    #[inline]
+    pub fn as_number(&self) -> Option<i64> {
+        self.0.as_number()
+    }
+
+    /// Returns the function name of a `FUNC` value (`None` if not `FUNC` or its name is NULL).
+    /// `STRING` and `FUNC` share the `string` union member.
+    #[inline]
+    pub fn as_func_name(&self) -> Option<&'a CStr> {
+        self.string_member(FUNC)
+    }
+
+    /// The text of a `STRING` or `FUNC` value of tag `kind` (`None` for
+    /// another tag or a NULL pointer).
+    #[inline]
+    fn string_member(&self, kind: i32) -> Option<&'a CStr> {
+        if self.0.kind() == kind {
+            self.0.as_text()
+        } else {
+            None
+        }
+    }
+
+    /// Returns the byte slice of a non-null `STRING` value (`None` if not `STRING` or NULL).
+    #[inline]
+    pub fn as_nonnull_str_bytes(&self) -> Option<&'a [u8]> {
+        self.string_member(STRING).map(CStr::to_bytes)
+    }
+
+    /// Returns the byte slice of a `STRING` value, treating Vim's NULL empty string as `b""`.
+    #[inline]
+    pub fn as_str_bytes(&self) -> Option<&'a [u8]> {
+        if self.0.kind() != STRING {
+            return None;
+        }
+        Some(self.as_nonnull_str_bytes().unwrap_or(b""))
+    }
+
+    /// Returns `true` when this value is the exact string `"$"`.
+    #[inline]
+    pub fn is_dollar_string(&self) -> bool {
+        self.as_nonnull_str_bytes() == Some(b"$")
+    }
+
+    /// The values of a List that is not null.
+    #[inline]
+    pub fn as_list(&self) -> Option<ListRef> {
+        self.0.as_list().map(|list| ListRef::from_ref(list))
+    }
+
+    /// Coerces the value to a number using `tv_get_number_chk(tv, &error)`, returning `None` on error.
+    ///
+    /// Note: C `tv_get_number_chk(tv, NULL)` returns `-1` (NOT `0`) on conversion error.
+    /// Callers replacing `tv_get_number_chk(tv, NULL)` should use [`Self::get_number_or_minus_one`]
+    /// rather than `.unwrap_or(0)`.
+    #[inline]
+    pub fn get_number_checked(&self) -> Option<i64> {
+        let mut error = false;
+        let n = self.0.get_number(Some(&mut error));
+        if error { None } else { Some(n) }
+    }
+
+    /// Coerces the value to a number like `tv_get_number(tv)`: a value of the wrong type reports
+    /// its error and counts as `0`.
+    #[inline]
+    pub fn get_number_or_zero(&self) -> i64 {
+        self.get_number_checked().unwrap_or(0)
+    }
+
+    /// Coerces the value to a number using `tv_get_number_chk(tv, NULL)` semantics:
+    /// emits any type conversion error and returns `-1` on failure.
+    #[inline]
+    pub fn get_number_or_minus_one(&self) -> i64 {
+        self.get_number_checked().unwrap_or(-1)
+    }
+
+    /// Coerces the value to a borrowed `CStr` using `buf` as scratch space,
+    /// returning `None` on type error (`tv_get_string_buf_chk` returned NULL).
+    #[inline]
+    pub fn to_cstr<'b>(&'b self, buf: &'b mut [u8; 65]) -> Option<&'b CStr> {
+        self.0.text(buf)
+    }
+
+    /// Coerces the value to a NUL-terminated C string pointer using `buf` as scratch space,
+    /// returning `None` on type error (`tv_get_string_buf_chk` returned NULL).
+    #[inline]
+    pub fn to_cstr_ptr(&self, buf: &mut [u8; 65]) -> Option<*const u8> {
+        self.0.text(buf).map(|text| text.as_ptr().cast())
+    }
+
+    /// Coerces the value to a NUL-terminated C string pointer, falling back to `""` on error.
+    #[inline]
+    pub fn to_cstr_or_empty(&self, buf: &mut [u8; 65]) -> *const u8 {
+        self.to_cstr_ptr(buf)
+            .unwrap_or_else(crate::value::host::empty)
+    }
+}
+
+/// Safe mutable view over a borrowed Vimscript `Value` (`typval_T`).
+pub struct TypvalMut<'a>(&'a mut Value);
+
+impl<'a> TypvalMut<'a> {
+    /// Wraps a safe mutable Rust reference to a `Value`.
+    #[inline]
+    pub fn from_mut(value: &'a mut Value) -> Self {
+        Self(value)
+    }
+
+    /// Reborrows as a read-only `TypvalRef`.
+    #[inline]
+    pub fn as_ref(&self) -> TypvalRef<'_> {
+        TypvalRef(self.0)
+    }
+
+    /// Overwrites the slot with an unlocked `NUMBER` value (caller must clear any prior owned payload).
+    #[inline]
+    pub fn set_number(&mut self, n: i64) {
+        self.0.set_number(n);
+        self.0.set_lock(0);
+    }
+
+    /// Releases any heap payload owned by this `Value` and resets it to `UNKNOWN`.
+    #[inline]
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
+
+    /// Coerces the value to a number via `tv_get_number_chk`, then clears it.
+    #[inline]
+    pub fn take_number(&mut self) -> Option<i64> {
+        let n = self.as_ref().get_number_checked();
+        self.clear();
+        n
+    }
+}
+
+/// The items that a Vimscript `Dict` has now, for a reader that may run script code: later changes do not
+/// show.
+#[derive(Clone)]
+pub struct DictRef {
+    items: Rc<DictItems>,
+    lock: i32,
+}
+
+impl DictRef {
+    #[inline]
+    pub fn from_ref(dict: &Dict) -> Self {
+        Self {
+            items: dict.read(),
+            lock: dict.lock.get(),
+        }
+    }
+
+    /// Returns the lock level of the dictionary.
+    #[inline]
+    pub const fn lock(&self) -> i32 {
+        self.lock
+    }
+
+    /// Looks up `key` and returns a safe `TypvalRef` to its value if present.
+    #[inline(always)]
+    pub fn find(&self, key: &str) -> Option<TypvalRef<'_>> {
+        self.value(key.as_bytes()).map(TypvalRef::from_ref)
+    }
+
+    /// Returns `true` if `key` is present in the dictionary.
+    #[inline(always)]
+    pub fn contains(&self, key: &str) -> bool {
+        self.items.contains_key(key.as_bytes())
+    }
+
+    /// The number under `key`, or `default` without such a key.
+    #[inline(always)]
+    pub fn get_number_def(&self, key: &[u8], default: i32) -> i64 {
+        self.items.number(key).unwrap_or(default.into())
+    }
+
+    /// Whether the number under `key` is not 0, or `default != 0` without such a key.
+    #[inline(always)]
+    pub fn get_bool(&self, key: &[u8], default: i32) -> bool {
+        self.items.flag(key).unwrap_or(default.into()) != 0
+    }
+
+    /// What `read` makes of the text under `key`: of "" for a value that has no text, after the
+    /// error message.
+    #[inline(always)]
+    pub fn with_text<R>(&self, key: &[u8], read: impl FnOnce(&CStr) -> R) -> Option<R> {
+        self.items.with_text(key, read)
+    }
+
+    /// The value under `key`.
+    #[inline(always)]
+    pub fn value(&self, key: &[u8]) -> Option<&Value> {
+        self.items.find_value(key)
+    }
+}
+
+/// The values that a Vimscript `List` has now, as [`DictRef`].
+#[derive(Clone)]
+pub struct ListRef(Rc<Values>);
+
+impl ListRef {
+    #[inline]
+    pub fn from_ref(list: &List) -> Self {
+        Self(list.read())
+    }
+
+    /// Returns the number of items in the list.
+    #[inline]
+    pub fn len(&self) -> i32 {
+        self.0.len() as i32
+    }
+
+    /// Returns `true` if the list has zero items.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Iterates over all items in the list.
+    #[inline]
+    pub fn iter(&self) -> impl Iterator<Item = TypvalRef<'_>> {
+        self.0.iter().map(TypvalRef::from_ref)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typval_kind_roundtrip_and_unknown() {
+        for (raw, expected) in [
+            (UNKNOWN, TypvalKind::Unknown),
+            (NUMBER, TypvalKind::Number),
+            (STRING, TypvalKind::String),
+            (FUNC, TypvalKind::Func),
+            (LIST, TypvalKind::List),
+            (DICT, TypvalKind::Dict),
+            (FLOAT, TypvalKind::Float),
+            (BOOL, TypvalKind::Bool),
+            (SPECIAL, TypvalKind::Special),
+            (PARTIAL, TypvalKind::Partial),
+            (BLOB, TypvalKind::Blob),
+        ] {
+            assert_eq!(TypvalKind::from_raw(raw), Some(expected));
+            assert_eq!(expected.as_raw(), raw);
+        }
+        assert_eq!(TypvalKind::from_raw(99), None);
+    }
+
+    #[test]
+    fn typval_ref_number_and_string() {
+        let num = Value::number(42).locked(1);
+        let r = TypvalRef::from_ref(&num);
+        assert_eq!(r.kind(), TypvalKind::Number);
+        assert_eq!(r.lock(), 1);
+        assert_eq!(r.as_number(), Some(42));
+        assert_eq!(r.as_str_bytes(), None);
+        assert!(!r.is_unknown());
+        assert!(!r.is_complex());
+        assert!(!r.is_dollar_string());
+
+        let sv = Value::from(c"$");
+        let rs = TypvalRef::from_ref(&sv);
+        assert_eq!(rs.as_nonnull_str_bytes(), Some(b"$".as_slice()));
+        assert_eq!(rs.as_str_bytes(), Some(b"$".as_slice()));
+        assert!(rs.is_dollar_string());
+
+        let null_str = Value::empty(crate::value::STRING);
+        let rns = TypvalRef::from_ref(&null_str);
+        assert_eq!(rns.as_nonnull_str_bytes(), None);
+        assert_eq!(rns.as_str_bytes(), Some(b"".as_slice()));
+        assert!(!rns.is_dollar_string());
+
+        let mut mutable = Value::unknown().locked(2);
+        let mut tm = TypvalMut::from_mut(&mut mutable);
+        tm.set_number(-7);
+        assert_eq!(tm.as_ref().kind(), TypvalKind::Number);
+        assert_eq!(tm.as_ref().lock(), 0);
+        assert_eq!(tm.as_ref().as_number(), Some(-7));
+    }
+
+    #[test]
+    fn list_ref_iterates_the_values() {
+        let list = crate::value::shared::OwnedList::new();
+        list.append_number(10);
+        list.append_number(20);
+        let lref = ListRef::from_ref(&list);
+        assert_eq!(lref.len(), 2);
+        assert!(!lref.is_empty());
+        let nums: Vec<Option<i64>> = lref.iter().map(|v| v.as_number()).collect();
+        assert_eq!(nums, vec![Some(10), Some(20)]);
+    }
+}

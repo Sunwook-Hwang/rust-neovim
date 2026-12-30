@@ -6,6 +6,7 @@ use super::funcs_retired::Data;
 pub(super) use super::*;
 pub(super) use crate::decoration::ApiString;
 pub(super) use crate::message::FormatArg;
+use crate::script::{Call, Keep};
 pub(super) use core::ffi::CStr;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
@@ -14,117 +15,59 @@ pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 pub(super) const VIML_INTERNAL_CALL: u64 = 1 << 63;
 
 /// `semsg(_(e_invarg2), text)`.
-pub unsafe extern "C" fn reovim_rpc_invalid(text: *const u8) {
-    unsafe {
-        crate::message::semsg_fmt((&raw const e_invarg2).cast(), &[FormatArg::Str(text)]);
-    }
+pub(crate) fn rpc_invalid(text: &CStr) {
+    crate::value::expression::safe_tv::emit_string_error(c"E475: Invalid argument: %s", text);
 }
 /// `semsg_multiline("emsg", e_api_error, text)`.
-pub unsafe extern "C" fn reovim_rpc_api_error(text: *const u8) {
-    unsafe {
-        let format = CStr::from_ptr((&raw const e_api_error).cast());
-        funcs_retired::semsg_multiline(c"emsg", format, &[FormatArg::Str(text)]);
-    }
+pub(super) fn rpc_api_error(text: &CStr) {
+    crate::message::semsg_multiline_fmt(
+        reovim_base::message_kind::MessageKind::Emsg,
+        c"E5555: API call: %s",
+        &[FormatArg::Str(text)],
+    );
 }
 /// Reports the error of an `rpcrequest()` of `method` on `channel` (client `name`).
-pub unsafe extern "C" fn reovim_rpc_error(
-    method: *const u8,
+pub(super) fn reovim_rpc_error(
+    method: &CStr,
     channel: u64,
-    name: *const u8,
-    text: *const u8,
+    name: Option<&CStr>,
+    text: FormatArg<'_>,
 ) {
-    unsafe {
-        if name.is_null() {
-            funcs_retired::semsg_multiline(
-                c"rpc_error",
-                c"Invoking '%s' on channel %llu:\n%s",
-                &[
-                    FormatArg::Str(method),
-                    FormatArg::Unsigned(channel),
-                    FormatArg::Str(text),
-                ],
-            );
-        } else {
-            funcs_retired::semsg_multiline(
-                c"rpc_error",
-                c"Invoking '%s' on channel %llu (%s):\n%s",
-                &[
-                    FormatArg::Str(method),
-                    FormatArg::Unsigned(channel),
-                    FormatArg::Str(name),
-                    FormatArg::Str(text),
-                ],
-            );
-        }
-    }
+    let method = FormatArg::Str(method);
+    let channel = FormatArg::Unsigned(channel);
+    match name {
+        None => crate::message::semsg_multiline_fmt(
+            reovim_base::message_kind::MessageKind::RpcError,
+            c"Invoking '%s' on channel %llu:\n%s",
+            &[method, channel, text],
+        ),
+        Some(name) => crate::message::semsg_multiline_fmt(
+            reovim_base::message_kind::MessageKind::RpcError,
+            c"Invoking '%s' on channel %llu (%s):\n%s",
+            &[method, channel, FormatArg::Str(name), text],
+        ),
+    };
 }
 /// The peers `vim._core.server` lists.
-pub unsafe extern "C" fn reovim_server_peers(
-    args: ApiArray,
-    arena: *mut Arena,
-    err: *mut ApiError,
+pub(super) fn server_peers(
+    args: &[ApiObject],
+    arena: &mut Arena,
+    err: &mut crate::decoration::ApiError,
 ) -> ApiObject {
-    const CODE: &CStr = c"return require('vim._core.server').serverlist(...)";
-    unsafe {
-        crate::upcalls::nlua_exec(
-            ApiString {
-                data: CODE.as_ptr().cast_mut().cast(),
-                size: CODE.count_bytes(),
-            },
-            ptr::null(),
-            args,
-            funcs_retired::K_RET_OBJECT,
-            arena,
-            err,
-        )
-    }
+    Call::new(args, Keep::First).chunk_in(
+        b"return require('vim._core.server').serverlist(...)",
+        Some(arena),
+        err,
+    )
 }
 /// `ELOG("vim._core.serverlist failed: %s", text)`.
-pub unsafe extern "C" fn reovim_server_log_error(text: *const u8) {
-    unsafe {
-        crate::logging::log_fmt(
-            // LOGLVL_ERR
-            4,
-            ptr::null(),
-            c"reovim_server_log_error",
-            9804,
-            true,
-            format_args!(
-                "vim._core.serverlist failed: {}",
-                crate::logging::cstr_lossy(text)
-            ),
-        );
-    }
+pub(super) fn server_log_error(text: &CStr) {
+    crate::logging::log_line(
+        // LOGLVL_ERR
+        4,
+        c"reovim_server_log_error",
+        9804,
+        true,
+        format_args!("vim._core.serverlist failed: {}", text.to_string_lossy()),
+    );
 }
-
-/// `api_wrapper()`: the table entry of every API function callable from Vimscript.
-///
-/// # Safety
-/// `fptr.api_handler` is the entry's `method_handlers[]` element.
-pub unsafe extern "C" fn api_wrapper(args: *mut Value, ret: *mut Value, fptr: Data) {
-    unsafe { super::reovim_rpc_api(args, ret, fptr.api_handler.cast()) }
-}
-
-/// `"api_info()"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_api_info(_: *mut Value, ret: *mut Value, _: Data) {
-    unsafe { super::reovim_rpc_api_info(ret) }
-}
-
-/// `"windowsversion()"` function.
-///
-/// # Safety
-/// As every builtin.
-pub unsafe extern "C" fn f_windowsversion(_: *mut Value, ret: *mut Value, _: Data) {
-    unsafe { super::reovim_rpc_windowsversion(ret, (&raw const windowsVersion).cast()) }
-}
-
-funcs_retired::builtin_wrappers!(@nohost;
-    f_rpcnotify => super::reovim_rpc_notify,
-    f_rpcrequest => super::reovim_rpc_request,
-);
-funcs_retired::builtin_wrappers!(@nohost;
-    f_serverlist => super::reovim_rpc_serverlist,
-);

@@ -1,243 +1,312 @@
 //! Select and source runtime and package files, preserving runtimepath and packpath order.
-use super::search::{reovim_do_in_cached_path, reovim_do_in_path};
-use crate::{
-    text::{reovim_text_skip_escaped, reovim_text_skiptowhite, reovim_text_skipwhite},
-    value::abi_types::Exarg,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr, slice,
-};
+use super::search::{Visit, reovim_do_in_cached_path, search_path};
+use crate::value::abi_types::Exarg;
+use core::ffi::CStr;
+use reovim_base::expand::Expand;
 
-pub(super) type Callback = unsafe extern "C" fn(i32, *mut *mut u8, bool, *mut c_void) -> bool;
 pub(super) const ALL: i32 = 1;
 pub(super) const START: i32 = 8;
 pub(super) const OPT: i32 = 16;
 pub(super) const NO_RTP: i32 = 32;
 pub(super) const AFTER: i32 = 128;
 
-unsafe extern "C" fn reovim_get_runtime_cmd_flags(arg: *mut *mut u8, len: usize) -> i32 {
-    if len == 0 {
+fn skip_ascii_blank(bytes: &[u8]) -> &[u8] {
+    let idx = bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len());
+    &bytes[idx..]
+}
+
+fn skip_to_white_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len())
+}
+
+fn skip_escaped_offset(bytes: &[u8]) -> usize {
+    let mut i = 0;
+    let mut literal = 0;
+    while i < bytes.len() && !matches!(bytes[i], b' ' | b'\t') {
+        if matches!(bytes[i], b'\\' | 22) {
+            if i + 1 < bytes.len() {
+                i += 1;
+            }
+            literal = 0;
+        } else if literal == 8 {
+            while i < bytes.len() && !matches!(bytes[i], b' ' | b'\t' | b'\\' | 0x16) {
+                i += 1;
+            }
+            literal = 0;
+            continue;
+        } else {
+            literal += 1;
+        }
+        i += 1;
+    }
+    i
+}
+
+fn reovim_get_runtime_cmd_flags(arg: &mut &[u8], len: usize) -> i32 {
+    let body_len = arg.len().saturating_sub(1);
+    if len == 0 || len > body_len {
         return 0;
     }
-    unsafe {
-        let token = slice::from_raw_parts(*arg, len);
-        for (name, flags) in [
-            (b"START".as_slice(), START | NO_RTP),
-            (b"OPT", OPT | NO_RTP),
-            (b"PACK", START | OPT | NO_RTP),
-            (b"ALL", START | OPT),
-        ] {
-            if name.starts_with(token) {
-                *arg = reovim_text_skipwhite((*arg).add(len));
-                return flags;
-            }
+    let token = &arg[..len];
+    for (name, flags) in [
+        (b"START".as_slice(), START | NO_RTP),
+        (b"OPT", OPT | NO_RTP),
+        (b"PACK", START | OPT | NO_RTP),
+        (b"ALL", START | OPT),
+    ] {
+        if name.starts_with(token) {
+            *arg = skip_ascii_blank(&arg[len..]);
+            return flags;
         }
-        0
     }
+    0
 }
 
-pub(super) unsafe extern "C" fn reovim_ex_runtime(e: *mut Exarg) {
-    unsafe {
-        let mut arg = (*e).arg;
-        let len = reovim_text_skiptowhite(arg).offset_from(arg) as usize;
-        let flags = reovim_get_runtime_cmd_flags(&mut arg, len) | i32::from((*e).forceit != 0);
-        reovim_source_runtime(arg, flags);
-    }
+/// `:runtime`.
+pub fn reovim_ex_runtime(e: &Exarg) {
+    let forceit = e.forceit != 0;
+    let mut arg = e.argument().to_bytes_with_nul();
+    let len = skip_to_white_len(&arg[..arg.len() - 1]);
+    let flags = reovim_get_runtime_cmd_flags(&mut arg, len) | i32::from(forceit);
+    do_in_runtimepath(
+        CStr::from_bytes_until_nul(arg).ok(),
+        flags,
+        &mut |files, all| {
+            source_all(files, all, None);
+        },
+    );
 }
 
-pub(super) unsafe extern "C" fn reovim_set_context_in_runtime_cmd(
-    mut arg: *mut u8,
-    flags: *mut i32,
-    context: *mut i32,
-    context_id: i32,
-    pattern: *mut *mut u8,
+/// Sets what the argument of `:runtime` completes to, and `flags` to the places to look in.
+pub(super) fn reovim_set_context_in_runtime_cmd(
+    xp: &Expand,
+    argument: &CStr,
+    flags: &core::sync::atomic::AtomicI32,
+    context: i32,
 ) {
-    unsafe {
-        let p = reovim_text_skiptowhite(arg);
-        *flags = if *p == 0 {
-            0
+    let text = argument.to_bytes_with_nul();
+    let mut rest = text;
+    let len = skip_to_white_len(&rest[..rest.len() - 1]);
+    let parsed = if len == rest.len() - 1 {
+        0
+    } else {
+        reovim_get_runtime_cmd_flags(&mut rest, len)
+    };
+    flags.store(parsed, core::sync::atomic::Ordering::Relaxed);
+    loop {
+        let next = skip_escaped_offset(&rest[..rest.len() - 1]);
+        if next == rest.len() - 1 {
+            break;
+        }
+        if flags.load(core::sync::atomic::Ordering::Relaxed) == 0 {
+            flags.store(ALL, core::sync::atomic::Ordering::Relaxed);
+        }
+        rest = skip_ascii_blank(&rest[next..]);
+    }
+    xp.complete(context, argument, text.len() - rest.len());
+}
+
+fn has_ascii_extension(path: &[u8], ext: &[u8], ignore_case: bool) -> bool {
+    let Some(dot) = path.iter().rposition(|&b| b == b'.') else {
+        return false;
+    };
+    let tail = &path[dot + 1..];
+    if ignore_case {
+        tail.eq_ignore_ascii_case(ext)
+    } else {
+        tail == ext
+    }
+}
+
+fn source_matching(
+    files: &[&CStr],
+    all: bool,
+    mut sid: Option<&mut i32>,
+    ext: Option<&[u8]>,
+) -> bool {
+    let mut sourced = false;
+    for &name in files {
+        let bytes = name.to_bytes();
+        let ignore_case = super::retired::ignore_case_file();
+        let matches = if let Some(ext) = ext {
+            has_ascii_extension(bytes, ext, ignore_case)
         } else {
-            let len = p.offset_from(arg) as usize;
-            reovim_get_runtime_cmd_flags(&mut arg, len)
+            !has_ascii_extension(bytes, b"vim", ignore_case)
+                && !has_ascii_extension(bytes, b"lua", ignore_case)
         };
-        loop {
-            let next = reovim_text_skip_escaped(arg);
-            if *next == 0 {
+        if matches {
+            super::engine::reovim_do_source_ext(
+                Some(name),
+                false,
+                0,
+                sid.as_deref_mut(),
+                None,
+                false,
+                None,
+            );
+            sourced = true;
+            if !all {
                 break;
             }
-            if *flags == 0 {
-                *flags = ALL;
-            }
-            arg = reovim_text_skipwhite(next);
         }
-        *context = context_id;
-        *pattern = arg;
     }
+    sourced
 }
 
-unsafe fn source_matching(
-    count: i32,
-    files: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-    ext: Option<&CStr>,
-) -> bool {
-    unsafe {
-        let mut sourced = false;
-        for i in 0..count {
-            let name = *files.add(i as usize);
-            let matches = if let Some(ext) = ext {
-                super::search::native_paths().path_with_extension(name, ext.as_ptr().cast())
-            } else {
-                !super::search::native_paths().path_with_extension(name, c"vim".as_ptr().cast())
-                    && !super::search::native_paths()
-                        .path_with_extension(name, c"lua".as_ptr().cast())
-            };
-            if matches {
-                super::commands::reovim_do_source(name, false, 0, cookie.cast());
-                sourced = true;
-                if !all {
+pub(super) fn source_vim_lua(files: &[&CStr], all: bool, mut sid: Option<&mut i32>) -> bool {
+    let vim = source_matching(files, all, sid.as_deref_mut(), Some(b"vim"));
+    if vim && !all {
+        return true;
+    }
+    let lua = source_matching(files, all, sid, Some(b"lua"));
+    vim || lua
+}
+
+pub(super) fn source_all(files: &[&CStr], all: bool, mut sid: Option<&mut i32>) -> bool {
+    let known = source_vim_lua(files, all, sid.as_deref_mut());
+    if known && !all {
+        return true;
+    }
+    source_matching(files, all, sid, None) || known
+}
+
+fn non_empty_cstr(name: Option<&CStr>) -> Option<&CStr> {
+    name.filter(|s| !s.is_empty())
+}
+
+/// `option` is the one with `path`, for the messages: 'runtimepath' only for its text itself, as in nvim.
+pub(super) fn reovim_do_in_path_and_pp(
+    option: &CStr,
+    path: &CStr,
+    name: Option<&CStr>,
+    flags: i32,
+    visit: &mut Visit<'_>,
+) -> i32 {
+    let mut done = 0;
+    if flags & NO_RTP == 0 {
+        done = i32::from(search_path(
+            option,
+            path,
+            c"",
+            non_empty_cstr(name),
+            flags,
+            visit,
+        ));
+    }
+    let (start, short_start) = if flags & AFTER != 0 {
+        (c"pack/*/start/*/after/", c"start/*/after/")
+    } else {
+        (c"pack/*/start/*/", c"start/*/")
+    };
+    for (bit, prefix, short, search_flags) in [
+        (START, start, short_start, flags & !AFTER),
+        (OPT, c"pack/*/opt/*/", c"opt/*/", flags),
+    ] {
+        if flags & bit != 0 {
+            let packpath = reovim_base::option_values::PACKPATH.read();
+            for part in [prefix, short] {
+                if done != 0 && flags & ALL == 0 {
                     break;
                 }
+                done |= i32::from(search_path(
+                    c"packpath",
+                    &packpath,
+                    part,
+                    name,
+                    search_flags,
+                    visit,
+                ));
             }
         }
-        sourced
     }
+    done
 }
 
-pub(super) unsafe extern "C" fn reovim_source_callback_vim_lua(
-    count: i32,
-    files: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-) -> bool {
-    unsafe {
-        let vim = source_matching(count, files, all, cookie, Some(c"vim"));
-        if vim && !all {
-            return true;
-        }
-        let lua = source_matching(count, files, all, cookie, Some(c"lua"));
-        vim || lua
+/// `do_in_runtimepath()`: `visit` gets the files that one pattern of `name` matches in one place.
+pub(crate) fn do_in_runtimepath(name: Option<&CStr>, mut flags: i32, visit: &mut Visit<'_>) -> i32 {
+    let mut done = 0;
+    if flags & NO_RTP == 0 {
+        done = reovim_do_in_cached_path(non_empty_cstr(name), flags, visit);
+        flags = (flags & !START) | NO_RTP;
     }
+    if flags & (START | OPT) != 0 && (done == 0 || flags & ALL != 0) {
+        let rtp = super::retired::rtp_cstring();
+        done |= reovim_do_in_path_and_pp(c"packpath", &rtp, name, flags, visit);
+    }
+    done
 }
 
-pub(super) unsafe extern "C" fn reovim_source_callback(
-    count: i32,
-    files: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-) -> bool {
-    unsafe {
-        let known = reovim_source_callback_vim_lua(count, files, all, cookie);
-        if known && !all {
-            return true;
-        }
-        source_matching(count, files, all, cookie, None) || known
-    }
+/// `source_runtime()`.
+pub(crate) fn reovim_source_runtime(name: &CStr, flags: i32) -> i32 {
+    do_in_runtimepath(Some(name), flags, &mut |files, all| {
+        source_all(files, all, None);
+    })
 }
-
-unsafe fn empty_to_null(name: *mut u8) -> *mut u8 {
-    if !name.is_null() && unsafe { *name == 0 } {
-        ptr::null_mut()
-    } else {
-        name
-    }
+/// `source_runtime_vim_lua()`.
+pub(crate) fn source_runtime_vim_lua(name: &CStr, flags: i32) -> i32 {
+    do_in_runtimepath(Some(name), flags, &mut |files, all| {
+        source_vim_lua(files, all, None);
+    })
 }
-
-pub(super) unsafe extern "C" fn reovim_do_in_path_and_pp(
-    path: *const u8,
-    name: *mut u8,
-    flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
-) -> i32 {
-    unsafe {
-        let mut done = 0;
-        if flags & NO_RTP == 0 {
-            done = reovim_do_in_path(
-                path,
-                c"".as_ptr().cast(),
-                empty_to_null(name),
-                flags,
-                callback,
-                cookie,
-            );
-        }
-        let (start, short_start) = if flags & AFTER != 0 {
-            (c"pack/*/start/*/after/", c"start/*/after/")
-        } else {
-            (c"pack/*/start/*/", c"start/*/")
-        };
-        for (bit, prefix, short, search_flags) in [
-            (START, start, short_start, flags & !AFTER),
-            (OPT, c"pack/*/opt/*/", c"opt/*/", flags),
-        ] {
-            if flags & bit != 0 {
-                for part in [prefix, short] {
-                    if done != 0 && flags & ALL == 0 {
-                        break;
-                    }
-                    done |= reovim_do_in_path(
-                        *(&raw const crate::startup::globals_retired::p_pp).cast::<*const u8>(),
-                        part.as_ptr().cast(),
-                        name,
-                        search_flags,
-                        callback,
-                        cookie,
-                    );
-                }
-            }
-        }
-        done
-    }
-}
-
-pub unsafe extern "C" fn reovim_do_in_runtimepath(
-    name: *mut u8,
-    mut flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
-) -> i32 {
-    unsafe {
-        let mut done = 0;
-        if flags & NO_RTP == 0 {
-            done = reovim_do_in_cached_path(empty_to_null(name), flags, callback, cookie);
-            flags = (flags & !START) | NO_RTP;
-        }
-        if flags & (START | OPT) != 0 && (done == 0 || flags & ALL != 0) {
-            done |= reovim_do_in_path_and_pp(
-                *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>(),
-                name,
-                flags,
-                callback,
-                cookie,
-            );
-        }
-        done
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_source_runtime(name: *mut u8, flags: i32) -> i32 {
-    unsafe { reovim_do_in_runtimepath(name, flags, reovim_source_callback, ptr::null_mut()) }
-}
-pub(super) unsafe extern "C" fn reovim_source_runtime_vim_lua(name: *mut u8, flags: i32) -> i32 {
-    unsafe {
-        reovim_do_in_runtimepath(name, flags, reovim_source_callback_vim_lua, ptr::null_mut())
-    }
-}
-pub(super) unsafe extern "C" fn reovim_source_in_path_vim_lua(
-    path: *const u8,
-    name: *mut u8,
+pub(super) fn reovim_source_in_path_vim_lua(
+    option: &CStr,
+    path: &CStr,
+    name: &CStr,
     flags: i32,
 ) -> i32 {
-    unsafe {
-        reovim_do_in_path_and_pp(
-            path,
-            name,
-            flags,
-            reovim_source_callback_vim_lua,
-            ptr::null_mut(),
-        )
+    reovim_do_in_path_and_pp(option, path, Some(name), flags, &mut |files, all| {
+        source_vim_lua(files, all, None);
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::sync::atomic::{AtomicI32, Ordering};
+
+    #[test]
+    fn runtime_cmd_context_parses_flags_and_advances_pattern() {
+        let flags = AtomicI32::new(-1);
+        let xp = Expand::empty();
+
+        let arg = c"START";
+        reovim_set_context_in_runtime_cmd(&xp, arg, &flags, 51);
+        assert_eq!(flags.load(Ordering::Relaxed), 0);
+        assert_eq!(xp.context.get(), 51);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), arg.to_bytes());
+
+        let arg = c"START   foo/bar";
+        reovim_set_context_in_runtime_cmd(&xp, arg, &flags, 51);
+        assert_eq!(flags.load(Ordering::Relaxed), START | NO_RTP);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &arg.to_bytes()[8..]);
+
+        let arg = c"foo\\ bar baz";
+        reovim_set_context_in_runtime_cmd(&xp, arg, &flags, 51);
+        assert_eq!(flags.load(Ordering::Relaxed), ALL);
+        assert_eq!(xp.pattern().unwrap().to_bytes(), &arg.to_bytes()[9..]);
+    }
+
+    #[test]
+    fn skip_escaped_offset_respects_backslash_and_whitespace() {
+        assert_eq!(skip_escaped_offset(b"foo\\ bar baz"), 8);
+        assert_eq!(skip_escaped_offset(b"plain\trest"), 5);
+        assert_eq!(skip_escaped_offset(b"single"), 6);
+    }
+
+    #[test]
+    fn has_ascii_extension_matches_last_dot_and_case() {
+        assert!(has_ascii_extension(b"/rtp/plugin/a.vim", b"vim", false));
+        assert!(!has_ascii_extension(b"/rtp/plugin/a.VIM", b"vim", false));
+        assert!(has_ascii_extension(b"/rtp/plugin/a.VIM", b"vim", true));
+        assert!(has_ascii_extension(b"a.b.lua", b"lua", false));
+        assert!(!has_ascii_extension(b"dir.vim/foo", b"vim", false));
+        assert!(!has_ascii_extension(b"noext", b"vim", true));
+        assert!(!has_ascii_extension(b"trailing.", b"vim", true));
     }
 }

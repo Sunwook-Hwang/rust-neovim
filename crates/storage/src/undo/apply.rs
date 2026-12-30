@@ -1,260 +1,359 @@
 //! Undo entry reversal splices saved lines through Rust text storage.
-use super::updates;
-use super::{codec::Extmark, retired, *};
-unsafe fn operator(b: *mut c_void, offset: usize) -> *mut Position {
-    unsafe { field(b, offset) }
+use super::{
+    lines::{SavedLines, lines_of},
+    retired, *,
+};
+use reovim_base::Mark;
+use reovim_base::buffer_marks::{BufferMark, BufferMarks};
+use reovim_base::window_cursor::{
+    cursor, set_cursor, set_cursor_col, set_cursor_line, update_cursor,
+};
+
+/// This many lines of an entry are put back into the large-file store in one operation.
+const RESTORED_AT_ONCE: usize = 4096;
+
+#[inline]
+fn compute_header_flags(changed: bool, buf_empty_flag: bool, old_flags: i32) -> i32 {
+    i32::from(changed) | if buf_empty_flag { 2 } else { 0 } | (old_flags & 4)
 }
-/// # Safety
-/// Current header/entries own their line arrays; Native autocommands are blocked during reversal.
-pub unsafe fn undo_apply(undo: bool, event: bool) {
-    unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let _s = &*u.save();
-        let c = &*u.change();
-        let _v = &*c.views();
-        let mut new_line = i32::MAX;
-        let mut new_cursor = *cursor(u);
-        let mut new_list: *mut Entry = ptr::null_mut();
-        let header = *field::<*mut Header>(current(u), B_U_CURHEAD);
-        retired::block_autocmds();
-        super::retired::reovim_undo_native_check(false);
-        let old_flags = (*header).flags;
-        let new_flags =
-            i32::from(*field::<i32>(current(u), super::window::BUFFER_CHANGED_FLAG) != 0)
-                | if (*state(current(u), u)).flags & 1 != 0 {
-                    2
-                } else {
-                    0
-                }
-                | (old_flags & 4);
-        crate::upcalls::reovim_upcall_l2_undo_setpcmark();
-        let marks = field::<Mark>(current(u), save::B_NAMEDM);
-        reovim_undo_clear_mark_data(marks, u);
-        let mut saved_marks = core::mem::MaybeUninit::<[Mark; 26]>::uninit();
-        ptr::copy(marks, saved_marks.as_mut_ptr().cast(), 26);
-        let saved_marks = saved_marks.assume_init();
-        let visual = *field::<Visual>(current(u), save::B_VISUAL);
-        (*operator(current(u), retired::B_OP_START)).line = (*state(current(u), u)).count;
-        (*operator(current(u), retired::B_OP_START)).col = 0;
-        (*operator(current(u), retired::B_OP_END)).line = 0;
-        (*operator(current(u), retired::B_OP_END)).col = 0;
-        let mut entry = (*header).entry;
-        while !entry.is_null() {
-            let top = (*entry).top;
-            let bottom = if (*entry).bottom == 0 {
-                (*state(current(u), u)).count + 1
+
+#[inline]
+fn validate_entry_bounds(top: i32, bottom: i32, line_count: i32) -> bool {
+    // A negative line can only come from a damaged undo file.
+    (0..=line_count).contains(&top) && top < bottom && bottom <= line_count + 1
+}
+
+#[inline]
+fn update_op_end_line(end_line: i32, top: i32, new_size: i32) -> i32 {
+    let candidate = if new_size == 0 {
+        top + 1
+    } else {
+        top + new_size
+    };
+    end_line.max(candidate)
+}
+
+/// Adds `lines` below line `line` of a buffer in the large-file store.
+#[inline(never)]
+fn restore_at_once(buf: &mut LiveBufferMut<'_>, line: i32, lines: &[&[u8]]) {
+    memline::append_lines_at_once(buf, line, lines, 0..lines.len());
+}
+
+/// Puts `lines` below line `top` of `buf`. `was_empty` says that the buffer has only the empty line
+/// that stands for no lines, which the first one replaces then.
+fn restore_lines(buf: &mut LiveBufferMut<'_>, top: i32, lines: SavedLines, was_empty: bool) {
+    // The large-file store takes all lines behind the first one in a few operations.
+    let at_once = lines.len() > 1 && crate::large_file::is_active(buf.as_ref());
+    let mut line = top;
+    // The old copies in a piece are freed before the next one is added.
+    for piece in lines.into_pieces() {
+        let mut texts = lines_of(&piece);
+        let one_by_one = if !at_once {
+            usize::MAX
+        } else {
+            usize::from(line == top)
+        };
+        for text in texts.by_ref().take(one_by_one) {
+            if was_empty && line == 0 {
+                memline::replace_current_line(1, text.to_bytes());
             } else {
-                (*entry).bottom
-            };
-            if top > (*state(current(u), u)).count
-                || top >= bottom
-                || bottom > (*state(current(u), u)).count + 1
-            {
-                retired::unblock_autocmds();
-                retired::reovim_undo_native_apply_error();
-                retired::changed(current(u));
-                return;
+                memline::append_line(buf, line, text);
             }
-            let old_size = bottom - top - 1;
-            let new_size = (*entry).size;
-            let saved_line = (*header).cursor.line;
-            if saved_line >= top && saved_line <= top + new_size + 1 {
-                new_cursor = (*header).cursor;
-                new_line = -1;
-            } else if top < new_line {
-                let mut i = 0;
-                while i < new_size && i < old_size {
-                    let old =
-                        memline::reovim_ml_get_impl(current(u), top + 1 + i, false, u.memline());
-                    if CStr::from_ptr((*(*entry).lines.add(i as usize)).cast())
-                        != CStr::from_ptr(old.cast())
-                    {
-                        break;
-                    }
-                    i += 1;
-                }
-                if i == new_size && new_line == i32::MAX && (*entry).next.is_null() {
-                    new_line = top;
-                    new_cursor.line = new_line + 1;
-                } else if i < new_size {
-                    new_line = top + i;
-                    new_cursor.line = new_line + 1;
-                }
+            line += 1;
+        }
+        loop {
+            let run = texts.by_ref().take(RESTORED_AT_ONCE);
+            let run: Vec<&[u8]> = run.map(CStr::to_bytes_with_nul).collect();
+            if run.is_empty() {
+                break;
             }
-            let mut empty = false;
-            let new_array = if old_size > 0 {
-                let array = allocation::reovim_xmalloc(
-                    size_of::<*mut u8>() * old_size as usize,
-                    u.allocation(),
-                )
-                .cast::<*mut u8>();
-                for i in (0..old_size).rev() {
-                    let line = top + 1 + i;
-                    *array.add(i as usize) = reovim_undo_copy_line(current(u), line, u);
-                    if (*state(current(u), u)).count == 1 {
-                        empty = true;
-                    }
-                    memline::reovim_ml_delete_current(line, 0, u.memline());
+            restore_at_once(buf, line, &run);
+            line += run.len() as i32;
+        }
+    }
+}
+
+/// Where the cursor goes, which the entry decides that comes first in the text.
+struct NewCursor {
+    position: Position,
+    /// The line above the first changed one so far, -1 when the saved cursor was in an entry.
+    line: i32,
+}
+
+/// Puts the lines of `entry` back and keeps those that were there. False when the text of `buf` is not
+/// the one that the entry was saved from.
+fn apply_entry(
+    buf: &mut LiveBufferMut<'_>,
+    entry: &mut Entry,
+    is_last: bool,
+    saved_cursor: Position,
+    new_cursor: &mut NewCursor,
+    event: bool,
+) -> bool {
+    let top = entry.top;
+    let line_count = buf.as_ref().line_count();
+    let bottom = if entry.bottom == 0 {
+        line_count + 1
+    } else {
+        entry.bottom
+    };
+    if !validate_entry_bounds(top, bottom, line_count) {
+        return false;
+    }
+    let old_size = bottom - top - 1;
+    let new_size = entry.size();
+    if saved_cursor.line >= top && saved_cursor.line <= top + new_size + 1 {
+        *new_cursor = NewCursor {
+            position: saved_cursor,
+            line: -1,
+        };
+    } else if top < new_cursor.line {
+        let same = (top + 1..bottom)
+            .zip(entry.lines.iter())
+            .take_while(|&(line, text)| {
+                *stored_text(&memline::ml_get_line_bytes(buf, line)) == *text.to_bytes()
+            })
+            .count() as i32;
+        if (same == new_size && new_cursor.line == i32::MAX && is_last) || same < new_size {
+            new_cursor.line = top + if same < new_size { same } else { 0 };
+            new_cursor.position.line = new_cursor.line + 1;
+        }
+    }
+    let mut was_empty = false;
+    let lines = core::mem::take(&mut entry.lines);
+    if (old_size, new_size) == (1, 1) {
+        was_empty = buf.as_ref().line_count() <= 1;
+        memline::take_lines(buf, top + 1, 1, &mut entry.lines);
+        retired::check_cursor_lnum(crate::change::curwin());
+        restore_lines(buf, top, lines, was_empty);
+    } else {
+        if old_size > 0 {
+            was_empty = old_size >= buf.as_ref().line_count();
+            memline::take_lines(buf, top + 1, old_size, &mut entry.lines);
+        }
+        retired::check_cursor_lnum(crate::change::curwin());
+        restore_lines(buf, top, lines, was_empty);
+    }
+    let added = new_size - old_size;
+    if added != 0 {
+        crate::upcalls::reovim_upcall_l5e_m_adjust(top + 1, top + old_size, i32::MAX, added, 0);
+        for mark in [buf::OP_START, buf::OP_END] {
+            buf.update(mark, |at| {
+                if at.line > top + old_size {
+                    at.line += added;
                 }
-                array
+            });
+        }
+    }
+    if old_size > 0 || new_size > 0 {
+        retired::change_lines(buf.as_ptr(), top + 1, 0, bottom, added, event);
+        let window = crate::change::curwin();
+        if crate::upcalls::reovim_upcall_l3_spell_check_window(window)
+            && bottom <= buf.as_ref().line_count()
+        {
+            retired::redrawWinline(window, bottom);
+        }
+    }
+    buf.update(buf::OP_START, |at| at.line = at.line.min(top + 1));
+    buf.update(buf::OP_END, |at| {
+        at.line = update_op_end_line(at.line, top, new_size);
+    });
+    retired::add_u_newcount(new_size);
+    retired::add_u_oldcount(old_size);
+    entry.bottom = top + new_size + 1;
+    true
+}
+
+/// Undoes or redoes the current step of the current buffer (`u_undoredo()`).
+///
+/// The entries and the notes about the marks are taken out of the step while the text changes, and
+/// nothing of the steps is borrowed then.
+pub fn undo_apply(undo: bool, event: bool) {
+    let mut buf = current_live_mut();
+    let step = buf.read(buf::U_CURHEAD);
+    let taken = steps::with_step_mut(step, |header| {
+        let entries = core::mem::take(&mut header.entries);
+        (entries, header.cursor, header.flags)
+    });
+    let Some((mut entries, saved_cursor, old_flags)) = taken else {
+        return;
+    };
+    retired::block_autocmds();
+    let new_flags = compute_header_flags(
+        buf.read(buf::CHANGED) != 0,
+        buf.as_ref().has_no_lines(),
+        old_flags,
+    );
+    let mut new_cursor = NewCursor {
+        position: cursor(),
+        line: i32::MAX,
+    };
+    crate::upcalls::reovim_upcall_l5e_m_setpcmark();
+    let saved_marks = buf.with_marks(BufferMarks::take_named);
+    let visual = buf.read(buf::VISUAL_AREA);
+    let line_count = buf.as_ref().line_count();
+    for (mark, line) in [(buf::OP_START, line_count), (buf::OP_END, 0)] {
+        buf.update(mark, |at| (at.line, at.col) = (line, 0));
+    }
+    for at in (0..entries.len()).rev() {
+        let entry = &mut entries[at];
+        if !apply_entry(
+            &mut buf,
+            entry,
+            at == 0,
+            saved_cursor,
+            &mut new_cursor,
+            event,
+        ) {
+            retired::unblock_autocmds();
+            // The step keeps what nvim still finds in it: the entry that was applied first.
+            let first = entries.len() - 1;
+            if at < first {
+                entries.drain(..first);
+            }
+            steps::with_step_mut(step, |header| {
+                header.bottom_entry = header
+                    .bottom_entry
+                    .filter(|&open| at == first || open == first)
+                    .map(|open| open.min(entries.len() - 1));
+                header.entries = entries;
+            });
+            reovim_base::upcalls::siemsg(b"E438: u_undo: line numbers wrong");
+            retired::changed(buf.as_ptr());
+            return;
+        }
+    }
+    // What was applied last is the first one the other way.
+    entries.reverse();
+    let line_count = buf.as_ref().line_count();
+    for mark in [buf::OP_START, buf::OP_END] {
+        buf.update(mark, |at| at.line = at.line.min(line_count));
+    }
+    let extmarks = steps::with_step_mut(step, |header| core::mem::take(&mut header.extmarks));
+    let mut extmarks = extmarks.unwrap_or_default();
+    if buf.read(buf::UPDATE_CALLBACKS_SIZE) != 0 {
+        extmark::count_old_sizes(buf.as_ref(), &mut extmarks);
+    }
+    if undo {
+        for extmark in extmarks.iter().rev() {
+            retired::extmark_apply_undo(extmark, undo);
+        }
+    } else {
+        for extmark in &extmarks {
+            retired::extmark_apply_undo(extmark, undo);
+        }
+    }
+    if old_flags & 4 != 0 {
+        retired::update_unload(&mut buf, true);
+    }
+    set_cursor(new_cursor.position);
+    retired::check_cursor_lnum(crate::change::curwin());
+    if old_flags & 2 != 0 {
+        memline::ml_undone_to_no_lines(&mut buf);
+    }
+    if old_flags & 1 != 0 {
+        retired::changed(buf.as_ptr());
+    } else {
+        retired::change_unchanged(buf.as_ref(), false, true);
+    }
+    if event {
+        retired::update_tick(buf.as_ptr());
+    }
+    let last = entries.len().wrapping_sub(1);
+    let applied = steps::with_steps_mut(|steps| {
+        let header = steps.get_mut(step)?;
+        header.bottom_entry = header.bottom_entry.map(|open| last.saturating_sub(open));
+        header.entries = entries;
+        header.extmarks = extmarks;
+        header.flags = new_flags;
+        swap_marks(&mut buf, &mut header.marks, saved_marks);
+        if header.visual.start.line != 0 {
+            buf.write(buf::VISUAL_AREA, header.visual);
+            header.visual = visual;
+        }
+        let before = header.next;
+        let (sequence, time) = (header.sequence, header.time);
+        Some(Applied {
+            cursor_column: header.cursor_column,
+            save_number: header.save_number,
+            time,
+            sequence: if undo {
+                steps.get(before).map_or(0, |header| header.sequence)
             } else {
-                ptr::null_mut()
-            };
-            retired::check_cursor_lnum(*(*u.window()).current_win());
-            if new_size != 0 {
-                for i in 0..new_size {
-                    let text = *(*entry).lines.add(i as usize);
-                    let line = top + i;
-                    if empty && line == 0 {
-                        memline::reovim_ml_replace_current(1, text, true, u.memline());
-                    } else {
-                        memline::reovim_ml_append_current(line, text, 0, 0, u.memline());
-                    }
-                    allocation::reovim_xfree(text.cast(), u.allocation());
-                }
-                allocation::reovim_xfree((*entry).lines.cast(), u.allocation());
-            }
-            if old_size != new_size {
-                crate::upcalls::reovim_upcall_l5e_m_adjust(
-                    top + 1,
-                    top + old_size,
-                    i32::MAX,
-                    new_size - old_size,
-                    0,
-                );
-                for offset in [retired::B_OP_START, retired::B_OP_END] {
-                    let p = operator(current(u), offset);
-                    if (*p).line > top + old_size {
-                        (*p).line += new_size - old_size;
-                    }
-                }
-            }
-            if old_size > 0 || new_size > 0 {
-                change::views::reovim_change_lines(
-                    current(u),
-                    top + 1,
-                    0,
-                    bottom,
-                    new_size - old_size,
-                    event,
-                    c.views(),
-                );
-                if crate::upcalls::reovim_upcall_l3_spell_check_window(*(*u.window()).current_win())
-                    && bottom <= (*state(current(u), u)).count
-                {
-                    retired::redrawWinline(*(*u.window()).current_win(), bottom);
-                }
-            }
-            (*operator(current(u), retired::B_OP_START)).line =
-                (*operator(current(u), retired::B_OP_START))
-                    .line
-                    .min(top + 1);
-            let end = operator(current(u), retired::B_OP_END);
-            if new_size == 0 && top + 1 > (*end).line {
-                (*end).line = top + 1;
-            } else if top + new_size > (*end).line {
-                (*end).line = top + new_size;
-            }
-            retired::u_newcount += new_size;
-            retired::u_oldcount += old_size;
-            (*entry).size = old_size;
-            (*entry).lines = new_array;
-            (*entry).bottom = top + new_size + 1;
-            let next = (*entry).next;
-            (*entry).next = new_list;
-            new_list = entry;
-            entry = next;
-        }
-        for offset in [retired::B_OP_START, retired::B_OP_END] {
-            let p = operator(current(u), offset);
-            (*p).line = (*p).line.min((*state(current(u), u)).count);
-        }
-        let extmarks = ptr::addr_of!((*header).extmarks).cast::<Vector<Extmark>>();
-        if undo {
-            let mut i = ((*extmarks).size as i32).wrapping_sub(1);
-            while i >= 0 {
-                retired::reovim_undo_native_extmark((*extmarks).items.add(i as usize).cast(), undo);
-                i -= 1;
+                sequence
+            },
+        })
+    });
+    if saved_cursor.line == cursor().line - 1 && cursor().line > 1 {
+        set_cursor_line(cursor().line - 1);
+    }
+    if cursor().line <= buf.as_ref().line_count() {
+        if saved_cursor.line == cursor().line {
+            set_cursor_col(saved_cursor.col);
+            let window = crate::change::curwin();
+            let column = applied.as_ref().map_or(-1, |step| step.cursor_column);
+            if crate::upcalls::reovim_upcall_l5i_st_virtual_active(window) && column >= 0 {
+                crate::upcalls::reovim_upcall_l5c_coladvance(window, column);
+            } else {
+                update_cursor(|pos| pos.extra = 0);
             }
         } else {
-            let mut i = 0;
-            while i < (*extmarks).size as i32 {
-                retired::reovim_undo_native_extmark((*extmarks).items.add(i as usize).cast(), undo);
-                i += 1;
-            }
+            retired::beginline(6);
         }
-        if (*header).flags & 4 != 0 {
-            updates::reovim_update_unload(current(u), true, core::ptr::null());
+    } else {
+        set_cursor_col(0);
+        update_cursor(|pos| pos.extra = 0);
+    }
+    crate::upcalls::reovim_upcall_l5c_check_cursor(crate::change::curwin());
+    if let Some(step) = applied {
+        buf.write(buf::U_SEQ_CUR, step.sequence);
+        if step.save_number != 0 {
+            let number = step.save_number.wrapping_sub(i32::from(undo));
+            buf.write(buf::U_SAVE_NR_CUR, number);
         }
-        *cursor(u) = new_cursor;
-        retired::check_cursor_lnum(*(*u.window()).current_win());
-        (*header).entry = new_list;
-        (*header).flags = new_flags;
-        if old_flags & 2 != 0 && buffer::reovim_buffer_empty(current(u), u.buffer()) {
-            (*state(current(u), u)).flags |= 1;
+        buf.write(buf::U_TIME_CUR, step.time);
+    }
+    retired::unblock_autocmds();
+}
+
+/// What a step that was applied says about the state of the buffer.
+struct Applied {
+    cursor_column: i32,
+    save_number: i32,
+    time: i64,
+    /// The number of the step that the text is the result of.
+    sequence: i32,
+}
+
+/// Sets the marks `'a` to `'z` that the step kept, and makes it keep `saved`, those of the buffer.
+fn swap_marks(
+    buf: &mut LiveBufferMut<'_>,
+    kept: &mut Option<Box<[Mark; 26]>>,
+    saved: Option<Box<[Mark; 26]>>,
+) {
+    for (name, mark) in BufferMark::named().zip(kept.iter().flat_map(|marks| marks.iter())) {
+        if mark.position.line != 0 {
+            buf.set_mark(name, *mark);
         }
-        if old_flags & 1 != 0 {
-            retired::changed(current(u));
-        } else {
-            change::reovim_change_unchanged(current(u), false, true, u.change());
-        }
-        if event {
-            updates::reovim_update_tick(current(u), core::ptr::null());
-        }
-        for (i, saved) in saved_marks.into_iter().enumerate() {
-            if (*header).marks[i].position.line != 0 {
-                let dest = field::<Mark>(current(u), save::B_NAMEDM).add(i);
-                allocation::reovim_xfree((*dest).additional.cast(), u.allocation());
-                *dest = (*header).marks[i];
-            }
-            if saved.position.line != 0 {
-                (*header).marks[i] = saved;
-            } else {
-                (*header).marks[i].position.line = 0;
-            }
-        }
-        if (*header).visual.start.line != 0 {
-            *field::<Visual>(current(u), save::B_VISUAL) = (*header).visual;
-            (*header).visual = visual;
-        }
-        if (*header).cursor.line + 1 == (*cursor(u)).line && (*cursor(u)).line > 1 {
-            (*cursor(u)).line -= 1;
-        }
-        if (*cursor(u)).line <= (*state(current(u), u)).count {
-            if (*header).cursor.line == (*cursor(u)).line {
-                (*cursor(u)).col = (*header).cursor.col;
-                if crate::upcalls::reovim_upcall_l2_undo_virtual_active(
-                    *(*u.window()).current_win(),
-                ) && (*header).cursor_column >= 0
-                {
-                    crate::upcalls::reovim_upcall_l5c_coladvance(
-                        *(*u.window()).current_win(),
-                        (*header).cursor_column,
-                    );
-                } else {
-                    (*cursor(u)).extra = 0;
-                }
-            } else {
-                retired::beginline(6);
-            }
-        } else {
-            (*cursor(u)).col = 0;
-            (*cursor(u)).extra = 0;
-        }
-        crate::upcalls::reovim_upcall_l5c_check_cursor(*(*u.window()).current_win());
-        *field::<i32>(current(u), save::B_U_SEQ_CUR) = (*header).sequence;
-        if undo {
-            *field::<i32>(current(u), save::B_U_SEQ_CUR) = if (*header).next.pointer.is_null() {
-                0
-            } else {
-                (*(*header).next.pointer).sequence
-            };
-        }
-        if (*header).save_number != 0 {
-            *field::<i32>(current(u), B_U_SAVE_NR_CUR) = (*header).save_number - i32::from(undo);
-        }
-        *field::<i64>(current(u), save::B_U_TIME_CUR) = (*header).time;
-        retired::unblock_autocmds();
-        super::retired::reovim_undo_native_check(false);
+    }
+    *kept = saved;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_pure_helpers() {
+        assert_eq!(compute_header_flags(true, false, 4), 5);
+        assert_eq!(compute_header_flags(false, true, 0), 2);
+        assert!(validate_entry_bounds(0, 2, 1));
+        assert!(!validate_entry_bounds(2, 2, 5));
+        assert!(!validate_entry_bounds(0, 7, 5));
+        assert!(!validate_entry_bounds(-1, 2, 5));
+        assert!(!validate_entry_bounds(i32::MIN, 2, 5));
+        assert_eq!(update_op_end_line(0, 3, 0), 4);
+        assert_eq!(update_op_end_line(10, 3, 2), 10);
+        assert_eq!(update_op_end_line(4, 3, 5), 8);
     }
 }

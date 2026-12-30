@@ -1,698 +1,1070 @@
 //! Ex print/global/align/copy controllers keep cursor and message state in Rust.
-use super::{operations::cursor, ranges::Exarg};
-use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrnsave},
-    garray::string_len,
-    value::mbyte::Position,
+use super::ranges::Exarg;
+use crate::value::mbyte::Position;
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
 };
-use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct PrintingHost(pub u8);
-unsafe fn id(h: &PrintingHost, i: usize) -> i32 {
-    unsafe { *h.ids().add(i) }
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win};
+
+#[inline(always)]
+fn curwin_live<'a>() -> LiveWindow<'a> {
+    crate::value::window::host::curwin_live().expect("curwin is non-null")
 }
-unsafe fn field<T: Copy>(p: *mut c_void, i: usize, h: &PrintingHost) -> T {
-    unsafe { *p.cast::<u8>().add(*h.offsets().add(i)).cast::<T>() }
+
+#[inline(always)]
+fn curwin_live_mut<'a>() -> LiveWindowMut<'a> {
+    crate::value::window::host::curwin_live_mut().expect("curwin is non-null")
 }
-unsafe fn slot<T>(p: *mut c_void, i: usize, h: &PrintingHost) -> *mut T {
-    unsafe { p.cast::<u8>().add(*h.offsets().add(i)).cast() }
+
+#[inline(always)]
+fn curbuf_live<'a>() -> LiveBuffer<'a> {
+    crate::value::window::host::curbuf_live().expect("curbuf is non-null")
 }
-unsafe fn window(h: &PrintingHost) -> *mut c_void {
-    unsafe { *(*h.range()).window() }
+
+#[inline(always)]
+fn curbuf_live_mut<'a>() -> LiveBufferMut<'a> {
+    crate::value::window::host::curbuf_live_mut().expect("curbuf is non-null")
 }
-unsafe fn buffer(h: &PrintingHost) -> *mut c_void {
-    unsafe { *(*h.range()).buffer() }
+
+#[inline(always)]
+pub(super) fn current_cursor() -> Position {
+    curwin_live().read(win::CURSOR)
 }
-unsafe fn position(h: &PrintingHost) -> *mut Position {
-    unsafe { cursor(&*h.operations()) }
+
+#[inline(always)]
+pub(super) fn set_current_cursor(pos: Position) {
+    curwin_live_mut().write(win::CURSOR, pos);
 }
-unsafe fn allocation(h: &PrintingHost) -> *const crate::allocation::AllocationHost {
-    unsafe { (*(*(*h.range()).lookup()).arguments()).allocation() }
+
+#[inline(always)]
+fn set_cursor_line(line: i32) {
+    let mut pos = current_cursor();
+    pos.line = line;
+    set_current_cursor(pos);
 }
-/// # Safety
-/// Native print services borrow the current line only for the duration of each callback.
-pub(crate) unsafe extern "C-unwind" fn reovim_print_line_body(
-    line: i32,
-    number: bool,
-    list: bool,
-    host: *const PrintingHost,
-) {
-    unsafe {
-        let h = &*host;
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        let mut text = [0u8; 30];
-        if field::<i32>(window(h), 0, h) != 0 || number {
-            let width =
-                crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(window(h)).max(0) as usize;
-            let formatted = format!("{line:>width$} ");
-            let n = formatted.len().min(text.len() - 1);
-            text[..n].copy_from_slice(&formatted.as_bytes()[..n]);
-            text[n] = 0;
-            crate::message::reovim_msg_puts_hl(text.as_ptr(), id(h, 7), false, msg_host);
-        }
-        crate::message::reovim_msg_prt_line(
-            crate::storage::memline::reovim_ml_get(line, crate::host_tables::memline()),
-            list,
-            msg_host,
-        );
+
+#[inline(always)]
+pub(super) fn set_cursor_line_col(line: i32, col: i32) {
+    let mut pos = current_cursor();
+    pos.line = line;
+    pos.col = col;
+    set_current_cursor(pos);
+}
+
+#[inline(always)]
+fn is_single_window() -> bool {
+    crate::value::window::host::firstwin_live().map(LiveWindow::as_ptr)
+        == crate::value::window::host::lastwin_live().map(LiveWindow::as_ptr)
+}
+
+pub(crate) fn parse_c_i64(bytes: &[u8]) -> i64 {
+    let mut i = 0;
+    while matches!(
+        bytes.get(i),
+        Some(b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+    ) {
+        i += 1;
     }
-}
-/// # Safety
-/// Message globals are refreshed across Native callbacks and filtering retains early-return behavior.
-pub(crate) unsafe extern "C-unwind" fn reovim_print_line(
-    line: i32,
-    number: bool,
-    list: bool,
-    first: bool,
-    host: *const PrintingHost,
-) {
-    unsafe {
-        let h = &*host;
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        let saved = *h.silent();
-        if crate::message::reovim_message_filtered(
-            crate::storage::memline::reovim_ml_get(line, crate::host_tables::memline()),
-            msg_host,
-        ) {
-            return;
+    let neg = match bytes.get(i) {
+        Some(b'-') => {
+            i += 1;
+            true
         }
-        *h.silent() = false;
-        *h.info() = true;
-        if (*h.busy() == 0 || *h.need_kind()) && first {
-            crate::message::reovim_msg_start(msg_host);
-            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), msg_host);
-            *h.need_kind() = false;
-        } else if !saved {
-            crate::message::msg_putchar(i32::from(b'\n'));
+        Some(b'+') => {
+            i += 1;
+            false
         }
-        reovim_print_line_body(line, number, list, host);
-        if saved {
-            crate::message::msg_putchar(i32::from(b'\n'));
-            *h.silent() = saved;
+        _ => false,
+    };
+    let mut acc: i64 = 0;
+    while let Some(&b) = bytes.get(i) {
+        if !b.is_ascii_digit() {
+            break;
         }
-        *h.info() = false;
+        let digit = i64::from(b - b'0');
+        acc = if neg {
+            acc.saturating_mul(10).saturating_sub(digit)
+        } else {
+            acc.saturating_mul(10).saturating_add(digit)
+        };
+        i += 1;
     }
+    acc
 }
-/// # Safety
-/// The cursor line is temporarily writable and remains borrowed until width/tab checks return.
-pub(crate) unsafe extern "C-unwind" fn reovim_align_line_length(
-    has_tab: *mut i32,
-    host: *const PrintingHost,
-) -> i32 {
-    unsafe {
-        let _h = &*host;
-        let line = super::ex_cmds_retired::get_cursor_line_ptr();
-        if *line == 0 {
-            return 0;
-        }
-        let first = crate::text::reovim_text_skipwhite(line);
-        let mut last = first.add(string_len(first));
-        while last > first && matches!(*last.sub(1), b' ' | b'\t') {
-            last = last.sub(1);
-        }
-        let saved = *last;
-        *last = 0;
-        let len = super::ex_cmds_retired::reovim_linetabsize_str(line);
-        if !has_tab.is_null() {
-            *has_tab = i32::from(
-                !crate::text_unicode::reovim_text_strchr(first, i32::from(b'\t')).is_null(),
-            );
-        }
-        *last = saved;
-        len
+
+fn format_line_number(out: &mut [u8], line: i32, width: usize) -> usize {
+    if out.is_empty() {
+        return 0;
     }
+    let formatted = format!("{line:>width$} ");
+    let n = formatted.len().min(out.len() - 1);
+    out[..n].copy_from_slice(&formatted.as_bytes()[..n]);
+    out[n] = 0;
+    n
 }
-/// # Safety
-/// Substitute counters and messaging services follow Native report and interrupt contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_sub_message(
+
+fn trimmed_line_bounds(line: &[u8]) -> (usize, usize, bool) {
+    let start = line
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(line.len());
+    let end = line[start..]
+        .iter()
+        .rposition(|&b| !matches!(b, b' ' | b'\t'))
+        .map_or(start, |idx| start + idx + 1);
+    let has_tab = line[start..end].contains(&b'\t');
+    (start, end, has_tab)
+}
+
+fn should_report_sub_message(
+    subs: i64,
+    sub_lines: i64,
+    report: i64,
+    key_typed: bool,
     count_only: bool,
-    host: *const PrintingHost,
 ) -> bool {
-    unsafe {
-        let h = &*host;
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        if ((i64::from(*h.substitutions()) > *h.report()
-            && (*h.key_typed() || *h.sub_lines() > 1 || *h.report() < 1))
-            || count_only)
-            && crate::message::reovim_messaging(msg_host)
-        {
-            let subs = i64::from(*h.substitutions());
-            let lines = i64::from(*h.sub_lines());
-            let noun = if count_only {
-                if subs == 1 { "match" } else { "matches" }
-            } else if subs == 1 {
-                "substitution"
-            } else {
-                "substitutions"
-            };
-            let line_word = if lines == 1 { "line" } else { "lines" };
-            let prefix = if *h.interrupted() {
-                "(Interrupted) "
-            } else {
-                ""
-            };
-            let formatted = format!("{prefix}{subs} {noun} on {lines} {line_word}");
-            let dst = core::slice::from_raw_parts_mut(
-                h.message_buffer(),
-                super::ex_cmds_retired::MSG_BUF_LEN,
-            );
-            crate::message::copy_fixed_message(dst, formatted.as_bytes());
-            if crate::message::reovim_msg(h.message_buffer(), 0, msg_host) {
-                crate::message::reovim_set_keep_msg(h.message_buffer(), 0, msg_host);
-            }
-            return true;
-        }
-        if *h.interrupted() {
-            crate::message::emsg((&raw const crate::startup::globals_retired::e_interr).cast());
-            return true;
-        }
-        false
-    }
+    (subs > report && (key_typed || sub_lines > 1 || report < 1)) || count_only
 }
-/// # Safety
-/// Exarg and live cursor/buffer fields are refreshed after indent/undo callbacks.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_align(e: *mut Exarg, host: *const PrintingHost) {
-    unsafe {
-        let h = &*host;
-        if field::<i32>(window(h), 1, h) != 0 {
-            if (*e).cmdidx == id(h, 0) {
-                (*e).cmdidx = id(h, 1);
-            } else if (*e).cmdidx == id(h, 1) {
-                (*e).cmdidx = id(h, 0);
-            }
-        }
-        use crate::ffi::libc_ext::atoi;
-        let mut width = atoi((*e).arg);
-        let saved = *position(h);
-        let mut indent = 0;
-        if (*e).cmdidx == id(h, 1) {
-            if width >= 0 {
-                indent = width;
-            }
+
+fn format_sub_message(subs: i64, lines: i64, count_only: bool, interrupted: bool) -> String {
+    let noun = if count_only {
+        if subs == 1 { "match" } else { "matches" }
+    } else if subs == 1 {
+        "substitution"
+    } else {
+        "substitutions"
+    };
+    let line_word = if lines == 1 { "line" } else { "lines" };
+    let prefix = if interrupted { "(Interrupted) " } else { "" };
+    format!("{prefix}{subs} {noun} on {lines} {line_word}")
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AlignMode {
+    Left,
+    Right,
+    Center,
+}
+
+impl AlignMode {
+    fn from_cmdidx(cmdidx: i32, rightleft: bool) -> Self {
+        if cmdidx == id(1) {
+            if rightleft { Self::Right } else { Self::Left }
+        } else if cmdidx == id(0) {
+            if rightleft { Self::Left } else { Self::Right }
         } else {
-            if width <= 0 {
-                width = field::<i64>(buffer(h), 2, h) as i32;
-            }
-            if width == 0 && field::<i64>(buffer(h), 3, h) > 0 {
-                width = field::<i32>(window(h), 4, h) - field::<i64>(buffer(h), 3, h) as i32;
-            }
-            if width <= 0 {
-                width = 80;
-            }
-        }
-        if crate::storage::undo::reovim_undo_save_current(
-            (*e).line1 - 1,
-            (*e).line2 + 1,
-            (*crate::host_tables::storage_change()).undo(),
-        ) == 0
-        {
-            return;
-        }
-        (*position(h)).line = (*e).line1;
-        while (*position(h)).line <= (*e).line2 {
-            let mut new_indent;
-            if (*e).cmdidx == id(h, 1) {
-                new_indent = indent;
-            } else {
-                let mut tab = 0;
-                let len = reovim_align_line_length(
-                    if (*e).cmdidx == id(h, 0) {
-                        &mut tab
-                    } else {
-                        ptr::null_mut()
-                    },
-                    host,
-                ) - super::ex_cmds_retired::get_indent();
-                if len <= 0 {
-                    (*position(h)).line += 1;
-                    continue;
-                }
-                if (*e).cmdidx == id(h, 2) {
-                    new_indent = (width - len) / 2;
-                } else {
-                    new_indent = width - len;
-                    if tab != 0 {
-                        while new_indent > 0 {
-                            super::ex_cmds_retired::set_indent(new_indent, 0);
-                            if reovim_align_line_length(ptr::null_mut(), host) <= width {
-                                loop {
-                                    new_indent += 1;
-                                    super::ex_cmds_retired::set_indent(new_indent, 0);
-                                    if reovim_align_line_length(ptr::null_mut(), host) > width {
-                                        break;
-                                    }
-                                }
-                                new_indent -= 1;
-                                break;
-                            }
-                            new_indent -= 1;
-                        }
-                    }
-                }
-            }
-            super::ex_cmds_retired::set_indent(new_indent.max(0), 0);
-            (*position(h)).line += 1;
-        }
-        crate::storage::change::views::changed_lines(
-            buffer(h),
-            (*e).line1,
-            0,
-            (*e).line2 + 1,
-            0,
-            true,
-        );
-        *position(h) = saved;
-        crate::command::ex_docmd_retired::beginline(id(h, 6));
-    }
-}
-/// # Safety
-/// Undo/append callbacks preserve borrowed source line lifetimes and refresh current cursor.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_copy(
-    mut first: i32,
-    mut last: i32,
-    destination: i32,
-    host: *const PrintingHost,
-) {
-    unsafe {
-        let h = &*host;
-        let count = last - first + 1;
-        if *h.modifier_flags() & id(h, 5) == 0 {
-            (*slot::<Position>(buffer(h), 5, h)).line = destination + 1;
-            (*slot::<Position>(buffer(h), 6, h)).line = destination + count;
-            (*slot::<Position>(buffer(h), 6, h)).col = 0;
-            (*slot::<Position>(buffer(h), 5, h)).col = 0;
-        }
-        let change = crate::host_tables::storage_change();
-        if crate::storage::undo::reovim_undo_save_current(
-            destination,
-            destination + 1,
-            (*change).undo(),
-        ) == 0
-        {
-            return;
-        }
-        let ml = crate::host_tables::memline();
-        (*position(h)).line = destination;
-        while first <= last {
-            let line = crate::storage::memline::reovim_ml_get(first, ml);
-            let len = crate::storage::memline::reovim_ml_length(first, ml);
-            let copy = reovim_xstrnsave(line, len as usize, allocation(h));
-            crate::storage::memline::reovim_ml_append_current((*position(h)).line, copy, 0, 0, ml);
-            reovim_xfree(copy.cast(), allocation(h));
-            if first == destination {
-                first = (*position(h)).line;
-            }
-            first += 1;
-            if (*position(h)).line < first {
-                first += 1;
-            }
-            if (*position(h)).line < last {
-                last += 1;
-            }
-            (*position(h)).line += 1;
-        }
-        crate::storage::change::reovim_change_line_marks(destination, count, false, change);
-        if *h.visual_active() {
-            super::ex_cmds_retired::check_pos(buffer(h), h.visual());
-        }
-        crate::message::reovim_msgmore(
-            count,
-            (&raw const crate::message::retired::reovim_message_core_host).cast(),
-        );
-    }
-}
-/// # Safety
-/// Marked-line iteration and command execution may mutate current buffer/window state.
-pub(crate) unsafe extern "C-unwind" fn reovim_global_execute_one(
-    cmd: *mut u8,
-    line: i32,
-    host: *const PrintingHost,
-) {
-    unsafe {
-        let h = &*host;
-        (*position(h)).line = line;
-        (*position(h)).col = 0;
-        (*h.services()).command(
-            if *cmd == 0 || *cmd == b'\n' {
-                c"p".as_ptr().cast_mut().cast()
-            } else {
-                cmd
-            },
-            None,
-            ptr::null_mut(),
-            id(h, 11),
-        );
-    }
-}
-/// # Safety
-/// Current buffer may change during global commands; line delta is reported only for the original buffer.
-pub(crate) unsafe extern "C-unwind" fn reovim_global_execute(
-    cmd: *mut u8,
-    host: *const PrintingHost,
-) {
-    unsafe {
-        let h = &*host;
-        let original = buffer(h);
-        crate::command::ex_docmd_retired::setpcmark();
-        *h.did_out() = true;
-        *h.substitutions() = 0;
-        *h.sub_lines() = 0;
-        *h.need_kind() = true;
-        *h.need_begin() = 0;
-        *h.busy() = 1;
-        let old_count = super::ranges::lines(&*h.range());
-        let ml = crate::host_tables::memline();
-        loop {
-            // Native polling/command callbacks can mutate the shared interrupt flag.
-            if *h.interrupted() {
-                break;
-            }
-            let line = crate::storage::memline::reovim_ml_first_marked(ml);
-            if line == 0 || *h.busy() != 1 {
-                break;
-            }
-            reovim_global_execute_one(cmd, line, host);
-            crate::command::ex_docmd_retired::os_breakcheck();
-        }
-        *h.busy() = 0;
-        if *h.need_begin() != 0 {
-            crate::command::ex_docmd_retired::beginline(id(h, 6));
-        } else {
-            super::ex_cmds_retired::check_cursor(window(h));
-        }
-        super::ex_cmds_retired::changed_line_abv_curs();
-        if *h.message_col() == 0 && *h.scrolled() == 0 {
-            *h.did_out() = false;
-        }
-        if !reovim_sub_message(false, host) && buffer(h) == original {
-            crate::message::reovim_msgmore(
-                super::ranges::lines(&*h.range()) - old_count,
-                (&raw const crate::message::retired::reovim_message_core_host).cast(),
-            );
+            Self::Center
         }
     }
-}
-/// # Safety
-/// Preview-window globals and option services retain Native split/entry contracts.
-pub unsafe extern "C-unwind" fn reovim_tag_prepare_preview(
-    undo: bool,
-    host: *const PrintingHost,
-) -> bool {
-    unsafe {
-        let h = &*host;
-        if field::<i32>(window(h), 7, h) != 0 {
-            return false;
-        }
-        let mut w = *(*h.range()).first_window();
-        while !w.is_null() {
-            if field::<i32>(w, 7, h) != 0 {
-                crate::command::ex_docmd_retired::win_enter(w, undo);
-                return false;
-            }
-            w = super::ranges::read(w, 5, &*h.range());
-        }
-        let size = (*(*h.navigation()).tag_preview()).max(0);
-        if super::help::retired::win_split(size, 0) == 0 {
-            return false;
-        }
-        for index in [7, 8] {
-            *slot::<i32>(window(h), index, h) = 1;
-        }
-        for index in [9, 10, 11] {
-            *slot::<i32>(window(h), index, h) = 0;
-        }
-        super::help::retired::reovim_help_native_set_option(
-            id(h, 8),
-            c"0".as_ptr().cast(),
-            0,
-            id(h, 9),
-        );
-        true
-    }
-}
-/// # Safety
-/// Swap-command allocations and variable setter retain original borrowed lifetime contracts.
-pub(crate) unsafe extern "C-unwind" fn reovim_set_swapcommand(
-    command: *mut u8,
-    line: i32,
-    host: *const PrintingHost,
-) -> bool {
-    unsafe {
-        let h = &*host;
-        if (command.is_null() && line <= 0)
-            || *super::ex_cmds_retired::get_vim_var_str(id(h, 10)) != 0
-        {
-            return false;
-        }
-        let size = if command.is_null() {
-            30
-        } else {
-            string_len(command) + 3
-        };
-        let text = reovim_xmalloc(size, allocation(h)).cast::<u8>();
-        let dst = core::slice::from_raw_parts_mut(text, size);
-        let len = if command.is_null() {
-            let formatted = format!("{}G", i64::from(line));
-            crate::message::copy_fixed_message(dst, formatted.as_bytes())
-        } else {
-            let cmd_bytes = core::slice::from_raw_parts(command, string_len(command));
-            let mut buf = Vec::with_capacity(cmd_bytes.len() + 2);
-            buf.push(b':');
-            buf.extend_from_slice(cmd_bytes);
-            buf.push(b'\r');
-            crate::message::copy_fixed_message(dst, &buf)
-        };
-        crate::value::expression::evaluator::reovim_set_vim_var_string(
-            crate::host_tables::evaluator(),
-            id(h, 10),
-            text,
-            len as isize,
-        );
-        reovim_xfree(text.cast(), allocation(h));
-        true
-    }
-}
-/// # Safety
-/// Ex ranges satisfy Native line arithmetic constraints; cursor/message state remains live.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_z(e: *mut Exarg, host: *const PrintingHost) {
-    unsafe {
-        let h = &*host;
-        let line = (*e).line2;
-        let mut size = if (*e).forceit != 0 {
-            i64::from(*h.rows()) - 1
-        } else if *(*h.range()).first_window() == *(*h.navigation()).last_window() {
-            field::<i64>(window(h), 12, h) * 2
-        } else {
-            i64::from(field::<i32>(window(h), 13, h)) - 3
-        };
-        size = size.max(1);
-        let kind = (*e).arg;
-        let mut p = kind;
-        if matches!(*kind, b'-' | b'+' | b'=' | b'^' | b'.') {
-            p = p.add(1);
-        }
-        while matches!(*p, b'-' | b'+') {
-            p = p.add(1);
-        }
-        if *p != 0 {
-            if !(*p).is_ascii_digit() {
-                crate::message::emsg(c"E144: Non-numeric argument to :z".as_ptr().cast());
-                return;
-            }
-            use crate::ffi::libc_ext::atol;
-            size = atol(p) as i64;
-            let cap = 2 * super::ranges::lines(&*h.range());
-            if size > i64::from(cap) || size < 0 {
-                size = i64::from(cap);
-            }
-            *h.window_height() = i64::from(size as i32);
-            if *kind == b'=' {
-                size += 2;
-            }
-        }
-        if *kind == b'-' || *kind == b'+' {
-            p = kind.add(1);
-            while *p == *kind {
-                p = p.add(1);
-            }
-        }
-        let size = size as i32;
-        let distance = p.offset_from(kind) as i32;
-        let (mut start, mut end, mut target, separators) = match *kind {
-            b'-' => {
-                let start = line - size * distance + 1;
-                (start, start + size - 1, start + size - 1, false)
-            }
-            b'=' => (
-                line - (size + 1) / 2 + 1,
-                line + (size + 1) / 2 - 1,
-                line,
-                true,
-            ),
-            b'^' => (line - size * 2, line - size, line - size, false),
-            b'.' => {
-                let end = line + (size + 1) / 2 - 1;
-                (line - (size + 1) / 2 + 1, end, end, false)
-            }
-            _ => {
-                let start = line
-                    + if *kind == b'+' {
-                        size * (distance - 1) + 1
-                    } else if (*e).addr_count == 0 {
-                        1
-                    } else {
-                        0
-                    };
-                (start, start + size - 1, start + size - 1, false)
-            }
-        };
-        start = start.max(1);
-        end = end.min(super::ranges::lines(&*h.range()));
-        target = target.max(1).min(super::ranges::lines(&*h.range()));
-        for n in start..=end {
-            if separators && n == line {
-                separator(h);
-            }
-            reovim_print_line(
-                n,
-                (*e).flags & id(h, 3) != 0,
-                (*e).flags & id(h, 4) != 0,
-                n == start,
-                host,
-            );
-            if separators && n == line {
-                separator(h);
-            }
-        }
-        if (*position(h)).line != target {
-            (*position(h)).line = target;
-            (*position(h)).col = 0;
-        }
-        *(*h.operations()).no_reprint() = true;
-    }
-}
-unsafe fn separator(h: &PrintingHost) {
-    unsafe {
-        crate::message::msg_putchar(i32::from(b'\n'));
-        let mut j = 1;
-        while j < *h.columns() {
-            crate::message::msg_putchar(i32::from(b'-'));
-            j += 1;
-        }
-    }
-}
-/// # Safety
-/// Strings are terminated; locale and case globals are consulted for every comparison.
-pub(crate) unsafe extern "C-unwind" fn reovim_sort_string_compare(
-    a: *const c_void,
-    b: *const c_void,
-    host: *const PrintingHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        use crate::ffi::libc_ext::strcoll;
-        if *h.locale_sort() {
-            strcoll(a.cast(), b.cast())
-        } else if *h.ignore_case_sort() {
-            super::help::retired::strcasecmp(a.cast(), b.cast())
-        } else {
-            super::help::retired::strcmp(a.cast(), b.cast())
+
+    fn into_cmdidx(self) -> i32 {
+        match self {
+            Self::Left => id(1),
+            Self::Right => id(0),
+            Self::Center => id(2),
         }
     }
 }
 
-/// # Safety
-/// Exarg ranges are validated by Native; deletion callbacks may update live buffer state.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_change(e: *mut Exarg, host: *const PrintingHost) {
-    unsafe {
-        let h = &*host;
-        let change = crate::host_tables::storage_change();
-        if (*e).line2 >= (*e).line1
-            && crate::storage::undo::reovim_undo_save_current(
-                (*e).line1 - 1,
-                (*e).line2 + 1,
-                (*change).undo(),
-            ) == 0
-        {
-            return;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AlignedLine {
+    len: i32,
+    has_tab: bool,
+}
+
+fn resolve_align_width(
+    arg_width: i32,
+    is_left: bool,
+    textwidth: i64,
+    wrapmargin: i64,
+    win_width: i32,
+) -> (i32, i32) {
+    let mut width = arg_width;
+    let mut indent = 0;
+    if is_left {
+        if width >= 0 {
+            indent = width;
         }
-        let auto = field::<i32>(buffer(h), 14, h) != 0;
-        if if (*e).forceit != 0 { !auto } else { auto } {
-            *h.append_indent() = super::ex_cmds_retired::get_indent_lnum((*e).line1);
+    } else {
+        if width <= 0 {
+            width = textwidth as i32;
         }
-        let ml = crate::host_tables::memline();
-        let mut line = (*e).line2;
-        while line >= (*e).line1 {
-            if field::<i32>(buffer(h), 15, h) & id(h, 15) != 0 {
-                break;
-            }
-            crate::storage::memline::reovim_ml_delete_current((*e).line1, 0, ml);
-            line -= 1;
+        if width == 0 && wrapmargin > 0 {
+            width = win_width - wrapmargin as i32;
         }
-        super::ex_cmds_retired::check_cursor_lnum(window(h));
-        crate::storage::change::reovim_change_line_marks(
-            (*e).line1,
-            (*e).line2 - line,
-            true,
-            change,
-        );
-        (*e).line2 = (*e).line1;
-        super::ex_cmds_retired::retired_ex_append(e);
+        if width <= 0 {
+            width = 80;
+        }
+    }
+    (width, indent)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CopyCursor {
+    first: i32,
+    last: i32,
+    cur_line: i32,
+    destination: i32,
+}
+
+impl CopyCursor {
+    fn advance(&mut self) {
+        if self.first == self.destination {
+            self.first = self.cur_line;
+        }
+        self.first += 1;
+        if self.cur_line < self.first {
+            self.first += 1;
+        }
+        if self.cur_line < self.last {
+            self.last += 1;
+        }
+        self.cur_line += 1;
     }
 }
-/// # Safety
-/// Pattern, replacement and command are terminated strings; Native services borrow them synchronously.
-pub(crate) unsafe extern "C-unwind" fn reovim_sub_join_lines(
-    e: *mut Exarg,
-    pat: *mut u8,
-    len: usize,
-    sub: *const u8,
-    cmd: *const u8,
+
+fn update_copy_op_marks(destination: i32, count: i32) {
+    let mut buf = curbuf_live_mut();
+    let mut start = buf.read(buf::OP_START);
+    let mut end = buf.read(buf::OP_END);
+    start.line = destination + 1;
+    start.col = 0;
+    end.line = destination + count;
+    end.col = 0;
+    buf.write(buf::OP_START, start);
+    buf.write(buf::OP_END, end);
+}
+
+fn format_swapcommand(command: Option<&[u8]>, line: i32) -> Option<Vec<u8>> {
+    match command {
+        None if line <= 0 => None,
+        None => {
+            let mut buf = format!("{line}G").into_bytes();
+            buf.push(0);
+            Some(buf)
+        }
+        Some(cmd) => {
+            let mut buf = Vec::with_capacity(cmd.len() + 3);
+            buf.push(b':');
+            buf.extend_from_slice(cmd);
+            buf.push(b'\r');
+            buf.push(0);
+            Some(buf)
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ZKind {
+    Back,
+    Forward,
+    CenterWithRules,
+    PrevPage,
+    Center,
+    Default,
+}
+
+impl ZKind {
+    const fn from_byte(b: u8) -> Self {
+        match b {
+            b'-' => Self::Back,
+            b'+' => Self::Forward,
+            b'=' => Self::CenterWithRules,
+            b'^' => Self::PrevPage,
+            b'.' => Self::Center,
+            _ => Self::Default,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ZArgSpec {
+    kind: ZKind,
+    explicit_size: Option<i64>,
+    distance: i32,
+}
+
+fn parse_z_arg(arg: &[u8]) -> Result<ZArgSpec, ()> {
+    let first = arg.first().copied().unwrap_or(0);
+    let kind = ZKind::from_byte(first);
+    let mut p = usize::from(kind != ZKind::Default);
+    while matches!(arg.get(p), Some(b'-' | b'+')) {
+        p += 1;
+    }
+    let explicit_size = if p < arg.len() {
+        if !arg[p].is_ascii_digit() {
+            return Err(());
+        }
+        Some(parse_c_i64(&arg[p..]))
+    } else {
+        None
+    };
+    let distance = if matches!(kind, ZKind::Back | ZKind::Forward) {
+        arg.iter().take_while(|&&b| b == first).count() as i32
+    } else {
+        p as i32
+    };
+    Ok(ZArgSpec {
+        kind,
+        explicit_size,
+        distance,
+    })
+}
+
+fn resolve_z_window_size(
+    forceit: bool,
+    rows: i32,
+    single_window: bool,
+    scroll: i64,
+    view_height: i32,
+) -> i64 {
+    let size = if forceit {
+        i64::from(rows) - 1
+    } else if single_window {
+        scroll * 2
+    } else {
+        i64::from(view_height) - 3
+    };
+    size.max(1)
+}
+
+fn clamp_z_explicit_size(explicit: i64, total_lines: i32, kind: ZKind) -> (i64, i64) {
+    let cap = i64::from(2 * total_lines);
+    let clamped = if explicit > cap || explicit < 0 {
+        cap
+    } else {
+        explicit
+    };
+    let window_height = i64::from(clamped as i32);
+    let display_size = if kind == ZKind::CenterWithRules {
+        clamped + 2
+    } else {
+        clamped
+    };
+    (display_size, window_height)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ZRange {
+    start: i32,
+    end: i32,
+    target: i32,
+    separators: bool,
+}
+
+fn compute_z_range(
+    line: i32,
+    total_lines: i32,
+    addr_count: i32,
+    size: i32,
+    kind: ZKind,
+    distance: i32,
+) -> ZRange {
+    let (mut start, mut end, mut target, separators) = match kind {
+        ZKind::Back => {
+            let start = line - size * distance + 1;
+            (start, start + size - 1, start + size - 1, false)
+        }
+        ZKind::CenterWithRules => (
+            line - (size + 1) / 2 + 1,
+            line + (size + 1) / 2 - 1,
+            line,
+            true,
+        ),
+        ZKind::PrevPage => (line - size * 2, line - size, line - size, false),
+        ZKind::Center => {
+            let end = line + (size + 1) / 2 - 1;
+            (line - (size + 1) / 2 + 1, end, end, false)
+        }
+        ZKind::Forward | ZKind::Default => {
+            let start = line
+                + if kind == ZKind::Forward {
+                    size * (distance - 1) + 1
+                } else if addr_count == 0 {
+                    1
+                } else {
+                    0
+                };
+            (start, start + size - 1, start + size - 1, false)
+        }
+    };
+    start = start.max(1);
+    end = end.min(total_lines);
+    target = target.max(1).min(total_lines);
+    ZRange {
+        start,
+        end,
+        target,
+        separators,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SortCompareMode {
+    Locale,
+    IgnoreCase,
+    ExactBytes,
+}
+
+impl SortCompareMode {
+    const fn select(locale: bool, ignore_case: bool) -> Self {
+        if locale {
+            Self::Locale
+        } else if ignore_case {
+            Self::IgnoreCase
+        } else {
+            Self::ExactBytes
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SubJoinFlag {
+    List,
+    Number,
+    Print,
+    None,
+}
+
+impl SubJoinFlag {
+    /// How `:s/pat/sub/cmd` prints the line that it makes by joining all lines, or `None` when it
+    /// does not just delete line breaks.
+    pub(crate) fn for_joining(pat: &[u8], sub: &[u8], cmd: &[u8]) -> Option<Self> {
+        is_sub_join_lines_candidate(pat, sub, cmd).then(|| Self::from_cmd(cmd))
+    }
+
+    fn from_cmd(cmd: &[u8]) -> Self {
+        match cmd.first().copied() {
+            Some(b'l') => Self::List,
+            Some(b'#') => Self::Number,
+            Some(b'p') => Self::Print,
+            _ => Self::None,
+        }
+    }
+
+    fn ex_flag(self) -> Option<i32> {
+        match self {
+            Self::List => Some(id(4)),
+            Self::Number => Some(id(3)),
+            Self::Print => Some(id(14)),
+            Self::None => None,
+        }
+    }
+}
+
+fn is_sub_join_lines_candidate(pat: &[u8], sub: &[u8], cmd: &[u8]) -> bool {
+    pat == b"\\n" && sub.is_empty() && (cmd.is_empty() || matches!(cmd, b"g" | b"l" | b"p" | b"#"))
+}
+
+fn id(i: usize) -> i32 {
+    super::ex_cmds_retired::reovim_printing_ids[i]
+}
+
+/// Prints a buffer line with optional line-number prefix and `:list` formatting.
+pub(crate) fn reovim_print_line_body(line: i32, number: bool, list: bool) {
+    let win_ref = curwin_live();
+    let show_number = number || win_ref.read(win::NUMBER) != 0;
+    let mut text = [0u8; 30];
+    if show_number {
+        let width =
+            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(win_ref).max(0) as usize;
+        format_line_number(&mut text, line, width);
+        crate::message::msg_puts_hl_bytes(
+            core::ffi::CStr::from_bytes_until_nul(&text)
+                .unwrap_or(c"")
+                .to_bytes(),
+            id(7),
+            false,
+        );
+    }
+    crate::storage::memline::with_buf_line(curbuf_live(), line, |bytes| {
+        crate::message::msg_prt_line_bytes(reovim_base::text::stored_text(bytes), list);
+    });
+}
+
+/// Prints a buffer line for Ex commands unless filtered by `'messages'` / silent state.
+pub(crate) fn reovim_print_line(line: i32, number: bool, list: bool, first: bool) {
+    let saved = reovim_base::editor_globals::silent_mode();
+    let filtered = crate::storage::memline::with_buf_line_cstr(curbuf_live(), line, |line| {
+        crate::message::filtered_cstr(CStr::from_bytes_until_nul(line).unwrap_or_default())
+    });
+    if filtered {
+        return;
+    }
+    reovim_base::editor_globals::set_silent_mode(false);
+    reovim_base::editor_globals::set_info_message(true);
+    if (reovim_base::editor_globals::global_busy() == 0
+        || super::ex_cmds_retired::printing_native::need_kind())
+        && first
+    {
+        crate::message::reovim_msg_start();
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+        super::ex_cmds_retired::printing_native::set_need_kind(false);
+    } else if !saved {
+        crate::message::msg_putchar_safe(i32::from(b'\n'));
+    }
+    reovim_print_line_body(line, number, list);
+    if saved {
+        crate::message::msg_putchar_safe(i32::from(b'\n'));
+        reovim_base::editor_globals::set_silent_mode(saved);
+    }
+    reovim_base::editor_globals::set_info_message(false);
+}
+
+fn measure_cursor_line_width(scratch: &mut Vec<u8>) -> AlignedLine {
+    let has_tab =
+        crate::storage::memline::with_buf_line(curbuf_live(), current_cursor().line, |bytes| {
+            let bytes = reovim_base::text::stored_text(bytes);
+            if bytes.is_empty() {
+                return None;
+            }
+            let (_start, end, has_tab) = trimmed_line_bounds(bytes);
+            scratch.clear();
+            scratch.extend_from_slice(&bytes[..end]);
+            scratch.push(0);
+            Some(has_tab)
+        });
+    let Some(has_tab) = has_tab else {
+        return AlignedLine {
+            len: 0,
+            has_tab: false,
+        };
+    };
+    let text = CStr::from_bytes_until_nul(scratch).unwrap_or_default();
+    let len = super::ex_cmds_retired::linetabsize_str(text);
+    AlignedLine { len, has_tab }
+}
+
+/// Emits substitute count/interrupt status message if reporting threshold or count-only applies.
+pub(crate) extern "C-unwind" fn reovim_sub_message(count_only: bool) -> bool {
+    let subs = i64::from(reovim_base::editor_globals::sub_nsubs());
+    let lines = i64::from(reovim_base::editor_globals::sub_nlines());
+    let report = reovim_base::option_values::REPORT.get();
+    let key_typed = reovim_base::editor_globals::key_typed();
+    let interrupted = reovim_base::editor_globals::got_int();
+    if should_report_sub_message(subs, lines, report, key_typed, count_only)
+        && crate::message::is_messaging()
+    {
+        let text = format_sub_message(subs, lines, count_only, interrupted);
+        if let Ok(text) = std::ffi::CString::new(text)
+            && crate::message::msg_cstr(&text, 0)
+        {
+            crate::message::set_keep_msg_cstr(&text, 0);
+        }
+        return true;
+    }
+    if interrupted {
+        crate::message::emsg_interrupted();
+    }
+    interrupted
+}
+
+/// Executes `:left`, `:right`, or `:center` alignment over the `Exarg` line range.
+pub(crate) fn reovim_ex_align(e: &mut ExCommand<'_>) {
+    let win_ref = curwin_live();
+    let buf_ref = curbuf_live();
+    let rightleft = win_ref.read(win::RIGHTLEFT) != 0;
+    let saved = current_cursor();
+    let textwidth = buf_ref.read(buf::TEXTWIDTH);
+    let wrapmargin = buf_ref.read(buf::WRAPMARGIN);
+    let view_width = win_ref.read(win::VIEW_WIDTH);
+
+    let mode = AlignMode::from_cmdidx(e.cmdidx, rightleft);
+    e.set_cmdidx(mode.into_cmdidx());
+    let arg_width = parse_c_i64(e.arg()) as i32;
+    let (width, indent) = resolve_align_width(
+        arg_width,
+        mode == AlignMode::Left,
+        textwidth,
+        wrapmargin,
+        view_width,
+    );
+    if crate::storage::undo::reovim_undo_save_current(e.line1 - 1, e.line2 + 1) == 0 {
+        return;
+    }
+    let mut scratch = Vec::new();
+    // As in nvim the cursor counts: a listener that leaves another window current goes on there. It
+    // is below the range at the end: a change that includes the cursor line makes CursorMoved fire
+    // even when the cursor ends where it was.
+    set_cursor_line(e.line1);
+    while current_cursor().line <= e.line2 {
+        let new_indent = if mode == AlignMode::Left {
+            indent
+        } else {
+            let measured = measure_cursor_line_width(&mut scratch);
+            let len = measured.len - super::ex_cmds_retired::get_indent();
+            if len <= 0 {
+                set_cursor_line(current_cursor().line + 1);
+                continue;
+            }
+            if mode == AlignMode::Center {
+                (width - len) / 2
+            } else {
+                let mut right_indent = width - len;
+                if measured.has_tab {
+                    while right_indent > 0 {
+                        super::ex_cmds_retired::set_indent(right_indent, 0);
+                        if measure_cursor_line_width(&mut scratch).len <= width {
+                            loop {
+                                right_indent += 1;
+                                super::ex_cmds_retired::set_indent(right_indent, 0);
+                                if measure_cursor_line_width(&mut scratch).len > width {
+                                    break;
+                                }
+                            }
+                            right_indent -= 1;
+                            break;
+                        }
+                        right_indent -= 1;
+                    }
+                }
+                right_indent
+            }
+        };
+        super::ex_cmds_retired::set_indent(new_indent.max(0), 0);
+        set_cursor_line(current_cursor().line + 1);
+    }
+    let buffer = curbuf_live().as_ptr();
+    crate::storage::change::views::changed_lines(buffer, e.line1, 0, e.line2 + 1, 0, true);
+    set_current_cursor(saved);
+    crate::command::ex_docmd_retired::beginline(id(6));
+}
+
+/// Copies lines `first..=last` to `destination` in the current buffer.
+pub(crate) fn reovim_ex_copy(first: i32, last: i32, destination: i32) {
+    let count = last - first + 1;
+    if super::ex_cmds_retired::printing_native::modifier_flags() & id(5) == 0 {
+        update_copy_op_marks(destination, count);
+    }
+    if crate::storage::undo::reovim_undo_save_current(destination, destination + 1) == 0 {
+        return;
+    }
+    let mut cursor = CopyCursor {
+        first,
+        last,
+        cur_line: destination,
+        destination,
+    };
+    let mut scratch = Vec::new();
+    while cursor.first <= cursor.last {
+        set_cursor_line(cursor.cur_line);
+        scratch.clear();
+        if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+            let line = crate::storage::memline::ml_get_line_bytes(&mut buffer, cursor.first);
+            scratch.extend_from_slice(crate::storage::memline::line_text(&line));
+        }
+        scratch.push(0);
+        crate::storage::memline::append_current_terminated(cursor.cur_line, &scratch);
+        // The first line that a buffer gets before its window shows it opens the file, and that moves
+        // the cursor.
+        cursor.cur_line = current_cursor().line;
+        cursor.advance();
+    }
+    set_cursor_line(cursor.cur_line);
+    crate::storage::change::reovim_change_line_marks(destination, count, false);
+    if reovim_base::editor_globals::visual_active() {
+        let mut visual = reovim_base::editor_globals::VISUAL.get();
+        super::ex_cmds_retired::check_pos(curbuf_live(), &mut visual);
+        reovim_base::editor_globals::VISUAL.set(visual);
+    }
+    crate::message::reovim_msgmore(count);
+}
+
+/// Ensures a preview window exists and enters or creates it as needed.
+pub extern "C-unwind" fn reovim_tag_prepare_preview(undo: bool) -> bool {
+    if curwin_live().read(win::PREVIEW) != 0 {
+        return false;
+    }
+    let existing_preview =
+        crate::value::window::host::windows_live_iter().find(|w| w.read(win::PREVIEW) != 0);
+    let size = reovim_base::editor_globals::g_do_tagpreview().max(0);
+    let created = if let Some(target) = existing_preview {
+        crate::value::window::frame::win_enter_ext(Some(target), i32::from(undo) | 8 | 16);
+        false
+    } else {
+        crate::value::window::frame::win_split(size, 0) != 0
+    };
+    if !created {
+        return false;
+    }
+    let mut cur = curwin_live_mut();
+    cur.write(win::PREVIEW, 1);
+    cur.write(win::FIXHEIGHT, 1);
+    cur.write(win::SCROLLBIND, 0);
+    cur.write(win::CURSORBIND, 0);
+    cur.write(win::DIFF, 0);
+    super::ex_docmd_retired::set_string_option(id(8), c"0");
+    true
+}
+
+/// Sets `v:swapcommand` for the file that is opened now, `false` when it has a value already.
+pub(crate) fn reovim_set_swapcommand(command: Option<&CStr>, line: i32) -> bool {
+    use crate::value::expression::evaluator::vars;
+    if !vars::string_variable(vars::StringVariable::SwapCommand).is_empty() {
+        return false;
+    }
+    let Some(formatted) = format_swapcommand(command.map(CStr::to_bytes), line) else {
+        return false;
+    };
+    vars::set_vim_string(id(10), Some(&formatted));
+    true
+}
+
+/// Executes `:z` paging and updates cursor/window-height state.
+pub(crate) fn reovim_ex_z(e: &mut ExCommand<'_>) {
+    let total_lines = super::ranges::lines();
+    let win = curwin_live();
+    let rows = crate::value::window::host::rows_val();
+    let single_win = is_single_window();
+    let scroll = win.read(win::SCROLL);
+    let view_height = win.read(win::VIEW_HEIGHT);
+
+    let z_plan = parse_z_arg(e.arg()).map(|spec| {
+        let base_size =
+            resolve_z_window_size(e.forceit != 0, rows, single_win, scroll, view_height);
+        let size = if let Some(explicit) = spec.explicit_size {
+            let (display_size, win_height) =
+                clamp_z_explicit_size(explicit, total_lines, spec.kind);
+            reovim_base::option_values::WINDOW.set(win_height);
+            display_size
+        } else {
+            base_size
+        };
+        let range = compute_z_range(
+            e.line2,
+            total_lines,
+            e.addr_count,
+            size as i32,
+            spec.kind,
+            spec.distance,
+        );
+        (e.line2, e.flags, range)
+    });
+
+    let Ok((line, flags, range)) = z_plan else {
+        crate::message::emsg_cstr(c"E144: Non-numeric argument to :z");
+        return;
+    };
+    for n in range.start..=range.end {
+        if range.separators && n == line {
+            separator();
+        }
+        reovim_print_line(n, flags & id(3) != 0, flags & id(4) != 0, n == range.start);
+        if range.separators && n == line {
+            separator();
+        }
+    }
+    if current_cursor().line != range.target {
+        set_cursor_line_col(range.target, 0);
+    }
+    reovim_base::editor_globals::set_ex_no_reprint(true);
+}
+
+fn separator() {
+    crate::message::msg_putchar_safe(i32::from(b'\n'));
+    // Each character may wait at the more prompt, where the terminal can be resized.
+    let mut column = 1;
+    while column < crate::value::window::host::columns_val() {
+        crate::message::msg_putchar_safe(i32::from(b'-'));
+        column += 1;
+    }
+}
+
+/// Compare two byte slices in exact unsigned byte order (`strcmp`), returning `-1`, `0`, or `1`.
+pub(crate) fn compare_sort_bytes(a: &[u8], b: &[u8]) -> i32 {
+    match a.cmp(b) {
+        core::cmp::Ordering::Less => -1,
+        core::cmp::Ordering::Equal => 0,
+        core::cmp::Ordering::Greater => 1,
+    }
+}
+
+/// Compares two keys of `:sort` or `:uniq` as its `i` and `l` flags ask.
+pub(crate) fn compare_text(a: &CStr, b: &CStr) -> i32 {
+    use super::ex_cmds_retired::printing_native::{ignore_case_sort, locale_sort};
+    use crate::ffi::libc_ext::strcoll;
+    match SortCompareMode::select(locale_sort(), ignore_case_sort()) {
+        SortCompareMode::Locale => strcoll(a.into(), b.into()),
+        // Neovim's STRICMP follows LC_CTYPE byte-wise `tolower`, also under UTF-8 locales.
+        SortCompareMode::IgnoreCase => {
+            reovim_base::text::case_compare::strcasecmp_bytes(a.to_bytes(), b.to_bytes())
+        }
+        SortCompareMode::ExactBytes => compare_sort_bytes(a.to_bytes(), b.to_bytes()),
+    }
+}
+
+/// Executes `:change` by deleting the target range and entering Ex append.
+pub(crate) fn reovim_ex_change(e: &mut ExCommand<'_>) {
+    let buf_ref = curbuf_live();
+    let auto = buf_ref.read(buf::AUTOINDENT) != 0;
+    if e.line2 >= e.line1
+        && crate::storage::undo::reovim_undo_save_current(e.line1 - 1, e.line2 + 1) == 0
+    {
+        return;
+    }
+    if if e.forceit != 0 { !auto } else { auto } {
+        super::ex_cmds_retired::set_append_indent(super::ex_cmds_retired::get_indent_lnum(e.line1));
+    }
+    let mut line = e.line2;
+    while line >= e.line1 {
+        if buf_ref.has_no_lines() {
+            break;
+        }
+        crate::storage::memline::reovim_ml_delete_current(e.line1, 0);
+        line -= 1;
+    }
+    super::ex_cmds_retired::check_cursor_lnum(curwin_live());
+    crate::storage::change::reovim_change_line_marks(e.line1, e.line2 - line, true);
+    e.set_line2(e.line1);
+    super::line_editing::reovim_ex_append(e);
+}
+
+/// `:s/\n//`: joins the lines of the range instead of substituting in each.
+pub(crate) fn reovim_sub_join_lines(
+    e: &mut ExCommand<'_>,
+    flag: SubJoinFlag,
+    pattern: &CStr,
     save: bool,
     keep: bool,
-    host: *const PrintingHost,
-) -> bool {
-    unsafe {
-        let h = &*host;
-        if pat.is_null()
-            || *pat != b'\\'
-            || *pat.add(1) != b'n'
-            || *pat.add(2) != 0
-            || *sub != 0
-            || (*cmd != 0 && (*cmd.add(1) != 0 || !matches!(*cmd, b'g' | b'l' | b'p' | b'#')))
-        {
-            return false;
+) {
+    if e.skip != 0 {
+        return;
+    }
+    let len = pattern.count_bytes();
+    set_cursor_line(e.line1);
+    if let Some(flag) = flag.ex_flag() {
+        e.set_flags(flag);
+    }
+    let count = e.line2 - e.line1 + 1 + i32::from(e.line2 < super::ranges::lines());
+    if count > 1 {
+        crate::command::ex_docmd_retired::do_join(count as usize, false, true, false, true);
+        reovim_base::editor_globals::set_sub_nsubs(count - 1);
+        reovim_base::editor_globals::set_sub_nlines(1);
+        reovim_sub_message(false);
+        super::operations::may_print_flags(super::operations::PrintFlags::from_raw(e.flags));
+    }
+    if save {
+        if !keep {
+            crate::search::patterns::save_given_pattern(
+                id(12),
+                pattern.to_bytes(),
+                crate::options::magic_isset(),
+            );
         }
-        if (*e).skip != 0 {
-            return true;
-        }
-        (*position(h)).line = (*e).line1;
-        match *cmd {
-            b'l' => (*e).flags = id(h, 4),
-            b'#' => (*e).flags = id(h, 3),
-            b'p' => (*e).flags = id(h, 14),
-            _ => {}
-        }
-        let count =
-            (*e).line2 - (*e).line1 + 1 + i32::from((*e).line2 < super::ranges::lines(&*h.range()));
-        if count > 1 {
-            crate::command::ex_docmd_retired::do_join(count as usize, false, true, false, true);
-            *h.substitutions() = count - 1;
-            *h.sub_lines() = 1;
-            reovim_sub_message(false, host);
-            super::operations::reovim_ex_may_print(e, h.operations());
-        }
-        if save {
-            if !keep {
-                super::ex_cmds_retired::save_re_pat(
-                    id(h, 12),
-                    pat,
-                    len,
-                    i32::from(crate::options::magic_isset()),
-                );
+        crate::search::patterns::history(pattern, len);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_c_i64_handles_whitespace_signs_trailing_and_saturation() {
+        assert_eq!(parse_c_i64(b"42"), 42);
+        assert_eq!(parse_c_i64(b"  \t+123abc"), 123);
+        assert_eq!(parse_c_i64(b"\n-99xyz"), -99);
+        assert_eq!(parse_c_i64(b""), 0);
+        assert_eq!(parse_c_i64(b"abc"), 0);
+        assert_eq!(parse_c_i64(b"99999999999999999999999"), i64::MAX);
+        assert_eq!(parse_c_i64(b"-99999999999999999999999"), i64::MIN);
+    }
+
+    #[test]
+    fn format_line_number_pads_and_truncates_safely() {
+        let mut buf = [0xAAu8; 16];
+        let n = format_line_number(&mut buf, 7, 4);
+        assert_eq!(&buf[..n], b"   7 ");
+        assert_eq!(buf[n], 0);
+
+        let mut small = [0xAAu8; 4];
+        let n = format_line_number(&mut small, 12345, 5);
+        assert_eq!(n, 3);
+        assert_eq!(&small, b"123\0");
+
+        let mut empty = [];
+        assert_eq!(format_line_number(&mut empty, 1, 2), 0);
+    }
+
+    #[test]
+    fn trimmed_line_bounds_strips_outer_whitespace_and_detects_inner_tabs() {
+        assert_eq!(trimmed_line_bounds(b"  \thello\tworld \t "), (3, 14, true));
+        assert_eq!(trimmed_line_bounds(b"\t  hello world  \t"), (3, 14, false));
+        assert_eq!(trimmed_line_bounds(b"   \t  "), (6, 6, false));
+        assert_eq!(trimmed_line_bounds(b""), (0, 0, false));
+    }
+
+    #[test]
+    fn sub_message_predicate_and_formatting_handle_plurals_and_interrupts() {
+        assert!(should_report_sub_message(3, 1, 2, true, false));
+        assert!(!should_report_sub_message(2, 1, 2, true, false));
+        assert!(!should_report_sub_message(3, 1, 2, false, false));
+        assert!(should_report_sub_message(3, 2, 2, false, false));
+        assert!(should_report_sub_message(0, 0, 5, false, true));
+
+        assert_eq!(
+            format_sub_message(1, 1, false, false),
+            "1 substitution on 1 line"
+        );
+        assert_eq!(
+            format_sub_message(4, 2, false, true),
+            "(Interrupted) 4 substitutions on 2 lines"
+        );
+        assert_eq!(format_sub_message(1, 3, true, false), "1 match on 3 lines");
+        assert_eq!(format_sub_message(2, 1, true, false), "2 matches on 1 line");
+    }
+
+    #[test]
+    fn resolve_align_width_and_mode_handle_rightleft_and_defaults() {
+        assert_eq!(AlignMode::from_cmdidx(id(1), false), AlignMode::Left);
+        assert_eq!(AlignMode::from_cmdidx(id(1), true), AlignMode::Right);
+        assert_eq!(AlignMode::from_cmdidx(id(0), false), AlignMode::Right);
+        assert_eq!(AlignMode::from_cmdidx(id(0), true), AlignMode::Left);
+        assert_eq!(AlignMode::from_cmdidx(id(2), true), AlignMode::Center);
+
+        assert_eq!(resolve_align_width(4, true, 72, 0, 100), (4, 4));
+        assert_eq!(resolve_align_width(-3, true, 72, 0, 100), (-3, 0));
+        assert_eq!(resolve_align_width(0, false, 72, 10, 100), (72, 0));
+        assert_eq!(resolve_align_width(0, false, 0, 10, 100), (90, 0));
+        assert_eq!(resolve_align_width(0, false, 0, 0, 100), (80, 0));
+        assert_eq!(resolve_align_width(60, false, 72, 10, 100), (60, 0));
+    }
+
+    #[test]
+    fn copy_cursor_advances_across_overlap_cases() {
+        let mut after = CopyCursor {
+            first: 2,
+            last: 3,
+            cur_line: 5,
+            destination: 5,
+        };
+        after.advance();
+        assert_eq!(after.first, 3);
+        assert_eq!(after.last, 3);
+        assert_eq!(after.cur_line, 6);
+
+        let mut before = CopyCursor {
+            first: 5,
+            last: 6,
+            cur_line: 2,
+            destination: 2,
+        };
+        before.advance();
+        assert_eq!(before.first, 7);
+        assert_eq!(before.last, 7);
+        assert_eq!(before.cur_line, 3);
+
+        let mut inside = CopyCursor {
+            first: 3,
+            last: 5,
+            cur_line: 3,
+            destination: 3,
+        };
+        inside.advance();
+        assert_eq!(inside.first, 4);
+        assert_eq!(inside.last, 6);
+        assert_eq!(inside.cur_line, 4);
+    }
+
+    #[test]
+    fn format_swapcommand_formats_line_and_command_cases() {
+        assert_eq!(format_swapcommand(None, 0), None);
+        assert_eq!(format_swapcommand(None, -2), None);
+        assert_eq!(format_swapcommand(None, 42), Some(b"42G\0".to_vec()));
+        assert_eq!(
+            format_swapcommand(Some(b"set ft=rust"), 0),
+            Some(b":set ft=rust\r\0".to_vec())
+        );
+    }
+
+    #[test]
+    fn parse_z_arg_and_compute_z_range_cover_all_kinds() {
+        assert_eq!(
+            parse_z_arg(b"---10"),
+            Ok(ZArgSpec {
+                kind: ZKind::Back,
+                explicit_size: Some(10),
+                distance: 3,
+            })
+        );
+        assert_eq!(
+            parse_z_arg(b"=5"),
+            Ok(ZArgSpec {
+                kind: ZKind::CenterWithRules,
+                explicit_size: Some(5),
+                distance: 1,
+            })
+        );
+        assert_eq!(parse_z_arg(b"+abc"), Err(()));
+
+        assert_eq!(resolve_z_window_size(true, 40, true, 12, 30), 39);
+        assert_eq!(resolve_z_window_size(false, 40, true, 12, 30), 24);
+        assert_eq!(resolve_z_window_size(false, 40, false, 12, 2), 1);
+        assert_eq!(clamp_z_explicit_size(5, 10, ZKind::CenterWithRules), (7, 5));
+        assert_eq!(clamp_z_explicit_size(99, 10, ZKind::Default), (20, 20));
+
+        assert_eq!(
+            compute_z_range(20, 100, 1, 10, ZKind::CenterWithRules, 1),
+            ZRange {
+                start: 16,
+                end: 24,
+                target: 20,
+                separators: true,
             }
-            super::ex_cmds_retired::add_to_history(id(h, 13), pat, len, true, 0);
-        }
-        true
+        );
+        assert_eq!(
+            compute_z_range(10, 15, 0, 10, ZKind::Default, 0),
+            ZRange {
+                start: 11,
+                end: 15,
+                target: 15,
+                separators: false,
+            }
+        );
+        assert_eq!(
+            compute_z_range(25, 100, 1, 10, ZKind::PrevPage, 1),
+            ZRange {
+                start: 5,
+                end: 15,
+                target: 15,
+                separators: false,
+            }
+        );
+    }
+
+    #[test]
+    fn sub_join_flag_and_candidate_match_valid_flags() {
+        assert_eq!(SubJoinFlag::from_cmd(b"l").ex_flag(), Some(id(4)));
+        assert_eq!(SubJoinFlag::from_cmd(b"#").ex_flag(), Some(id(3)));
+        assert_eq!(SubJoinFlag::from_cmd(b"p").ex_flag(), Some(id(14)));
+        assert_eq!(SubJoinFlag::from_cmd(b"").ex_flag(), None);
+
+        assert!(is_sub_join_lines_candidate(b"\\n", b"", b""));
+        assert!(is_sub_join_lines_candidate(b"\\n", b"", b"g"));
+        assert!(is_sub_join_lines_candidate(b"\\n", b"", b"#"));
+        assert!(!is_sub_join_lines_candidate(b"\\n", b"x", b"g"));
+        assert!(!is_sub_join_lines_candidate(b"\\t", b"", b"g"));
+        assert!(!is_sub_join_lines_candidate(b"\\n", b"", b"gl"));
+        assert!(!is_sub_join_lines_candidate(b"\\n", b"", b"c"));
+    }
+
+    #[test]
+    fn sort_compare_mode_and_bytes_handle_exact_unsigned_order() {
+        assert_eq!(SortCompareMode::select(true, true), SortCompareMode::Locale);
+        assert_eq!(
+            SortCompareMode::select(false, true),
+            SortCompareMode::IgnoreCase
+        );
+        assert_eq!(
+            SortCompareMode::select(false, false),
+            SortCompareMode::ExactBytes
+        );
+        assert_eq!(compare_sort_bytes(b"abc", b"abc"), 0);
+        assert_eq!(compare_sort_bytes(b"abc", b"abd"), -1);
+        assert_eq!(compare_sort_bytes(b"abd", b"abc"), 1);
+        assert_eq!(compare_sort_bytes(b"Abc", b"abc"), -1);
+        assert_eq!(compare_sort_bytes(b"a", b"ab"), -1);
     }
 }

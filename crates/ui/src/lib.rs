@@ -2,8 +2,8 @@
 #![allow(clippy::missing_safety_doc, dead_code, unused_imports)]
 
 pub(crate) use reovim_base::{
-    allocation, codec, garray, grapheme, hashtab, key_trace, keycodes, maps, paths, render,
-    text_unicode, unicode, utf8, utf8proc,
+    allocation, codec, grapheme, hashtab, key_trace, keycodes, paths, render, text_unicode,
+    unicode, utf8, utf8proc,
 };
 pub(crate) use reovim_edit::{cursor, foundations, input, value};
 pub(crate) use reovim_features::fold;
@@ -25,25 +25,13 @@ pub(crate) use reovim_state::{
 
 pub mod host_tables {
     pub use reovim_edit::host_tables::*;
-
-    pub fn api_helpers() -> *const crate::api::helpers::Host {
-        &raw const crate::api::helpers::reovim_api_helpers_host
-    }
-
-    pub fn ui() -> *const crate::ui::UiHost {
-        (&raw const crate::ui::retired::reovim_ui_host).cast()
-    }
-
-    pub unsafe fn syntax() -> *const crate::syntax::SyntaxHost {
-        &raw const crate::syntax::reovim_syntax_host
-    }
 }
 
 pub mod api;
 pub mod compositor;
 pub mod drawline;
+use crate::script::api_value as event_args;
 pub mod grid;
-pub mod help_native;
 pub mod matches;
 pub mod menu;
 pub mod popupmenu;
@@ -61,178 +49,83 @@ pub mod ui_client;
 /// Link-time downcall shims for `tui` and `ui_client` (called by `reovim-state`).
 #[allow(improper_ctypes_definitions)]
 pub mod upcall_exports {
-    use crate::script::api_object::{ApiError, ApiString};
-    use crate::tui::retired as tuir;
+    use crate::tui::{retired as tuir, with_active};
     use crate::ui_client as uc;
     use crate::ui_client::retired as ucr;
     use crate::value::abi_types::UiClientHandler;
     use core::ffi::c_void;
 
-    #[unsafe(export_name = "reovim_upcall_l6g_tui_tinput_layout")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_tinput_layout() -> *const c_void {
-        (&raw const tuir::reovim_tinput_layout).cast()
-    }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_enable_extended_underline")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline(
-        tui: *mut c_void,
-    ) {
-        // SAFETY: Caller obeys target L6 tui ABI contract.
-        unsafe { tuir::c_tui_enable_extended_underline(tui.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_enable_extended_underline() {
+        with_active(|tui| tui.enable_extended_underline());
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_handle_term_mode")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(
-        tui: *mut c_void,
-        mode: i32,
-        state: i32,
-    ) {
-        // SAFETY: Caller obeys target L6 tui ABI contract.
-        unsafe { tuir::c_tui_handle_term_mode(tui.cast(), mode, state) }
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_handle_term_mode(mode: i32, state: i32) {
+        with_active(|tui| tui.handle_term_mode(mode, state));
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_query_bg_color")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color(tui: *mut c_void) {
-        // SAFETY: Caller obeys target L6 tui ABI contract.
-        unsafe { tuir::c_tui_query_bg_color(tui.cast()) }
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_query_bg_color() {
+        with_active(|tui| tui.query_bg_color());
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_set_size")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(
-        tui: *mut c_void,
-        width: i32,
-        height: i32,
-    ) {
-        // SAFETY: Caller obeys target L6 tui ABI contract.
-        unsafe { tuir::c_tui_set_size(tui.cast(), width, height) }
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_set_size(width: i32, height: i32) {
+        with_active(|tui| tui.set_size(width, height));
     }
     #[unsafe(export_name = "reovim_upcall_l6g_tui_startup_timeout")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(timer: *mut c_void) {
-        // SAFETY: Caller passes libuv timer handle matching `handle_tui_startup_timeout`.
-        unsafe { crate::tui::handle_tui_startup_timeout(timer) }
+    pub extern "C-unwind" fn reovim_upcall_l6g_tui_startup_timeout(_timer: *mut c_void) {
+        crate::tui::handle_tui_startup_timeout();
     }
 
     #[unsafe(export_name = "reovim_upcall_l6u_cl_free_all_mem")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {
-        // SAFETY: Static host is a singleton.
-        unsafe { uc::reovim_ui_client_free_all_mem(&raw const ucr::reovim_ui_client_host) }
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_free_all_mem() {
+        uc::reovim_ui_client_free_all_mem();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_ascii_runs_negotiated")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> bool {
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_ascii_runs_negotiated() -> bool {
         uc::ascii_runs_negotiated()
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_attach_to_restarted_server")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_attach_to_restarted_server() {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_attach_to_restarted_server() }
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_attach_to_restarted_server() {
+        ucr::ui_client_attach_to_restarted_server();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_get_redraw_handler")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_get_redraw_handler(
-        a: *const u8,
-        b: usize,
-        c: *mut ApiError,
-    ) -> UiClientHandler {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_get_redraw_handler(a, b, c) }
+    pub fn reovim_upcall_l6u_cl_get_redraw_handler(name: &[u8]) -> UiClientHandler {
+        ucr::ui_client_get_redraw_handler(name)
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_stop")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_stop() {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_stop() }
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_stop() {
+        ucr::ui_client_stop();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_run")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_run() -> ! {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_run() }
+    pub extern "C-unwind" fn reovim_upcall_l6u_cl_run() -> ! {
+        ucr::ui_client_run()
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_start_server")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_start_server(
-        a: *const u8,
-        b: usize,
-        c: *const *const u8,
+    pub fn reovim_upcall_l6u_cl_start_server(
+        exepath: &core::ffi::CStr,
+        args: &[std::ffi::CString],
     ) -> u64 {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_start_server(a, b, c) }
+        ucr::ui_client_start_server(exepath, args)
     }
     #[unsafe(export_name = "reovim_upcall_l6u_cl_event_raw_line")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_cl_event_raw_line(a: *mut c_void) {
-        // SAFETY: Caller obeys L6 ui_client ABI contract.
-        unsafe { ucr::ui_client_event_raw_line(a.cast()) }
+    pub fn reovim_upcall_l6u_cl_event_raw_line(line: &crate::event::unpacker::GridEvent) {
+        ucr::ui_client_event_raw_line(line);
     }
-    #[unsafe(export_name = "reovim_upcall_l6u_is_grid_line_handler")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_grid_line_handler(
-        a: *const c_void,
-    ) -> bool {
-        core::ptr::eq(
-            a,
-            ucr::ui_client_event_grid_line as *const () as *const c_void,
-        )
-    }
-    #[unsafe(export_name = "reovim_upcall_l6u_is_redraw_handler")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_is_redraw_handler(a: *const c_void) -> bool {
-        core::ptr::eq(
-            a,
-            crate::api::dispatch_retired::handle_ui_client_redraw as *const () as *const c_void,
-        ) || core::ptr::eq(
-            a,
-            ucr::handle_ui_client_redraw as *const () as *const c_void,
-        )
-    }
-    #[unsafe(export_name = "reovim_upcall_l6u_handle_ui_client_redraw")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_handle_ui_client_redraw(
-        channel_id: u64,
-        args: crate::script::api_object::ApiArray,
-        arena: *mut c_void,
-        error: *mut ApiError,
-    ) -> crate::script::api_object::ApiObject {
-        // SAFETY: Caller obeys RPC dispatch ABI.
-        unsafe { ucr::handle_ui_client_redraw(channel_id, args, arena.cast(), error) }
-    }
-    #[unsafe(export_name = "reovim_upcall_l6a_help_escape_subject")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6a_help_escape_subject(
-        word_ptr: *const u8,
-        word_len: usize,
-        out: *mut Vec<u8>,
-    ) {
-        // SAFETY: Caller passes a valid byte slice and writable `Vec<u8>` output slot.
-        let word = unsafe { core::slice::from_raw_parts(word_ptr, word_len) };
-        let escaped = crate::help_native::escape_subject(word);
-        // SAFETY: Caller owns the `Vec<u8>` slot at `out`.
-        unsafe { *out = escaped };
-    }
-
     #[unsafe(export_name = "reovim_upcall_l6g_comp_syn_init")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {
-        // SAFETY: Caller invokes during editor startup after compositor init.
-        unsafe { crate::compositor::ui_comp_syn_init() }
+    pub extern "C-unwind" fn reovim_upcall_l6g_comp_syn_init() {
+        crate::compositor::ui_comp_syn_init();
     }
     #[unsafe(export_name = "reovim_upcall_l6g_terminal_init")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {
-        // SAFETY: Caller invokes during editor startup.
-        unsafe { crate::terminal::reovim_terminal_init() }
+    pub extern "C-unwind" fn reovim_upcall_l6g_terminal_init() {
+        crate::terminal::reovim_terminal_init();
     }
     #[unsafe(export_name = "reovim_upcall_l6g_terminal_teardown")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {
-        // SAFETY: Caller invokes during editor teardown.
-        unsafe { crate::terminal::reovim_terminal_teardown() }
-    }
-    #[unsafe(export_name = "reovim_upcall_l6g_terminal_receive")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_receive(
-        term: *mut c_void,
-        data: *const u8,
-        len: usize,
-    ) {
-        // SAFETY: Caller passes valid terminal handle and byte slice.
-        unsafe { crate::terminal::reovim_terminal_receive(term.cast(), data, len) }
-    }
-    #[unsafe(export_name = "reovim_upcall_l6g_terminal_set_state")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6g_terminal_set_state(
-        term: *mut c_void,
-        suspended: bool,
-    ) {
-        // SAFETY: Caller passes valid terminal handle.
-        unsafe { crate::terminal::reovim_terminal_set_state(term.cast(), suspended) }
+    pub extern "C-unwind" fn reovim_upcall_l6g_terminal_teardown() {
+        crate::terminal::reovim_terminal_teardown();
     }
     #[unsafe(export_name = "reovim_upcall_l6u_c_hl_group_set")]
-    pub unsafe extern "C-unwind" fn reovim_upcall_l6u_c_hl_group_set(name: ApiString, id: i64) {
-        // SAFETY: Caller passes valid `ApiString` highlight group name.
-        unsafe { crate::ui::retired::ui_call_hl_group_set(name, id) }
+    pub fn reovim_upcall_l6u_c_hl_group_set(name: &core::ffi::CStr, id: i64) {
+        crate::ui::retired::ui_call_hl_group_set(name, id);
     }
 }
 

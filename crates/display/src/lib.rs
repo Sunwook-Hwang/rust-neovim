@@ -14,6 +14,7 @@ pub mod decoration_diagnostic;
 pub mod decoration_lifecycle;
 pub mod decoration_provider;
 pub mod decoration_retired;
+pub mod decoration_table;
 pub mod diff;
 pub mod extmark;
 pub mod fuzzy;

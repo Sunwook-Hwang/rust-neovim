@@ -1,241 +1,275 @@
 //! Window view serialization retains live Native window and option state.
 use super::{
-    field,
-    path::{
-        reovim_ses_arglist, reovim_ses_escape_fname, reovim_ses_fname, reovim_ses_get_fname,
-        reovim_ses_put_fname,
-    },
-    reovim_put_eol, reovim_put_line, reovim_put_view_curpos,
+    SessionFile,
+    path::{ses_arglist, ses_escape_fname, ses_fname, ses_get_fname, ses_put_fname},
+    put_view_curpos,
 };
-use crate::ffi::libc_ext::{fprintf, fputs};
-use crate::garray::GArray;
 use core::ffi::c_void;
-/// `sizeof(taggy_T)`
-const TAGGY_SIZE: usize = 64;
+use reovim_base::arena::{TabpageId, WindowId};
+use reovim_base::arglist::Args;
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, buf, win};
+use std::io::Write;
 
-pub(super) unsafe fn read<T: Copy>(object: *const c_void, index: usize) -> T {
-    unsafe { address(object, index).cast::<T>().read() }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ViewOptions {
+    Session(u32),
+    View(u32),
 }
-pub(super) unsafe fn address(object: *const c_void, index: usize) -> *const u8 {
-    unsafe {
-        object
-            .cast::<u8>()
-            .add(super::retired::reovim_view_offsets[index])
+
+impl ViewOptions {
+    const fn is_session(self) -> bool {
+        matches!(self, Self::Session(_))
     }
-}
-pub(super) unsafe fn buffer(window: *const c_void) -> *const c_void {
-    unsafe { field(window, 8) }
-}
-unsafe fn editable_buffer(buffer: *const c_void) -> bool {
-    unsafe {
-        if !field::<*const c_void>(buffer, 15).is_null() {
-            return true;
+
+    const fn is_view(self) -> bool {
+        matches!(self, Self::View(_))
+    }
+
+    const fn bits(self) -> u32 {
+        match self {
+            Self::Session(bits) | Self::View(bits) => bits,
         }
-        let kind = field::<*const u8>(buffer, 17);
-        !((*kind == b'n' && *kind.add(2) == b'f') || matches!(*kind, b'a' | b'p'))
     }
 }
-/// # Safety
-/// Native field offsets, window/tab objects, FILE and host services obey the
-/// original put_view lifetime/reentry contract. Writer callbacks must not
-/// invalidate live window storage. Current window/buffer slots are writable.
-pub unsafe extern "C-unwind" fn reovim_put_view(
-    file: *mut c_void,
-    window: *mut c_void,
-    tab: *const c_void,
+
+fn editable_buffer(buffer: LiveBuffer<'_>) -> bool {
+    if buffer.read(buf::TERMINAL).is_some() {
+        return true;
+    }
+    !super::is_non_editable_buftype(&buffer.read_cstr_bytes(buf::BUFTYPE))
+}
+
+pub(super) fn put_view(
+    out: &mut SessionFile,
+    window: LiveWindow<'_>,
+    tab: TabpageId,
     add_edit: bool,
-    flags: *const u32,
+    options: ViewOptions,
     current_argument: i32,
-) -> i32 {
-    unsafe {
-        let ssop_ptr = super::retired::ssop_flags_ptr();
-        let view_flags = (&raw const crate::startup::globals_retired::vop_flags).cast::<u32>();
-        let global_arguments = (&raw const crate::startup::globals_retired::global_alist).cast();
-        let current_window =
-            (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>();
-        let current_buffer =
-            (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
-        let alloc_free = |p: *mut c_void| super::retired::reovim_allocation_host.free(p);
-        let mut did_next = false;
-        let mut do_cursor = flags == ssop_ptr || *flags & 16384 != 0;
-        let arguments = read::<*const c_void>(window, 0);
-        if arguments == global_arguments {
-            if reovim_put_line(file, c"argglobal".as_ptr().cast()) == 0 {
-                return 0;
-            }
-        } else if reovim_ses_arglist(
-            file,
-            c"arglocal".as_ptr().cast(),
-            address(arguments, 1).cast(),
-            flags == view_flags
-                || *flags & 4096 == 0
-                || !read::<*const c_void>(tab, 2).is_null()
-                || !read::<*const c_void>(window, 3).is_null(),
-            flags,
-        ) == 0
-        {
-            return 0;
+) -> bool {
+    let autochdir = reovim_base::option_values::AUTOCHDIR.get();
+    let mut did_next = false;
+    let mut do_cursor = options.is_session() || options.bits() & 16384 != 0;
+    let args = window.args();
+    if args.as_ref().is_some_and(Args::is_global) {
+        if !out.put_line("argglobal") {
+            return false;
         }
-        let argument_index = read::<i32>(window, 4);
-        if argument_index != current_argument
-            && argument_index < (*address(read(window, 0), 1).cast::<GArray>()).len
-            && flags == ssop_ptr
-        {
-            if fprintf(
-                file,
-                c"%lldargu\n".as_ptr().cast(),
-                i64::from(argument_index) + 1,
-            ) < 0
-            {
-                return 0;
-            }
-            did_next = true;
+    } else if !ses_arglist(
+        out,
+        "arglocal",
+        args.as_deref(),
+        options.is_view()
+            || options.bits() & 4096 == 0
+            || tab.has_local_dir()
+            || window.has_text(win::LOCALDIR),
+    ) {
+        return false;
+    }
+    let argument_index = window.read(win::ARG_INDEX);
+    if argument_index != current_argument
+        && args.is_some_and(|args| argument_index < args.len())
+        && options.is_session()
+    {
+        if writeln!(out, "{}argu", i64::from(argument_index) + 1).is_err() {
+            return false;
         }
-        if add_edit && (!did_next || read::<i32>(window, 5) != 0) {
-            let escaped =
-                reovim_ses_escape_fname(reovim_ses_get_fname(buffer(window), flags), flags);
-            if field::<bool>(buffer(window), 16) {
-                let mut tag = c"".as_ptr().cast::<u8>();
-                let index = read::<i32>(window, 6);
-                if index > 0 && index <= read::<i32>(window, 7) {
-                    tag = read(
-                        address(window, 8)
-                            .add((index as usize - 1) * TAGGY_SIZE)
-                            .cast(),
-                        9,
-                    );
-                }
-                if reovim_put_line(file, c"enew | setl bt=help".as_ptr().cast()) == 0
-                    || fprintf(file, c"help %s".as_ptr().cast(), tag) < 0
-                    || reovim_put_eol(file) == 0
-                {
-                    alloc_free(escaped.cast());
-                    return 0;
-                }
-            } else if !read::<*const u8>(buffer(window), 10).is_null()
-                && editable_buffer(buffer(window))
-            {
-                if fprintf(file,c"if bufexists(fnamemodify(\"%s\", \":p\")) | buffer %s | else | edit %s | endif\nif &buftype ==# 'terminal'\n  silent file %s\nendif\n".as_ptr().cast(),escaped,escaped,escaped,escaped)<0 {
-                    alloc_free(escaped.cast());return 0;
-                }
-            } else {
-                // Preserve the original early-output failure's allocation behavior.
-                if reovim_put_line(file, c"enew".as_ptr().cast()) == 0 {
-                    return 0;
-                }
-                if !read::<*const u8>(buffer(window), 10).is_null()
-                    && fprintf(file, c"file %s\n".as_ptr().cast(), escaped) < 0
-                {
-                    alloc_free(escaped.cast());
-                    return 0;
-                }
-                do_cursor = false;
-            }
-            alloc_free(escaped.cast());
-        }
-        if read::<i32>(window, 11) != 0 {
-            let alternate = super::retired::reovim_view_find_buffer(read(window, 11));
-            if flags == ssop_ptr
-                && !alternate.is_null()
-                && !field::<*const u8>(alternate, 14).is_null()
-                && *field::<*const u8>(alternate, 14) != 0
-                && read::<i32>(alternate, 12) != 0
-                && !(*field::<*const u8>(alternate, 17) == b't'
-                    && super::retired::ssop_flags() & 65536 == 0)
-                && (fputs(c"balt ".as_ptr().cast(), file) < 0
-                    || reovim_ses_fname(file, alternate, flags, true) == 0)
-            {
-                return 0;
-            }
-        }
-        if *flags & 48 != 0 && super::retired::reovim_view_mappings(file, buffer(window)) == 0 {
-            return 0;
-        }
-        let saved = *current_window;
-        let result = if *flags & (48 | 8192) != 0 {
-            *current_window = window;
-            *current_buffer = buffer(*current_window).cast_mut();
-            let result = if *flags & 48 != 0 {
-                super::retired::reovim_view_options(
-                    file,
-                    2,
-                    flags == view_flags || *flags & 32 == 0,
-                )
-            } else {
-                super::retired::reovim_view_fold_options(file)
-            };
-            *current_window = saved;
-            result
-        } else {
-            // No service observes the temporary window in this branch.
-            1
+        did_next = true;
+    }
+    if add_edit && (!did_next || window.read(win::ARG_IDX_INVALID) != 0) {
+        let Some(win_buf) = window.buffer() else {
+            return false;
         };
-        // Preserve the original curbuf normalization even without an option service.
-        *current_buffer = buffer(*current_window).cast_mut();
-        if result == 0 {
-            return 0;
+        if win_buf.is_help() {
+            let tag = WindowId::from_ptr(window.as_ptr())
+                .and_then(|id| {
+                    id.with_tags(|tags| Some(tags.last_used()?.name.to_bytes().to_vec()))
+                })
+                .unwrap_or_default();
+            if !out.put_line("enew | setl bt=help")
+                || !out.put_bytes(b"help ")
+                || !out.put_bytes(&tag)
+                || !out.put_eol()
+            {
+                return false;
+            }
+        } else if win_buf.has_text(buf::FULL_NAME) && editable_buffer(win_buf) {
+            let Some(escaped) = ses_escape_fname(
+                ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir).as_deref(),
+            ) else {
+                return false;
+            };
+            let eb = escaped.to_bytes();
+            if !out.put_bytes(b"if bufexists(fnamemodify(\"")
+                || !out.put_bytes(eb)
+                || !out.put_bytes(b"\", \":p\")) | buffer ")
+                || !out.put_bytes(eb)
+                || !out.put_bytes(b" | else | edit ")
+                || !out.put_bytes(eb)
+                || !out.put_bytes(b" | endif\nif &buftype ==# 'terminal'\n  silent file ")
+                || !out.put_bytes(eb)
+                || !out.put_bytes(b"\nendif\n")
+            {
+                return false;
+            }
+        } else {
+            if !out.put_line("enew") {
+                return false;
+            }
+            if win_buf.has_text(buf::FULL_NAME) {
+                let Some(escaped) = ses_escape_fname(
+                    ses_get_fname(win_buf, options.is_session(), options.bits(), autochdir)
+                        .as_deref(),
+                ) else {
+                    return false;
+                };
+                if !out.put_bytes(b"file ") || !out.put_bytes(escaped.to_bytes()) || !out.put_eol()
+                {
+                    return false;
+                }
+            }
+            do_cursor = false;
         }
-        if *flags & 8192 != 0
-            && !read::<*const u8>(buffer(window), 10).is_null()
-            && (*field::<*const u8>(buffer(window), 17) == 0 || field::<bool>(buffer(window), 16))
-            && super::retired::reovim_view_folds(file, window) == 0
+    }
+    let alt_fnum = window.read(win::ALT_FNUM);
+    if alt_fnum != 0 {
+        let alternate = LiveBuffer::from_raw(super::retired::buflist_findnr(alt_fnum));
+        if options.is_session()
+            && let Some(alt) = alternate
+            && alt.first_byte(buf::FNAME) != 0
+            && alt.read(buf::LISTED) != 0
+            && !(alt.read_cstr_bytes(buf::BUFTYPE).first() == Some(&b't')
+                && options.bits() & 65536 == 0)
+            && (!out.put_bytes(b"balt ")
+                || !ses_fname(out, alt, true, options.bits(), autochdir, true))
         {
-            return 0;
+            return false;
         }
-        if do_cursor {
-            let height = read::<i32>(window, 13);
-            let line = read::<i32>(window, 14);
-            if height <= 0 {
-                if fprintf(file, c"let s:l = %d\n".as_ptr().cast(), line) < 0 {
-                    return 0;
-                }
-            } else if fprintf(
-                file,
-                c"let s:l = %d - ((%d * winheight(0) + %d) / %d)\n"
-                    .as_ptr()
-                    .cast(),
-                line,
-                line - read::<i32>(window, 15),
-                height / 2,
-                height,
-            ) < 0
-            {
-                return 0;
-            }
-            if fprintf(
-                file,
-                c"if s:l < 1 | let s:l = 1 | endif\nkeepjumps exe s:l\nnormal! zt\nkeepjumps %d\n"
-                    .as_ptr()
-                    .cast(),
-                read::<i32>(window, 14),
-            ) < 0
-            {
-                return 0;
-            }
-            if read::<i32>(window, 16) == 0 {
-                if reovim_put_line(file, c"normal! 0".as_ptr().cast()) == 0 {
-                    return 0;
-                }
-            } else if read::<i32>(window, 17) == 0
-                && read::<i32>(window, 18) > 0
-                && field::<i32>(window, 6) > 0
-            {
-                let column = field::<i32>(window, 1);
-                let width = field::<i32>(window, 6);
-                if fprintf(file,c"let s:c = %lld - ((%lld * winwidth(0) + %lld) / %lld)\nif s:c > 0\n  exe 'normal! ' . s:c . '|zs' . %lld . '|'\nelse\n".as_ptr().cast(),i64::from(column)+1,i64::from(column-read::<i32>(window,18)),i64::from(width/2),i64::from(width),i64::from(column)+1)<0 || reovim_put_view_curpos(file,window,c"  ".as_ptr().cast())==0 || reovim_put_line(file,c"endif".as_ptr().cast())==0 {return 0;}
-            } else if reovim_put_view_curpos(file, window, c"".as_ptr().cast()) == 0 {
-                return 0;
-            }
-        }
-        if !read::<*const u8>(window, 3).is_null() && (flags != view_flags || *flags & 4096 != 0) {
-            if fputs(c"lcd ".as_ptr().cast(), file) < 0
-                || reovim_ses_put_fname(file, read(window, 3), flags) == 0
-                || fprintf(file, c"\n".as_ptr().cast()) < 0
-            {
-                return 0;
-            }
-            super::retired::did_lcd = 1;
-        }
+    }
+    if options.bits() & 48 != 0
+        && let Some(win_buf) = window.buffer()
+        && !out.put_mappings(Some(win_buf))
+    {
+        return false;
+    }
+    let saved = reovim_base::live_state::current_window_ptr();
+    let result = if options.bits() & (48 | 8192) != 0 {
+        reovim_base::live_state::set_current_window(Some(window));
+        reovim_base::live_state::set_current_buffer(window.buffer());
+        let bytes = if options.bits() & 48 != 0 {
+            crate::options::reovim_makeset(
+                2,
+                i32::from(options.is_view() || options.bits() & 32 == 0),
+            )
+        } else {
+            crate::options::reovim_makefoldset()
+        };
+        let result = i32::from(out.put_bytes(&bytes));
+        reovim_base::live_state::set_current_window(LiveWindow::from_raw(saved));
+        result
+    } else {
+        // No service observes the temporary window in this branch.
         1
+    };
+    // Preserve the original curbuf normalization even without an option service.
+    reovim_base::live_state::set_current_buffer(
+        reovim_base::live_state::current_window().and_then(LiveWindow::buffer),
+    );
+    if result == 0 {
+        return false;
+    }
+    if options.bits() & 8192 != 0
+        && let Some(win_buf) = window.buffer()
+        && win_buf.has_text(buf::FULL_NAME)
+        && (win_buf.first_byte(buf::BUFTYPE) == 0 || win_buf.is_help())
+        && !crate::fold::finish::session_lines(window)
+            .iter()
+            .all(|line| out.put_line(line))
+    {
+        return false;
+    }
+    if do_cursor {
+        let height = window.view_height();
+        let cursor = window.read(win::CURSOR);
+        let line = cursor.line;
+        if height <= 0 {
+            if writeln!(out, "let s:l = {line}").is_err() {
+                return false;
+            }
+        } else if writeln!(
+            out,
+            "let s:l = {line} - (({} * winheight(0) + {}) / {height})",
+            line - window.topline(),
+            height / 2,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        if writeln!(
+            out,
+            "if s:l < 1 | let s:l = 1 | endif\n\
+                 keepjumps exe s:l\n\
+                 normal! zt\n\
+                 keepjumps {line}"
+        )
+        .is_err()
+        {
+            return false;
+        }
+        if cursor.col == 0 {
+            if !out.put_line("normal! 0") {
+                return false;
+            }
+        } else if window.read(win::WRAP) == 0 && window.leftcol() > 0 && window.width() > 0 {
+            let column = window.read(win::VIRTUAL_COLUMN);
+            let width = window.width();
+            let col1 = i64::from(column) + 1;
+            let offset = i64::from(column - window.leftcol());
+            let half_w = i64::from(width / 2);
+            let full_w = i64::from(width);
+            if writeln!(
+                out,
+                "let s:c = {col1} - (({offset} * winwidth(0) + {half_w}) / {full_w})\n\
+                     if s:c > 0\n  \
+                     exe 'normal! ' . s:c . '|zs' . {col1} . '|'\n\
+                     else"
+            )
+            .is_err()
+                || !put_view_curpos(out, window, "  ")
+                || !out.put_line("endif")
+            {
+                return false;
+            }
+        } else if !put_view_curpos(out, window, "") {
+            return false;
+        }
+    }
+    if (!options.is_view() || options.bits() & 4096 != 0)
+        && let Some(localdir) = window.read_cstr(win::LOCALDIR)
+    {
+        if !out.put_bytes(b"lcd ") || !ses_put_fname(out, Some(&localdir)) || !out.put_eol() {
+            return false;
+        }
+        super::retired::set_did_lcd(true);
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ViewOptions;
+
+    #[test]
+    fn view_options_distinguishes_session_and_view_modes() {
+        let s = ViewOptions::Session(0x1234);
+        assert!(s.is_session());
+        assert!(!s.is_view());
+        assert_eq!(s.bits(), 0x1234);
+
+        let v = ViewOptions::View(0x5678);
+        assert!(!v.is_session());
+        assert!(v.is_view());
+        assert_eq!(v.bits(), 0x5678);
     }
 }

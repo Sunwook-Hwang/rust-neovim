@@ -2,37 +2,28 @@
 //! and replacing letters at each node of the word tree (or the sound-folded word tree).
 use crate::spell_characters as characters;
 use crate::spell_dictionary as dictionary;
-use crate::spell_models::FromTo;
-use crate::spell_suggest_list::{self as suggest_list, SugInfo};
+use crate::spell_files;
+use crate::spell_models::{Language, byte_at, index_at};
+use crate::spell_suggest_list::{self as suggest_list, SugInfo, SugTarget};
 use crate::spell_suggest_score as suggest_score;
-use crate::spell_suggest_sound::{self as suggest_sound, LangP};
-use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_got_int_ptr as got_int_ptr,
-    reovim_upcall_l3_os_breakcheck as os_breakcheck,
-    reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-    reovim_upcall_l3_profile_passed_limit as profile_passed_limit,
-    reovim_upcall_l3_profile_setlimit as profile_setlimit,
-    reovim_upcall_l3_utf_head_off as utf_head_off,
-    reovim_upcall_l3_utf_iscomposing as utf_iscomposing,
-};
-use core::{ffi::CStr, mem, ptr};
-use reovim_base::{
-    garray::GArray,
-    grapheme::{self, utf8proc_grapheme_break_stateful},
-    hash::reovim_hash_hash,
-    hashtab::{self, HashHost},
-    hashtab_retired::REOVIM_HASH_HOST,
-    text_unicode, unicode, utf8,
-};
+use crate::spell_suggest_sound as suggest_sound;
+use crate::upcalls::reovim_upcall_l5i_os_breakcheck as os_breakcheck;
+use core::sync::atomic::{AtomicI32, Ordering};
+use core::{mem, ptr};
+use reovim_base::grapheme::utf_iscomposing_legacy as utf_iscomposing;
+use reovim_base::mbyte::previous_start;
+use reovim_base::{grapheme, text_unicode, unicode, utf8};
 use std::time::{Duration, Instant};
 
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
-
 #[allow(non_upper_case_globals)]
-pub static mut spell_suggest_timeout: i32 = 5000;
+pub static spell_suggest_timeout: AtomicI32 = AtomicI32::new(5000);
+
+/// When a walk started at `start` has to give up; `None` when the `timeout:` item of
+/// `'spellsuggest'` is zero or negative, which means no limit.
+fn walk_deadline(start: Instant, timeout_ms: i32) -> Option<Instant> {
+    let millis = u64::try_from(timeout_ms).ok().filter(|&ms| ms > 0)?;
+    Some(start + Duration::from_millis(millis))
+}
 
 const MAXWLEN: usize = 254;
 const WF_REGION: i32 = 0x01;
@@ -170,57 +161,65 @@ const _: () = assert!(
         && mem::offset_of!(TryState, delidx) == 29
 );
 
-unsafe fn strlen(s: *const u8) -> usize {
-    unsafe { CStr::from_ptr(s.cast()).count_bytes() }
-}
-/// Whether C `strncmp(a, b, n)` is zero.
-unsafe fn strn_equal(a: *const u8, b: *const u8, n: usize) -> bool {
-    unsafe {
-        let mut i = 0;
-        while i < n {
-            let c = *a.add(i);
-            if c != *b.add(i) {
-                return false;
-            }
-            if c == 0 {
-                break;
-            }
-            i += 1;
-        }
-        true
+/// Pure Safe Rust in-place prefix replacement in a NUL-terminated buffer `buf`.
+/// Shifts the NUL-terminated tail after `old_len` to `replacement.len()`, writes `replacement`,
+/// and returns `replacement.len() as i32 - old_len as i32`.
+fn replace_cstr_prefix_in_place(buf: &mut [u8], old_len: usize, replacement: &[u8]) -> i32 {
+    let new_len = replacement.len();
+    if old_len != new_len {
+        let tail_nul = old_len
+            + buf[old_len..]
+                .iter()
+                .position(|&b| b == 0)
+                .unwrap_or(buf.len() - old_len - 1);
+        buf.copy_within(old_len..=tail_nul, new_len);
     }
+    buf[..new_len].copy_from_slice(replacement);
+    new_len as i32 - old_len as i32
 }
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-unsafe fn skipwhite(mut p: *mut u8) -> *mut u8 {
-    unsafe {
-        while iswhite(*p) {
-            p = p.add(1);
+/// Pure Safe Rust length of leading ASCII horizontal whitespace (`' '` or `'\t'`).
+pub fn skip_whitespace_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| !iswhite(b))
+        .unwrap_or(bytes.len())
+}
+/// Pure Safe Rust byte offset of the last whitespace-delimited word in `bytes`.
+pub fn last_word_offset(bytes: &[u8]) -> usize {
+    let mut pos = 0usize;
+    loop {
+        let non_ws = crate::spell_suggest_list::skip_non_whitespace_len(&bytes[pos..]);
+        let after_word = pos + non_ws;
+        if after_word >= bytes.len() {
+            return pos;
         }
-        p
+        pos = after_word + skip_whitespace_len(&bytes[after_word..]);
     }
 }
-unsafe fn skiptowhite(mut p: *mut u8) -> *mut u8 {
-    unsafe {
-        while !iswhite(*p) && *p != 0 {
-            p = p.add(1);
-        }
-        p
-    }
+/// The trailing word slice in a whitespace-separated list of words.
+fn last_word(bytes: &[u8]) -> &[u8] {
+    &bytes[last_word_offset(bytes)..]
 }
-/// The start of the last word in a list of words separated by white space.
-unsafe fn last_word(mut p: *mut u8) -> *mut u8 {
-    unsafe {
-        while *skiptowhite(p) != 0 {
-            p = skipwhite(skiptowhite(p));
-        }
-        p
-    }
+/// The byte at index `i` of a tree byte slice.
+#[inline]
+fn at(byts: &[u8], i: i32) -> i32 {
+    i32::from(byte_at(byts, i as usize))
 }
-/// The byte at index `i` of a tree byte array.
-unsafe fn at(byts: *const u8, i: i32) -> i32 {
-    unsafe { i32::from(*byts.offset(i as isize)) }
+
+/// Byte length of the leading UTF-8 character in `bytes`, matching C `utf_ptr2len()` on a
+/// NUL-terminated string: returns 0 for empty/NUL and 1 when a multi-byte lead is cut off by
+/// the end of the slice (where C reads the NUL byte).
+#[inline]
+fn utf_ptr2len(bytes: &[u8]) -> usize {
+    if bytes.is_empty() || bytes[0] == 0 {
+        0
+    } else {
+        let len = utf8::byte_length_slice(bytes);
+        if len > bytes.len() { 1 } else { len }
+    }
 }
 
 /// Try finding suggestions by adding/removing/swapping letters.
@@ -243,52 +242,56 @@ unsafe fn at(byts: *const u8, i: i32) -> i32 {
 ///      word splitting for now
 ///      "similar_chars()"
 ///      use "slang->sl_repsal" instead of "lp->lp_replang->sl_rep"
-unsafe fn trie_walk(
-    su: *mut SugInfo,
-    lp: *mut LangP,
-    fword: *mut u8,
+fn trie_walk(
+    su: &mut SugInfo,
+    lp: &Language,
+    fword: &mut [u8; MAXWLEN],
     soundfold: bool,
     mut record_state: impl FnMut(i32),
 ) {
-    unsafe {
-        let ptr2char = utf8::reovim_utf_ptr2char;
-        let utfc_ptr2len = |p: *const u8| suggest_score::char_len(p);
-        let utf_ptr2len = utf8::reovim_utf_ptr2len;
-        let got_int_ptr = got_int_ptr();
+    // Snapshot `Rc<Slang>` handles and drop the `STORE` borrow before walking, so
+    // `os_breakcheck()` / `add_sound_suggest()` never run while `STORE` is borrowed.
+    let (slang, replang) = spell_files::with_store(|store| {
+        (
+            store.get_rc(lp.lp_slang),
+            lp.lp_replang.and_then(|file| store.get_rc(file)),
+        )
+    });
+    let Some(slang) = slang else {
+        return;
+    };
+    let slang = slang.as_ref();
+    let replang = replang.as_deref();
+    {
+        let arabic = characters::arabic_shaping();
+        let window = reovim_base::live_state::current_window().expect("curwin is set");
+        fn text_at(buf: &[u8], off: usize) -> &[u8] {
+            characters::cstr_slice(buf.get(off..).unwrap_or(&[]))
+        }
+        let ptr2char = |bytes: &[u8]| -> i32 {
+            if bytes.is_empty() || bytes[0] == 0 {
+                0
+            } else {
+                utf8::decode_with_length_slice(bytes).1
+            }
+        };
+        let utfc_ptr2len = |bytes: &[u8]| reovim_base::grapheme::cluster_len(bytes, arabic);
         let byte2len = |c: i32| grapheme::reovim_utf_byte2len(c) as u8;
-        let iswordp = |p: *const u8| characters::reovim_spell_isword(p, *curwin_ptr());
-        let iswordp_nmw = |p: *const u8| characters::reovim_spell_isword_nmw(p, *curwin_ptr());
-        let mb_charlen = |p: *const u8| {
-            text_unicode::reovim_text_clusters(
-                p,
-                0,
-                false,
-                utf8proc_grapheme_break_stateful,
-                *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
-            )
+        let iswordp = |bytes: &[u8]| characters::starts_word(window, bytes);
+        let iswordp_nmw = |bytes: &[u8]| characters::starts_plain_word(window, bytes);
+        let mb_charlen = |bytes: &[u8]| -> i32 {
+            let mut at = 0usize;
+            let mut count = 0i32;
+            while at < bytes.len() && bytes[at] != 0 {
+                at += reovim_base::grapheme::cluster_len(&bytes[at..], arabic).max(1);
+                count = count.wrapping_add(1);
+            }
+            count
         };
-        let iscomposing = |c: i32| utf_iscomposing(c);
-        // MB_PTR_BACK(): the start of the character before "p".
-        let ptr_back = |s: *mut u8, p: *mut u8| -> *mut u8 {
-            p.offset(-((utf_head_off(s, p.sub(1)) + 1) as isize))
-        };
-        // True if a word appears in the list of banned words.
-        let table = ptr::addr_of_mut!((*su).banned);
-        let hashes = hash_host() as *const _;
-        let was_banned = |word: *const u8| -> bool {
-            let hi = hashtab::reovim_hash_lookup_host(
-                (*table).array,
-                (*table).mask,
-                word,
-                strlen(word),
-                reovim_hash_hash(word),
-                hashes,
-            );
-            !(*hi).key.is_null() && (*hi).key != hash_host().removed()
-        };
+        let iscomposing = utf_iscomposing;
 
-        let mut tword_buf = [0u8; MAXWLEN]; // good word collected so far
-        let mut stack_buf = [TryState {
+        let mut tword = [0u8; MAXWLEN]; // good word collected so far
+        let mut stack = [TryState {
             state: STATE_START,
             score: 0,
             arridx: 0,
@@ -312,71 +315,70 @@ unsafe fn trie_walk(
         }; MAXWLEN];
         // word found with proper case; concatenation of prefix compound words and split
         // word. NUL terminated when going deeper but not when coming back.
-        let mut preword_buf = [0u8; MAXWLEN * 3];
-        let mut compflags_buf = [0u8; MAXWLEN]; // compound flags, one for each word
-        let tword = tword_buf.as_mut_ptr();
-        let stack = stack_buf.as_mut_ptr();
-        let preword = preword_buf.as_mut_ptr();
-        let compflags = compflags_buf.as_mut_ptr();
+        let mut preword = [0u8; MAXWLEN * 3];
+        let mut compflags = [0u8; MAXWLEN]; // compound flags, one for each word
         let mut repextra = 0i32; // extra bytes in fword[] from REP item
-        let slang = (*lp).slang;
         let mut breakcheckcount = 1000;
 
         // Go through the whole case-fold tree, try changes at each node. "tword[]" contains
         // the word collected from nodes in the tree. "fword[]" the word we are trying to
         // match with (initially the bad word).
         let mut depth = 0i32;
-        let mut sp = stack;
-        (*sp).curi = 1;
+        stack[0].curi = 1;
 
-        let (mut byts, mut idxs): (*mut u8, *mut i32);
-        let (fbyts, fidxs, pbyts, pidxs): (*mut u8, *mut i32, *mut u8, *mut i32);
+        let (mut byts, mut idxs): (&[u8], &[i32]);
+        let (fbyts, fidxs): (&[u8], &[i32]);
+        let ptrie: Option<(&[u8], &[i32])>;
         if soundfold {
             // Going through the soundfold tree.
-            fbyts = (*slang).sl_sbyts;
-            fidxs = (*slang).sl_sidxs;
+            fbyts = slang.sl_strie.byts.as_slice();
+            fidxs = slang.sl_strie.idxs.as_slice();
             byts = fbyts;
             idxs = fidxs;
-            pbyts = ptr::null_mut();
-            pidxs = ptr::null_mut();
-            (*sp).prefixdepth = PFD_NOPREFIX;
-            (*sp).state = STATE_START;
+            ptrie = None;
+            stack[0].prefixdepth = PFD_NOPREFIX;
+            stack[0].state = STATE_START;
         } else {
             // When there are postponed prefixes we need to use these first. At the end of
             // the prefix we continue in the case-fold tree.
-            fbyts = (*slang).sl_fbyts;
-            fidxs = (*slang).sl_fidxs;
-            pbyts = (*slang).sl_pbyts;
-            pidxs = (*slang).sl_pidxs;
-            if !pbyts.is_null() {
-                byts = pbyts;
-                idxs = pidxs;
-                (*sp).prefixdepth = PFD_PREFIXTREE;
-                (*sp).state = STATE_NOPREFIX; // try without prefix first
+            fbyts = slang.sl_ftrie.byts.as_slice();
+            fidxs = slang.sl_ftrie.idxs.as_slice();
+            ptrie = if !slang.sl_ptrie.is_empty() {
+                Some((
+                    slang.sl_ptrie.byts.as_slice(),
+                    slang.sl_ptrie.idxs.as_slice(),
+                ))
+            } else {
+                None
+            };
+            if let Some((pb, pi)) = ptrie {
+                byts = pb;
+                idxs = pi;
+                stack[0].prefixdepth = PFD_PREFIXTREE;
+                stack[0].state = STATE_NOPREFIX; // try without prefix first
             } else {
                 byts = fbyts;
                 idxs = fidxs;
-                (*sp).prefixdepth = PFD_NOPREFIX;
-                (*sp).state = STATE_START;
+                stack[0].prefixdepth = PFD_NOPREFIX;
+                stack[0].state = STATE_START;
             }
         }
 
         // The loop may take an indefinite amount of time. Break out after some time.
-        let mut time_limit = 0u64;
-        if spell_suggest_timeout > 0 {
-            time_limit = profile_setlimit(i64::from(spell_suggest_timeout));
-        }
+        let deadline = walk_deadline(
+            Instant::now(),
+            spell_suggest_timeout.load(Ordering::Relaxed),
+        );
 
         // TRY_DEEPER(): whether going one level deeper with "add" more score is possible.
         macro_rules! try_deeper {
             ($add:expr) => {
-                depth < MAXWLEN as i32 - 1
-                    && (*stack.add(depth as usize)).score + $add < (*su).maxscore
+                depth < MAXWLEN as i32 - 1 && stack[depth as usize].score + $add < su.maxscore
             };
         }
         macro_rules! go_deeper {
             ($add:expr) => {
-                suggest_list::go_deeper(stack.cast(), depth, $add)
+                suggest_list::go_deeper(&mut stack, depth as usize, $add)
             };
         }
 
@@ -384,31 +386,31 @@ unsafe fn trie_walk(
         // - For the current state try one operation, advance "ts_curi", increase "depth".
         // - When a state is done go to the next, set "ts_state".
         // - When all states are tried decrease "depth".
-        while depth >= 0 && !*got_int_ptr {
-            sp = stack.add(depth as usize);
-            let mut state = (*sp).state;
+        while depth >= 0 && !reovim_base::editor_globals::got_int() {
+            let mut d = depth as usize;
+            let mut state = stack[d].state;
             'again: loop {
                 match state {
                     STATE_START | STATE_NOPREFIX => {
                         // Start of node: Deal with NUL bytes, which means tword[] may end
                         // here.
-                        let mut arridx = (*sp).arridx; // current node in the tree
+                        let mut arridx = stack[d].arridx; // current node in the tree
                         let mut len = at(byts, arridx); // bytes in this node
-                        arridx += i32::from((*sp).curi); // index of current byte
+                        arridx += i32::from(stack[d].curi); // index of current byte
 
-                        if (*sp).prefixdepth == PFD_PREFIXTREE {
+                        if stack[d].prefixdepth == PFD_PREFIXTREE {
                             // Skip over the NUL bytes, we use them later.
                             let mut n = 0;
                             while n < len && at(byts, arridx + n) == 0 {
                                 n += 1;
                             }
-                            (*sp).curi = (i32::from((*sp).curi) + n) as i16;
+                            stack[d].curi = (i32::from(stack[d].curi) + n) as i16;
 
                             // Always past NUL bytes now.
-                            let was = (*sp).state;
-                            record_state((*sp).state);
-                            (*sp).state = STATE_ENDNUL;
-                            (*sp).save_badflags = (*su).badflags as u8;
+                            let was = stack[d].state;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_ENDNUL;
+                            stack[d].save_badflags = su.badflags as u8;
 
                             // At end of a prefix or at start of prefixtree: check for
                             // following word.
@@ -417,76 +419,78 @@ unsafe fn trie_walk(
                             {
                                 // Set su->su_badflags to the caps type at this position.
                                 // Use the caps type until here for the prefix itself.
-                                let badptr = (*su).badptr;
-                                let n = characters::reovim_spell_nofold_length(
-                                    fword,
-                                    i32::from((*sp).fidx),
-                                    badptr,
-                                ) as isize;
-                                let flags =
-                                    suggest_score::badword_captype(badptr, badptr.offset(n));
-                                (*su).badflags = suggest_score::badword_captype(
-                                    badptr.offset(n),
-                                    badptr.offset((*su).badlen as isize),
+                                let badline = su.badline_bytes();
+                                let n_u = characters::nofold_length_bytes(
+                                    &fword[..usize::from(stack[d].fidx)],
+                                    badline,
+                                    arabic,
+                                )
+                                .min(badline.len());
+                                let flags = suggest_score::badword_captype(badline, n_u);
+                                su.badflags = suggest_score::badword_captype(
+                                    &badline[n_u..],
+                                    (su.badlen.max(0) as usize).saturating_sub(n_u),
                                 );
                                 go_deeper!(0);
                                 depth += 1;
-                                sp = stack.add(depth as usize);
-                                (*sp).prefixdepth = (depth - 1) as u8;
+                                d = depth as usize;
+                                stack[d].prefixdepth = (depth - 1) as u8;
                                 byts = fbyts;
                                 idxs = fidxs;
-                                (*sp).arridx = 0;
+                                stack[d].arridx = 0;
 
                                 // Move the prefix to preword[] with the right case and make
                                 // find_keepcap_word() works.
-                                *tword.add(usize::from((*sp).twordlen)) = 0;
-                                characters::reovim_spell_make_case(
-                                    tword.add(usize::from((*sp).splitoff)),
-                                    preword.add(usize::from((*sp).prewordlen)),
+                                tword[usize::from(stack[d].twordlen)] = 0;
+                                let pre_off = usize::from(stack[d].prewordlen);
+                                characters::make_case_slice(
+                                    text_at(&tword, usize::from(stack[d].splitoff)),
+                                    &mut preword[pre_off..pre_off + MAXWLEN],
                                     flags,
                                 );
-                                (*sp).prewordlen = strlen(preword) as u8;
-                                (*sp).splitoff = (*sp).twordlen;
+                                stack[d].prewordlen = text_at(&preword, 0).len() as u8;
+                                stack[d].splitoff = stack[d].twordlen;
                             }
                             break 'again;
                         }
 
-                        if i32::from((*sp).curi) > len || at(byts, arridx) != 0 {
+                        if i32::from(stack[d].curi) > len || at(byts, arridx) != 0 {
                             // Past bytes in node and/or past NUL bytes.
-                            record_state((*sp).state);
-                            (*sp).state = STATE_ENDNUL;
-                            (*sp).save_badflags = (*su).badflags as u8;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_ENDNUL;
+                            stack[d].save_badflags = su.badflags as u8;
                             break 'again;
                         }
 
                         // End of word in tree.
-                        (*sp).curi = (*sp).curi.wrapping_add(1); // eat one NUL byte
+                        stack[d].curi = stack[d].curi.wrapping_add(1); // eat one NUL byte
 
-                        let mut flags = *idxs.offset(arridx as isize);
+                        let mut flags = index_at(idxs, arridx as usize);
 
                         // Skip words with the NOSUGGEST flag.
                         if flags & WF_NOSUGGEST != 0 {
                             break 'again;
                         }
 
-                        let fend = fword.add(usize::from((*sp).fidx));
-                        let fword_ends = *fend == 0
+                        let fend_idx = usize::from(stack[d].fidx);
+                        let fend_byte = fword[fend_idx];
+                        let fword_ends = fend_byte == 0
                             || if soundfold {
-                                iswhite(*fend)
+                                iswhite(fend_byte)
                             } else {
-                                !iswordp(fend)
+                                !iswordp(text_at(fword, fend_idx))
                             };
-                        *tword.add(usize::from((*sp).twordlen)) = 0;
+                        tword[usize::from(stack[d].twordlen)] = 0;
 
-                        if (*sp).prefixdepth <= PFD_NOTSPECIAL
-                            && (*sp).flags & TSF_PREFIXOK == 0
-                            && !pbyts.is_null()
+                        if stack[d].prefixdepth <= PFD_NOTSPECIAL
+                            && stack[d].flags & TSF_PREFIXOK == 0
+                            && let Some((pbyts, _)) = ptrie
                         {
                             // There was a prefix before the word. Check that the prefix can
                             // be used with this word.
                             // Count the length of the NULs in the prefix. If there are none
                             // this must be the first try without a prefix.
-                            let mut n = (*stack.add(usize::from((*sp).prefixdepth))).arridx;
+                            let mut n = stack[usize::from(stack[d].prefixdepth)].arridx;
                             len = at(pbyts, n);
                             n += 1;
                             let mut c = 0;
@@ -494,11 +498,11 @@ unsafe fn trie_walk(
                                 c += 1;
                             }
                             if c > 0 {
-                                c = dictionary::reovim_spell_dictionary_prefix(
+                                c = dictionary::prefix(
                                     c,
                                     n,
                                     flags,
-                                    tword.add(usize::from((*sp).splitoff)),
+                                    text_at(&tword, usize::from(stack[d].splitoff)),
                                     slang,
                                     false,
                                 );
@@ -514,50 +518,52 @@ unsafe fn trie_walk(
                                 // Tricky: when checking for both prefix and compounding we
                                 // run into the prefix flag first. Remember that it's OK, so
                                 // that we accept the prefix when arriving at a compound flag.
-                                (*sp).flags |= TSF_PREFIXOK;
+                                stack[d].flags |= TSF_PREFIXOK;
                             }
                         }
 
                         // Check NEEDCOMPOUND: can't use word without compounding. Do try
                         // appending another compound word below.
-                        let mut goodword_ends = !((*sp).complen == (*sp).compsplit
+                        let mut goodword_ends = !(stack[d].complen == stack[d].compsplit
                             && fword_ends
                             && flags & WF_NEEDCOMP != 0);
 
-                        let mut p: *mut u8 = ptr::null_mut();
+                        let mut prev_char: Option<usize> = None;
                         let mut compound_ok = true;
-                        if (*sp).complen > (*sp).compsplit {
-                            if (*slang).sl_nobreak {
+                        if stack[d].complen > stack[d].compsplit {
+                            if slang.sl_nobreak {
                                 // There was a word before this word. When there was no
                                 // change in this word (it was correct) add the first word as
                                 // a suggestion. If this word was corrected too, we need to
                                 // check if a correct word follows.
-                                let flen = i32::from((*sp).fidx) - i32::from((*sp).splitfidx);
-                                if flen == i32::from((*sp).twordlen) - i32::from((*sp).splitoff)
-                                    && strn_equal(
-                                        fword.add(usize::from((*sp).splitfidx)),
-                                        tword.add(usize::from((*sp).splitoff)),
+                                let flen = i32::from(stack[d].fidx) - i32::from(stack[d].splitfidx);
+                                if flen
+                                    == i32::from(stack[d].twordlen) - i32::from(stack[d].splitoff)
+                                    && crate::spell_suggest_list::bytes_prefix_eq(
+                                        text_at(fword, usize::from(stack[d].splitfidx)),
+                                        text_at(&tword, usize::from(stack[d].splitoff)),
                                         flen as usize,
                                     )
                                 {
-                                    *preword.add(usize::from((*sp).prewordlen)) = 0;
+                                    let pre_off = usize::from(stack[d].prewordlen);
+                                    preword[pre_off] = 0;
                                     let newscore = suggest_score::wordcount_adj(
                                         slang,
-                                        (*sp).score,
-                                        preword.add(usize::from((*sp).prewordlen)),
-                                        (*sp).prewordlen > 0,
+                                        stack[d].score,
+                                        text_at(&preword, pre_off),
+                                        stack[d].prewordlen > 0,
                                     );
                                     // Add the suggestion if the score isn't too bad.
-                                    if newscore <= (*su).maxscore {
+                                    if newscore <= su.maxscore {
                                         suggest_list::add(
                                             su,
-                                            ptr::addr_of_mut!((*su).ga),
-                                            preword,
-                                            i32::from((*sp).splitfidx) - repextra,
+                                            SugTarget::Main,
+                                            text_at(&preword, 0),
+                                            i32::from(stack[d].splitfidx) - repextra,
                                             newscore,
                                             0,
                                             false,
-                                            (*lp).sallang,
+                                            lp.lp_sallang,
                                             false,
                                         );
                                     }
@@ -567,46 +573,46 @@ unsafe fn trie_walk(
                                 // There was a compound word before this word. If this word
                                 // does not support compounding then give up (splitting is
                                 // tried for the word without compound flag).
-                                let wlen = i32::from((*sp).twordlen) - i32::from((*sp).splitoff);
-                                if (flags as u32 >> 24) == 0 || wlen < (*slang).sl_compminlen {
+                                let split_off = usize::from(stack[d].splitoff);
+                                let wlen =
+                                    i32::from(stack[d].twordlen) - i32::from(stack[d].splitoff);
+                                if (flags as u32 >> 24) == 0 || wlen < slang.sl_compminlen {
                                     break 'again;
                                 }
                                 // For multi-byte chars check character length against
                                 // COMPOUNDMIN.
-                                if (*slang).sl_compminlen > 0
-                                    && mb_charlen(tword.add(usize::from((*sp).splitoff)))
-                                        < (*slang).sl_compminlen
+                                if slang.sl_compminlen > 0
+                                    && mb_charlen(text_at(&tword, split_off)) < slang.sl_compminlen
                                 {
                                     break 'again;
                                 }
 
-                                *compflags.add(usize::from((*sp).complen)) =
-                                    (flags as u32 >> 24) as u8;
-                                *compflags.add(usize::from((*sp).complen) + 1) = 0;
-                                let dst = preword.add(usize::from((*sp).prewordlen));
-                                ptr::copy_nonoverlapping(
-                                    tword.add(usize::from((*sp).splitoff)),
-                                    dst,
-                                    wlen as usize,
-                                );
-                                *dst.add(wlen as usize) = 0;
+                                let clen = usize::from(stack[d].complen);
+                                compflags[clen] = (flags as u32 >> 24) as u8;
+                                compflags[clen + 1] = 0;
+                                let pre_off = usize::from(stack[d].prewordlen);
+                                let wlen_u = wlen as usize;
+                                preword[pre_off..pre_off + wlen_u]
+                                    .copy_from_slice(&tword[split_off..split_off + wlen_u]);
+                                preword[pre_off + wlen_u] = 0;
 
-                                // Verify CHECKCOMPOUNDPATTERN  rules.
-                                if dictionary::reovim_spell_dictionary_compound_pattern(
-                                    preword,
-                                    i32::from((*sp).prewordlen),
-                                    ptr::addr_of_mut!((*slang).sl_comppat),
+                                // Verify CHECKCOMPOUNDPATTERN rules.
+                                let preword_bytes = text_at(&preword, 0);
+                                if dictionary::matches_compound_pattern(
+                                    preword_bytes,
+                                    pre_off,
+                                    &slang.sl_comppat,
                                 ) {
                                     compound_ok = false;
                                 }
 
                                 if compound_ok {
-                                    p = last_word(preword);
+                                    let lw = last_word(preword_bytes);
                                     if fword_ends
-                                        && !dictionary::reovim_spell_dictionary_compound(
+                                        && !dictionary::can_compound(
                                             slang,
-                                            p,
-                                            compflags.add(usize::from((*sp).compsplit)),
+                                            lw,
+                                            text_at(&compflags, usize::from(stack[d].compsplit)),
                                         )
                                     {
                                         // Compound is not allowed. But it may still be
@@ -615,50 +621,66 @@ unsafe fn trie_walk(
                                     }
                                 }
 
-                                // Get pointer to last char of previous word.
-                                p = ptr_back(preword, preword.add(usize::from((*sp).prewordlen)));
+                                // Get offset of last char of previous word.
+                                prev_char = Some(previous_start(&preword, pre_off));
                             }
                         }
 
                         // Form the word with proper case in preword.
                         // If there is a word from a previous split, append.
                         // For the soundfold tree don't change the case, simply append.
-                        let tsplit = tword.add(usize::from((*sp).splitoff));
-                        let pword = preword.add(usize::from((*sp).prewordlen));
+                        let split_off = usize::from(stack[d].splitoff);
+                        let pre_off = usize::from(stack[d].prewordlen);
                         if soundfold {
-                            ptr::copy_nonoverlapping(tsplit, pword, strlen(tsplit) + 1);
+                            let src = text_at(&tword, split_off);
+                            preword[pre_off..pre_off + src.len()].copy_from_slice(src);
+                            preword[pre_off + src.len()] = 0;
                         } else if flags & WF_KEEPCAP != 0 {
                             // Must find the word in the keep-case tree.
-                            suggest_sound::find_keepcap_word(slang, tsplit, pword);
+                            suggest_sound::find_keepcap_word(
+                                slang,
+                                text_at(&tword, split_off),
+                                &mut preword[pre_off..],
+                            );
                         } else {
                             // Include badflags: If the badword is onecap or allcap use that
                             // for the goodword too. But if the badword is allcap and it's
                             // only one char long use onecap.
-                            let mut c = (*su).badflags;
-                            if c & WF_ALLCAP != 0 && (*su).badlen == utfc_ptr2len((*su).badptr) {
+                            let mut c = su.badflags;
+                            if c & WF_ALLCAP != 0
+                                && !su.badline.is_empty()
+                                && su.badlen == utfc_ptr2len(su.badline_bytes()) as i32
+                            {
                                 c = WF_ONECAP;
                             }
                             c |= flags;
 
                             // When appending a compound word after a word character don't
                             // use Onecap.
-                            if !p.is_null() && iswordp_nmw(p) {
+                            if let Some(prev) = prev_char
+                                && iswordp_nmw(text_at(&preword, prev))
+                            {
                                 c &= !WF_ONECAP;
                             }
-                            characters::reovim_spell_make_case(tsplit, pword, c);
+                            characters::make_case_slice(
+                                text_at(&tword, split_off),
+                                &mut preword[pre_off..pre_off + MAXWLEN],
+                                c,
+                            );
                         }
 
                         if !soundfold {
                             // Don't use a banned word. It may appear again as a good word,
                             // thus remember it.
                             if flags & WF_BANNED != 0 {
-                                suggest_list::add_banned(su, pword);
+                                su.add_banned_bytes(text_at(&preword, pre_off));
                                 break 'again;
                             }
-                            if ((*sp).complen == (*sp).compsplit && was_banned(pword))
-                                || was_banned(preword)
+                            if (stack[d].complen == stack[d].compsplit
+                                && su.is_banned_bytes(text_at(&preword, pre_off)))
+                                || su.is_banned_bytes(text_at(&preword, 0))
                             {
-                                if (*slang).sl_compprog.is_null() {
+                                if slang.sl_compprog.is_none() {
                                     break 'again;
                                 }
                                 // the word so far was banned but we may try compounding
@@ -670,7 +692,7 @@ unsafe fn trie_walk(
                         if !soundfold {
                             // soundfold words don't have flags
                             if flags & WF_REGION != 0
-                                && ((flags as u32 >> 16) & (*lp).region as u32) == 0
+                                && ((flags as u32 >> 16) & lp.lp_region as u32) == 0
                             {
                                 newscore += SCORE_REGION;
                             }
@@ -679,28 +701,37 @@ unsafe fn trie_walk(
                             }
 
                             if !characters::valid_case(
-                                (*su).badflags,
-                                characters::reovim_spell_caps(pword, ptr::null()),
+                                su.badflags,
+                                characters::caps_slice(text_at(&preword, pre_off)),
                             ) {
                                 newscore += SCORE_ICASE;
                             }
                         }
 
                         // TODO(vim): how about splitting in the soundfold tree?
-                        if fword_ends && goodword_ends && (*sp).fidx >= (*sp).fidxtry && compound_ok
+                        if fword_ends
+                            && goodword_ends
+                            && stack[d].fidx >= stack[d].fidxtry
+                            && compound_ok
                         {
                             // The badword also ends: add suggestions.
                             if soundfold {
                                 // For soundfolded words we need to find the original words,
                                 // the edit distance and then add them.
-                                suggest_sound::add_sound_suggest(su, preword, (*sp).score, lp);
-                            } else if (*sp).fidx > 0 {
+                                suggest_sound::add_sound_suggest(
+                                    su,
+                                    text_at(&preword, 0),
+                                    stack[d].score,
+                                    lp,
+                                );
+                            } else if stack[d].fidx > 0 {
                                 // Give a penalty when changing non-word char to word char,
                                 // e.g., "thes," -> "these".
-                                p = ptr_back(fword, fword.add(usize::from((*sp).fidx)));
-                                if !iswordp(p) && *preword != 0 {
-                                    p = ptr_back(preword, preword.add(strlen(preword)));
-                                    if iswordp(p) {
+                                let prev_f = previous_start(fword, usize::from(stack[d].fidx));
+                                if !iswordp(text_at(fword, prev_f)) && preword[0] != 0 {
+                                    let pre_len = text_at(&preword, 0).len();
+                                    let prev_p = previous_start(&preword, pre_len);
+                                    if iswordp(text_at(&preword, prev_p)) {
                                         newscore += SCORE_NONWORD;
                                     }
                                 }
@@ -708,45 +739,45 @@ unsafe fn trie_walk(
                                 // Give a bonus to words seen before.
                                 let score = suggest_score::wordcount_adj(
                                     slang,
-                                    (*sp).score + newscore,
-                                    pword,
-                                    (*sp).prewordlen > 0,
+                                    stack[d].score + newscore,
+                                    text_at(&preword, pre_off),
+                                    stack[d].prewordlen > 0,
                                 );
 
                                 // Add the suggestion if the score isn't too bad.
-                                if score <= (*su).maxscore {
+                                if score <= su.maxscore {
                                     suggest_list::add(
                                         su,
-                                        ptr::addr_of_mut!((*su).ga),
-                                        preword,
-                                        i32::from((*sp).fidx) - repextra,
+                                        SugTarget::Main,
+                                        text_at(&preword, 0),
+                                        i32::from(stack[d].fidx) - repextra,
                                         score,
                                         0,
                                         false,
-                                        (*lp).sallang,
+                                        lp.lp_sallang,
                                         false,
                                     );
 
-                                    if (*su).badflags & WF_MIXCAP != 0 {
+                                    if su.badflags & WF_MIXCAP != 0 {
                                         // We really don't know if the word should be upper
                                         // or lower case, add both.
-                                        let c = characters::reovim_spell_caps(preword, ptr::null());
+                                        let c = characters::caps_slice(text_at(&preword, 0));
                                         if c == 0 || c == WF_ALLCAP {
-                                            characters::reovim_spell_make_case(
-                                                tsplit,
-                                                pword,
+                                            characters::make_case_slice(
+                                                text_at(&tword, split_off),
+                                                &mut preword[pre_off..pre_off + MAXWLEN],
                                                 if c == 0 { WF_ALLCAP } else { 0 },
                                             );
 
                                             suggest_list::add(
                                                 su,
-                                                ptr::addr_of_mut!((*su).ga),
-                                                preword,
-                                                i32::from((*sp).fidx) - repextra,
+                                                SugTarget::Main,
+                                                text_at(&preword, 0),
+                                                i32::from(stack[d].fidx) - repextra,
                                                 score + SCORE_ICASE,
                                                 0,
                                                 false,
-                                                (*lp).sallang,
+                                                lp.lp_sallang,
                                                 false,
                                             );
                                         }
@@ -756,9 +787,9 @@ unsafe fn trie_walk(
                         }
 
                         // Try word split and/or compounding.
-                        if ((*sp).fidx >= (*sp).fidxtry || fword_ends)
+                        if (stack[d].fidx >= stack[d].fidxtry || fword_ends)
                             // Don't split in the middle of a character
-                            && (*sp).tcharlen == 0
+                            && stack[d].tcharlen == 0
                         {
                             // If past the end of the bad word don't try a split. Otherwise
                             // try changing the next word. E.g., find suggestions for "the
@@ -766,7 +797,7 @@ unsafe fn trie_walk(
                             // split.
                             // TODO(vim): word split for soundfold words
                             let try_split =
-                                i32::from((*sp).fidx) - repextra < (*su).badlen && !soundfold;
+                                i32::from(stack[d].fidx) - repextra < su.badlen && !soundfold;
 
                             // Get here in several situations:
                             // 1. The word in the tree ends:
@@ -781,45 +812,49 @@ unsafe fn trie_walk(
                             // 3. The badword and the word in the tree end. It may still be
                             //    possible to compound another (short) word.
                             let mut try_compound = false;
-                            let wlen = i32::from((*sp).twordlen) - i32::from((*sp).splitoff);
+                            let wlen = i32::from(stack[d].twordlen) - i32::from(stack[d].splitoff);
                             if !soundfold
-                                && !(*slang).sl_nocompoundsugs
-                                && !(*slang).sl_compprog.is_null()
+                                && !slang.sl_nocompoundsugs
+                                && slang.sl_compprog.is_some()
                                 && (flags as u32 >> 24) != 0
-                                && wlen >= (*slang).sl_compminlen
-                                && ((*slang).sl_compminlen == 0
-                                    || mb_charlen(tsplit) >= (*slang).sl_compminlen)
-                                && ((*slang).sl_compsylmax < MAXWLEN as i32
-                                    || i32::from((*sp).complen) + 1 - i32::from((*sp).compsplit)
-                                        < (*slang).sl_compmax)
+                                && wlen >= slang.sl_compminlen
+                                && (slang.sl_compminlen == 0
+                                    || mb_charlen(text_at(&tword, split_off))
+                                        >= slang.sl_compminlen)
+                                && (slang.sl_compsylmax < MAXWLEN as i32
+                                    || i32::from(stack[d].complen) + 1
+                                        - i32::from(stack[d].compsplit)
+                                        < slang.sl_compmax)
                                 && suggest_score::can_be_compound(
-                                    sp.cast(),
+                                    &stack[d],
                                     slang,
-                                    compflags,
+                                    &mut compflags,
                                     (flags as u32 >> 24) as i32,
                                 )
                             {
                                 try_compound = true;
-                                *compflags.add(usize::from((*sp).complen)) =
-                                    (flags as u32 >> 24) as u8;
-                                *compflags.add(usize::from((*sp).complen) + 1) = 0;
+                                let clen = usize::from(stack[d].complen);
+                                compflags[clen] = (flags as u32 >> 24) as u8;
+                                compflags[clen + 1] = 0;
                             }
 
                             // For NOBREAK we never try splitting, it won't make any word
                             // valid.
-                            if (*slang).sl_nobreak && !(*slang).sl_nocompoundsugs {
+                            if slang.sl_nobreak && !slang.sl_nocompoundsugs {
                                 try_compound = true;
-                            } else if !fword_ends && try_compound && (*sp).flags & TSF_DIDSPLIT == 0
+                            } else if !fword_ends
+                                && try_compound
+                                && stack[d].flags & TSF_DIDSPLIT == 0
                             {
                                 // If we could add a compound word, and it's also possible to
                                 // split at this point, do the split first and set
                                 // TSF_DIDSPLIT to avoid doing it again.
                                 try_compound = false;
-                                (*sp).flags |= TSF_DIDSPLIT;
-                                (*sp).curi = (*sp).curi.wrapping_sub(1); // do the same NUL again
-                                *compflags.add(usize::from((*sp).complen)) = 0;
+                                stack[d].flags |= TSF_DIDSPLIT;
+                                stack[d].curi = stack[d].curi.wrapping_sub(1); // do the same NUL again
+                                compflags[usize::from(stack[d].complen)] = 0;
                             } else {
-                                (*sp).flags &= !TSF_DIDSPLIT;
+                                stack[d].flags &= !TSF_DIDSPLIT;
                             }
 
                             if try_split || try_compound {
@@ -827,110 +862,114 @@ unsafe fn trie_walk(
                                     // If we're going to split need to check that the words
                                     // so far are valid for compounding. If there is only one
                                     // word it must not have the NEEDCOMPOUND flag.
-                                    if (*sp).complen == (*sp).compsplit && flags & WF_NEEDCOMP != 0
+                                    if stack[d].complen == stack[d].compsplit
+                                        && flags & WF_NEEDCOMP != 0
                                     {
                                         break 'again;
                                     }
-                                    p = last_word(preword);
-                                    if (*sp).complen > (*sp).compsplit
-                                        && !dictionary::reovim_spell_dictionary_compound(
+                                    let lw = last_word(text_at(&preword, 0));
+                                    if stack[d].complen > stack[d].compsplit
+                                        && !dictionary::can_compound(
                                             slang,
-                                            p,
-                                            compflags.add(usize::from((*sp).compsplit)),
+                                            lw,
+                                            text_at(&compflags, usize::from(stack[d].compsplit)),
                                         )
                                     {
                                         break 'again;
                                     }
 
-                                    if (*slang).sl_nosplitsugs {
+                                    if slang.sl_nosplitsugs {
                                         newscore += SCORE_SPLIT_NO;
                                     } else {
                                         newscore += SCORE_SPLIT;
                                     }
 
                                     // Give a bonus to words seen before.
-                                    newscore =
-                                        suggest_score::wordcount_adj(slang, newscore, pword, true);
+                                    newscore = suggest_score::wordcount_adj(
+                                        slang,
+                                        newscore,
+                                        text_at(&preword, pre_off),
+                                        true,
+                                    );
                                 }
 
                                 if try_deeper!(newscore) {
                                     go_deeper!(newscore);
                                     // Save things to be restored at STATE_SPLITUNDO.
-                                    (*sp).save_badflags = (*su).badflags as u8;
-                                    record_state((*sp).state);
-                                    (*sp).state = STATE_SPLITUNDO;
+                                    stack[d].save_badflags = su.badflags as u8;
+                                    record_state(stack[d].state);
+                                    stack[d].state = STATE_SPLITUNDO;
 
                                     depth += 1;
-                                    sp = stack.add(depth as usize);
+                                    d = depth as usize;
 
                                     // Append a space to preword when splitting.
                                     if !try_compound && !fword_ends {
-                                        let end = preword.add(strlen(preword));
-                                        *end = b' ';
-                                        *end.add(1) = 0;
+                                        let end = text_at(&preword, 0).len();
+                                        preword[end] = b' ';
+                                        preword[end + 1] = 0;
                                     }
-                                    (*sp).prewordlen = strlen(preword) as u8;
-                                    (*sp).splitoff = (*sp).twordlen;
-                                    (*sp).splitfidx = (*sp).fidx;
+                                    stack[d].prewordlen = text_at(&preword, 0).len() as u8;
+                                    stack[d].splitoff = stack[d].twordlen;
+                                    stack[d].splitfidx = stack[d].fidx;
 
                                     // If the badword has a non-word character at this
                                     // position skip it. That means replacing the non-word
                                     // character with a space. Always skip a character when
                                     // the word ends. But only when the good word can end.
-                                    let fcur = fword.add(usize::from((*sp).fidx));
-                                    if ((!try_compound && !iswordp_nmw(fcur)) || fword_ends)
-                                        && *fcur != 0
+                                    let fcur_idx = usize::from(stack[d].fidx);
+                                    if ((!try_compound && !iswordp_nmw(text_at(fword, fcur_idx)))
+                                        || fword_ends)
+                                        && fword[fcur_idx] != 0
                                         && goodword_ends
                                     {
-                                        let l = utfc_ptr2len(fcur);
+                                        let l = utfc_ptr2len(text_at(fword, fcur_idx));
                                         if fword_ends {
                                             // Copy the skipped character to preword.
-                                            ptr::copy(
-                                                fcur,
-                                                preword.add(usize::from((*sp).prewordlen)),
-                                                l as usize,
-                                            );
-                                            (*sp).prewordlen =
-                                                (i32::from((*sp).prewordlen) + l) as u8;
-                                            *preword.add(usize::from((*sp).prewordlen)) = 0;
+                                            let dst = usize::from(stack[d].prewordlen);
+                                            preword[dst..dst + l]
+                                                .copy_from_slice(&fword[fcur_idx..fcur_idx + l]);
+                                            stack[d].prewordlen = (dst + l) as u8;
+                                            preword[dst + l] = 0;
                                         } else {
-                                            (*sp).score -= SCORE_SPLIT - SCORE_SUBST;
+                                            stack[d].score -= SCORE_SPLIT - SCORE_SUBST;
                                         }
-                                        (*sp).fidx = (i32::from((*sp).fidx) + l) as u8;
+                                        stack[d].fidx = (fcur_idx + l) as u8;
                                     }
 
                                     // When compounding include compound flag in compflags[]
                                     // (already set above). When splitting we may start
                                     // compounding over again.
                                     if try_compound {
-                                        (*sp).complen = (*sp).complen.wrapping_add(1);
+                                        stack[d].complen = stack[d].complen.wrapping_add(1);
                                     } else {
-                                        (*sp).compsplit = (*sp).complen;
+                                        stack[d].compsplit = stack[d].complen;
                                     }
-                                    (*sp).prefixdepth = PFD_NOPREFIX;
+                                    stack[d].prefixdepth = PFD_NOPREFIX;
 
                                     // set su->su_badflags to the caps type at this position
-                                    let badptr = (*su).badptr;
-                                    let n = characters::reovim_spell_nofold_length(
-                                        fword,
-                                        i32::from((*sp).fidx),
-                                        badptr,
-                                    ) as isize;
-                                    (*su).badflags = suggest_score::badword_captype(
-                                        badptr.offset(n),
-                                        badptr.offset((*su).badlen as isize),
+                                    let badline = su.badline_bytes();
+                                    let n_u = characters::nofold_length_bytes(
+                                        &fword[..usize::from(stack[d].fidx)],
+                                        badline,
+                                        arabic,
+                                    )
+                                    .min(badline.len());
+                                    su.badflags = suggest_score::badword_captype(
+                                        &badline[n_u..],
+                                        (su.badlen.max(0) as usize).saturating_sub(n_u),
                                     );
 
                                     // Restart at top of the tree.
-                                    (*sp).arridx = 0;
+                                    stack[d].arridx = 0;
 
                                     // If there are postponed prefixes, try these too.
-                                    if !pbyts.is_null() {
-                                        byts = pbyts;
-                                        idxs = pidxs;
-                                        (*sp).prefixdepth = PFD_PREFIXTREE;
-                                        record_state((*sp).state);
-                                        (*sp).state = STATE_NOPREFIX;
+                                    if let Some((pb, pi)) = ptrie {
+                                        byts = pb;
+                                        idxs = pi;
+                                        stack[d].prefixdepth = PFD_PREFIXTREE;
+                                        record_state(stack[d].state);
+                                        stack[d].state = STATE_NOPREFIX;
                                     }
                                 }
                             }
@@ -939,11 +978,11 @@ unsafe fn trie_walk(
 
                     STATE_SPLITUNDO => {
                         // Undo the changes done for word split or compound word.
-                        (*su).badflags = i32::from((*sp).save_badflags);
+                        su.badflags = i32::from(stack[d].save_badflags);
 
                         // Continue looking for NUL bytes.
-                        record_state((*sp).state);
-                        (*sp).state = STATE_START;
+                        record_state(stack[d].state);
+                        stack[d].state = STATE_START;
 
                         // In case we went into the prefix tree.
                         byts = fbyts;
@@ -952,15 +991,15 @@ unsafe fn trie_walk(
 
                     STATE_ENDNUL => {
                         // Past the NUL bytes in the node.
-                        (*su).badflags = i32::from((*sp).save_badflags);
-                        if *fword.add(usize::from((*sp).fidx)) == 0 && (*sp).tcharlen == 0 {
+                        su.badflags = i32::from(stack[d].save_badflags);
+                        if fword[usize::from(stack[d].fidx)] == 0 && stack[d].tcharlen == 0 {
                             // The badword ends, can't use STATE_PLAIN.
-                            record_state((*sp).state);
-                            (*sp).state = STATE_DEL;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_DEL;
                             break 'again;
                         }
-                        record_state((*sp).state);
-                        (*sp).state = STATE_PLAIN;
+                        record_state(stack[d].state);
+                        stack[d].state = STATE_PLAIN;
                         state = STATE_PLAIN;
                         continue 'again;
                     }
@@ -968,19 +1007,19 @@ unsafe fn trie_walk(
                     STATE_PLAIN => {
                         // Go over all possible bytes at this node, add each to tword[] and
                         // use child node. "ts_curi" is the index.
-                        let mut arridx = (*sp).arridx;
-                        if i32::from((*sp).curi) > at(byts, arridx) {
+                        let mut arridx = stack[d].arridx;
+                        if i32::from(stack[d].curi) > at(byts, arridx) {
                             // Done all bytes at this node, do next state. When still at
                             // already changed bytes skip the other tricks.
-                            record_state((*sp).state);
-                            (*sp).state = if (*sp).fidx >= (*sp).fidxtry {
+                            record_state(stack[d].state);
+                            stack[d].state = if stack[d].fidx >= stack[d].fidxtry {
                                 STATE_DEL
                             } else {
                                 STATE_FINAL
                             };
                         } else {
-                            arridx += i32::from((*sp).curi);
-                            (*sp).curi = (*sp).curi.wrapping_add(1);
+                            arridx += i32::from(stack[d].curi);
+                            stack[d].curi = stack[d].curi.wrapping_add(1);
                             let c = at(byts, arridx);
 
                             // Normal byte, go one level deeper. If it's not equal to the
@@ -988,97 +1027,102 @@ unsafe fn trie_walk(
                             // when the byte was already changed. And don't try when we just
                             // deleted this byte, accepting it is always cheaper than delete
                             // + substitute.
-                            let newscore = if c == i32::from(*fword.add(usize::from((*sp).fidx)))
-                                || ((*sp).tcharlen > 0 && (*sp).isdiff != DIFF_NONE)
+                            let newscore = if c == i32::from(fword[usize::from(stack[d].fidx)])
+                                || (stack[d].tcharlen > 0 && stack[d].isdiff != DIFF_NONE)
                             {
                                 0
                             } else {
                                 SCORE_SUBST
                             };
                             if (newscore == 0
-                                || ((*sp).fidx >= (*sp).fidxtry
-                                    && ((*sp).flags & TSF_DIDDEL == 0
-                                        || c != i32::from(*fword.add(usize::from((*sp).delidx))))))
+                                || (stack[d].fidx >= stack[d].fidxtry
+                                    && (stack[d].flags & TSF_DIDDEL == 0
+                                        || c != i32::from(fword[usize::from(stack[d].delidx)]))))
                                 && try_deeper!(newscore)
                             {
                                 go_deeper!(newscore);
                                 depth += 1;
-                                sp = stack.add(depth as usize);
-                                if *fword.add(usize::from((*sp).fidx)) != 0 {
-                                    (*sp).fidx = (*sp).fidx.wrapping_add(1);
+                                d = depth as usize;
+                                if fword[usize::from(stack[d].fidx)] != 0 {
+                                    stack[d].fidx = stack[d].fidx.wrapping_add(1);
                                 }
-                                *tword.add(usize::from((*sp).twordlen)) = c as u8;
-                                (*sp).twordlen = (*sp).twordlen.wrapping_add(1);
-                                (*sp).arridx = *idxs.offset(arridx as isize);
+                                tword[usize::from(stack[d].twordlen)] = c as u8;
+                                stack[d].twordlen = stack[d].twordlen.wrapping_add(1);
+                                stack[d].arridx = index_at(idxs, arridx as usize);
                                 if newscore == SCORE_SUBST {
-                                    (*sp).isdiff = DIFF_YES;
+                                    stack[d].isdiff = DIFF_YES;
                                 }
                                 // Multi-byte characters are a bit complicated to handle:
                                 // They differ when any of the bytes differ and then their
                                 // length may also differ.
-                                if (*sp).tcharlen == 0 {
+                                if stack[d].tcharlen == 0 {
                                     // First byte.
-                                    (*sp).tcharidx = 0;
-                                    (*sp).tcharlen = byte2len(c);
-                                    (*sp).fcharstart = (*sp).fidx.wrapping_sub(1);
-                                    (*sp).isdiff = if newscore != 0 { DIFF_YES } else { DIFF_NONE };
-                                } else if (*sp).isdiff == DIFF_INSERT && (*sp).fidx > 0 {
+                                    stack[d].tcharidx = 0;
+                                    stack[d].tcharlen = byte2len(c);
+                                    stack[d].fcharstart = stack[d].fidx.wrapping_sub(1);
+                                    stack[d].isdiff =
+                                        if newscore != 0 { DIFF_YES } else { DIFF_NONE };
+                                } else if stack[d].isdiff == DIFF_INSERT && stack[d].fidx > 0 {
                                     // When inserting trail bytes don't advance in the bad
                                     // word.
-                                    (*sp).fidx -= 1;
+                                    stack[d].fidx -= 1;
                                 }
-                                (*sp).tcharidx = (*sp).tcharidx.wrapping_add(1);
-                                if (*sp).tcharidx == (*sp).tcharlen {
+                                stack[d].tcharidx = stack[d].tcharidx.wrapping_add(1);
+                                if stack[d].tcharidx == stack[d].tcharlen {
                                     // Start of the character that was just completed.
-                                    let tchar = tword.offset(
-                                        isize::from((*sp).twordlen) - isize::from((*sp).tcharlen),
-                                    );
+                                    let tchar_idx = usize::from(stack[d].twordlen)
+                                        - usize::from(stack[d].tcharlen);
+                                    let tchar_slice =
+                                        &tword[tchar_idx..usize::from(stack[d].twordlen)];
                                     // Last byte of character.
-                                    if (*sp).isdiff == DIFF_YES {
+                                    if stack[d].isdiff == DIFF_YES {
                                         // Correct ts_fidx for the byte length of the
                                         // character (we didn't check that before).
-                                        let fchar = fword.add(usize::from((*sp).fcharstart));
-                                        (*sp).fidx = (i32::from((*sp).fcharstart)
-                                            + utfc_ptr2len(fchar))
-                                            as u8;
+                                        let fchar_idx = usize::from(stack[d].fcharstart);
+                                        let fchar_slice = text_at(fword, fchar_idx);
+                                        stack[d].fidx =
+                                            (fchar_idx + utfc_ptr2len(fchar_slice)) as u8;
 
                                         // For changing a composing character adjust the
                                         // score from SCORE_SUBST to SCORE_SUBCOMP.
-                                        if iscomposing(ptr2char(tchar))
-                                            && iscomposing(ptr2char(fchar))
+                                        if iscomposing(ptr2char(tchar_slice))
+                                            && iscomposing(ptr2char(fchar_slice))
                                         {
-                                            (*sp).score -= SCORE_SUBST - SCORE_SUBCOMP;
+                                            stack[d].score -= SCORE_SUBST - SCORE_SUBCOMP;
                                         } else if !soundfold
-                                            && (*slang).sl_has_map
+                                            && slang.sl_has_map
                                             && suggest_score::similar_chars(
                                                 slang,
-                                                ptr2char(tchar),
-                                                ptr2char(fchar),
+                                                ptr2char(tchar_slice),
+                                                ptr2char(fchar_slice),
                                             )
                                         {
                                             // For a similar character adjust score from
                                             // SCORE_SUBST to SCORE_SIMILAR.
-                                            (*sp).score -= SCORE_SUBST - SCORE_SIMILAR;
+                                            stack[d].score -= SCORE_SUBST - SCORE_SIMILAR;
                                         }
-                                    } else if (*sp).isdiff == DIFF_INSERT
-                                        && (*sp).twordlen > (*sp).tcharlen
+                                    } else if stack[d].isdiff == DIFF_INSERT
+                                        && stack[d].twordlen > stack[d].tcharlen
                                     {
-                                        let c = ptr2char(tchar);
+                                        let c = ptr2char(tchar_slice);
                                         if iscomposing(c) {
                                             // Inserting a composing char doesn't count that
                                             // much.
-                                            (*sp).score -= SCORE_INS - SCORE_INSCOMP;
-                                        } else if c == ptr2char(ptr_back(tword, tchar)) {
-                                            // If the previous character was the same, thus
-                                            // doubling a character, give a bonus to the
-                                            // score. Also for the soundfold tree (might seem
-                                            // illogical but does give better scores).
-                                            (*sp).score -= SCORE_INS - SCORE_INSDUP;
+                                            stack[d].score -= SCORE_INS - SCORE_INSCOMP;
+                                        } else {
+                                            let prev = previous_start(&tword, tchar_idx);
+                                            if c == ptr2char(&tword[prev..tchar_idx]) {
+                                                // If the previous character was the same, thus
+                                                // doubling a character, give a bonus to the
+                                                // score. Also for the soundfold tree (might seem
+                                                // illogical but does give better scores).
+                                                stack[d].score -= SCORE_INS - SCORE_INSDUP;
+                                            }
                                         }
                                     }
 
                                     // Starting a new char, reset the length.
-                                    (*sp).tcharlen = 0;
+                                    stack[d].tcharlen = 0;
                                 }
                             }
                         }
@@ -1087,43 +1131,46 @@ unsafe fn trie_walk(
                     STATE_DEL => {
                         // When past the first byte of a multi-byte char don't try
                         // delete/insert/swap a character.
-                        if (*sp).tcharlen > 0 {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_FINAL;
+                        if stack[d].tcharlen > 0 {
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_FINAL;
                             break 'again;
                         }
                         // Try skipping one character in the bad word (delete it).
-                        record_state((*sp).state);
-                        (*sp).state = STATE_INS_PREP;
-                        (*sp).curi = 1;
-                        let fcur = fword.add(usize::from((*sp).fidx));
-                        let newscore = if soundfold && (*sp).fidx == 0 && *fcur == b'*' {
+                        record_state(stack[d].state);
+                        stack[d].state = STATE_INS_PREP;
+                        stack[d].curi = 1;
+                        let fcur_idx = usize::from(stack[d].fidx);
+                        let fcur_byte = fword[fcur_idx];
+                        let newscore = if soundfold && stack[d].fidx == 0 && fcur_byte == b'*' {
                             // Deleting a vowel at the start of a word counts less, see
                             // soundalike_score().
                             2 * SCORE_DEL / 3
                         } else {
                             SCORE_DEL
                         };
-                        if *fcur != 0 && try_deeper!(newscore) {
+                        if fcur_byte != 0 && try_deeper!(newscore) {
                             go_deeper!(newscore);
                             depth += 1;
-                            let next = stack.add(depth as usize);
+                            let next = depth as usize;
 
                             // Remember what character we deleted, so that we can avoid
                             // inserting it again.
-                            (*next).flags |= TSF_DIDDEL;
-                            (*next).delidx = (*sp).fidx;
+                            stack[next].flags |= TSF_DIDDEL;
+                            stack[next].delidx = stack[d].fidx;
 
                             // Advance over the character in fword[]. Give a bonus to the
                             // score if the same character is following "nn" -> "n". It's a
                             // bit illogical for soundfold tree but it does give better
                             // results.
-                            let c = ptr2char(fcur);
-                            (*next).fidx = (i32::from((*next).fidx) + utfc_ptr2len(fcur)) as u8;
+                            let fcur_slice = text_at(fword, fcur_idx);
+                            let c = ptr2char(fcur_slice);
+                            stack[next].fidx =
+                                (usize::from(stack[next].fidx) + utfc_ptr2len(fcur_slice)) as u8;
                             if iscomposing(c) {
-                                (*next).score -= SCORE_DEL - SCORE_DELCOMP;
-                            } else if c == ptr2char(fword.add(usize::from((*next).fidx))) {
-                                (*next).score -= SCORE_DEL - SCORE_DELDUP;
+                                stack[next].score -= SCORE_DEL - SCORE_DELCOMP;
+                            } else if c == ptr2char(text_at(fword, usize::from(stack[next].fidx))) {
+                                stack[next].score -= SCORE_DEL - SCORE_DELDUP;
                             }
 
                             break 'again;
@@ -1133,40 +1180,40 @@ unsafe fn trie_walk(
                     }
 
                     STATE_INS_PREP => {
-                        if (*sp).flags & TSF_DIDDEL != 0 {
+                        if stack[d].flags & TSF_DIDDEL != 0 {
                             // If we just deleted a byte then inserting won't make sense, a
                             // substitute is always cheaper.
-                            record_state((*sp).state);
-                            (*sp).state = STATE_SWAP;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_SWAP;
                             break 'again;
                         }
 
                         // skip over NUL bytes
-                        let n = (*sp).arridx;
+                        let n = stack[d].arridx;
                         loop {
-                            if i32::from((*sp).curi) > at(byts, n) {
+                            if i32::from(stack[d].curi) > at(byts, n) {
                                 // Only NUL bytes at this node, go to next state.
-                                record_state((*sp).state);
-                                (*sp).state = STATE_SWAP;
+                                record_state(stack[d].state);
+                                stack[d].state = STATE_SWAP;
                                 break;
                             }
-                            if at(byts, n + i32::from((*sp).curi)) != 0 {
+                            if at(byts, n + i32::from(stack[d].curi)) != 0 {
                                 // Found a byte to insert.
-                                record_state((*sp).state);
-                                (*sp).state = STATE_INS;
+                                record_state(stack[d].state);
+                                stack[d].state = STATE_INS;
                                 break;
                             }
-                            (*sp).curi = (*sp).curi.wrapping_add(1);
+                            stack[d].curi = stack[d].curi.wrapping_add(1);
                         }
                     }
 
                     STATE_INS => {
                         // Insert one byte. Repeat this for each possible byte at this node.
-                        let mut n = (*sp).arridx;
-                        if i32::from((*sp).curi) > at(byts, n) {
+                        let mut n = stack[d].arridx;
+                        if i32::from(stack[d].curi) > at(byts, n) {
                             // Done all bytes at this node, go to next state.
-                            record_state((*sp).state);
-                            (*sp).state = STATE_SWAP;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_SWAP;
                             break 'again;
                         }
 
@@ -1174,47 +1221,50 @@ unsafe fn trie_walk(
                         // - Skip NUL bytes.
                         // - Skip the byte if it's equal to the byte in the word, accepting
                         //   that byte is always better.
-                        n += i32::from((*sp).curi);
-                        (*sp).curi = (*sp).curi.wrapping_add(1);
+                        n += i32::from(stack[d].curi);
+                        stack[d].curi = stack[d].curi.wrapping_add(1);
 
                         // break out, if we would be accessing byts buffer out of bounds
-                        if byts == (*slang).sl_fbyts && n >= (*slang).sl_fbyts_len {
-                            *got_int_ptr = true;
+                        if ptr::eq(byts.as_ptr(), slang.sl_ftrie.byts_ptr())
+                            && n >= slang.sl_ftrie.len()
+                        {
+                            reovim_base::editor_globals::set_got_int(true);
                             break 'again;
                         }
                         let c = at(byts, n);
-                        let newscore = if soundfold && (*sp).twordlen == 0 && c == i32::from(b'*') {
-                            // Inserting a vowel at the start of a word counts less, see
-                            // soundalike_score().
-                            2 * SCORE_INS / 3
-                        } else {
-                            SCORE_INS
-                        };
-                        if c != i32::from(*fword.add(usize::from((*sp).fidx)))
+                        let newscore =
+                            if soundfold && stack[d].twordlen == 0 && c == i32::from(b'*') {
+                                // Inserting a vowel at the start of a word counts less, see
+                                // soundalike_score().
+                                2 * SCORE_INS / 3
+                            } else {
+                                SCORE_INS
+                            };
+                        if c != i32::from(fword[usize::from(stack[d].fidx)])
                             && try_deeper!(newscore)
                         {
                             go_deeper!(newscore);
                             depth += 1;
-                            sp = stack.add(depth as usize);
-                            *tword.add(usize::from((*sp).twordlen)) = c as u8;
-                            (*sp).twordlen = (*sp).twordlen.wrapping_add(1);
-                            (*sp).arridx = *idxs.offset(n as isize);
+                            d = depth as usize;
+                            tword[usize::from(stack[d].twordlen)] = c as u8;
+                            stack[d].twordlen = stack[d].twordlen.wrapping_add(1);
+                            stack[d].arridx = index_at(idxs, n as usize);
                             let fl = byte2len(c);
                             if fl > 1 {
                                 // There are following bytes for the same character. We must
                                 // find all bytes before trying delete/insert/swap/etc.
-                                (*sp).tcharlen = fl;
-                                (*sp).tcharidx = 1;
-                                (*sp).isdiff = DIFF_INSERT;
+                                stack[d].tcharlen = fl;
+                                stack[d].tcharidx = 1;
+                                stack[d].isdiff = DIFF_INSERT;
                             }
                             // If the previous character was the same, thus doubling a
                             // character, give a bonus to the score. Also for soundfold
                             // words (illogical but does give a better score).
                             if fl == 1
-                                && (*sp).twordlen >= 2
-                                && i32::from(*tword.add(usize::from((*sp).twordlen) - 2)) == c
+                                && stack[d].twordlen >= 2
+                                && i32::from(tword[usize::from(stack[d].twordlen) - 2]) == c
                             {
-                                (*sp).score -= SCORE_INS - SCORE_INSDUP;
+                                stack[d].score -= SCORE_INS - SCORE_INSDUP;
                             }
                         }
                     }
@@ -1223,72 +1273,72 @@ unsafe fn trie_walk(
                         // Swap two bytes in the bad word: "12" -> "21".
                         // We change "fword" here, it's changed back afterwards at
                         // STATE_UNSWAP.
-                        let p = fword.add(usize::from((*sp).fidx));
-                        if *p == 0 {
+                        let p = usize::from(stack[d].fidx);
+                        if fword[p] == 0 {
                             // End of word, can't swap or replace.
-                            record_state((*sp).state);
-                            (*sp).state = STATE_FINAL;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_FINAL;
                             break 'again;
                         }
 
                         // Don't swap if the first character is not a word character.
                         // SWAP3 etc. also don't make sense then.
-                        if !soundfold && !iswordp(p) {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_REP_INI;
+                        if !soundfold && !iswordp(text_at(fword, p)) {
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_REP_INI;
                             break 'again;
                         }
 
-                        let n = utf_ptr2len(p);
-                        let c = ptr2char(p);
-                        let pn = p.offset(n as isize);
-                        let c2 = if *pn == 0 {
+                        let n = utf_ptr2len(text_at(fword, p));
+                        let c = ptr2char(text_at(fword, p));
+                        let pn = p + n;
+                        let c2 = if fword[pn] == 0 {
                             0
-                        } else if !soundfold && !iswordp(pn) {
+                        } else if !soundfold && !iswordp(text_at(fword, pn)) {
                             c // don't swap non-word char
                         } else {
-                            ptr2char(pn)
+                            ptr2char(text_at(fword, pn))
                         };
 
                         // When the second character is NUL we can't swap.
                         if c2 == 0 {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_REP_INI;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_REP_INI;
                             break 'again;
                         }
 
                         // When characters are identical, swap won't do anything.
                         // Also get here if the second char is not a word character.
                         if c == c2 {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_SWAP3;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_SWAP3;
                             break 'again;
                         }
                         if try_deeper!(SCORE_SWAP) {
                             go_deeper!(SCORE_SWAP);
-                            record_state((*sp).state);
-                            (*sp).state = STATE_UNSWAP;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_UNSWAP;
                             depth += 1;
-                            let fl = text_unicode::reovim_text_charlen(c2);
-                            ptr::copy(pn, p, fl as usize);
-                            unicode::reovim_utf_char2bytes(c, p.offset(fl as isize));
-                            (*stack.add(depth as usize)).fidxtry =
-                                (i32::from((*sp).fidx) + n + fl) as u8;
+                            let fl = text_unicode::reovim_text_charlen(c2) as usize;
+                            fword.copy_within(pn..pn + fl, p);
+                            unicode::char2bytes_slice(c, &mut fword[p + fl..]);
+                            stack[depth as usize].fidxtry = (p + n + fl) as u8;
                         } else {
                             // If this swap doesn't work then SWAP3 won't either.
-                            record_state((*sp).state);
-                            (*sp).state = STATE_REP_INI;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_REP_INI;
                         }
                     }
 
                     STATE_UNSWAP => {
                         // Undo the STATE_SWAP swap: "21" -> "12".
-                        let p = fword.add(usize::from((*sp).fidx));
-                        let n = utfc_ptr2len(p);
-                        let pn = p.offset(n as isize);
-                        let c = ptr2char(pn);
-                        ptr::copy(p, p.offset(utfc_ptr2len(pn) as isize), n as usize);
-                        unicode::reovim_utf_char2bytes(c, p);
+                        let p = usize::from(stack[d].fidx);
+                        let n = utfc_ptr2len(text_at(fword, p));
+                        let pn = p + n;
+                        let c = ptr2char(text_at(fword, pn));
+                        let pn_len = utfc_ptr2len(text_at(fword, pn));
+                        fword.copy_within(p..p + n, p + pn_len);
+                        unicode::char2bytes_slice(c, &mut fword[p..]);
 
                         state = STATE_SWAP3;
                         continue 'again;
@@ -1297,16 +1347,16 @@ unsafe fn trie_walk(
                     STATE_SWAP3 => {
                         // Swap two bytes, skipping one: "123" -> "321". We change "fword"
                         // here, it's changed back afterwards at STATE_UNSWAP3.
-                        let p = fword.add(usize::from((*sp).fidx));
-                        let n = utf_ptr2len(p);
-                        let c = ptr2char(p);
-                        let fl = utf_ptr2len(p.offset(n as isize));
-                        let c2 = ptr2char(p.offset(n as isize));
-                        let p3 = p.offset((n + fl) as isize);
-                        let c3 = if !soundfold && !iswordp(p3) {
+                        let p = usize::from(stack[d].fidx);
+                        let n = utf_ptr2len(text_at(fword, p));
+                        let c = ptr2char(text_at(fword, p));
+                        let fl = utf_ptr2len(text_at(fword, p + n));
+                        let c2 = ptr2char(text_at(fword, p + n));
+                        let p3 = p + n + fl;
+                        let c3 = if !soundfold && !iswordp(text_at(fword, p3)) {
                             c // don't swap non-word char
                         } else {
-                            ptr2char(p3)
+                            ptr2char(text_at(fword, p3))
                         };
 
                         // When characters are identical: "121" then SWAP3 result is
@@ -1316,45 +1366,43 @@ unsafe fn trie_walk(
                         // Also get here when the third character is not a word character.
                         // Second character may any char: "a.b" -> "b.a"
                         if c == c3 || c3 == 0 {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_REP_INI;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_REP_INI;
                             break 'again;
                         }
                         if try_deeper!(SCORE_SWAP3) {
                             go_deeper!(SCORE_SWAP3);
-                            record_state((*sp).state);
-                            (*sp).state = STATE_UNSWAP3;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_UNSWAP3;
                             depth += 1;
-                            let tl = text_unicode::reovim_text_charlen(c3);
-                            ptr::copy(p3, p, tl as usize);
-                            unicode::reovim_utf_char2bytes(c2, p.offset(tl as isize));
-                            unicode::reovim_utf_char2bytes(c, p.offset((fl + tl) as isize));
-                            (*stack.add(depth as usize)).fidxtry =
-                                (i32::from((*sp).fidx) + n + fl + tl) as u8;
+                            let tl = text_unicode::reovim_text_charlen(c3) as usize;
+                            fword.copy_within(p3..p3 + tl, p);
+                            unicode::char2bytes_slice(c2, &mut fword[p + tl..]);
+                            unicode::char2bytes_slice(c, &mut fword[p + fl + tl..]);
+                            stack[depth as usize].fidxtry = (p + n + fl + tl) as u8;
                         } else {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_REP_INI;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_REP_INI;
                         }
                     }
 
                     STATE_UNSWAP3 => {
                         // Undo STATE_SWAP3: "321" -> "123"
-                        let mut p = fword.add(usize::from((*sp).fidx));
-                        let mut n = utfc_ptr2len(p);
-                        let c2 = ptr2char(p.offset(n as isize));
-                        let mut fl = utfc_ptr2len(p.offset(n as isize));
-                        let mut c = ptr2char(p.offset((n + fl) as isize));
-                        let tl = utfc_ptr2len(p.offset((n + fl) as isize));
-                        ptr::copy(p, p.offset((fl + tl) as isize), n as usize);
-                        unicode::reovim_utf_char2bytes(c, p);
-                        unicode::reovim_utf_char2bytes(c2, p.offset(tl as isize));
-                        p = p.offset(tl as isize);
+                        let p = usize::from(stack[d].fidx);
+                        let mut n = utfc_ptr2len(text_at(fword, p));
+                        let c2 = ptr2char(text_at(fword, p + n));
+                        let mut fl = utfc_ptr2len(text_at(fword, p + n));
+                        let mut c = ptr2char(text_at(fword, p + n + fl));
+                        let tl = utfc_ptr2len(text_at(fword, p + n + fl));
+                        fword.copy_within(p..p + n, p + fl + tl);
+                        unicode::char2bytes_slice(c, &mut fword[p..]);
+                        unicode::char2bytes_slice(c2, &mut fword[p + tl..]);
 
-                        if !soundfold && !iswordp(p) {
+                        if !soundfold && !iswordp(text_at(fword, p + tl)) {
                             // Middle char is not a word char, skip the rotate. First and
                             // third char were already checked at swap and swap3.
-                            record_state((*sp).state);
-                            (*sp).state = STATE_REP_INI;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_REP_INI;
                             break 'again;
                         }
 
@@ -1362,65 +1410,61 @@ unsafe fn trie_walk(
                         // here, it's changed back afterwards at STATE_UNROT3L.
                         if try_deeper!(SCORE_SWAP3) {
                             go_deeper!(SCORE_SWAP3);
-                            record_state((*sp).state);
-                            (*sp).state = STATE_UNROT3L;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_UNROT3L;
                             depth += 1;
-                            p = fword.add(usize::from((*sp).fidx));
-                            n = utf_ptr2len(p);
-                            c = ptr2char(p);
-                            fl = utf_ptr2len(p.offset(n as isize));
-                            fl += utf_ptr2len(p.offset((n + fl) as isize));
-                            ptr::copy(p.offset(n as isize), p, fl as usize);
-                            unicode::reovim_utf_char2bytes(c, p.offset(fl as isize));
-                            (*stack.add(depth as usize)).fidxtry =
-                                (i32::from((*sp).fidx) + n + fl) as u8;
+                            n = utf_ptr2len(text_at(fword, p));
+                            c = ptr2char(text_at(fword, p));
+                            fl = utf_ptr2len(text_at(fword, p + n));
+                            fl += utf_ptr2len(text_at(fword, p + n + fl));
+                            fword.copy_within(p + n..p + n + fl, p);
+                            unicode::char2bytes_slice(c, &mut fword[p + fl..]);
+                            stack[depth as usize].fidxtry = (p + n + fl) as u8;
                         } else {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_REP_INI;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_REP_INI;
                         }
                     }
 
                     STATE_UNROT3L => {
                         // Undo ROT3L: "231" -> "123"
-                        let mut p = fword.add(usize::from((*sp).fidx));
-                        let mut n = utfc_ptr2len(p);
-                        n += utfc_ptr2len(p.offset(n as isize));
-                        let mut c = ptr2char(p.offset(n as isize));
-                        let mut tl = utfc_ptr2len(p.offset(n as isize));
-                        ptr::copy(p, p.offset(tl as isize), n as usize);
-                        unicode::reovim_utf_char2bytes(c, p);
+                        let p = usize::from(stack[d].fidx);
+                        let mut n = utfc_ptr2len(text_at(fword, p));
+                        n += utfc_ptr2len(text_at(fword, p + n));
+                        let mut c = ptr2char(text_at(fword, p + n));
+                        let mut tl = utfc_ptr2len(text_at(fword, p + n));
+                        fword.copy_within(p..p + n, p + tl);
+                        unicode::char2bytes_slice(c, &mut fword[p..]);
 
                         // Rotate three bytes right: "123" -> "312". We change "fword" here,
                         // it's changed back afterwards at STATE_UNROT3R.
                         if try_deeper!(SCORE_SWAP3) {
                             go_deeper!(SCORE_SWAP3);
-                            record_state((*sp).state);
-                            (*sp).state = STATE_UNROT3R;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_UNROT3R;
                             depth += 1;
-                            p = fword.add(usize::from((*sp).fidx));
-                            n = utf_ptr2len(p);
-                            n += utf_ptr2len(p.offset(n as isize));
-                            c = ptr2char(p.offset(n as isize));
-                            tl = utf_ptr2len(p.offset(n as isize));
-                            ptr::copy(p, p.offset(tl as isize), n as usize);
-                            unicode::reovim_utf_char2bytes(c, p);
-                            (*stack.add(depth as usize)).fidxtry =
-                                (i32::from((*sp).fidx) + n + tl) as u8;
+                            n = utf_ptr2len(text_at(fword, p));
+                            n += utf_ptr2len(text_at(fword, p + n));
+                            c = ptr2char(text_at(fword, p + n));
+                            tl = utf_ptr2len(text_at(fword, p + n));
+                            fword.copy_within(p..p + n, p + tl);
+                            unicode::char2bytes_slice(c, &mut fword[p..]);
+                            stack[depth as usize].fidxtry = (p + n + tl) as u8;
                         } else {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_REP_INI;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_REP_INI;
                         }
                     }
 
                     STATE_UNROT3R => {
                         // Undo ROT3R: "312" -> "123"
-                        let p = fword.add(usize::from((*sp).fidx));
-                        let c = ptr2char(p);
-                        let tl = utfc_ptr2len(p);
-                        let mut n = utfc_ptr2len(p.offset(tl as isize));
-                        n += utfc_ptr2len(p.offset((tl + n) as isize));
-                        ptr::copy(p.offset(tl as isize), p, n as usize);
-                        unicode::reovim_utf_char2bytes(c, p.offset(n as isize));
+                        let p = usize::from(stack[d].fidx);
+                        let c = ptr2char(text_at(fword, p));
+                        let tl = utfc_ptr2len(text_at(fword, p));
+                        let mut n = utfc_ptr2len(text_at(fword, p + tl));
+                        n += utfc_ptr2len(text_at(fword, p + tl + n));
+                        fword.copy_within(p + tl..p + tl + n, p);
+                        unicode::char2bytes_slice(c, &mut fword[p + n..]);
 
                         state = STATE_REP_INI;
                         continue 'again;
@@ -1432,32 +1476,32 @@ unsafe fn trie_walk(
                         // - there are no REP items and we are not in the soundfold trie
                         // - the score is going to be too high anyway
                         // - already applied a REP item or swapped here
-                        if ((*lp).replang.is_null() && !soundfold)
-                            || (*sp).score + SCORE_REP >= (*su).maxscore
-                            || (*sp).fidx < (*sp).fidxtry
+                        if (replang.is_none() && !soundfold)
+                            || stack[d].score + SCORE_REP >= su.maxscore
+                            || stack[d].fidx < stack[d].fidxtry
                         {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_FINAL;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_FINAL;
                             break 'again;
                         }
 
                         // Use the first byte to quickly find the first entry that may
                         // match. If the index is -1 there is none.
-                        let first = usize::from(*fword.add(usize::from((*sp).fidx)));
-                        (*sp).curi = if soundfold {
-                            (*slang).sl_repsal_first[first]
+                        let first = usize::from(fword[usize::from(stack[d].fidx)]);
+                        stack[d].curi = if soundfold {
+                            slang.sl_repsal_first[first]
                         } else {
-                            (*(*lp).replang).sl_rep_first[first]
+                            replang.expect("checked above").sl_rep_first[first]
                         };
 
-                        if (*sp).curi < 0 {
-                            record_state((*sp).state);
-                            (*sp).state = STATE_FINAL;
+                        if stack[d].curi < 0 {
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_FINAL;
                             break 'again;
                         }
 
-                        record_state((*sp).state);
-                        (*sp).state = STATE_REP;
+                        record_state(stack[d].state);
+                        stack[d].state = STATE_REP;
                         state = STATE_REP;
                         continue 'again;
                     }
@@ -1465,82 +1509,80 @@ unsafe fn trie_walk(
                     STATE_REP => {
                         // Try matching with REP items from the .aff file. For each match
                         // replace the characters and check if the resulting word is valid.
-                        let p = fword.add(usize::from((*sp).fidx));
+                        let p = usize::from(stack[d].fidx);
 
-                        let gap: *const GArray = if soundfold {
-                            ptr::addr_of!((*slang).sl_repsal)
+                        let reps = if soundfold {
+                            slang.sl_repsal.as_slice()
                         } else {
-                            ptr::addr_of!((*(*lp).replang).sl_rep)
+                            replang.map_or(&[][..], |r| r.sl_rep.as_slice())
                         };
-                        while i32::from((*sp).curi) < (*gap).len {
-                            let ftp = (*gap).data.cast::<FromTo>().offset((*sp).curi as isize);
-                            (*sp).curi = (*sp).curi.wrapping_add(1);
-                            let from = (*ftp).ft_from;
-                            let to = (*ftp).ft_to;
-                            if *from != *p {
+                        let rep_len = reps.len() as i32;
+                        while i32::from(stack[d].curi) < rep_len {
+                            let ftp = &reps[stack[d].curi as usize];
+                            stack[d].curi = stack[d].curi.wrapping_add(1);
+                            let from_bytes = ftp.from.as_slice();
+                            let to_bytes = ftp.to.as_slice();
+                            if from_bytes.first().copied().unwrap_or(0) != fword[p] {
                                 // past possible matching entries
-                                (*sp).curi = (*gap).len as i16;
+                                stack[d].curi = rep_len as i16;
                                 break;
                             }
-                            if strn_equal(from, p, strlen(from)) && try_deeper!(SCORE_REP) {
+                            let p_len = text_at(fword, p).len();
+                            let fl = from_bytes.len();
+                            let tl = to_bytes.len();
+                            if text_at(fword, p).starts_with(from_bytes)
+                                && p + p_len - fl + tl < fword.len()
+                                && try_deeper!(SCORE_REP)
+                            {
                                 go_deeper!(SCORE_REP);
                                 // Need to undo this afterwards.
-                                record_state((*sp).state);
-                                (*sp).state = STATE_REP_UNDO;
+                                record_state(stack[d].state);
+                                stack[d].state = STATE_REP_UNDO;
 
                                 // Change the "from" to the "to" string.
                                 depth += 1;
-                                let fl = strlen(from);
-                                let tl = strlen(to);
-                                if fl != tl {
-                                    ptr::copy(p.add(fl), p.add(tl), strlen(p.add(fl)) + 1);
-                                    repextra += tl as i32 - fl as i32;
-                                }
-                                ptr::copy(to, p, tl);
-                                let next = stack.add(depth as usize);
-                                (*next).fidxtry = (usize::from((*sp).fidx) + tl) as u8;
-                                (*next).tcharlen = 0;
+                                repextra +=
+                                    replace_cstr_prefix_in_place(&mut fword[p..], fl, to_bytes);
+                                let next = depth as usize;
+                                stack[next].fidxtry = (p + tl) as u8;
+                                stack[next].tcharlen = 0;
                                 break;
                             }
                         }
 
-                        if i32::from((*sp).curi) >= (*gap).len && (*sp).state == STATE_REP {
+                        if i32::from(stack[d].curi) >= rep_len && stack[d].state == STATE_REP {
                             // No (more) matches.
-                            record_state((*sp).state);
-                            (*sp).state = STATE_FINAL;
+                            record_state(stack[d].state);
+                            stack[d].state = STATE_FINAL;
                         }
                     }
 
                     STATE_REP_UNDO => {
                         // Undo a REP replacement and continue with the next one.
-                        let gap: *const GArray = if soundfold {
-                            ptr::addr_of!((*slang).sl_repsal)
+                        let reps = if soundfold {
+                            slang.sl_repsal.as_slice()
                         } else {
-                            ptr::addr_of!((*(*lp).replang).sl_rep)
+                            replang.map_or(&[][..], |r| r.sl_rep.as_slice())
                         };
-                        let ftp = (*gap).data.cast::<FromTo>().offset((*sp).curi as isize - 1);
-                        let from = (*ftp).ft_from;
-                        let fl = strlen(from);
-                        let tl = strlen((*ftp).ft_to);
-                        let p = fword.add(usize::from((*sp).fidx));
-                        if fl != tl {
-                            ptr::copy(p.add(tl), p.add(fl), strlen(p.add(tl)) + 1);
-                            repextra -= tl as i32 - fl as i32;
-                        }
-                        ptr::copy(from, p, fl);
-                        record_state((*sp).state);
-                        (*sp).state = STATE_REP;
+                        let ftp = &reps[(stack[d].curi as isize - 1) as usize];
+                        let from_bytes = ftp.from.as_slice();
+                        let tl = ftp.to.len();
+                        let p = usize::from(stack[d].fidx);
+                        repextra += replace_cstr_prefix_in_place(&mut fword[p..], tl, from_bytes);
+                        record_state(stack[d].state);
+                        stack[d].state = STATE_REP;
                     }
 
                     _ => {
                         // Did all possible states at this level, go up one level.
                         depth -= 1;
 
-                        if depth >= 0 && (*stack.add(depth as usize)).prefixdepth == PFD_PREFIXTREE
-                        {
+                        if depth >= 0 && stack[depth as usize].prefixdepth == PFD_PREFIXTREE {
                             // Continue in or go back to the prefix tree.
-                            byts = pbyts;
-                            idxs = pidxs;
+                            if let Some((pb, pi)) = ptrie {
+                                byts = pb;
+                                idxs = pi;
+                            }
                         }
 
                         // Don't check for CTRL-C too often, it takes time.
@@ -1548,8 +1590,8 @@ unsafe fn trie_walk(
                         if breakcheckcount == 0 {
                             os_breakcheck();
                             breakcheckcount = 1000;
-                            if spell_suggest_timeout > 0 && profile_passed_limit(time_limit) {
-                                *got_int_ptr = true;
+                            if deadline.is_some_and(|deadline| Instant::now() > deadline) {
+                                reovim_base::editor_globals::set_got_int(true);
                             }
                         }
                     }
@@ -1561,53 +1603,25 @@ unsafe fn trie_walk(
 }
 
 /// Dispatch the trie walk either plain or with `SUGGEST_PROFILE` instrumentation.
-pub unsafe fn walk(
-    su: *mut SugInfo,
-    lp: *mut LangP,
-    fword: *mut u8,
+pub(crate) fn walk(
+    su: &mut SugInfo,
+    lp: &Language,
+    fword: &mut [u8; MAXWLEN],
     soundfold: bool,
     profiled: bool,
 ) {
-    unsafe {
-        if profiled {
-            reovim_spell_sugwalk_profiled(su, lp, fword, soundfold);
+    if profiled {
+        let mut profile = SuggestProfile::new();
+        trie_walk(su, lp, fword, soundfold, |state| profile.store(state));
+        // Losing optional diagnostic output must not interrupt spelling suggestions.
+        let _ = profile.report(if soundfold {
+            "soundalike"
         } else {
-            reovim_spell_sugwalk(su, lp, fword, soundfold);
-        }
-    }
-}
-
-/// # Safety
-/// `su` is the live suggestion search record, `lp` a language of the current window and
-/// `fword` a writable NUL-terminated buffer of MAXWLEN bytes.
-pub unsafe extern "C-unwind" fn reovim_spell_sugwalk(
-    su: *mut SugInfo,
-    lp: *mut LangP,
-    fword: *mut u8,
-    soundfold: bool,
-) {
-    unsafe { trie_walk(su, lp, fword, soundfold, |_| {}) }
-}
-
-/// Instrument the same state transitions as SUGGEST_PROFILE in the native walk.
-/// The ordinary walk specializes its callback to a no-op.
-///
-/// # Safety
-/// The pointers must satisfy the same requirements as [`reovim_spell_sugwalk`].
-pub unsafe extern "C-unwind" fn reovim_spell_sugwalk_profiled(
-    su: *mut SugInfo,
-    lp: *mut LangP,
-    fword: *mut u8,
-    soundfold: bool,
-) {
-    let mut profile = SuggestProfile::new();
-    unsafe { trie_walk(su, lp, fword, soundfold, |state| profile.store(state)) };
-    // Losing optional diagnostic output must not interrupt spelling suggestions.
-    let _ = profile.report(if soundfold {
-        "soundalike"
+            "try_change"
+        });
     } else {
-        "try_change"
-    });
+        trie_walk(su, lp, fword, soundfold, |_| {});
+    }
 }
 
 struct SuggestProfile {
@@ -1646,5 +1660,60 @@ impl SuggestProfile {
             writeln!(out, "{i}: {:10.6} ({count})", time.as_secs_f64())?;
         }
         out.flush()
+    }
+}
+
+#[cfg(test)]
+mod spell_suggest_walk_safe_tests {
+    use super::{last_word_offset, replace_cstr_prefix_in_place, skip_whitespace_len, utf_ptr2len};
+
+    #[test]
+    fn utf_ptr2len_clamps_truncated_sequences_at_slice_end() {
+        assert_eq!(utf_ptr2len(b""), 0);
+        assert_eq!(utf_ptr2len(b"\0abc"), 0);
+        assert_eq!(utf_ptr2len(b"a"), 1);
+        assert_eq!(utf_ptr2len("ä".as_bytes()), 2);
+        // Truncated 2-byte / 3-byte lead sequences cut at NUL must return 1, matching C.
+        assert_eq!(utf_ptr2len(&[0xc3]), 1);
+        assert_eq!(utf_ptr2len(&[0xe2, 0x82]), 1);
+        assert_eq!(utf_ptr2len(&[0xf0, 0x9f, 0x98]), 1);
+    }
+
+    #[test]
+    fn skip_whitespace_and_last_word_offset_handle_spaces_and_tabs() {
+        assert_eq!(skip_whitespace_len(b" \t abc"), 3);
+        assert_eq!(skip_whitespace_len(b"abc"), 0);
+        assert_eq!(skip_whitespace_len(b""), 0);
+
+        assert_eq!(last_word_offset(b"one two\tthree"), 8);
+        assert_eq!(last_word_offset(b"single"), 0);
+        assert_eq!(last_word_offset(b"trailing "), 9);
+        assert_eq!(last_word_offset(b""), 0);
+
+        // Grow, shrink, and roundtrip undo in a NUL-terminated buffer.
+        let mut buf = [0u8; 16];
+        buf[..6].copy_from_slice(b"phone\0");
+        assert_eq!(replace_cstr_prefix_in_place(&mut buf, 2, b"f"), -1);
+        assert_eq!(&buf[..5], b"fone\0");
+        assert_eq!(replace_cstr_prefix_in_place(&mut buf, 1, b"ph"), 1);
+        assert_eq!(&buf[..6], b"phone\0");
+        assert_eq!(replace_cstr_prefix_in_place(&mut buf, 2, b"gh"), 0);
+        assert_eq!(&buf[..6], b"ghone\0");
+    }
+}
+
+#[cfg(test)]
+mod deadline_tests {
+    use super::*;
+
+    #[test]
+    fn only_a_positive_timeout_limits_the_walk() {
+        let start = Instant::now();
+        assert_eq!(walk_deadline(start, 0), None);
+        assert_eq!(walk_deadline(start, -1), None);
+        assert_eq!(
+            walk_deadline(start, 5000),
+            Some(start + Duration::from_secs(5))
+        );
     }
 }

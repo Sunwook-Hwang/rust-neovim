@@ -1,88 +1,84 @@
-//! Lua binary codec argument and Native allocation ownership control.
+//! Pure Safe Rust Lua Base64 codec bindings (`vim.base64`).
 use super::*;
 use crate::codec;
-use crate::ffi::luajit::{luaL_argerror, luaL_error, luaL_register};
+use crate::lua::stack::{LuaStack, SafeLuaFn};
 
-unsafe fn source(state: *mut State, length: *mut usize) -> *const u8 {
-    unsafe {
-        if lua_gettop(state) < 1 {
-            luaL_error(state, c"Expected 1 argument".as_ptr().cast());
-        }
-        if lua_type(state, 1) != STRING {
-            luaL_argerror(state, 1, c"expected string".as_ptr().cast());
-        }
-        lua_tolstring(state, 1, length)
+// Always inlined: it raises errors, and a frame of its own is one more to unwind.
+#[inline(always)]
+fn source<'a>(lua: &'a LuaStack<'_>) -> &'a [u8] {
+    if lua.get_top() < 1 {
+        lua.raise_error("Expected 1 argument");
     }
-}
-unsafe fn reovim_lua_base64_encode(state: *mut State) -> i32 {
-    unsafe {
-        let mut length = 0;
-        let bytes = source(state, &mut length);
-        let encoded = codec::reovim_base64_encode(bytes, length);
-        debug_assert!(!encoded.is_null());
-        // The codec already determines the padded output length. Avoid Lua's
-        // NUL scan; the Base64 alphabet cannot contain embedded NUL bytes.
-        lua_pushlstring(state, encoded, length.div_ceil(3) * 4);
-        codec::free(encoded.cast());
-        1
+    if lua.type_at(1) != STRING {
+        lua.arg_error(1, c"expected string");
     }
+    lua.bytes_at(1)
 }
-unsafe fn reovim_lua_base64_decode(state: *mut State) -> i32 {
-    unsafe {
-        let mut length = 0;
-        let bytes = source(state, &mut length);
-        let mut output_length = 0;
-        let decoded = codec::reovim_base64_decode(bytes, length, &mut output_length);
-        if decoded.is_null() {
-            return luaL_error(state, c"Invalid input".as_ptr().cast());
-        }
-        lua_pushlstring(state, decoded, output_length);
-        codec::free(decoded.cast());
-        1
+
+/// Pure Safe Rust padded Base64 output length for an input of `input_len` bytes.
+pub const fn base64_encoded_len(input_len: usize) -> usize {
+    codec::base64_encoded_len(input_len)
+}
+
+extern "C-unwind" fn reovim_lua_base64_encode(lua: LuaStack) -> i32 {
+    let bytes = source(&lua);
+    let out_len = base64_encoded_len(bytes.len());
+    let mut stack_buf = [0u8; 512];
+    if out_len <= stack_buf.len() {
+        let written = codec::base64_encode_into(bytes, &mut stack_buf[..out_len]);
+        lua.push_bytes(&stack_buf[..written]);
+    } else {
+        let mut heap_buf = vec![0u8; out_len];
+        let written = codec::base64_encode_into(bytes, &mut heap_buf);
+        lua.push_bytes(&heap_buf[..written]);
     }
+    1
 }
-unsafe fn reovim_lua_base64_open(state: *mut State, functions: *const c_void) -> i32 {
-    unsafe {
-        lua_createtable(state, 0, 0);
-        luaL_register(state, ptr::null(), functions);
-        1
+
+extern "C-unwind" fn reovim_lua_base64_decode(lua: LuaStack) -> i32 {
+    let bytes = source(&lua);
+    let Some(max_len) = codec::base64_decoded_len(bytes) else {
+        lua.raise_error("Invalid input");
+    };
+    let mut stack_buf = [0u8; 512];
+    if max_len <= stack_buf.len() {
+        let Some(written) = codec::base64_decode_into(bytes, &mut stack_buf[..max_len]) else {
+            lua.raise_error("Invalid input");
+        };
+        lua.push_bytes(&stack_buf[..written]);
+    } else {
+        let mut heap_buf = vec![0u8; max_len];
+        let Some(written) = codec::base64_decode_into(bytes, &mut heap_buf) else {
+            lua.raise_error("Invalid input");
+        };
+        lua.push_bytes(&heap_buf[..written]);
     }
+    1
 }
 
-#[repr(C)]
-struct LuaLReg {
-    name: *const core::ffi::c_char,
-    func: Option<unsafe extern "C-unwind" fn(*mut State) -> i32>,
+const BASE64_FUNCTIONS: &[(&core::ffi::CStr, SafeLuaFn)] = &[
+    (c"encode", reovim_lua_base64_encode),
+    (c"decode", reovim_lua_base64_decode),
+];
+
+/// Registers the `vim.base64` module table on the Lua stack.
+pub extern "C-unwind" fn entry_luaopen_base64(lua: LuaStack) -> i32 {
+    lua.create_table(0, BASE64_FUNCTIONS.len() as i32);
+    lua.register_fns(BASE64_FUNCTIONS);
+    1
 }
 
-struct SyncRegs([LuaLReg; 3]);
-unsafe impl Sync for SyncRegs {}
+#[cfg(test)]
+mod base64_safe_tests {
+    use super::base64_encoded_len;
 
-unsafe extern "C-unwind" fn nlua_base64_encode_entry(state: *mut State) -> i32 {
-    unsafe { reovim_lua_base64_encode(state) }
-}
-
-unsafe extern "C-unwind" fn nlua_base64_decode_entry(state: *mut State) -> i32 {
-    unsafe { reovim_lua_base64_decode(state) }
-}
-
-static BASE64_FUNCTIONS: SyncRegs = SyncRegs([
-    LuaLReg {
-        name: c"encode".as_ptr(),
-        func: Some(nlua_base64_encode_entry),
-    },
-    LuaLReg {
-        name: c"decode".as_ptr(),
-        func: Some(nlua_base64_decode_entry),
-    },
-    LuaLReg {
-        name: ptr::null(),
-        func: None,
-    },
-]);
-
-/// # Safety
-/// Retains Neovim's `luaopen_base64` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_luaopen_base64(state: *mut State) -> i32 {
-    unsafe { reovim_lua_base64_open(state, BASE64_FUNCTIONS.0.as_ptr().cast()) }
+    #[test]
+    fn base64_encoded_len_matches_rfc4648_padding() {
+        assert_eq!(base64_encoded_len(0), 0);
+        assert_eq!(base64_encoded_len(1), 4);
+        assert_eq!(base64_encoded_len(2), 4);
+        assert_eq!(base64_encoded_len(3), 4);
+        assert_eq!(base64_encoded_len(4), 8);
+        assert_eq!(base64_encoded_len(6), 8);
+    }
 }

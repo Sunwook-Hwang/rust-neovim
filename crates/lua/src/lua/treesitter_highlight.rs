@@ -5,32 +5,18 @@
 //! while falling back cleanly to the Lua path for custom predicates/directives, conceal,
 //! url, `#offset!`, or monkey-patched APIs.
 
-use super::{State, TsMeta, check_udata, reovim_ts_query_check};
-use crate::allocation::xfree;
-use crate::ffi::{
-    luajit::{
-        lua_checkstack, lua_createtable, lua_getfield, lua_newuserdata, lua_pushboolean,
-        lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil, lua_pushnumber,
-        lua_pushvalue, lua_rawgeti, lua_rawseti, lua_setfield, lua_setmetatable, lua_settop,
-        lua_toboolean, lua_tointeger, lua_tonumber, lua_type, luaL_checkudata, luaL_newmetatable,
-    },
-    treesitter::{
-        Node, Point, PredicateStep, QueryMatch, Range, ts_node_child_with_descendant,
-        ts_node_end_byte, ts_node_end_point, ts_node_is_null, ts_node_named_child,
-        ts_node_named_child_count, ts_node_parent, ts_node_start_byte, ts_node_start_point,
-        ts_node_type, ts_query_capture_count, ts_query_capture_name_for_id, ts_query_cursor_delete,
-        ts_query_cursor_exec, ts_query_cursor_new, ts_query_cursor_next_capture,
-        ts_query_cursor_next_match, ts_query_cursor_remove_match, ts_query_cursor_set_match_limit,
-        ts_query_cursor_set_point_range, ts_query_pattern_count, ts_query_predicates_for_pattern,
-        ts_query_string_value_for_id, ts_tree_included_ranges, ts_tree_root_node,
-    },
+use super::{
+    BoundTsCursor, LiveCapture, LiveNode, OwnedTsCursor, with_query, with_query_rc,
+    with_tree_rc_opt,
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem::{MaybeUninit, size_of},
-    ptr,
-};
-use std::collections::HashMap;
+use crate::ffi::treesitter::{Point, PredicateStep, Range};
+use crate::lua::stack::LuaStack;
+use crate::script::api_own::OwnedError;
+use core::{ffi::CStr, ops::RangeInclusive, ptr};
+use reovim_base::typed_refs::LiveBuffer;
+use std::collections::{BTreeMap, HashMap};
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 const PLAN_META: &CStr = c"reovim_ts_hl_plan";
 const CURSOR_META: &CStr = c"reovim_ts_hl_cursor";
@@ -101,18 +87,40 @@ struct TsHighlightPlan {
     patterns: Vec<PatternPlan>,
 }
 
+/// Where a redraw of one tree is. nvim takes the captures of the query one after the other over all rows
+/// that it draws (a *pass*) and lays each span once and whole, also those of the first capture behind the range
+/// that is drawn: it has read that one ahead. When rows were left out (a closed fold) and that capture is before
+/// the next range, a new pass starts, and lays the spans that reach over the gap again.
+///
+/// Rows from the cache are laid in the same way without the query, and `laid` says what a later row need not
+/// lay again.
 struct TsHighlightCursor {
-    cursor: *mut c_void,
+    /// Whether the query was asked in this redraw, or the cache in its place.
+    has_begun: bool,
+    /// None before the first miss of the cache and after a hit: a cursor never is behind what is laid.
+    cursor: Option<PooledTsCursor>,
+    /// The start of the last capture that `cursor` returned.
+    cursor_pos: Point,
+    /// The first capture that `cursor` returned in each row, from the current range on, ascending.
+    firsts: Vec<TsReadAhead>,
     tree_ranges: Vec<Range>,
     match_cache: HashMap<u32, bool>,
     scratch: Vec<u8>,
     rhs_scratch: Vec<u8>,
-    pending_row: u32,
-    pending_spans: Vec<CachedTsSpan>,
+    /// Rows from here on are fully described by `laid` plus what the cursor still returns.
+    complete_from: Point,
+    /// Spans laid in this pass that reach the current range or a later one, with a cursor in its order.
+    laid: Vec<CachedTsSpan>,
+    /// First and last row of every match over several rows whose predicates were evaluated and
+    /// that reaches the current range or a later one.
+    depends: Vec<(u32, u32)>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CachedTsSpan {
+    /// The row where its capture starts. A tree of several ranges can have a capture over some of them, which
+    /// has a span in each: they are laid together, before this row is drawn.
+    capture_row: i32,
     sr: i32,
     sc: i32,
     er: i32,
@@ -120,19 +128,33 @@ struct CachedTsSpan {
     hl_id: i32,
     priority: u16,
     spell: i8,
-    seq: u32,
 }
 
 impl CachedTsSpan {
+    /// Whether the span has text at or after the start of `row`.
     #[inline]
-    fn same_payload(&self, other: &Self) -> bool {
-        self.sr == other.sr
-            && self.sc == other.sc
-            && self.er == other.er
-            && self.ec == other.ec
-            && self.hl_id == other.hl_id
-            && self.priority == other.priority
-            && self.spell == other.spell
+    fn reaches_row(&self, row: i32) -> bool {
+        self.er > row || (self.er == row && (self.ec > 0 || self.sr == row))
+    }
+
+    /// Whether nvim has laid the span when it draws `row`, and the span has text there or behind it.
+    #[inline]
+    fn is_laid_for(&self, row: i32) -> bool {
+        self.capture_row <= row && self.reaches_row(row)
+    }
+
+    fn lay(&self, ns: u32, subtree_counter: u16) {
+        reovim_ui::api::extmark::add_ephemeral_ts_highlight(
+            ns,
+            self.sr,
+            self.sc,
+            self.er,
+            self.ec,
+            self.hl_id,
+            self.priority,
+            self.spell,
+            subtree_counter,
+        );
     }
 }
 
@@ -140,58 +162,181 @@ impl CachedTsSpan {
 struct TsHlCacheKey {
     buf: i32,
     ns: u32,
+    query_ptr: usize,
     plan_ptr: usize,
-    subtree_counter: u16,
+    /// Which tree of the query's language: see `tree_region_key`.
+    region: u64,
     on_spell: bool,
     base_priority: u16,
 }
 
+/// A capture and its spans, which nvim lays before the row of the capture is drawn.
+#[derive(Clone)]
+struct TsReadAhead {
+    start: Point,
+    spans: Vec<CachedTsSpan>,
+}
+
+struct CachedTsRow {
+    /// The spans that are laid for the row, whole, in the order that the query gave them: the last one of the
+    /// same priority is what shows.
+    spans: Vec<CachedTsSpan>,
+    /// The first capture behind this row, if there is one.
+    ahead: Option<TsReadAhead>,
+    /// Other rows whose text moves the start or the end of these spans, or decides about `ahead`.
+    other_rows: Vec<u32>,
+}
+
+/// What the query gives for rows of one tree. A cached row depends on three things, and each of them
+/// drops it when it changes:
+/// - The syntax of the whole tree: any node can belong to the match that colours the row, also one that
+///   the query does not capture. The parse that finds other syntax drops the rows of its tree
+///   (`drop_ts_hl_cache_tree`).
+/// - The text of the row, the text around the start and the end of its spans (`other_rows`), and the text that a
+///   predicate of one of its matches read (`depends`).
+/// - Which text the tree covers. An edit moves that with the text and nobody hears of it, so an edit
+///   next to the start or the end of a range (`regions`) drops every row.
 #[derive(Default)]
 struct TsHlBufCache {
-    rows: HashMap<u32, Vec<CachedTsSpan>>,
-    multiline: Vec<CachedTsSpan>,
-    next_seq: u32,
+    /// The text that the tree covers, in order.
+    regions: Vec<Range>,
+    /// At most `TS_HL_CACHE_MAX_ROWS`.
+    rows: BTreeMap<u32, CachedTsRow>,
+    /// Rows whose text decided, through a predicate, what other rows show.
+    depends: Vec<(u32, u32)>,
+}
+
+impl TsHlBufCache {
+    fn drop_rows(&mut self, changed: RangeInclusive<u32>) {
+        self.rows.retain(|row, cached| {
+            !changed.contains(row) && !cached.other_rows.iter().any(|row| changed.contains(row))
+        });
+    }
+
+    /// Whether the change of rows `first` to `last` can move where a range of the tree starts or ends.
+    fn covers_other_text(&self, first: u32, last: u32) -> bool {
+        let next = self.regions.partition_point(|r| r.end.row < first);
+        self.regions.get(next).is_some_and(|r| {
+            let whole_buffer = r.end.row == u32::MAX;
+            !whole_buffer && (r.end.row <= last || (first..=last).contains(&r.start.row))
+        })
+    }
+
+    /// Stores `spans`, everything the query gives for `rows`, in the order it gave them. `firsts`: its first
+    /// capture in each row.
+    fn record(
+        &mut self,
+        rows: core::ops::Range<i32>,
+        spans: &[CachedTsSpan],
+        firsts: &[TsReadAhead],
+        depends: &[(u32, u32)],
+    ) {
+        if self.rows.len() + rows.len() > TS_HL_CACHE_MAX_ROWS {
+            *self = Self {
+                regions: core::mem::take(&mut self.regions),
+                ..Self::default()
+            };
+        }
+        for depend in depends {
+            if !self.depends.contains(depend) {
+                self.depends.push(*depend);
+            }
+        }
+        for row in rows {
+            let spans: Vec<_> = spans
+                .iter()
+                .filter(|span| span.is_laid_for(row))
+                .copied()
+                .collect();
+            let row = row as u32;
+            let ahead = firsts
+                .get(firsts.partition_point(|first| first.start.row <= row))
+                .cloned();
+            let ahead_spans = ahead.iter().flat_map(|ahead| &ahead.spans);
+            let mut other_rows: Vec<u32> = spans
+                .iter()
+                .chain(ahead_spans)
+                .flat_map(|span| [span.sr as u32, span.er as u32])
+                .chain(ahead.iter().map(|ahead| ahead.start.row))
+                .filter(|&other| other != row)
+                .collect();
+            other_rows.sort_unstable();
+            other_rows.dedup();
+            let cached = CachedTsRow {
+                spans,
+                ahead,
+                other_rows,
+            };
+            self.rows.insert(row, cached);
+        }
+    }
 }
 
 const TS_HL_CACHE_MAX_ROWS: usize = 256;
+/// Trees with cached rows, over all buffers.
+const TS_HL_CACHE_MAX_TREES: usize = 1024;
 const TS_CURSOR_POOL_MAX: usize = 8;
 
 std::thread_local! {
-    static TS_CURSOR_POOL: std::cell::RefCell<Vec<*mut c_void>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TS_CURSOR_POOL: std::cell::RefCell<Vec<OwnedTsCursor>> = const { std::cell::RefCell::new(Vec::new()) };
     static TS_HL_CACHE: std::cell::RefCell<HashMap<TsHlCacheKey, TsHlBufCache>> = std::cell::RefCell::new(HashMap::new());
 }
 
-fn acquire_ts_cursor() -> *mut c_void {
-    TS_CURSOR_POOL.with(|pool| {
-        if let Some(c) = pool.borrow_mut().pop() {
-            return c;
-        }
-        // SAFETY: `ts_query_cursor_new` allocates a new cursor owned by caller.
-        unsafe { ts_query_cursor_new() }
-    })
+/// RAII guard for a pooled `BoundTsCursor` whose underlying `OwnedTsCursor` returns to `TS_CURSOR_POOL` on drop.
+struct PooledTsCursor(Option<BoundTsCursor>);
+
+impl PooledTsCursor {
+    fn acquire() -> Self {
+        let cursor = TS_CURSOR_POOL
+            .with(|pool| pool.borrow_mut().pop())
+            .or_else(OwnedTsCursor::new)
+            .expect("ts_query_cursor_new failed");
+        Self(Some(BoundTsCursor::from_cursor(cursor)))
+    }
+
+    fn cursor_mut(&mut self) -> &mut BoundTsCursor {
+        self.0.as_mut().expect("live PooledTsCursor")
+    }
 }
 
-fn release_ts_cursor(cursor: *mut c_void) {
-    if cursor.is_null() {
-        return;
-    }
-    let pushed = TS_CURSOR_POOL.with(|pool| {
-        let mut guard = pool.borrow_mut();
-        if guard.len() < TS_CURSOR_POOL_MAX {
-            guard.push(cursor);
-            true
-        } else {
-            false
+impl Drop for PooledTsCursor {
+    fn drop(&mut self) {
+        if let Some(bound) = self.0.take() {
+            let cursor = bound.into_cursor();
+            let _ = TS_CURSOR_POOL.try_with(|pool| {
+                let mut guard = pool.borrow_mut();
+                if guard.len() < TS_CURSOR_POOL_MAX {
+                    guard.push(cursor);
+                }
+            });
         }
+    }
+}
+
+/// Identity of a tree among the trees of one language in a buffer, stable while the tree covers the
+/// same text. Its position in the list of visible trees is not: scrolling renumbers the trees.
+/// Fits a Lua number exactly.
+fn tree_region_key(ranges: &[Range]) -> u64 {
+    let mut hasher = std::hash::DefaultHasher::new();
+    for range in ranges {
+        for point in [range.start, range.end] {
+            (point.row, point.column).hash(&mut hasher);
+        }
+    }
+    hasher.finish() & ((1 << 53) - 1)
+}
+
+/// Drops the rows of the tree that covers `ranges` of `buf`: a parse has just given it other syntax.
+pub(super) fn drop_ts_hl_cache_tree(buf: i32, ranges: &[Range]) {
+    let region = tree_region_key(ranges);
+    TS_HL_CACHE.with(|cache| {
+        cache
+            .borrow_mut()
+            .retain(|k, _| k.buf != buf || k.region != region);
     });
-    if !pushed {
-        // SAFETY: `cursor` was allocated by `ts_query_cursor_new` and is uniquely owned here.
-        unsafe {
-            ts_query_cursor_delete(cursor);
-        }
-    }
 }
 
+/// The text of rows `start_row` to `end_row` changed, or all text if `start_row` is negative.
 fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
     TS_HL_CACHE.with(|cache| {
         let mut map = cache.borrow_mut();
@@ -205,16 +350,14 @@ fn invalidate_ts_hl_cache_buf(buf: i32, start_row: i32, end_row: i32) {
             if k.buf != buf {
                 return true;
             }
-            let multi_hit = v
-                .multiline
+            let depend_hit = v
+                .depends
                 .iter()
-                .any(|s| s.sr <= er && (s.er > sr || (s.er == sr && s.ec > 0)));
-            if multi_hit {
+                .any(|&(first, last)| first as i32 <= er && last as i32 >= sr);
+            if depend_hit || v.covers_other_text(sr as u32, er as u32) {
                 return false;
             }
-            for r in sr..=er {
-                v.rows.remove(&(r as u32));
-            }
+            v.drop_rows(sr as u32..=er as u32);
             true
         });
     });
@@ -226,24 +369,82 @@ fn purge_ts_hl_cache_plan(plan_ptr: usize) {
     });
 }
 
+pub(super) fn purge_ts_hl_cache_query(query_ptr: usize) {
+    TS_HL_CACHE.with(|cache| {
+        cache.borrow_mut().retain(|k, _| k.query_ptr != query_ptr);
+    });
+}
+
 impl TsHighlightCursor {
     fn new() -> Self {
         Self {
-            cursor: ptr::null_mut(),
+            has_begun: false,
+            cursor: None,
+            cursor_pos: Point { row: 0, column: 0 },
+            firsts: Vec::new(),
             tree_ranges: Vec::new(),
             match_cache: HashMap::new(),
             scratch: Vec::new(),
             rhs_scratch: Vec::new(),
-            pending_row: u32::MAX,
-            pending_spans: Vec::new(),
+            complete_from: Point { row: 0, column: 0 },
+            laid: Vec::new(),
+            depends: Vec::new(),
         }
     }
 
-    fn close(&mut self) {
-        if !self.cursor.is_null() {
-            release_ts_cursor(self.cursor);
-            self.cursor = ptr::null_mut();
+    /// Moves on to a capture that starts at `start`.
+    fn reach(&mut self, start: Point) {
+        if pos_lt(self.cursor_pos, start) {
+            self.cursor_pos = start;
         }
+    }
+
+    /// Lays the spans of `cached`, the rows from `first_row` on, and of the capture behind them, without what is
+    /// laid already.
+    fn lay_cached(
+        &mut self,
+        first_row: i32,
+        cached: &[&CachedTsRow],
+        ns: u32,
+        subtree_counter: u16,
+    ) {
+        for (row, cached) in (first_row..).zip(cached) {
+            let mut before = LaidBefore::new(
+                self.laid
+                    .iter()
+                    .filter(|span| span.is_laid_for(row))
+                    .copied()
+                    .collect(),
+            );
+            for span in &cached.spans {
+                if !before.take(span) {
+                    span.lay(ns, subtree_counter);
+                    self.laid.push(*span);
+                }
+            }
+        }
+        for span in cached
+            .last()
+            .and_then(|row| row.ahead.as_ref())
+            .iter()
+            .flat_map(|ahead| &ahead.spans)
+        {
+            span.lay(ns, subtree_counter);
+            self.laid.push(*span);
+        }
+    }
+
+    /// Forgets the cursor and what it returned, but not what is laid.
+    fn drop_cursor(&mut self) {
+        self.cursor = None;
+        self.depends.clear();
+        self.firsts.clear();
+        self.match_cache.clear();
+    }
+
+    fn close(&mut self) {
+        self.cursor = None;
+        self.firsts = Vec::new();
         self.tree_ranges.clear();
         self.tree_ranges.shrink_to_fit();
         self.match_cache.clear();
@@ -252,14 +453,56 @@ impl TsHighlightCursor {
         self.scratch.shrink_to_fit();
         self.rhs_scratch.clear();
         self.rhs_scratch.shrink_to_fit();
-        self.pending_row = u32::MAX;
-        self.pending_spans.clear();
+        self.laid.clear();
+        self.laid.shrink_to_fit();
+        self.depends.clear();
+        self.depends.shrink_to_fit();
     }
 }
 
 impl Drop for TsHighlightCursor {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+/// The cursor returned a capture that starts at `start`. True if it is the first one of its row.
+fn meet(firsts: &mut Vec<TsReadAhead>, start: Point) -> bool {
+    let is_first = firsts.last().is_none_or(|last| last.start.row < start.row);
+    if is_first {
+        firsts.push(TsReadAhead {
+            start,
+            spans: Vec::new(),
+        });
+    }
+    is_first
+}
+
+/// Spans that are laid already, in the order of the query, and are not to be laid again.
+#[derive(Default)]
+struct LaidBefore {
+    spans: Vec<CachedTsSpan>,
+    num_taken: usize,
+}
+
+impl LaidBefore {
+    fn new(spans: Vec<CachedTsSpan>) -> Self {
+        Self {
+            spans,
+            num_taken: 0,
+        }
+    }
+
+    /// Takes one span that equals `span`. False if there is none. The query gives the spans in the same order
+    /// again, so the first one that is left is the one.
+    fn take(&mut self, span: &CachedTsSpan) -> bool {
+        let left = &mut self.spans[self.num_taken..];
+        let at = left.iter().position(|other| other == span);
+        if let Some(at) = at {
+            left.swap(0, at);
+            self.num_taken += 1;
+        }
+        at.is_some()
     }
 }
 
@@ -293,14 +536,10 @@ fn range_intersection(s1: Point, e1: Point, s2: Point, e2: Point) -> Option<(Poi
     Some((start, end))
 }
 
+/// A priority that `nvim_buf_set_extmark` takes, also with the 1 more of `@nospell`.
 fn parse_priority(bytes: &[u8]) -> Option<u16> {
-    let s = core::str::from_utf8(bytes).ok()?;
-    let v: i64 = s.parse().ok()?;
-    if (0..=i64::from(u16::MAX)).contains(&v) {
-        Some(v as u16)
-    } else {
-        None
-    }
+    let priority: u16 = core::str::from_utf8(bytes).ok()?.parse().ok()?;
+    (priority < u16::MAX).then_some(priority)
 }
 
 /// Validates that `pat` only uses Lua 5.1 pattern features supported by `lua_pattern_find`.
@@ -576,67 +815,60 @@ pub(crate) fn lua_pattern_find(text: &[u8], pat: &[u8]) -> Option<bool> {
     Some(false)
 }
 
-/// Extracts buffer text for `node` directly from memline without Lua allocations.
-///
-/// # Safety
-/// `buf_ptr` must be a live `buf_T *` on the main editor thread with `line_count` lines.
-unsafe fn extract_node_text(
-    buf_ptr: *mut c_void,
+/// Reads buffer text for `node` directly from memline without Lua allocations.
+/// It is all that is stored of a line, as for the parser and `get_node_text()`: `++bad=drop` can leave a NUL in it.
+/// Single-line nodes without embedded `\n` (Vim NUL) borrow directly without copying.
+fn with_node_text<R>(
+    live_buf: LiveBuffer<'_>,
     line_count: i32,
-    node: Node,
+    node: LiveNode<'_>,
     scratch: &mut Vec<u8>,
-) -> &[u8] {
-    // SAFETY: Caller supplies a live buffer pointer on the main thread; memline slices are
-    // read within `[0, line_len]` and copied when NUL translation or multi-line joining is needed.
-    unsafe {
-        let start = ts_node_start_point(node);
-        let end = ts_node_end_point(node);
-        if start.row == end.row {
-            let row = start.row as i32;
-            if row < 0 || row >= line_count {
-                return &[];
-            }
-            let ptr = crate::storage::memline::native::ml_get_buf(buf_ptr, row + 1);
-            let len =
-                crate::storage::memline::native::ml_get_buf_len(buf_ptr, row + 1).max(0) as usize;
+    f: impl FnOnce(&[u8]) -> R,
+) -> R {
+    let start = node.start_point();
+    let end = node.end_point();
+    if start.row == end.row {
+        let row = start.row as i32;
+        if row < 0 || row >= line_count {
+            return f(&[]);
+        }
+        return crate::storage::memline::with_stored_line(live_buf, row + 1, |line| {
+            let len = line.len();
             let s_col = (start.column as usize).min(len);
             let e_col = (end.column as usize).min(len);
-            if s_col >= e_col || ptr.is_null() {
-                return &[];
+            if s_col >= e_col {
+                return f(&[]);
             }
-            let raw = core::slice::from_raw_parts(ptr.add(s_col), e_col - s_col);
+            let raw = &line[s_col..e_col];
             if !raw.contains(&b'\n') {
-                return raw;
+                return f(raw);
             }
             scratch.clear();
             scratch.reserve(raw.len());
             for &b in raw {
                 scratch.push(if b == b'\n' { b'\0' } else { b });
             }
-            return scratch.as_slice();
-        }
+            f(scratch.as_slice())
+        });
+    }
 
-        scratch.clear();
-        let append_newline = end.column == 0;
-        let last_row = if end.column == 0 {
-            end.row.saturating_sub(1)
-        } else {
-            end.row
-        };
-        for r in start.row..=last_row {
-            if r > start.row {
-                scratch.push(b'\n');
-            }
-            let row = r as i32;
-            if row < 0 || row >= line_count {
-                continue;
-            }
-            let ptr = crate::storage::memline::native::ml_get_buf(buf_ptr, row + 1);
-            let len =
-                crate::storage::memline::native::ml_get_buf_len(buf_ptr, row + 1).max(0) as usize;
-            if ptr.is_null() {
-                continue;
-            }
+    scratch.clear();
+    let append_newline = end.column == 0;
+    let last_row = if end.column == 0 {
+        end.row.saturating_sub(1)
+    } else {
+        end.row
+    };
+    for r in start.row..=last_row {
+        if r > start.row {
+            scratch.push(b'\n');
+        }
+        let row = r as i32;
+        if row < 0 || row >= line_count {
+            continue;
+        }
+        crate::storage::memline::with_stored_line(live_buf, row + 1, |line| {
+            let len = line.len();
             let s_col = if r == start.row {
                 (start.column as usize).min(len)
             } else {
@@ -648,18 +880,18 @@ unsafe fn extract_node_text(
                 len
             };
             if s_col < e_col {
-                let raw = core::slice::from_raw_parts(ptr.add(s_col), e_col - s_col);
+                let raw = &line[s_col..e_col];
                 scratch.reserve(raw.len());
                 for &b in raw {
                     scratch.push(if b == b'\n' { b'\0' } else { b });
                 }
             }
-        }
-        if append_newline {
-            scratch.push(b'\n');
-        }
-        scratch.as_slice()
+        });
     }
+    if append_newline {
+        scratch.push(b'\n');
+    }
+    f(scratch.as_slice())
 }
 
 #[inline(always)]
@@ -670,444 +902,403 @@ fn contains_subslice(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-#[inline(always)]
-unsafe fn match_captures_slice(matched: &QueryMatch) -> &[super::Capture] {
-    // SAFETY: Guards against `matched.count == 0` with a null `captures` pointer, avoiding
-    // `slice::from_raw_parts(null, 0)` UB.
-    unsafe {
-        if matched.count == 0 || matched.captures.is_null() {
-            &[]
-        } else {
-            core::slice::from_raw_parts(matched.captures, matched.count as usize)
-        }
-    }
-}
-
-unsafe fn eval_predicates(
+fn eval_predicates(
     predicates: &[Pred],
-    matched: &QueryMatch,
-    buf_ptr: *mut c_void,
+    captures: &[LiveCapture<'_>],
+    live_buf: LiveBuffer<'_>,
     line_count: i32,
     scratch: &mut Vec<u8>,
     rhs_scratch: &mut Vec<u8>,
 ) -> Option<bool> {
-    // SAFETY: `matched.captures` is guarded for null/empty via `match_captures_slice`,
-    // and `buf_ptr` is a live buffer on the main thread.
-    unsafe {
-        let captures = match_captures_slice(matched);
-        for pred in predicates {
-            let (raw_res, negated) = match pred {
-                Pred::Eq {
-                    capture,
-                    rhs,
-                    any,
-                    negated,
-                } => {
-                    let mut found_any = false;
-                    let mut outcome = !*any;
-                    for cap in captures {
-                        if cap.index != *capture {
-                            continue;
-                        }
-                        found_any = true;
-                        let res = match rhs {
-                            EqRhs::Literal(lit) => {
-                                let lhs_bytes =
-                                    extract_node_text(buf_ptr, line_count, cap.node, scratch);
-                                lhs_bytes == lit.as_ref()
-                            }
-                            EqRhs::Capture(other_cap) => {
-                                let mut other_node = None;
-                                let mut other_count = 0usize;
-                                for c2 in captures {
-                                    if c2.index == *other_cap {
-                                        other_node = Some(c2.node);
-                                        other_count += 1;
-                                    }
-                                }
-                                if let (1, Some(other)) = (other_count, other_node) {
-                                    // Copy LHS out of memline before a second `ml_get_buf` call
-                                    // can evict the first block.
-                                    let lhs_owned =
-                                        extract_node_text(buf_ptr, line_count, cap.node, scratch)
-                                            .to_vec();
-                                    let rhs_bytes =
-                                        extract_node_text(buf_ptr, line_count, other, rhs_scratch);
-                                    lhs_owned.as_slice() == rhs_bytes
-                                } else {
-                                    false
-                                }
-                            }
-                        };
-                        if *any && res {
-                            outcome = true;
-                            break;
-                        }
-                        if !*any && !res {
-                            outcome = false;
-                            break;
-                        }
+    for pred in predicates {
+        let (raw_res, negated) = match pred {
+            Pred::Eq {
+                capture,
+                rhs,
+                any,
+                negated,
+            } => {
+                let mut found_any = false;
+                let mut outcome = !*any;
+                for cap in captures {
+                    if cap.index != *capture {
+                        continue;
                     }
-                    (if !found_any { true } else { outcome }, *negated)
-                }
-                Pred::AnyOf {
-                    capture,
-                    literals,
-                    negated,
-                } => {
-                    let mut found_any = false;
-                    let mut outcome = false;
-                    for cap in captures {
-                        if cap.index != *capture {
-                            continue;
+                    found_any = true;
+                    let res = match rhs {
+                        EqRhs::Literal(lit) => {
+                            with_node_text(live_buf, line_count, cap.node, scratch, |lhs| {
+                                lhs == lit.as_ref()
+                            })
                         }
-                        found_any = true;
-                        let text = extract_node_text(buf_ptr, line_count, cap.node, scratch);
-                        if literals
+                        EqRhs::Capture(other_cap) => {
+                            let mut other_node = None;
+                            let mut other_count = 0usize;
+                            for c2 in captures {
+                                if c2.index == *other_cap {
+                                    other_node = Some(c2.node);
+                                    other_count += 1;
+                                }
+                            }
+                            let (1, Some(other)) = (other_count, other_node) else {
+                                // Missing or multi-node RHS capture must trigger Lua's
+                                // `assert(...)` in `vim.treesitter.query` rather than
+                                // silently evaluating to false.
+                                return None;
+                            };
+                            // Copy LHS out of memline before a second `with_stored_line` call
+                            // can evict the first block.
+                            let lhs_owned = with_node_text(
+                                live_buf,
+                                line_count,
+                                cap.node,
+                                scratch,
+                                <[u8]>::to_vec,
+                            );
+                            with_node_text(live_buf, line_count, other, rhs_scratch, |rhs_bytes| {
+                                lhs_owned.as_slice() == rhs_bytes
+                            })
+                        }
+                    };
+                    if *any && res {
+                        outcome = true;
+                        break;
+                    }
+                    if !*any && !res {
+                        outcome = false;
+                        break;
+                    }
+                }
+                (if !found_any { true } else { outcome }, *negated)
+            }
+            Pred::AnyOf {
+                capture,
+                literals,
+                negated,
+            } => {
+                let mut found_any = false;
+                let mut outcome = false;
+                for cap in captures {
+                    if cap.index != *capture {
+                        continue;
+                    }
+                    found_any = true;
+                    let matched = with_node_text(live_buf, line_count, cap.node, scratch, |text| {
+                        literals
                             .binary_search_by(|lit| lit.as_ref().cmp(text))
                             .is_ok()
-                        {
-                            outcome = true;
-                            break;
-                        }
+                    });
+                    if matched {
+                        outcome = true;
+                        break;
                     }
-                    (if !found_any { true } else { outcome }, *negated)
                 }
-                Pred::Contains {
-                    capture,
-                    needles,
-                    any,
-                    negated,
-                } => {
-                    let mut found_any = false;
-                    let mut outcome = !*any;
-                    'outer: for cap in captures {
-                        if cap.index != *capture {
-                            continue;
-                        }
-                        found_any = true;
-                        let text = extract_node_text(buf_ptr, line_count, cap.node, scratch);
+                (if !found_any { true } else { outcome }, *negated)
+            }
+            Pred::Contains {
+                capture,
+                needles,
+                any,
+                negated,
+            } => {
+                let mut found_any = false;
+                let mut outcome = !*any;
+                'outer: for cap in captures {
+                    if cap.index != *capture {
+                        continue;
+                    }
+                    found_any = true;
+                    let step = with_node_text(live_buf, line_count, cap.node, scratch, |text| {
                         for needle in needles {
                             let res = contains_subslice(text, needle);
                             if *any && res {
-                                outcome = true;
-                                break 'outer;
+                                return Some(true);
                             }
                             if !*any && !res {
-                                outcome = false;
-                                break 'outer;
+                                return Some(false);
                             }
                         }
+                        None
+                    });
+                    if let Some(res) = step {
+                        outcome = res;
+                        break 'outer;
                     }
-                    (if !found_any { true } else { outcome }, *negated)
                 }
-                Pred::LuaMatch {
-                    capture,
-                    pattern,
-                    any,
-                    negated,
-                } => {
-                    let mut found_any = false;
-                    let mut outcome = !*any;
-                    for cap in captures {
-                        if cap.index != *capture {
-                            continue;
+                (if !found_any { true } else { outcome }, *negated)
+            }
+            Pred::LuaMatch {
+                capture,
+                pattern,
+                any,
+                negated,
+            } => {
+                let mut found_any = false;
+                let mut outcome = !*any;
+                for cap in captures {
+                    if cap.index != *capture {
+                        continue;
+                    }
+                    found_any = true;
+                    let res = with_node_text(live_buf, line_count, cap.node, scratch, |text| {
+                        lua_pattern_find(text, pattern)
+                    })?;
+                    if *any && res {
+                        outcome = true;
+                        break;
+                    }
+                    if !*any && !res {
+                        outcome = false;
+                        break;
+                    }
+                }
+                (if !found_any { true } else { outcome }, *negated)
+            }
+            Pred::HasAncestor {
+                capture,
+                types,
+                negated,
+            } => {
+                let mut found_any = false;
+                let mut outcome = false;
+                'anc: for cap in captures {
+                    if cap.index != *capture {
+                        continue;
+                    }
+                    found_any = true;
+                    let mut current = cap.node.tree().root_node();
+                    while let Some(n) = current {
+                        if n.id_addr() == cap.node.id_addr() {
+                            break;
                         }
-                        found_any = true;
-                        let text = extract_node_text(buf_ptr, line_count, cap.node, scratch);
-                        let res = lua_pattern_find(text, pattern)?;
-                        if *any && res {
+                        let name = n.kind().to_bytes();
+                        if types.iter().any(|t| t.as_ref() == name) {
+                            outcome = true;
+                            break 'anc;
+                        }
+                        current = n.child_with_descendant(cap.node);
+                    }
+                }
+                (if !found_any { true } else { outcome }, *negated)
+            }
+            Pred::HasParent {
+                capture,
+                types,
+                negated,
+            } => {
+                let mut found_any = false;
+                let mut outcome = false;
+                for cap in captures {
+                    if cap.index != *capture {
+                        continue;
+                    }
+                    found_any = true;
+                    if let Some(parent) = cap.node.parent() {
+                        let name = parent.kind().to_bytes();
+                        if types.iter().any(|t| t.as_ref() == name) {
                             outcome = true;
                             break;
                         }
-                        if !*any && !res {
-                            outcome = false;
-                            break;
-                        }
                     }
-                    (if !found_any { true } else { outcome }, *negated)
                 }
-                Pred::HasAncestor {
-                    capture,
-                    types,
-                    negated,
-                } => {
-                    let mut found_any = false;
-                    let mut outcome = false;
-                    'anc: for cap in captures {
-                        if cap.index != *capture {
-                            continue;
-                        }
-                        found_any = true;
-                        let mut n = ts_tree_root_node(cap.node.tree);
-                        while n.id != cap.node.id && !ts_node_is_null(n) {
-                            let name = CStr::from_ptr(ts_node_type(n).cast()).to_bytes();
-                            if types.iter().any(|t| t.as_ref() == name) {
-                                outcome = true;
-                                break 'anc;
-                            }
-                            n = ts_node_child_with_descendant(n, cap.node);
-                        }
-                    }
-                    (if !found_any { true } else { outcome }, *negated)
-                }
-                Pred::HasParent {
-                    capture,
-                    types,
-                    negated,
-                } => {
-                    let mut found_any = false;
-                    let mut outcome = false;
-                    for cap in captures {
-                        if cap.index != *capture {
-                            continue;
-                        }
-                        found_any = true;
-                        let parent = ts_node_parent(cap.node);
-                        if !ts_node_is_null(parent) {
-                            let name = CStr::from_ptr(ts_node_type(parent).cast()).to_bytes();
-                            if types.iter().any(|t| t.as_ref() == name) {
-                                outcome = true;
-                                break;
-                            }
-                        }
-                    }
-                    (if !found_any { true } else { outcome }, *negated)
-                }
-            };
-            if raw_res == negated {
-                return Some(false);
+                (if !found_any { true } else { outcome }, *negated)
             }
-        }
-        Some(true)
-    }
-}
-
-unsafe fn compile_pred_step(q: *mut c_void, name: &[u8], slice: &[PredicateStep]) -> Option<Pred> {
-    // SAFETY: `q` is a live `TSQuery *` validated by `reovim_ts_query_check`.
-    unsafe {
-        let (base_name, negated) = if let Some(rest) = name.strip_prefix(b"not-") {
-            (rest, true)
-        } else {
-            (name, false)
         };
-
-        let read_str = |value: u32| -> Box<[u8]> {
-            let mut l = 0u32;
-            let p = ts_query_string_value_for_id(q, value, &mut l);
-            Box::from(core::slice::from_raw_parts(p, l as usize))
-        };
-
-        match base_name {
-            b"eq?" | b"any-eq?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let rhs = match slice[2].kind {
-                    2 => EqRhs::Literal(read_str(slice[2].value)),
-                    1 => EqRhs::Capture(slice[2].value),
-                    _ => return None,
-                };
-                Some(Pred::Eq {
-                    capture: slice[1].value,
-                    rhs,
-                    any: base_name == b"any-eq?",
-                    negated,
-                })
-            }
-            b"any-of?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let mut literals = Vec::with_capacity(slice.len() - 2);
-                for step in &slice[2..] {
-                    if step.kind != 2 {
-                        return None;
-                    }
-                    literals.push(read_str(step.value));
-                }
-                literals.sort_unstable();
-                literals.dedup();
-                Some(Pred::AnyOf {
-                    capture: slice[1].value,
-                    literals,
-                    negated,
-                })
-            }
-            b"contains?" | b"any-contains?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let mut needles = Vec::with_capacity(slice.len() - 2);
-                for step in &slice[2..] {
-                    if step.kind != 2 {
-                        return None;
-                    }
-                    needles.push(read_str(step.value));
-                }
-                Some(Pred::Contains {
-                    capture: slice[1].value,
-                    needles,
-                    any: base_name == b"any-contains?",
-                    negated,
-                })
-            }
-            b"lua-match?" | b"any-lua-match?" => {
-                if slice.len() < 3 || slice[1].kind != 1 || slice[2].kind != 2 {
-                    return None;
-                }
-                let pattern = read_str(slice[2].value);
-                if !validate_lua_pattern(&pattern) {
-                    return None;
-                }
-                Some(Pred::LuaMatch {
-                    capture: slice[1].value,
-                    pattern,
-                    any: base_name == b"any-lua-match?",
-                    negated,
-                })
-            }
-            b"has-ancestor?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let mut types = Vec::with_capacity(slice.len() - 2);
-                for step in &slice[2..] {
-                    if step.kind != 2 {
-                        return None;
-                    }
-                    types.push(read_str(step.value));
-                }
-                Some(Pred::HasAncestor {
-                    capture: slice[1].value,
-                    types,
-                    negated,
-                })
-            }
-            b"has-parent?" => {
-                if slice.len() < 3 || slice[1].kind != 1 {
-                    return None;
-                }
-                let mut types = Vec::with_capacity(slice.len() - 2);
-                for step in &slice[2..] {
-                    if step.kind != 2 {
-                        return None;
-                    }
-                    types.push(read_str(step.value));
-                }
-                Some(Pred::HasParent {
-                    capture: slice[1].value,
-                    types,
-                    negated,
-                })
-            }
-            _ => None,
+        if raw_res == negated {
+            return Some(false);
         }
     }
+    Some(true)
 }
 
-unsafe fn compile_pattern(q: *mut c_void, pattern_idx: u32) -> Option<PatternPlan> {
-    // SAFETY: `q` is a live `TSQuery *` validated by `reovim_ts_query_check`.
-    unsafe {
-        let mut step_count = 0u32;
-        let steps = ts_query_predicates_for_pattern(q, pattern_idx, &mut step_count);
-        let mut plan = PatternPlan::default();
-        if step_count == 0 {
-            return Some(plan);
-        }
+fn compile_pred_step<'a>(
+    name: &[u8],
+    slice: &[PredicateStep],
+    read_str: &impl Fn(u32) -> &'a [u8],
+) -> Option<Pred> {
+    let (base_name, negated) = if let Some(rest) = name.strip_prefix(b"not-") {
+        (rest, true)
+    } else {
+        (name, false)
+    };
 
-        let mut i = 0usize;
-        let total = step_count as usize;
-        while i < total {
-            let start = i;
-            while i < total && (*steps.add(i)).kind != 0 {
-                i += 1;
-            }
-            let slice = core::slice::from_raw_parts(steps.add(start), i - start);
-            // Advance past `TSQueryPredicateStepTypeDone` (kind == 0).
-            if i < total {
-                i += 1;
-            }
-            if slice.is_empty() {
-                continue;
-            }
-            // First step must be a string (kind == 2).
-            if slice[0].kind != 2 {
+    match base_name {
+        b"eq?" | b"any-eq?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
                 return None;
             }
-            let mut name_len = 0u32;
-            let name_ptr = ts_query_string_value_for_id(q, slice[0].value, &mut name_len);
-            let name = core::slice::from_raw_parts(name_ptr, name_len as usize);
-
-            if name.ends_with(b"!") {
-                // Directive: only support `#set! priority <u16>` and `#set! @cap priority <u16>`.
-                if name != b"set!" {
-                    return None;
-                }
-                if slice.len() == 3 && slice[1].kind == 2 && slice[2].kind == 2 {
-                    let mut klen = 0u32;
-                    let kptr = ts_query_string_value_for_id(q, slice[1].value, &mut klen);
-                    let key = core::slice::from_raw_parts(kptr, klen as usize);
-                    if key != b"priority" {
-                        return None;
-                    }
-                    let mut vlen = 0u32;
-                    let vptr = ts_query_string_value_for_id(q, slice[2].value, &mut vlen);
-                    let val = core::slice::from_raw_parts(vptr, vlen as usize);
-                    plan.pattern_priority = Some(parse_priority(val)?);
-                } else if slice.len() == 4
-                    && slice[1].kind == 1
-                    && slice[2].kind == 2
-                    && slice[3].kind == 2
-                {
-                    let cap = slice[1].value;
-                    let mut klen = 0u32;
-                    let kptr = ts_query_string_value_for_id(q, slice[2].value, &mut klen);
-                    let key = core::slice::from_raw_parts(kptr, klen as usize);
-                    if key != b"priority" {
-                        return None;
-                    }
-                    let mut vlen = 0u32;
-                    let vptr = ts_query_string_value_for_id(q, slice[3].value, &mut vlen);
-                    let val = core::slice::from_raw_parts(vptr, vlen as usize);
-                    if let Some(existing) =
-                        plan.capture_priorities.iter_mut().find(|(c, _)| *c == cap)
-                    {
-                        existing.1 = parse_priority(val)?;
-                    } else {
-                        plan.capture_priorities.push((cap, parse_priority(val)?));
-                    }
-                } else {
-                    return None;
-                }
-                continue;
-            }
-
-            plan.predicates.push(compile_pred_step(q, name, slice)?);
+            let rhs = match slice[2].kind {
+                2 => EqRhs::Literal(Box::from(read_str(slice[2].value))),
+                1 => EqRhs::Capture(slice[2].value),
+                _ => return None,
+            };
+            Some(Pred::Eq {
+                capture: slice[1].value,
+                rhs,
+                any: base_name == b"any-eq?",
+                negated,
+            })
         }
-        Some(plan)
+        b"any-of?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
+            }
+            let mut literals = Vec::with_capacity(slice.len() - 2);
+            for step in &slice[2..] {
+                if step.kind != 2 {
+                    return None;
+                }
+                literals.push(Box::from(read_str(step.value)));
+            }
+            literals.sort_unstable();
+            literals.dedup();
+            Some(Pred::AnyOf {
+                capture: slice[1].value,
+                literals,
+                negated,
+            })
+        }
+        b"contains?" | b"any-contains?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
+            }
+            let mut needles = Vec::with_capacity(slice.len() - 2);
+            for step in &slice[2..] {
+                if step.kind != 2 {
+                    return None;
+                }
+                needles.push(Box::from(read_str(step.value)));
+            }
+            Some(Pred::Contains {
+                capture: slice[1].value,
+                needles,
+                any: base_name == b"any-contains?",
+                negated,
+            })
+        }
+        b"lua-match?" | b"any-lua-match?" => {
+            if slice.len() < 3 || slice[1].kind != 1 || slice[2].kind != 2 {
+                return None;
+            }
+            let pattern = Box::from(read_str(slice[2].value));
+            if !validate_lua_pattern(&pattern) {
+                return None;
+            }
+            Some(Pred::LuaMatch {
+                capture: slice[1].value,
+                pattern,
+                any: base_name == b"any-lua-match?",
+                negated,
+            })
+        }
+        b"has-ancestor?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
+            }
+            let mut types = Vec::with_capacity(slice.len() - 2);
+            for step in &slice[2..] {
+                if step.kind != 2 {
+                    return None;
+                }
+                types.push(Box::from(read_str(step.value)));
+            }
+            Some(Pred::HasAncestor {
+                capture: slice[1].value,
+                types,
+                negated,
+            })
+        }
+        b"has-parent?" => {
+            if slice.len() < 3 || slice[1].kind != 1 {
+                return None;
+            }
+            let mut types = Vec::with_capacity(slice.len() - 2);
+            for step in &slice[2..] {
+                if step.kind != 2 {
+                    return None;
+                }
+                types.push(Box::from(read_str(step.value)));
+            }
+            Some(Pred::HasParent {
+                capture: slice[1].value,
+                types,
+                negated,
+            })
+        }
+        _ => None,
     }
+}
+
+fn compile_pattern_steps<'a>(
+    steps: &[PredicateStep],
+    read_str: &impl Fn(u32) -> &'a [u8],
+) -> Option<PatternPlan> {
+    let mut plan = PatternPlan::default();
+    for slice in steps.split(|step| step.kind == 0) {
+        if slice.is_empty() {
+            continue;
+        }
+        // First step must be a string (kind == 2).
+        if slice[0].kind != 2 {
+            return None;
+        }
+        let name = read_str(slice[0].value);
+        if name.ends_with(b"!") {
+            // Directive: only support `#set! priority <u16>` and `#set! @cap priority <u16>`.
+            if name != b"set!" {
+                return None;
+            }
+            if slice.len() == 3 && slice[1].kind == 2 && slice[2].kind == 2 {
+                if read_str(slice[1].value) != b"priority" {
+                    return None;
+                }
+                plan.pattern_priority = Some(parse_priority(read_str(slice[2].value))?);
+            } else if slice.len() == 4
+                && slice[1].kind == 1
+                && slice[2].kind == 2
+                && slice[3].kind == 2
+            {
+                let cap = slice[1].value;
+                if read_str(slice[2].value) != b"priority" {
+                    return None;
+                }
+                let pri = parse_priority(read_str(slice[3].value))?;
+                if let Some(existing) = plan.capture_priorities.iter_mut().find(|(c, _)| *c == cap)
+                {
+                    existing.1 = pri;
+                } else {
+                    plan.capture_priorities.push((cap, pri));
+                }
+            } else {
+                return None;
+            }
+            continue;
+        }
+        plan.predicates
+            .push(compile_pred_step(name, slice, read_str)?);
+    }
+    Some(plan)
 }
 
 /// `vim.rvim.ts_compile_highlight_plan(ts_query, hl_ids, spell_flags)` -> `TsHighlightPlan?`
-unsafe extern "C-unwind" fn ts_compile_highlight_plan(s: *mut State) -> i32 {
-    // SAFETY: Lua passes `(ts_query, hl_ids_table, spell_flags_table)` on a live state.
-    unsafe {
-        let q = reovim_ts_query_check(s, 1);
-        if lua_type(s, 2) != LUA_TTABLE || lua_type(s, 3) != LUA_TTABLE {
-            lua_pushnil(s);
-            return 1;
-        }
-        let capture_count = ts_query_capture_count(q) as usize;
+extern "C-unwind" fn ts_compile_highlight_plan(lua: LuaStack) -> i32 {
+    if lua.type_at(2) != LUA_TTABLE || lua.type_at(3) != LUA_TTABLE {
+        with_query(lua, 1, |_| ());
+        lua.push_nil();
+        return 1;
+    }
+    let compiled = with_query(lua, 1, |q| {
+        let capture_count = q.capture_count() as usize;
+        let pattern_count = q.pattern_count();
         let mut captures = Vec::with_capacity(capture_count);
         for i in 1..=capture_count {
-            lua_rawgeti(s, 2, i as i32);
-            let hl_id = lua_tointeger(s, -1) as i32;
-            lua_settop(s, -2);
+            lua.raw_geti(2, i as i32);
+            let hl_id = lua.to_integer(-1) as i32;
+            lua.pop(1);
 
-            lua_rawgeti(s, 3, i as i32);
-            let spell = lua_tointeger(s, -1) as i8;
-            lua_settop(s, -2);
+            lua.raw_geti(3, i as i32);
+            let spell = lua.to_integer(-1) as i8;
+            lua.pop(1);
 
             captures.push(CaptureMeta {
                 hl_id,
@@ -1116,496 +1307,413 @@ unsafe extern "C-unwind" fn ts_compile_highlight_plan(s: *mut State) -> i32 {
             });
         }
 
-        let pattern_count = ts_query_pattern_count(q);
+        let read_str = |id: u32| q.string_value(id);
         let mut patterns = Vec::with_capacity(pattern_count as usize);
         for p in 0..pattern_count {
-            let Some(plan) = compile_pattern(q, p) else {
-                lua_pushnil(s);
-                return 1;
-            };
+            let plan = compile_pattern_steps(q.predicates_for_pattern(p), &read_str)?;
             patterns.push(plan);
         }
-
-        let boxed = Box::into_raw(Box::new(TsHighlightPlan { captures, patterns }));
-        let ud =
-            lua_newuserdata(s, size_of::<*mut TsHighlightPlan>()).cast::<*mut TsHighlightPlan>();
-        *ud = boxed;
-        lua_getfield(s, -10000, PLAN_META.as_ptr().cast());
-        lua_setmetatable(s, -2);
-        1
+        Some(TsHighlightPlan { captures, patterns })
+    });
+    match compiled {
+        Some(plan) => lua.push_boxed(plan, PLAN_META),
+        None => lua.push_nil(),
     }
+    1
 }
 
-unsafe extern "C-unwind" fn ts_hl_plan_gc(s: *mut State) -> i32 {
-    // SAFETY: `__gc` receives a `reovim_ts_hl_plan` userdata whose pointer was created via `Box::into_raw`.
-    unsafe {
-        let ud = luaL_checkudata(s, 1, PLAN_META.as_ptr().cast()).cast::<*mut TsHighlightPlan>();
-        if !(*ud).is_null() {
-            purge_ts_hl_cache_plan(*ud as usize);
-            drop(Box::from_raw(*ud));
-            *ud = ptr::null_mut();
-        }
-        0
+extern "C-unwind" fn ts_hl_plan_gc(lua: LuaStack) -> i32 {
+    if let Some(plan) = lua.take_boxed::<TsHighlightPlan>(1, PLAN_META) {
+        let plan_addr = (&*plan) as *const TsHighlightPlan as usize;
+        purge_ts_hl_cache_plan(plan_addr);
     }
+    0
 }
 
-unsafe extern "C-unwind" fn ts_hl_cache_invalidate(s: *mut State) -> i32 {
-    // SAFETY: Caller passes `(buf, start_row, end_row)` integers.
-    unsafe {
-        let buf = lua_tointeger(s, 1) as i32;
-        let start_row = lua_tointeger(s, 2) as i32;
-        let end_row = lua_tointeger(s, 3) as i32;
-        invalidate_ts_hl_cache_buf(buf, start_row, end_row);
-        0
-    }
+extern "C-unwind" fn ts_hl_cache_invalidate(lua: LuaStack) -> i32 {
+    let buf = lua.to_integer(1) as i32;
+    let start_row = lua.to_integer(2) as i32;
+    let end_row = lua.to_integer(3) as i32;
+    invalidate_ts_hl_cache_buf(buf, start_row, end_row);
+    0
 }
 
-unsafe extern "C-unwind" fn ts_hl_cursor_gc(s: *mut State) -> i32 {
-    // SAFETY: `__gc` receives a `reovim_ts_hl_cursor` userdata whose pointer was created via `Box::into_raw`.
-    unsafe {
-        let ud =
-            luaL_checkudata(s, 1, CURSOR_META.as_ptr().cast()).cast::<*mut TsHighlightCursor>();
-        if !(*ud).is_null() {
-            drop(Box::from_raw(*ud));
-            *ud = ptr::null_mut();
-        }
-        0
-    }
+extern "C-unwind" fn ts_hl_cursor_gc(lua: LuaStack) -> i32 {
+    drop(lua.take_boxed::<TsHighlightCursor>(1, CURSOR_META));
+    0
 }
 
 /// `vim.rvim.ts_cursor_close(cursor)` — deterministically releases C `TSQueryCursor` and buffers.
-unsafe extern "C-unwind" fn ts_cursor_close(s: *mut State) -> i32 {
-    // SAFETY: Accepts nil or a `reovim_ts_hl_cursor` userdata.
-    unsafe {
-        if lua_type(s, 1) == LUA_TNIL {
-            return 0;
-        }
-        let ud =
-            luaL_checkudata(s, 1, CURSOR_META.as_ptr().cast()).cast::<*mut TsHighlightCursor>();
-        if !(*ud).is_null() {
-            (**ud).close();
-        }
-        0
+extern "C-unwind" fn ts_cursor_close(lua: LuaStack) -> i32 {
+    if lua.type_at(1) == LUA_TNIL {
+        return 0;
     }
+    let _ = lua.with_boxed_mut::<TsHighlightCursor, _>(1, CURSOR_META, TsHighlightCursor::close);
+    0
 }
 
 /// `vim.rvim.ts_highlight_range(buf, ns, tstree, tsquery, plan, cursor, next_row, next_col,
 ///     range_start_row, range_start_col, range_end_row, range_end_col,
-///     subtree_counter, on_spell, base_priority)`
-/// Returns `(ok, next_row, next_col, cursor_or_nil, root_skipped)`.
-unsafe extern "C-unwind" fn ts_highlight_range(s: *mut State) -> i32 {
-    // SAFETY: Arguments are validated via `check_udata`/`luaL_checkudata`; all tree-sitter and
-    // decoration calls execute on the main editor thread within a live decoration provider frame.
-    unsafe {
-        let buf = lua_tointeger(s, 1) as i32;
-        let ns = lua_tointeger(s, 2) as i64;
-        let Some((buf_ptr, line_count)) = reovim_ui::api::extmark::ephemeral_decor_context(buf, ns)
-        else {
-            lua_pushboolean(s, 0);
-            return 1;
-        };
+///     subtree_counter, on_spell, base_priority, region_or_nil)`
+/// Returns `(ok, next_row, next_col, cursor_or_nil, root_skipped, region_or_nil)`; the caller hands
+/// `region` back for the same tree so that it is computed once.
+extern "C-unwind" fn ts_highlight_range(lua: LuaStack) -> i32 {
+    let buf = lua.to_integer(1) as i32;
+    let ns = lua.to_integer(2) as i64;
+    let next_row_f = lua.to_number(7);
+    let next_col_f = lua.to_number(8);
+    let range_start = Point {
+        row: lua.to_integer(9).max(0) as u32,
+        column: lua.to_integer(10).max(0) as u32,
+    };
+    let range_end = Point {
+        row: lua.to_integer(11).max(0) as u32,
+        column: lua.to_integer(12).max(0) as u32,
+    };
+    let subtree_counter = lua.to_integer(13).clamp(0, u16::MAX as isize) as u16;
+    let on_spell = lua.to_bool(14);
+    // `@nospell` gets 1 more.
+    let Some(base_priority) = lua.priority(15).filter(|p| *p < u16::MAX) else {
+        lua.push_bool(false);
+        return 1;
+    };
 
-        let tstree = *check_udata(s, 3, TsMeta::Tree, c"treesitter_tree".as_ptr().cast())
-            .cast::<*const c_void>();
-        let tsquery = reovim_ts_query_check(s, 4);
-        let plan_ptr =
-            *luaL_checkudata(s, 5, PLAN_META.as_ptr().cast()).cast::<*mut TsHighlightPlan>();
-        if tstree.is_null() || plan_ptr.is_null() {
-            lua_pushboolean(s, 0);
-            return 1;
-        }
-        let plan = &*plan_ptr;
+    let Some((live_buf, line_count)) = reovim_ui::api::extmark::ephemeral_decor_context(buf, ns)
+    else {
+        lua.push_bool(false);
+        return 1;
+    };
 
-        let next_row_f = lua_tonumber(s, 7);
-        let next_col_f = lua_tonumber(s, 8);
-        let range_start = Point {
-            row: lua_tointeger(s, 9).max(0) as u32,
-            column: lua_tointeger(s, 10).max(0) as u32,
-        };
-        let range_end = Point {
-            row: lua_tointeger(s, 11).max(0) as u32,
-            column: lua_tointeger(s, 12).max(0) as u32,
-        };
-        let subtree_counter = lua_tointeger(s, 13).clamp(0, u16::MAX as isize) as u16;
-        let on_spell = lua_toboolean(s, 14) != 0;
-        let base_priority = lua_tointeger(s, 15).clamp(0, u16::MAX as isize) as u16;
+    enum Outcome {
+        Bail,
+        RootSkipped(Point),
+        Laid {
+            next_pos: Point,
+            cursor_ud_idx: i32,
+            region: u64,
+        },
+    }
+    const NO_MORE: Point = Point {
+        row: u32::MAX,
+        column: 0,
+    };
 
-        let root_node = ts_tree_root_node(tstree);
-        let root_start = ts_node_start_point(root_node);
-        let root_end = ts_node_end_point(root_node);
+    let outcome = with_tree_rc_opt(lua, 3, |tree_rc, tstree| {
+        with_query_rc(lua, 4, |query_rc| {
+            let tsquery = query_rc.as_ref();
+            lua.with_boxed_ref::<TsHighlightPlan, _>(5, PLAN_META, |plan| {
+                let Some(root_node) = tstree.root_node() else {
+                    return Outcome::Bail;
+                };
+                let root_start = root_node.start_point();
+                let root_end = root_node.end_point();
 
-        if !range_intercepts(root_start, root_end, range_start, range_end) {
-            lua_pushboolean(s, 1);
-            lua_pushnumber(s, f64::from(root_start.row));
-            lua_pushnumber(s, f64::from(root_start.column));
-            lua_pushvalue(s, 6);
-            lua_pushboolean(s, 1);
-            return 5;
-        }
-
-        // Already exhausted on a prior call: do not re-create a cursor.
-        if next_row_f >= f64::from(u32::MAX) || next_row_f.is_infinite() {
-            lua_pushboolean(s, 1);
-            lua_pushnumber(s, f64::INFINITY);
-            lua_pushnumber(s, f64::INFINITY);
-            lua_pushnil(s);
-            lua_pushboolean(s, 0);
-            return 5;
-        }
-
-        let ns_u32 = ns as u32;
-        let cache_key = TsHlCacheKey {
-            buf,
-            ns: ns_u32,
-            plan_ptr: plan_ptr as usize,
-            subtree_counter,
-            on_spell,
-            base_priority,
-        };
-        let row_range_cacheable = range_start.column == 0
-            && range_end.column == 0
-            && range_end.row > range_start.row
-            && (range_end.row - range_start.row) as usize <= TS_HL_CACHE_MAX_ROWS;
-
-        if row_range_cacheable {
-            let hit = TS_HL_CACHE.with(|cache| {
-                let map = cache.borrow();
-                let entry = map.get(&cache_key)?;
-                for r in range_start.row..range_end.row {
-                    if !entry.rows.contains_key(&r) {
-                        return None;
-                    }
+                if !range_intercepts(root_start, root_end, range_start, range_end) {
+                    return Outcome::RootSkipped(root_start);
                 }
-                let r_start = range_start.row as i32;
-                let r_end = range_end.row as i32;
-                if entry.multiline.is_empty() {
-                    for r in range_start.row..range_end.row {
-                        if let Some(spans) = entry.rows.get(&r) {
-                            for sp in spans {
-                                if sp.er + i32::from(sp.ec > 0) <= line_count {
-                                    reovim_ui::api::extmark::add_ephemeral_ts_highlight(
-                                        ns_u32,
-                                        sp.sr,
-                                        sp.sc,
-                                        sp.er,
-                                        sp.ec,
-                                        sp.hl_id,
-                                        sp.priority,
-                                        sp.spell,
-                                        subtree_counter,
-                                    );
-                                }
-                            }
-                        }
-                    }
+
+                let region = if lua.type_at(16) == LUA_TNIL {
+                    tree_region_key(&tstree.included_ranges())
                 } else {
-                    let mut ordered: Vec<&CachedTsSpan> = Vec::new();
-                    for sp in &entry.multiline {
-                        if sp.sr < r_end
-                            && (sp.er > r_start || (sp.er == r_start && sp.ec > 0))
-                            && sp.er + i32::from(sp.ec > 0) <= line_count
-                        {
-                            ordered.push(sp);
-                        }
-                    }
-                    for r in range_start.row..range_end.row {
-                        if let Some(spans) = entry.rows.get(&r) {
-                            for sp in spans {
-                                if sp.er + i32::from(sp.ec > 0) <= line_count {
-                                    ordered.push(sp);
-                                }
-                            }
-                        }
-                    }
-                    ordered.sort_unstable_by_key(|sp| sp.seq);
-                    for sp in ordered {
-                        reovim_ui::api::extmark::add_ephemeral_ts_highlight(
-                            ns_u32,
-                            sp.sr,
-                            sp.sc,
-                            sp.er,
-                            sp.ec,
-                            sp.hl_id,
-                            sp.priority,
-                            sp.spell,
-                            subtree_counter,
-                        );
-                    }
-                }
-                Some(())
-            });
-            if hit.is_some() {
-                if lua_type(s, 6) != LUA_TNIL {
-                    let ud = luaL_checkudata(s, 6, CURSOR_META.as_ptr().cast())
-                        .cast::<*mut TsHighlightCursor>();
-                    if !(*ud).is_null() {
-                        (**ud).close();
-                    }
-                }
-                lua_pushboolean(s, 1);
-                lua_pushnumber(s, f64::from(range_end.row));
-                lua_pushnumber(s, 0.0);
-                lua_pushnil(s);
-                lua_pushboolean(s, 0);
-                return 5;
-            }
-        }
+                    lua.to_number(16) as u64
+                };
 
-        let mut next_pos = Point {
-            row: next_row_f.max(0.0) as u32,
-            column: next_col_f.max(0.0) as u32,
-        };
+                let ns_u32 = ns as u32;
+                let cache_key = TsHlCacheKey {
+                    buf,
+                    ns: ns_u32,
+                    query_ptr: tsquery.as_addr(),
+                    plan_ptr: ptr::from_ref(plan) as usize,
+                    region,
+                    on_spell,
+                    base_priority,
+                };
+                let row_range_cacheable = range_start.column == 0
+                    && range_end.column == 0
+                    && range_end.row > range_start.row
+                    && (range_end.row - range_start.row) as usize <= TS_HL_CACHE_MAX_ROWS;
 
-        if lua_checkstack(s, 8) == 0 {
-            lua_pushboolean(s, 0);
-            return 1;
-        }
-        let cursor_is_nil = lua_type(s, 6) == LUA_TNIL;
-        let need_exec = cursor_is_nil || pos_lt(next_pos, range_start);
-
-        let cursor_ud_idx = if cursor_is_nil {
-            let ud = lua_newuserdata(s, size_of::<*mut TsHighlightCursor>())
-                .cast::<*mut TsHighlightCursor>();
-            *ud = ptr::null_mut();
-            lua_getfield(s, -10000, CURSOR_META.as_ptr().cast());
-            lua_setmetatable(s, -2);
-            *ud = Box::into_raw(Box::new(TsHighlightCursor::new()));
-            lua_gettop_idx(s)
-        } else {
-            6
-        };
-
-        let state = &mut **luaL_checkudata(s, cursor_ud_idx, CURSOR_META.as_ptr().cast())
-            .cast::<*mut TsHighlightCursor>();
-
-        let mut did_exec = false;
-        if need_exec || state.cursor.is_null() {
-            if state.cursor.is_null() {
-                state.cursor = acquire_ts_cursor();
-            }
-            ts_query_cursor_set_point_range(state.cursor, range_start, root_end);
-            ts_query_cursor_set_match_limit(state.cursor, MATCH_LIMIT);
-            ts_query_cursor_exec(state.cursor, tsquery, root_node);
-            state.match_cache.clear();
-            state.pending_row = u32::MAX;
-            state.pending_spans.clear();
-            did_exec = true;
-
-            // Refresh included ranges once per exec and immediately free the C array.
-            let mut range_len = 0u32;
-            let raw_ranges = ts_tree_included_ranges(tstree, &mut range_len);
-            state.tree_ranges.clear();
-            if !raw_ranges.is_null() && range_len > 0 {
-                state
-                    .tree_ranges
-                    .extend_from_slice(core::slice::from_raw_parts(raw_ranges, range_len as usize));
-            }
-            if !raw_ranges.is_null() {
-                xfree(raw_ranges.cast());
-            }
-        }
-
-        let can_record_cache = row_range_cacheable
-            && (did_exec
-                || state.pending_row == range_start.row
-                || (next_pos.row == range_start.row
-                    && next_pos.column == 0
-                    && state.pending_row == u32::MAX));
-        let mut record_seq: u32 = 0;
-        let mut recorded_rows: Vec<Vec<CachedTsSpan>> = if can_record_cache {
-            let mut rows = vec![Vec::new(); (range_end.row - range_start.row) as usize];
-            if !did_exec && state.pending_row == range_start.row {
-                for mut sp in state.pending_spans.iter().copied() {
-                    sp.seq = record_seq;
-                    record_seq = record_seq.wrapping_add(1);
-                    rows[0].push(sp);
-                }
-            }
-            rows
-        } else {
-            Vec::new()
-        };
-        let mut recorded_multi: Vec<CachedTsSpan> = Vec::new();
-        state.pending_row = u32::MAX;
-        state.pending_spans.clear();
-
-        let mut exhausted = false;
-
-        while pos_lt(next_pos, range_end) {
-            let mut matched = MaybeUninit::<QueryMatch>::uninit();
-            let mut cap_idx_in_match = 0u32;
-            if !ts_query_cursor_next_capture(
-                state.cursor,
-                matched.as_mut_ptr(),
-                &mut cap_idx_in_match,
-            ) {
-                exhausted = true;
-                break;
-            }
-            let matched = matched.assume_init();
-            let captures = match_captures_slice(&matched);
-            let Some(&capture) = captures.get(cap_idx_in_match as usize) else {
-                continue;
-            };
-            let Some(pat_plan) = plan.patterns.get(matched.pattern as usize) else {
-                continue;
-            };
-
-            if !pat_plan.predicates.is_empty() {
-                let passed = match state.match_cache.get(&matched.id) {
-                    Some(&v) => v,
-                    None => {
-                        let Some(ok) = eval_predicates(
-                            &pat_plan.predicates,
-                            &matched,
-                            buf_ptr,
-                            line_count,
-                            &mut state.scratch,
-                            &mut state.rhs_scratch,
-                        ) else {
-                            state.close();
-                            lua_pushboolean(s, 0);
-                            return 1;
-                        };
-                        if !ok {
-                            ts_query_cursor_remove_match(state.cursor, matched.id);
-                            let cstart = ts_node_start_point(capture.node);
-                            if pos_ge(cstart, range_end) {
-                                if pos_lt(next_pos, cstart) {
-                                    next_pos = cstart;
-                                }
-                                break;
-                            }
-                            continue;
-                        }
-                        state.match_cache.insert(matched.id, true);
-                        true
+                // What nvim has read ahead to.
+                let next_pos = if next_row_f >= f64::from(u32::MAX) {
+                    NO_MORE
+                } else {
+                    Point {
+                        row: next_row_f.max(0.0) as u32,
+                        column: next_col_f.max(0.0) as u32,
                     }
                 };
-                if !passed {
-                    continue;
+
+                if !lua.check_stack(8) {
+                    return Outcome::Bail;
                 }
-            }
+                let cursor_ud_idx = if lua.type_at(6) == LUA_TNIL {
+                    lua.push_boxed(TsHighlightCursor::new(), CURSOR_META);
+                    lua.get_top()
+                } else {
+                    6
+                };
 
-            let outer_start = ts_node_start_point(capture.node);
-            let outer_end = ts_node_end_point(capture.node);
-            if pos_lt(next_pos, outer_start) {
-                next_pos = outer_start;
-            }
+                lua.with_boxed_mut::<TsHighlightCursor, _>(cursor_ud_idx, CURSOR_META, |state| {
+                    let first_row = range_start.row as i32;
+                    let end_row = range_end.row as i32;
+                    let is_new_pass = !state.has_begun || pos_lt(next_pos, range_start);
+                    state.has_begun = true;
+                    if is_new_pass {
+                        state.drop_cursor();
+                        state.laid.clear();
+                    } else {
+                        state.laid.retain(|span| span.reaches_row(first_row));
+                    }
 
-            let Some(&cap_meta) = plan.captures.get(capture.index as usize) else {
-                continue;
-            };
-            if (!on_spell || cap_meta.spell != 0) && (cap_meta.hl_id > 0 || cap_meta.spell != 0) {
-                let mut priority = pat_plan
-                    .pattern_priority
-                    .or_else(|| {
-                        pat_plan
-                            .capture_priorities
-                            .iter()
-                            .find(|(c, _)| *c == capture.index)
-                            .map(|(_, p)| *p)
-                    })
-                    .unwrap_or(base_priority);
-                priority = priority.saturating_add(cap_meta.spell_pri_offset);
-
-                for tr in &state.tree_ranges {
-                    if let Some((is, ie)) =
-                        range_intersection(tr.start, tr.end, outer_start, outer_end)
-                        && (ie.row as i32 + i32::from(ie.column > 0)) <= line_count
-                    {
-                        reovim_ui::api::extmark::add_ephemeral_ts_highlight(
-                            ns_u32,
-                            is.row as i32,
-                            is.column as i32,
-                            ie.row as i32,
-                            ie.column as i32,
-                            cap_meta.hl_id,
-                            priority,
-                            cap_meta.spell,
-                            subtree_counter,
-                        );
-                        if can_record_cache {
-                            let seq = record_seq;
-                            record_seq = record_seq.wrapping_add(1);
-                            let span = CachedTsSpan {
-                                sr: is.row as i32,
-                                sc: is.column as i32,
-                                er: ie.row as i32,
-                                ec: ie.column as i32,
-                                hl_id: cap_meta.hl_id,
-                                priority,
-                                spell: cap_meta.spell,
-                                seq,
+                    if !is_new_pass && pos_ge(next_pos, range_end) {
+                        // With a cursor the rows can be recorded.
+                        if state.cursor.is_none() {
+                            return Outcome::Laid {
+                                next_pos,
+                                cursor_ud_idx,
+                                region,
                             };
-                            if is.row == ie.row {
-                                if is.row >= range_start.row && is.row < range_end.row {
-                                    recorded_rows[(is.row - range_start.row) as usize].push(span);
-                                } else if is.row >= range_end.row {
-                                    if state.pending_row != is.row {
-                                        state.pending_row = is.row;
-                                        state.pending_spans.clear();
+                        }
+                    } else if row_range_cacheable {
+                        let hit = TS_HL_CACHE.with(|cache| {
+                            let map = cache.borrow();
+                            let rows = &map.get(&cache_key)?.rows;
+                            let cached: Vec<&CachedTsRow> = (range_start.row..range_end.row)
+                                .map(|row| rows.get(&row))
+                                .collect::<Option<_>>()?;
+                            state.drop_cursor();
+                            state.lay_cached(first_row, &cached, ns_u32, subtree_counter);
+                            let ahead = cached.last()?.ahead.as_ref();
+                            Some(ahead.map_or(NO_MORE, |ahead| ahead.start))
+                        });
+                        if let Some(next_pos) = hit {
+                            return Outcome::Laid {
+                                next_pos,
+                                cursor_ud_idx,
+                                region,
+                            };
+                        }
+                    }
+
+                    // A new cursor returns again what rows from the cache have laid.
+                    let mut laid_before = LaidBefore::default();
+                    if state.cursor.is_none() {
+                        laid_before = LaidBefore::new(core::mem::take(&mut state.laid));
+                        let cursor = state.cursor.insert(PooledTsCursor::acquire()).cursor_mut();
+                        let _ = cursor.set_point_range(range_start, root_end);
+                        cursor.set_match_limit(MATCH_LIMIT);
+                        cursor.exec(Rc::clone(query_rc), Rc::clone(tree_rc), root_node);
+                        state.cursor_pos = range_start;
+                        state.complete_from = range_start;
+                        // Refresh included ranges once per exec.
+                        state.tree_ranges = tstree.included_ranges().to_vec();
+                    }
+
+                    let can_record_cache =
+                        row_range_cacheable && pos_le(state.complete_from, range_start);
+                    state.depends.retain(|&(_, last)| last >= range_start.row);
+                    state
+                        .firsts
+                        .retain(|first| first.start.row >= range_start.row);
+                    let num_laid = state.laid.len();
+                    let mut is_exhausted = false;
+
+                    while pos_lt(state.cursor_pos, range_end) {
+                        let cursor = state.cursor.as_mut().expect("live cursor").cursor_mut();
+                        let Some((match_id, pattern, cap_idx_in_match, captures)) =
+                            cursor.next_capture()
+                        else {
+                            is_exhausted = true;
+                            break;
+                        };
+                        let Some(&capture) = captures.get(cap_idx_in_match as usize) else {
+                            continue;
+                        };
+                        let outer_start = capture.node.start_point();
+                        let outer_end = capture.node.end_point();
+                        let cap_index = capture.index;
+                        let Some(pat_plan) = plan.patterns.get(pattern as usize) else {
+                            continue;
+                        };
+                        // Also one that a predicate refuses: nvim stops at it if it is behind the range.
+                        let is_first = meet(&mut state.firsts, outer_start);
+
+                        if !pat_plan.predicates.is_empty() {
+                            let passed = match state.match_cache.get(&match_id) {
+                                Some(&v) => v,
+                                None => {
+                                    let rows =
+                                        captures.iter().fold((u32::MAX, 0), |(first, last), c| {
+                                            (
+                                                first.min(c.node.start_point().row),
+                                                last.max(c.node.end_point().row),
+                                            )
+                                        });
+                                    if rows.0 < rows.1 && state.depends.last() != Some(&rows) {
+                                        state.depends.push(rows);
                                     }
-                                    state.pending_spans.push(span);
+                                    let Some(ok) = eval_predicates(
+                                        &pat_plan.predicates,
+                                        captures,
+                                        live_buf,
+                                        line_count,
+                                        &mut state.scratch,
+                                        &mut state.rhs_scratch,
+                                    ) else {
+                                        state.close();
+                                        return Outcome::Bail;
+                                    };
+                                    if !ok {
+                                        cursor.remove_match(match_id);
+                                        if pos_ge(outer_start, range_end) {
+                                            state.reach(outer_start);
+                                            break;
+                                        }
+                                        continue;
+                                    }
+                                    state.match_cache.insert(match_id, true);
+                                    true
                                 }
-                            } else {
-                                recorded_multi.push(span);
+                            };
+                            if !passed {
+                                continue;
+                            }
+                        }
+
+                        state.reach(outer_start);
+
+                        let Some(&cap_meta) = plan.captures.get(cap_index as usize) else {
+                            continue;
+                        };
+                        if (!on_spell || cap_meta.spell != 0)
+                            && (cap_meta.hl_id > 0 || cap_meta.spell != 0)
+                        {
+                            let mut priority = pat_plan
+                                .pattern_priority
+                                .or_else(|| {
+                                    pat_plan
+                                        .capture_priorities
+                                        .iter()
+                                        .find(|(c, _)| *c == cap_index)
+                                        .map(|(_, p)| *p)
+                                })
+                                .unwrap_or(base_priority);
+                            priority += cap_meta.spell_pri_offset;
+
+                            for tr in &state.tree_ranges {
+                                if let Some((is, ie)) =
+                                    range_intersection(tr.start, tr.end, outer_start, outer_end)
+                                    && (ie.row as i32 + i32::from(ie.column > 0)) <= line_count
+                                {
+                                    let span = CachedTsSpan {
+                                        capture_row: outer_start.row as i32,
+                                        sr: is.row as i32,
+                                        sc: is.column as i32,
+                                        er: ie.row as i32,
+                                        ec: ie.column as i32,
+                                        hl_id: cap_meta.hl_id,
+                                        priority,
+                                        spell: cap_meta.spell,
+                                    };
+                                    // What ends before the range was laid with the rows from the cache.
+                                    if span.reaches_row(first_row) {
+                                        state.laid.push(span);
+                                    }
+                                    if is_first && let Some(first) = state.firsts.last_mut() {
+                                        first.spans.push(span);
+                                    }
+                                }
                             }
                         }
                     }
-                }
-            }
-        }
 
-        if can_record_cache {
-            TS_HL_CACHE.with(|cache| {
-                let mut map = cache.borrow_mut();
-                let entry = map.entry(cache_key).or_default();
-                if entry.rows.len() + recorded_rows.len() > TS_HL_CACHE_MAX_ROWS {
-                    entry.rows.clear();
-                    entry.multiline.clear();
-                    entry.next_seq = 0;
-                }
-                let seq_base = entry.next_seq;
-                entry.next_seq = entry.next_seq.wrapping_add(record_seq);
-                for (offset, mut spans) in recorded_rows.into_iter().enumerate() {
-                    for sp in &mut spans {
-                        sp.seq = seq_base.wrapping_add(sp.seq);
+                    for span in &state.laid[num_laid..] {
+                        if !laid_before.take(span) {
+                            span.lay(ns_u32, subtree_counter);
+                        }
                     }
-                    entry.rows.insert(range_start.row + offset as u32, spans);
-                }
-                for mut sp in recorded_multi {
-                    sp.seq = seq_base.wrapping_add(sp.seq);
-                    if !entry.multiline.iter().any(|e| e.same_payload(&sp)) {
-                        entry.multiline.push(sp);
+
+                    let end_row_start = Point {
+                        row: range_end.row,
+                        column: 0,
+                    };
+                    if pos_lt(state.complete_from, end_row_start) {
+                        state.complete_from = end_row_start;
                     }
-                }
+
+                    if can_record_cache {
+                        TS_HL_CACHE.with(|cache| {
+                            let mut map = cache.borrow_mut();
+                            if map.len() >= TS_HL_CACHE_MAX_TREES && !map.contains_key(&cache_key) {
+                                map.clear();
+                            }
+                            let entry = map.entry(cache_key).or_insert_with(|| TsHlBufCache {
+                                regions: state.tree_ranges.clone(),
+                                ..TsHlBufCache::default()
+                            });
+                            entry.record(
+                                first_row..end_row,
+                                &state.laid,
+                                &state.firsts,
+                                &state.depends,
+                            );
+                        });
+                    }
+
+                    let next_pos = if is_exhausted {
+                        state.close();
+                        NO_MORE
+                    } else {
+                        state.cursor_pos
+                    };
+                    Outcome::Laid {
+                        next_pos,
+                        cursor_ud_idx,
+                        region,
+                    }
+                })
+                .unwrap_or(Outcome::Bail)
+            })
+            .unwrap_or(Outcome::Bail)
+        })
+    })
+    .unwrap_or(Outcome::Bail);
+
+    let push_pos = |pos: Point| {
+        let is_end = pos.row == u32::MAX;
+        for number in [pos.row, pos.column] {
+            lua.push_number(if is_end {
+                f64::INFINITY
+            } else {
+                f64::from(number)
             });
         }
-
-        if exhausted {
-            state.close();
-            lua_pushboolean(s, 1);
-            lua_pushnumber(s, f64::INFINITY);
-            lua_pushnumber(s, f64::INFINITY);
-            lua_pushnil(s);
-            lua_pushboolean(s, 0);
-            return 5;
+    };
+    match outcome {
+        Outcome::Bail => {
+            lua.push_bool(false);
+            1
         }
-
-        lua_pushboolean(s, 1);
-        lua_pushnumber(s, f64::from(next_pos.row));
-        lua_pushnumber(s, f64::from(next_pos.column));
-        lua_pushvalue(s, cursor_ud_idx);
-        lua_pushboolean(s, 0);
-        5
+        Outcome::RootSkipped(root_start) => {
+            lua.push_bool(true);
+            push_pos(root_start);
+            lua.push_value(6);
+            lua.push_bool(true);
+            5
+        }
+        Outcome::Laid {
+            next_pos,
+            cursor_ud_idx,
+            region,
+        } => {
+            lua.push_bool(true);
+            push_pos(next_pos);
+            lua.push_value(cursor_ud_idx);
+            lua.push_bool(false);
+            lua.push_number(region as f64);
+            6
+        }
     }
-}
-
-#[inline(always)]
-unsafe fn lua_gettop_idx(s: *mut State) -> i32 {
-    // SAFETY: Caller supplies a live Lua state.
-    unsafe { crate::ffi::luajit::lua_gettop(s) }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1636,141 +1744,102 @@ fn parse_i32(bytes: &[u8]) -> Option<i32> {
     core::str::from_utf8(bytes).ok()?.parse::<i32>().ok()
 }
 
-unsafe fn compile_injection_pattern(
-    q: *mut c_void,
-    pattern_idx: u32,
+fn compile_injection_pattern_steps<'a>(
+    steps: &[PredicateStep],
     captures: &[InjCaptureRole],
+    read_str: &impl Fn(u32) -> &'a [u8],
 ) -> Option<InjPatternPlan> {
-    // SAFETY: `q` is a live `TSQuery *` validated by `reovim_ts_query_check`.
-    unsafe {
-        let mut step_count = 0u32;
-        let steps = ts_query_predicates_for_pattern(q, pattern_idx, &mut step_count);
-        let mut plan = InjPatternPlan::default();
-        if step_count == 0 {
-            return Some(plan);
+    let mut plan = InjPatternPlan::default();
+    for slice in steps.split(|step| step.kind == 0) {
+        if slice.is_empty() {
+            continue;
         }
-
-        let mut i = 0usize;
-        let total = step_count as usize;
-        while i < total {
-            let start = i;
-            while i < total && (*steps.add(i)).kind != 0 {
-                i += 1;
-            }
-            let slice = core::slice::from_raw_parts(steps.add(start), i - start);
-            if i < total {
-                i += 1;
-            }
-            if slice.is_empty() {
-                continue;
-            }
-            if slice[0].kind != 2 {
-                return None;
-            }
-            let mut name_len = 0u32;
-            let name_ptr = ts_query_string_value_for_id(q, slice[0].value, &mut name_len);
-            let name = core::slice::from_raw_parts(name_ptr, name_len as usize);
-
-            if name.ends_with(b"!") {
-                match name {
-                    b"set!" => {
-                        // Only match-level `#set! key [value]` for standard injection keys.
-                        if slice.len() < 2 || slice[1].kind != 2 {
-                            return None;
-                        }
-                        let mut klen = 0u32;
-                        let kptr = ts_query_string_value_for_id(q, slice[1].value, &mut klen);
-                        let key = core::slice::from_raw_parts(kptr, klen as usize);
-                        match key {
-                            b"injection.language" => {
-                                if slice.len() != 3 || slice[2].kind != 2 {
-                                    return None;
-                                }
-                                let mut vlen = 0u32;
-                                let vptr =
-                                    ts_query_string_value_for_id(q, slice[2].value, &mut vlen);
-                                plan.injection_language = Some(Box::from(
-                                    core::slice::from_raw_parts(vptr, vlen as usize),
-                                ));
-                            }
-                            b"injection.self" => {
-                                if slice.len() != 2 {
-                                    return None;
-                                }
-                                plan.injection_self = true;
-                            }
-                            b"injection.parent" => {
-                                if slice.len() != 2 {
-                                    return None;
-                                }
-                                plan.injection_parent = true;
-                            }
-                            b"injection.combined" => {
-                                if slice.len() != 2 {
-                                    return None;
-                                }
-                                plan.injection_combined = true;
-                            }
-                            b"injection.include-children" => {
-                                if slice.len() != 2 {
-                                    return None;
-                                }
-                                plan.injection_include_children = true;
-                            }
-                            _ => return None,
-                        }
+        if slice[0].kind != 2 {
+            return None;
+        }
+        let name = read_str(slice[0].value);
+        if name.ends_with(b"!") {
+            match name {
+                b"set!" => {
+                    // Only match-level `#set! key [value]` for standard injection keys.
+                    if slice.len() < 2 || slice[1].kind != 2 {
+                        return None;
                     }
-                    b"offset!" => {
-                        if slice.len() < 2 || slice.len() > 6 || slice[1].kind != 1 {
-                            return None;
-                        }
-                        let cap = slice[1].value;
-                        // Only support `#offset!` on `@injection.content` captures; fall back if
-                        // applied to `@injection.language` or `@injection.filename`.
-                        if captures.get(cap as usize).copied() != Some(InjCaptureRole::Content) {
-                            return None;
-                        }
-                        let mut off = [0i32; 4];
-                        for (idx, step) in slice[2..].iter().enumerate() {
-                            if step.kind != 2 {
+                    match read_str(slice[1].value) {
+                        b"injection.language" => {
+                            if slice.len() != 3 || slice[2].kind != 2 {
                                 return None;
                             }
-                            let mut vlen = 0u32;
-                            let vptr = ts_query_string_value_for_id(q, step.value, &mut vlen);
-                            let val = core::slice::from_raw_parts(vptr, vlen as usize);
-                            off[idx] = parse_i32(val)?;
+                            plan.injection_language = Some(Box::from(read_str(slice[2].value)));
                         }
-                        if let Some(existing) =
-                            plan.capture_offsets.iter_mut().find(|(c, _)| *c == cap)
-                        {
-                            existing.1 = off;
-                        } else {
-                            plan.capture_offsets.push((cap, off));
+                        b"injection.self" => {
+                            if slice.len() != 2 {
+                                return None;
+                            }
+                            plan.injection_self = true;
                         }
+                        b"injection.parent" => {
+                            if slice.len() != 2 {
+                                return None;
+                            }
+                            plan.injection_parent = true;
+                        }
+                        b"injection.combined" => {
+                            if slice.len() != 2 {
+                                return None;
+                            }
+                            plan.injection_combined = true;
+                        }
+                        b"injection.include-children" => {
+                            if slice.len() != 2 {
+                                return None;
+                            }
+                            plan.injection_include_children = true;
+                        }
+                        _ => return None,
                     }
-                    _ => return None,
                 }
-                continue;
+                b"offset!" => {
+                    if slice.len() < 2 || slice.len() > 6 || slice[1].kind != 1 {
+                        return None;
+                    }
+                    let cap = slice[1].value;
+                    // Only support `#offset!` on `@injection.content` captures; fall back if
+                    // applied to `@injection.language` or `@injection.filename`.
+                    if captures.get(cap as usize).copied() != Some(InjCaptureRole::Content) {
+                        return None;
+                    }
+                    let mut off = [0i32; 4];
+                    for (idx, step) in slice[2..].iter().enumerate() {
+                        if step.kind != 2 {
+                            return None;
+                        }
+                        off[idx] = parse_i32(read_str(step.value))?;
+                    }
+                    if let Some(existing) = plan.capture_offsets.iter_mut().find(|(c, _)| *c == cap)
+                    {
+                        existing.1 = off;
+                    } else {
+                        plan.capture_offsets.push((cap, off));
+                    }
+                }
+                _ => return None,
             }
-
-            plan.predicates.push(compile_pred_step(q, name, slice)?);
+            continue;
         }
-        Some(plan)
+        plan.predicates
+            .push(compile_pred_step(name, slice, read_str)?);
     }
+    Some(plan)
 }
 
 /// `vim.rvim.ts_compile_injection_plan(ts_query)` -> `TsInjectionPlan?`
-unsafe extern "C-unwind" fn ts_compile_injection_plan(s: *mut State) -> i32 {
-    // SAFETY: Lua passes `(ts_query)` on a live state.
-    unsafe {
-        let q = reovim_ts_query_check(s, 1);
-        let capture_count = ts_query_capture_count(q);
+extern "C-unwind" fn ts_compile_injection_plan(lua: LuaStack) -> i32 {
+    let compiled = with_query(lua, 1, |q| {
+        let capture_count = q.capture_count();
         let mut captures = Vec::with_capacity(capture_count as usize);
         for i in 0..capture_count {
-            let mut len = 0u32;
-            let ptr = ts_query_capture_name_for_id(q, i, &mut len);
-            let name = core::slice::from_raw_parts(ptr, len as usize);
-            let role = match name {
+            let role = match q.capture_name(i) {
                 b"injection.content" => InjCaptureRole::Content,
                 b"injection.language" => InjCaptureRole::Language,
                 b"injection.filename" => InjCaptureRole::Filename,
@@ -1779,355 +1848,430 @@ unsafe extern "C-unwind" fn ts_compile_injection_plan(s: *mut State) -> i32 {
             captures.push(role);
         }
 
-        let pattern_count = ts_query_pattern_count(q);
+        let read_str = |id: u32| q.string_value(id);
+        let pattern_count = q.pattern_count();
         let mut patterns = Vec::with_capacity(pattern_count as usize);
         for p in 0..pattern_count {
-            let Some(plan) = compile_injection_pattern(q, p, &captures) else {
-                lua_pushnil(s);
-                return 1;
-            };
+            let plan =
+                compile_injection_pattern_steps(q.predicates_for_pattern(p), &captures, &read_str)?;
             patterns.push(plan);
         }
-
-        let ud =
-            lua_newuserdata(s, size_of::<*mut TsInjectionPlan>()).cast::<*mut TsInjectionPlan>();
-        *ud = ptr::null_mut();
-        lua_getfield(s, -10000, INJ_PLAN_META.as_ptr().cast());
-        lua_setmetatable(s, -2);
-        *ud = Box::into_raw(Box::new(TsInjectionPlan { captures, patterns }));
-        1
+        Some(TsInjectionPlan { captures, patterns })
+    });
+    match compiled {
+        Some(plan) => lua.push_boxed(plan, INJ_PLAN_META),
+        None => lua.push_nil(),
     }
+    1
 }
 
-unsafe extern "C-unwind" fn ts_inj_plan_gc(s: *mut State) -> i32 {
-    // SAFETY: `__gc` receives a `reovim_ts_inj_plan` userdata created via `Box::into_raw`.
-    unsafe {
-        let ud =
-            luaL_checkudata(s, 1, INJ_PLAN_META.as_ptr().cast()).cast::<*mut TsInjectionPlan>();
-        if !(*ud).is_null() {
-            drop(Box::from_raw(*ud));
-            *ud = ptr::null_mut();
-        }
-        0
-    }
+extern "C-unwind" fn ts_inj_plan_gc(lua: LuaStack) -> i32 {
+    drop(lua.take_boxed::<TsInjectionPlan>(1, INJ_PLAN_META));
+    0
 }
 
-unsafe fn compute_range6_with_offset(buf: i32, node: Node, offset: Option<[i32; 4]>) -> [u32; 6] {
-    // SAFETY: `node` belongs to a live `TSTree`; `entry_nvim_buf_get_offset` runs on the main thread.
-    unsafe {
-        let s = ts_node_start_point(node);
-        let e = ts_node_end_point(node);
-        let sb = ts_node_start_byte(node);
-        let eb = ts_node_end_byte(node);
-        if let Some([dr1, dc1, dr2, dc2]) = offset {
-            let sr = s.row as i64 + i64::from(dr1);
-            let sc = s.column as i64 + i64::from(dc1);
-            let er = e.row as i64 + i64::from(dr2);
-            let ec = e.column as i64 + i64::from(dc2);
-            if sr >= 0 && sc >= 0 && er >= 0 && ec >= 0 && (sr < er || (sr == er && sc <= ec)) {
-                let mut err = reovim_state::script::api_object::ApiError {
-                    kind: -1,
-                    message: ptr::null_mut(),
-                };
-                let s_off = reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, sr, &mut err);
-                let e_off = if err.kind == -1 {
-                    reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, er, &mut err)
+/// Result of applying a `#offset!` delta `[dr1, dc1, dr2, dc2]` to a node range.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OffsetRangeResult {
+    /// Ordered, non-negative `[sr, sc, er, ec]` within `u32` range.
+    Valid([i64; 4]),
+    /// Unordered range (`start > end`): matches Lua's skip-offset behavior.
+    SkipOffset,
+    /// Ordered range with negative or overflowing coordinates: bail out to Lua for exact errors.
+    FallbackToLua,
+}
+
+/// Pure Safe Rust `#offset!` range validator matching `vim.treesitter`'s `apply_range_offset`.
+pub fn apply_range_offset(
+    s_row: u32,
+    s_col: u32,
+    e_row: u32,
+    e_col: u32,
+    offset: [i32; 4],
+) -> OffsetRangeResult {
+    let [dr1, dc1, dr2, dc2] = offset;
+    let sr = i64::from(s_row) + i64::from(dr1);
+    let sc = i64::from(s_col) + i64::from(dc1);
+    let er = i64::from(e_row) + i64::from(dr2);
+    let ec = i64::from(e_col) + i64::from(dc2);
+    if !(sr < er || (sr == er && sc <= ec)) {
+        return OffsetRangeResult::SkipOffset;
+    }
+    let max = i64::from(u32::MAX);
+    if sr < 0 || sc < 0 || er < 0 || ec < 0 || sr > max || sc > max || er > max || ec > max {
+        return OffsetRangeResult::FallbackToLua;
+    }
+    OffsetRangeResult::Valid([sr, sc, er, ec])
+}
+
+#[derive(Clone, Copy)]
+struct NodeRange {
+    start: Point,
+    end: Point,
+    start_byte: u32,
+    end_byte: u32,
+}
+
+fn compute_range6_with_offset(
+    buf: i32,
+    range: NodeRange,
+    offset: Option<[i32; 4]>,
+) -> Option<[u32; 6]> {
+    let NodeRange {
+        start: s,
+        end: e,
+        start_byte: sb,
+        end_byte: eb,
+    } = range;
+    if let Some(off) = offset {
+        match apply_range_offset(s.row, s.column, e.row, e.column, off) {
+            OffsetRangeResult::SkipOffset => {}
+            OffsetRangeResult::FallbackToLua => return None,
+            OffsetRangeResult::Valid([sr, sc, er, ec]) => {
+                let mut err = OwnedError::default();
+                let s_off = if sr == 0 {
+                    0
                 } else {
-                    -1
+                    reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, sr, err.slot())
                 };
-                if err.kind != -1 {
-                    reovim_ui::api::helpers::api_clear_error(&mut err);
-                } else if s_off >= 0 && e_off >= 0 {
-                    return [
-                        sr as u32,
-                        sc as u32,
-                        (s_off + sc) as u32,
-                        er as u32,
-                        ec as u32,
-                        (e_off + ec) as u32,
-                    ];
+                let e_off = if err.has_error() {
+                    -1
+                } else if er == 0 {
+                    0
+                } else {
+                    reovim_ui::api::buffer::entry_nvim_buf_get_offset(buf, er, err.slot())
+                };
+                if err.has_error() {
+                    return None;
                 }
+                let sb_new = s_off + sc;
+                let eb_new = e_off + ec;
+                let max = i64::from(u32::MAX);
+                if s_off < 0
+                    || e_off < 0
+                    || sb_new < 0
+                    || eb_new < 0
+                    || sb_new > max
+                    || eb_new > max
+                {
+                    return None;
+                }
+                return Some([
+                    sr as u32,
+                    sc as u32,
+                    sb_new as u32,
+                    er as u32,
+                    ec as u32,
+                    eb_new as u32,
+                ]);
             }
         }
-        [s.row, s.column, sb, e.row, e.column, eb]
+    }
+    Some([s.row, s.column, sb, e.row, e.column, eb])
+}
+
+fn push_range6(lua: LuaStack, r: [u32; 6]) {
+    lua.create_table(6, 0);
+    for (i, &v) in r.iter().enumerate() {
+        lua.push_integer(v as isize);
+        lua.raw_seti(-2, (i + 1) as i32);
     }
 }
 
-unsafe fn push_range6(s: *mut State, r: [u32; 6]) {
-    // SAFETY: Caller has a live Lua state with stack room for 2 slots.
-    unsafe {
-        lua_createtable(s, 6, 0);
-        for (i, &v) in r.iter().enumerate() {
-            lua_pushinteger(s, v as isize);
-            lua_rawseti(s, -2, (i + 1) as i32);
-        }
-    }
-}
-
-/// `vim.rvim.ts_match_injections(buf, tstree, tsquery, inj_plan, start_line, end_line)`
+/// `vim.rvim.ts_match_injections(buf, tstree, tsquery, inj_plan, start_line, end_line, has_parent)`
 /// Returns `(ok, matches_or_nil)` where each entry in `matches` is:
 /// `{ pattern_1based, lang_kind, lang_str_or_nil, combined, ranges }`
 /// with `lang_kind`: `0 = literal/capture lang`, `1 = self`, `2 = parent`, `3 = filename`, `4 = none`.
-unsafe extern "C-unwind" fn ts_match_injections(s: *mut State) -> i32 {
-    // SAFETY: Arguments are validated via `check_udata`/`luaL_checkudata`; the temporary
-    // `TSQueryCursor` is deterministically deleted before returning.
-    unsafe {
-        if lua_type(s, 1) != LUA_TNUMBER
-            || lua_type(s, 5) != LUA_TNUMBER
-            || lua_type(s, 6) != LUA_TNUMBER
-            || lua_checkstack(s, 12) == 0
-        {
-            lua_pushboolean(s, 0);
-            return 1;
-        }
-        let buf = lua_tointeger(s, 1) as i32;
-        let buf_ptr = crate::api::helpers::reovim_api_helpers_host.find_buffer(buf);
-        if buf_ptr.is_null() {
-            lua_pushboolean(s, 0);
-            return 1;
-        }
-        let mut err = reovim_state::script::api_object::ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let line_count = reovim_ui::api::buffer::entry_nvim_buf_line_count(buf, &mut err) as i32;
-        if err.kind != -1 {
-            reovim_ui::api::helpers::api_clear_error(&mut err);
-            lua_pushboolean(s, 0);
-            return 1;
-        }
+/// `ok` is nil for a match that the Lua code has to look at, which may raise for it.
+extern "C-unwind" fn ts_match_injections(lua: LuaStack) -> i32 {
+    if lua.type_at(1) != LUA_TNUMBER
+        || lua.type_at(5) != LUA_TNUMBER
+        || lua.type_at(6) != LUA_TNUMBER
+        || !lua.check_stack(12)
+    {
+        lua.push_bool(false);
+        return 1;
+    }
+    let buf = lua.to_integer(1) as i32;
+    let start_line = lua.to_number(5).clamp(0.0, f64::from(u32::MAX)) as u32;
+    let end_line = lua.to_number(6).clamp(0.0, f64::from(u32::MAX)) as u32;
+    let has_parent = lua.to_bool(7);
 
-        let tstree = *check_udata(s, 2, TsMeta::Tree, c"treesitter_tree".as_ptr().cast())
-            .cast::<*const c_void>();
-        let tsquery = reovim_ts_query_check(s, 3);
-        let plan_ptr =
-            *luaL_checkudata(s, 4, INJ_PLAN_META.as_ptr().cast()).cast::<*mut TsInjectionPlan>();
-        if tstree.is_null() || plan_ptr.is_null() {
-            lua_pushboolean(s, 0);
-            return 1;
-        }
-        let plan = &*plan_ptr;
+    struct InjResult {
+        pattern: u32,
+        lang_kind: u8,
+        lang_str: Option<Box<[u8]>>,
+        combined: bool,
+        ranges: Vec<[u32; 6]>,
+    }
+    enum InjOutcome {
+        False,
+        Nil,
+        Matches(Option<Vec<InjResult>>),
+    }
 
-        let start_line = lua_tonumber(s, 5).clamp(0.0, f64::from(u32::MAX)) as u32;
-        let end_line = lua_tonumber(s, 6).clamp(0.0, f64::from(u32::MAX)) as u32;
+    let Some(live_buf) = LiveBuffer::from_raw(crate::api::helpers::find_buffer(buf)) else {
+        lua.push_bool(false);
+        return 1;
+    };
+    let mut err = OwnedError::default();
+    let line_count = reovim_ui::api::buffer::entry_nvim_buf_line_count(buf, err.slot()) as i32;
+    if err.has_error() {
+        lua.push_bool(false);
+        return 1;
+    }
 
-        let cursor = ts_query_cursor_new();
-        ts_query_cursor_set_point_range(
-            cursor,
-            Point {
-                row: start_line,
-                column: 0,
-            },
-            Point {
-                row: end_line,
-                column: 0,
-            },
-        );
-        ts_query_cursor_set_match_limit(cursor, MATCH_LIMIT);
-        ts_query_cursor_exec(cursor, tsquery, ts_tree_root_node(tstree));
-
-        let mut scratch = Vec::new();
-        let mut rhs_scratch = Vec::new();
-
-        struct InjResult {
-            pattern: u32,
-            lang_kind: u8,
-            lang_str: Option<Box<[u8]>>,
-            combined: bool,
-            ranges: Vec<[u32; 6]>,
-        }
-        let mut results: Vec<InjResult> = Vec::new();
-
-        let mut matched = MaybeUninit::<QueryMatch>::uninit();
-        while ts_query_cursor_next_match(cursor, matched.as_mut_ptr()) {
-            let matched = matched.assume_init();
-            let Some(pat_plan) = plan.patterns.get(matched.pattern as usize) else {
-                continue;
-            };
-            if !pat_plan.predicates.is_empty() {
-                let Some(ok) = eval_predicates(
-                    &pat_plan.predicates,
-                    &matched,
-                    buf_ptr,
-                    line_count,
-                    &mut scratch,
-                    &mut rhs_scratch,
-                ) else {
-                    ts_query_cursor_delete(cursor);
-                    lua_pushnil(s);
-                    return 1;
+    let outcome = with_tree_rc_opt(lua, 2, |tree_rc, tstree| {
+        with_query_rc(lua, 3, |query_rc| {
+            lua.with_boxed_ref::<TsInjectionPlan, _>(4, INJ_PLAN_META, |plan| {
+                let Some(root) = tstree.root_node() else {
+                    return InjOutcome::Matches(None);
                 };
-                if !ok {
-                    continue;
-                }
-            }
+                let mut pooled = PooledTsCursor::acquire();
+                let cursor = pooled.cursor_mut();
+                let _ = cursor.set_point_range(
+                    Point {
+                        row: start_line,
+                        column: 0,
+                    },
+                    Point {
+                        row: end_line,
+                        column: 0,
+                    },
+                );
+                cursor.set_match_limit(MATCH_LIMIT);
+                cursor.exec(Rc::clone(query_rc), Rc::clone(tree_rc), root);
 
-            let mut lang_kind: u8 = if pat_plan.injection_self {
-                1
-            } else if pat_plan.injection_parent {
-                2
-            } else if pat_plan.injection_language.is_some() {
-                0
-            } else {
-                4
-            };
-            let mut lang_str: Option<Box<[u8]>> = pat_plan.injection_language.clone();
-            let mut ranges: Vec<[u32; 6]> = Vec::new();
+                let mut scratch = Vec::new();
+                let mut rhs_scratch = Vec::new();
+                let mut results: Vec<InjResult> = Vec::new();
 
-            let captures = match_captures_slice(&matched);
-            for cap in captures {
-                let Some(&role) = plan.captures.get(cap.index as usize) else {
-                    continue;
-                };
-                match role {
-                    InjCaptureRole::Ignored => {}
-                    InjCaptureRole::Language => {
-                        let text = extract_node_text(buf_ptr, line_count, cap.node, &mut scratch);
-                        lang_kind = 0;
-                        lang_str = Some(Box::from(text));
+                while let Some((_id, pattern, captures)) = cursor.next_match_slice() {
+                    let Some(pat_plan) = plan.patterns.get(pattern as usize) else {
+                        continue;
+                    };
+                    if !pat_plan.predicates.is_empty() {
+                        let Some(ok) = eval_predicates(
+                            &pat_plan.predicates,
+                            captures,
+                            live_buf,
+                            line_count,
+                            &mut scratch,
+                            &mut rhs_scratch,
+                        ) else {
+                            return InjOutcome::Nil;
+                        };
+                        if !ok {
+                            continue;
+                        }
                     }
-                    InjCaptureRole::Filename => {
-                        let text = extract_node_text(buf_ptr, line_count, cap.node, &mut scratch);
-                        lang_kind = 3;
-                        lang_str = Some(Box::from(text));
+
+                    // The language of the parent is asked for before a capture can name another one,
+                    // and a root has none: that raises.
+                    if pat_plan.injection_parent && !pat_plan.injection_self && !has_parent {
+                        return InjOutcome::Nil;
                     }
-                    InjCaptureRole::Content => {
-                        let offset = pat_plan
-                            .capture_offsets
+                    // Which of the two is last, and wins, is up to the order of `pairs()`.
+                    let has_role = |role| {
+                        captures
                             .iter()
-                            .find(|(c, _)| *c == cap.index)
-                            .map(|(_, o)| *o);
-                        let base = compute_range6_with_offset(buf, cap.node, offset);
-                        let child_count = ts_node_named_child_count(cap.node);
-                        if pat_plan.injection_include_children || child_count == 0 {
-                            ranges.push(base);
-                        } else {
-                            let [mut sr, mut sc, mut sb, er, ec, eb] = base;
-                            for ci in 0..child_count {
-                                let child = ts_node_named_child(cap.node, ci);
-                                if ts_node_is_null(child) {
-                                    continue;
-                                }
-                                let cs = ts_node_start_point(child);
-                                let ce = ts_node_end_point(child);
-                                let csb = ts_node_start_byte(child);
-                                let ceb = ts_node_end_byte(child);
-                                if cs.row > sr || cs.column > sc {
-                                    ranges.push([sr, sc, sb, cs.row, cs.column, csb]);
-                                }
-                                sr = ce.row;
-                                sc = ce.column;
-                                sb = ceb;
+                            .any(|cap| plan.captures.get(cap.index as usize) == Some(&role))
+                    };
+                    if has_role(InjCaptureRole::Language) && has_role(InjCaptureRole::Filename) {
+                        return InjOutcome::Nil;
+                    }
+
+                    let mut lang_kind: u8 = if pat_plan.injection_self {
+                        1
+                    } else if pat_plan.injection_parent {
+                        2
+                    } else if pat_plan.injection_language.is_some() {
+                        0
+                    } else {
+                        4
+                    };
+                    let mut lang_str: Option<Box<[u8]>> = pat_plan.injection_language.clone();
+                    let mut ranges: Vec<[u32; 6]> = Vec::new();
+
+                    for cap in captures {
+                        let Some(&role) = plan.captures.get(cap.index as usize) else {
+                            continue;
+                        };
+                        match role {
+                            InjCaptureRole::Ignored => {}
+                            InjCaptureRole::Language => {
+                                lang_kind = 0;
+                                lang_str = Some(with_node_text(
+                                    live_buf,
+                                    line_count,
+                                    cap.node,
+                                    &mut scratch,
+                                    |text| text.to_vec().into_boxed_slice(),
+                                ));
                             }
-                            if er > sr || ec > sc {
-                                ranges.push([sr, sc, sb, er, ec, eb]);
+                            InjCaptureRole::Filename => {
+                                lang_kind = 3;
+                                lang_str = Some(with_node_text(
+                                    live_buf,
+                                    line_count,
+                                    cap.node,
+                                    &mut scratch,
+                                    |text| text.to_vec().into_boxed_slice(),
+                                ));
+                            }
+                            InjCaptureRole::Content => {
+                                let offset = pat_plan
+                                    .capture_offsets
+                                    .iter()
+                                    .find(|(c, _)| *c == cap.index)
+                                    .map(|(_, o)| *o);
+                                let range = NodeRange {
+                                    start: cap.node.start_point(),
+                                    end: cap.node.end_point(),
+                                    start_byte: cap.node.start_byte(),
+                                    end_byte: cap.node.end_byte(),
+                                };
+                                let Some(base) = compute_range6_with_offset(buf, range, offset)
+                                else {
+                                    return InjOutcome::Nil;
+                                };
+                                let child_count = cap.node.named_child_count();
+                                if pat_plan.injection_include_children || child_count == 0 {
+                                    ranges.push(base);
+                                } else {
+                                    let [mut sr, mut sc, mut sb, er, ec, eb] = base;
+                                    for ci in 0..child_count {
+                                        let Some(child) = cap.node.named_child(ci) else {
+                                            continue;
+                                        };
+                                        let cs = child.start_point();
+                                        let ce = child.end_point();
+                                        let csb = child.start_byte();
+                                        let ceb = child.end_byte();
+                                        if cs.row > sr || cs.column > sc {
+                                            ranges.push([sr, sc, sb, cs.row, cs.column, csb]);
+                                        }
+                                        sr = ce.row;
+                                        sc = ce.column;
+                                        sb = ceb;
+                                    }
+                                    if er > sr || ec > sc {
+                                        ranges.push([sr, sc, sb, er, ec, eb]);
+                                    }
+                                }
                             }
                         }
                     }
+
+                    results.push(InjResult {
+                        pattern: u32::from(pattern) + 1,
+                        lang_kind,
+                        lang_str,
+                        combined: pat_plan.injection_combined,
+                        ranges,
+                    });
                 }
-            }
+                InjOutcome::Matches(if results.is_empty() {
+                    None
+                } else {
+                    Some(results)
+                })
+            })
+            .unwrap_or(InjOutcome::False)
+        })
+    })
+    .unwrap_or(InjOutcome::False);
 
-            results.push(InjResult {
-                pattern: u32::from(matched.pattern) + 1,
-                lang_kind,
-                lang_str,
-                combined: pat_plan.injection_combined,
-                ranges,
-            });
+    let results = match outcome {
+        InjOutcome::False => {
+            lua.push_bool(false);
+            return 1;
         }
-
-        // Always delete the temporary C cursor immediately before pushing Lua tables.
-        ts_query_cursor_delete(cursor);
-
-        lua_pushboolean(s, 1);
-        if results.is_empty() {
-            lua_pushnil(s);
-            return 2;
+        InjOutcome::Nil => {
+            lua.push_nil();
+            return 1;
         }
+        InjOutcome::Matches(res) => res,
+    };
 
-        lua_createtable(s, results.len() as i32, 0);
-        for (idx, item) in results.into_iter().enumerate() {
-            lua_createtable(s, 5, 0);
-            lua_pushinteger(s, item.pattern as isize);
-            lua_rawseti(s, -2, 1);
-            lua_pushinteger(s, item.lang_kind as isize);
-            lua_rawseti(s, -2, 2);
-            if let Some(ls) = item.lang_str {
-                lua_pushlstring(s, ls.as_ptr(), ls.len());
-            } else {
-                lua_pushnil(s);
-            }
-            lua_rawseti(s, -2, 3);
-            lua_pushboolean(s, i32::from(item.combined));
-            lua_rawseti(s, -2, 4);
-            lua_createtable(s, item.ranges.len() as i32, 0);
-            for (ri, r) in item.ranges.into_iter().enumerate() {
-                push_range6(s, r);
-                lua_rawseti(s, -2, (ri + 1) as i32);
-            }
-            lua_rawseti(s, -2, 5);
-            lua_rawseti(s, -2, (idx + 1) as i32);
+    lua.push_bool(true);
+    let Some(results) = results else {
+        lua.push_nil();
+        return 2;
+    };
+
+    lua.create_table(results.len() as i32, 0);
+    for (idx, item) in results.into_iter().enumerate() {
+        lua.create_table(5, 0);
+        lua.push_integer(item.pattern as isize);
+        lua.raw_seti(-2, 1);
+        lua.push_integer(item.lang_kind as isize);
+        lua.raw_seti(-2, 2);
+        if let Some(ls) = item.lang_str {
+            lua.push_bytes(&ls);
+        } else {
+            lua.push_nil();
         }
-        2
+        lua.raw_seti(-2, 3);
+        lua.push_bool(item.combined);
+        lua.raw_seti(-2, 4);
+        lua.create_table(item.ranges.len() as i32, 0);
+        for (ri, r) in item.ranges.into_iter().enumerate() {
+            push_range6(lua, r);
+            lua.raw_seti(-2, (ri + 1) as i32);
+        }
+        lua.raw_seti(-2, 5);
+        lua.raw_seti(-2, (idx + 1) as i32);
     }
+    2
 }
 
 /// Registers `vim.rvim.ts_*` functions on the `vim` table at the top of the Lua stack.
-///
-/// # Safety
-/// Caller must supply a live Lua state with the `vim` table at stack top (`-1`).
-pub(crate) unsafe fn register_on_vim(state: *mut State) {
-    // SAFETY: Caller supplies a live Lua state with the `vim` table at `-1`; all stack
-    // operations are balanced before returning.
-    unsafe {
-        if luaL_newmetatable(state, PLAN_META.as_ptr().cast()) != 0 {
-            lua_pushcclosure(state, ts_hl_plan_gc, 0);
-            lua_setfield(state, -2, c"__gc".as_ptr().cast());
-        }
-        lua_settop(state, -2);
-
-        if luaL_newmetatable(state, CURSOR_META.as_ptr().cast()) != 0 {
-            lua_pushcclosure(state, ts_hl_cursor_gc, 0);
-            lua_setfield(state, -2, c"__gc".as_ptr().cast());
-        }
-        lua_settop(state, -2);
-
-        if luaL_newmetatable(state, INJ_PLAN_META.as_ptr().cast()) != 0 {
-            lua_pushcclosure(state, ts_inj_plan_gc, 0);
-            lua_setfield(state, -2, c"__gc".as_ptr().cast());
-        }
-        lua_settop(state, -2);
-
-        lua_getfield(state, -1, c"rvim".as_ptr().cast());
-        if lua_type(state, -1) != LUA_TTABLE {
-            lua_settop(state, -2);
-            lua_createtable(state, 0, 8);
-            lua_pushvalue(state, -1);
-            lua_setfield(state, -3, c"rvim".as_ptr().cast());
-        }
-
-        lua_pushcclosure(state, ts_compile_highlight_plan, 0);
-        lua_setfield(state, -2, c"ts_compile_highlight_plan".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_highlight_range, 0);
-        lua_setfield(state, -2, c"ts_highlight_range".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_cursor_close, 0);
-        lua_setfield(state, -2, c"ts_cursor_close".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_hl_cache_invalidate, 0);
-        lua_setfield(state, -2, c"ts_hl_cache_invalidate".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_compile_injection_plan, 0);
-        lua_setfield(state, -2, c"ts_compile_injection_plan".as_ptr().cast());
-
-        lua_pushcclosure(state, ts_match_injections, 0);
-        lua_setfield(state, -2, c"ts_match_injections".as_ptr().cast());
-
-        super::async_parse::register_lua(state);
-
-        lua_settop(state, -2);
+pub(crate) fn register_on_vim(lua: LuaStack) {
+    if lua.new_metatable(PLAN_META) {
+        lua.push_cclosure(ts_hl_plan_gc, 0);
+        lua.set_field(-2, c"__gc");
     }
+    lua.pop(1);
+
+    if lua.new_metatable(CURSOR_META) {
+        lua.push_cclosure(ts_hl_cursor_gc, 0);
+        lua.set_field(-2, c"__gc");
+    }
+    lua.pop(1);
+
+    if lua.new_metatable(INJ_PLAN_META) {
+        lua.push_cclosure(ts_inj_plan_gc, 0);
+        lua.set_field(-2, c"__gc");
+    }
+    lua.pop(1);
+
+    lua.get_field(-1, c"rvim");
+    if lua.type_at(-1) != LUA_TTABLE {
+        lua.pop(1);
+        lua.create_table(0, 8);
+        lua.push_value(-1);
+        lua.set_field(-3, c"rvim");
+    }
+
+    for &(name, func) in &[
+        (
+            c"ts_cursor_close",
+            ts_cursor_close as crate::lua::stack::SafeLuaFn,
+        ),
+        (c"ts_hl_cache_invalidate", ts_hl_cache_invalidate),
+        (c"ts_compile_highlight_plan", ts_compile_highlight_plan),
+        (c"ts_highlight_range", ts_highlight_range),
+        (c"ts_compile_injection_plan", ts_compile_injection_plan),
+        (c"ts_match_injections", ts_match_injections),
+    ] {
+        lua.push_cclosure(func, 0);
+        lua.set_field(-2, name);
+    }
+
+    super::async_parse::register_lua(lua);
+
+    lua.pop(1);
 }
 
 #[cfg(test)]
@@ -2245,5 +2389,167 @@ mod tests {
             tup(range_intersection(p(2, 3), p(5, 8), p(1, 0), p(4, 2))),
             Some(((2, 3), (4, 2)))
         );
+
+        assert_eq!(
+            apply_range_offset(1, 2, 3, 4, [0, 1, 0, -1]),
+            OffsetRangeResult::Valid([1, 3, 3, 3])
+        );
+        assert_eq!(
+            apply_range_offset(0, 0, 1, 0, [-1, 0, 0, 0]),
+            OffsetRangeResult::FallbackToLua
+        );
+        assert_eq!(
+            apply_range_offset(0, 0, 0, 5, [0, -1, 0, 0]),
+            OffsetRangeResult::FallbackToLua
+        );
+        assert_eq!(
+            apply_range_offset(2, 5, 2, 5, [0, 1, 0, 0]),
+            OffsetRangeResult::SkipOffset
+        );
+    }
+
+    #[test]
+    fn compile_pattern_steps_handles_directives_and_predicates() {
+        let strings: [&[u8]; 7] = [
+            b"set!",
+            b"priority",
+            b"120",
+            b"not-any-of?",
+            b"foo",
+            b"bar",
+            b"unknown!",
+        ];
+        let read_str = |id: u32| strings[id as usize];
+        let step = |kind, value| PredicateStep { kind, value };
+
+        let steps = [
+            step(2, 0),
+            step(2, 1),
+            step(2, 2),
+            step(0, 0),
+            step(2, 3),
+            step(1, 0),
+            step(2, 4),
+            step(2, 5),
+            step(0, 0),
+        ];
+        let plan = compile_pattern_steps(&steps, &read_str).expect("valid pattern plan");
+        assert_eq!(plan.pattern_priority, Some(120));
+        assert_eq!(plan.predicates.len(), 1);
+        match &plan.predicates[0] {
+            Pred::AnyOf {
+                capture,
+                literals,
+                negated,
+            } => {
+                assert_eq!(*capture, 0);
+                assert!(*negated);
+                assert_eq!(
+                    literals.iter().map(|b| b.as_ref()).collect::<Vec<_>>(),
+                    vec![b"bar".as_slice(), b"foo".as_slice()]
+                );
+            }
+            _ => panic!("expected AnyOf predicate"),
+        }
+
+        // Unsupported directive must bail out (None -> Lua fallback)
+        let bad = [step(2, 6), step(0, 0)];
+        assert!(compile_pattern_steps(&bad, &read_str).is_none());
+    }
+
+    #[test]
+    fn compile_injection_pattern_steps_handles_set_and_offset() {
+        let strings: [&[u8]; 7] = [
+            b"set!",
+            b"injection.language",
+            b"lua",
+            b"injection.combined",
+            b"offset!",
+            b"0",
+            b"1",
+        ];
+        let read_str = |id: u32| strings[id as usize];
+        let step = |kind, value| PredicateStep { kind, value };
+        let captures = [InjCaptureRole::Content, InjCaptureRole::Language];
+
+        let steps = [
+            step(2, 0),
+            step(2, 1),
+            step(2, 2),
+            step(0, 0),
+            step(2, 0),
+            step(2, 3),
+            step(0, 0),
+            step(2, 4),
+            step(1, 0),
+            step(2, 5),
+            step(2, 6),
+            step(0, 0),
+        ];
+        let plan = compile_injection_pattern_steps(&steps, &captures, &read_str)
+            .expect("valid injection plan");
+        assert_eq!(plan.injection_language.as_deref(), Some(b"lua".as_slice()));
+        assert!(plan.injection_combined);
+        assert_eq!(plan.capture_offsets, vec![(0, [0, 1, 0, 0])]);
+
+        // `#offset!` on a non-content capture must bail out
+        let bad_offset = [step(2, 4), step(1, 1), step(2, 5), step(0, 0)];
+        assert!(compile_injection_pattern_steps(&bad_offset, &captures, &read_str).is_none());
+    }
+
+    #[test]
+    fn range_offset_subslice_and_cached_span_payload_invariants() {
+        assert_eq!(
+            apply_range_offset(1, 2, 1, 10, [0, 1, 0, -1]),
+            OffsetRangeResult::Valid([1, 3, 1, 9])
+        );
+        assert_eq!(
+            apply_range_offset(1, 5, 1, 5, [0, 1, 0, -1]),
+            OffsetRangeResult::SkipOffset
+        );
+        assert_eq!(
+            apply_range_offset(0, 0, 0, 5, [-1, 0, 0, 0]),
+            OffsetRangeResult::FallbackToLua
+        );
+        assert!(contains_subslice(b"hello world", b"world"));
+        assert!(contains_subslice(b"abc", b""));
+        assert!(!contains_subslice(b"abc", b"abcd"));
+    }
+
+    #[test]
+    fn cached_rows_keep_the_order_of_the_query() {
+        let span = |sr, sc, er, ec, hl_id| CachedTsSpan {
+            capture_row: sr,
+            sr,
+            sc,
+            er,
+            ec,
+            hl_id,
+            priority: 100,
+            spell: 0,
+        };
+        let (block, word) = (span(1, 2, 3, 4, 7), span(1, 3, 1, 5, 8));
+        let mut cache = TsHlBufCache::default();
+        // The second match of the block comes after the word, and shows.
+        let ahead = TsReadAhead {
+            start: Point { row: 6, column: 2 },
+            spans: vec![span(6, 2, 8, 1, 9)],
+        };
+        cache.record(1..5, &[block, word, block], &[ahead], &[]);
+        assert_eq!(cache.rows[&1].spans, [block, word, block]);
+        assert_eq!(cache.rows[&3].spans, [block; 2]);
+        assert!(cache.rows[&4].spans.is_empty());
+        let ahead = cache.rows[&4]
+            .ahead
+            .as_ref()
+            .expect("a capture behind row 4");
+        assert_eq!(ahead.spans, [span(6, 2, 8, 1, 9)]);
+        // Row 2 is only inside of the block, row 3 moves its end, and row 8 that of what is read ahead.
+        cache.drop_rows(2..=2);
+        assert!(cache.rows.keys().eq(&[1, 3, 4]));
+        cache.drop_rows(3..=3);
+        assert!(cache.rows.keys().eq(&[4]));
+        cache.drop_rows(8..=8);
+        assert!(cache.rows.is_empty());
     }
 }

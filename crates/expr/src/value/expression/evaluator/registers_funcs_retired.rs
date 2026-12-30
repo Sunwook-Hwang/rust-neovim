@@ -24,22 +24,11 @@ fn register_name(num: i32) -> i32 {
 }
 
 /// `get_register_name(get_unname_register())`.
-pub unsafe extern "C" fn reovim_register_unnamed_name() -> i32 {
-    register_name(unsafe { get_unname_register() })
+pub(super) fn unnamed_name() -> i32 {
+    let raw = get_unname_register();
+    register_name(raw)
 }
 /// `get_yank_register(name, YREG_YANK)`.
-pub unsafe extern "C" fn reovim_register_select_yank(name: i32) {
-    unsafe {
-        get_yank_register(name, YREG_YANK);
-    }
+pub(super) fn select_yank(name: i32) {
+    get_yank_register(name, YREG_YANK);
 }
-
-funcs_retired::builtin_wrappers!(@nohost;
-    f_getreg => super::reovim_f_getreg,
-    f_getreginfo => super::reovim_f_getreginfo,
-    f_getregtype => super::reovim_f_getregtype,
-    f_reg_executing => super::reovim_f_reg_executing,
-    f_reg_recorded => super::reovim_f_reg_recorded,
-    f_reg_recording => super::reovim_f_reg_recording,
-    f_setreg => super::reovim_f_setreg,
-);

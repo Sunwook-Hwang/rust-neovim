@@ -1,318 +1,197 @@
 //! Menu metadata traversal composes the existing Rust Vimscript containers.
-use super::ownership::{Menu, reovim_menu_name_skip};
-use super::retired;
-use super::tree::reovim_find_menu;
-use crate::allocation::reovim_xstrdup;
+use super::ownership::{Level, Menu, menu_path_parts, with_root_menus};
+use super::tree::find_menu;
+use crate::value::shared::{OwnedDict, OwnedList};
 use crate::value::{self, Dict, List, Value};
-use core::{ffi::CStr, ptr};
-unsafe fn string(d: *mut Dict, key: &CStr, text: *const u8) {
-    unsafe {
-        value::reovim_tv_dict_add_str_len(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            text,
-            -1,
-        );
-    }
-}
-unsafe fn number(d: *mut Dict, key: &CStr, number: i64) {
-    unsafe {
-        value::reovim_tv_dict_add_nr(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            number,
-        );
-    }
-}
-unsafe fn boolean(d: *mut Dict, key: &CStr, yes: bool) {
-    unsafe {
-        value::reovim_tv_dict_add_bool(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            i32::from(yes),
-        );
-    }
-}
-unsafe fn owned(d: *mut Dict, key: &CStr, text: *mut u8) {
-    unsafe {
-        value::reovim_tv_dict_add_allocated_str(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            text,
-        );
-    }
-}
-unsafe fn add_list(d: *mut Dict, key: &CStr, list: *mut List) {
-    unsafe {
-        value::reovim_tv_dict_add_list(
-            &raw const retired::reovim_value_host,
-            d,
-            key.as_ptr().cast(),
-            key.to_bytes().len(),
-            list,
-        );
-    }
+use core::ffi::CStr;
+use reovim_base::heap_text::HeapText;
+
+fn put_bytes(d: &Dict, key: &[u8], text: &[u8]) {
+    d.add_bytes(key, text);
 }
 fn first_mode(modes: i32) -> usize {
     (modes as u32 & 255).trailing_zeros() as usize
 }
-unsafe fn nonempty(d: *const Dict) -> bool {
-    unsafe { !d.is_null() && (*d).table.used != 0 }
-}
-/// # Safety
-/// Menu is a live Native tree with valid mode mapping strings and host services.
-pub(crate) unsafe fn reovim_menu_get_recursive(menu: *const Menu, modes: i32) -> *mut Dict {
-    unsafe {
-        if menu.is_null() || (*menu).modes & modes == 0 {
-            return ptr::null_mut();
-        }
-        let dict = value::reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
-        string(dict, c"name", (*menu).displayed);
-        number(dict, c"priority", i64::from((*menu).priority));
-        number(
-            dict,
-            c"hidden",
-            i64::from(super::reovim_menu_is_hidden((*menu).displayed)),
-        );
-        if (*menu).mnemonic != 0 {
-            let mut buffer = [0u8; 7];
-            crate::unicode::reovim_utf_char2bytes((*menu).mnemonic, buffer.as_mut_ptr());
-            string(dict, c"shortcut", buffer.as_ptr());
-        }
-        if !(*menu).accelerator.is_null() {
-            string(dict, c"actext", (*menu).accelerator);
-        }
-        if (*menu).modes & 128 != 0 && !(*menu).strings[7].is_null() {
-            string(dict, c"tooltip", (*menu).strings[7]);
-        }
-        if (*menu).children.is_null() {
-            let commands = value::reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
-            value::reovim_tv_dict_add_dict(
-                &raw const retired::reovim_value_host,
-                dict,
-                c"mappings".as_ptr().cast(),
-                8,
-                commands,
-            );
-            for bit in 0..8 {
-                if (*menu).modes & modes & (1 << bit) != 0 {
-                    let implementation =
-                        value::reovim_tv_dict_alloc(&raw const retired::reovim_value_host);
-                    let rhs = retired::str2special_save((*menu).strings[bit], false, false);
-                    owned(implementation, c"rhs", rhs);
-                    number(implementation, c"silent", i64::from((*menu).silent[bit]));
-                    number(
-                        implementation,
-                        c"enabled",
-                        i64::from((*menu).enabled & (1 << bit) != 0),
-                    );
-                    number(
-                        implementation,
-                        c"noremap",
-                        i64::from((*menu).noremap[bit] == -1),
-                    );
-                    number(
-                        implementation,
-                        c"sid",
-                        i64::from((*menu).noremap[bit] == -2),
-                    );
-                    let key = *(&raw const retired::menu_mode_chars)
-                        .cast::<*const u8>()
-                        .add(bit);
-                    value::reovim_tv_dict_add_dict(
-                        &raw const retired::reovim_value_host,
-                        commands,
-                        key,
-                        1,
-                        implementation,
-                    );
-                }
-            }
-        } else {
-            let children = value::reovim_tv_list_alloc(&raw const retired::reovim_value_host, -3);
-            let mut child = (*menu).children;
-            while !child.is_null() {
-                let item = reovim_menu_get_recursive(child, modes);
-                if nonempty(item) {
-                    value::reovim_tv_list_append_dict(
-                        &raw const retired::reovim_value_host,
-                        children,
-                        item,
-                    );
-                }
-                child = (*child).next;
-            }
-            add_list(dict, c"submenus", children);
-        }
-        dict
+
+/// The description of `menu` and its submenus. `None` when it has none of the `modes`.
+fn describe(menu: &Menu, modes: i32) -> Option<OwnedDict> {
+    if menu.modes.get() & modes == 0 {
+        return None;
     }
-}
-/// # Safety
-/// Path, result list and menu tree obey the original menu_get contract.
-pub(crate) unsafe fn reovim_menu_get(path: *mut u8, modes: i32, list: *mut List) -> bool {
-    unsafe {
-        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
-        if *path != 0 {
-            menu = reovim_find_menu(menu, path, modes);
-            if menu.is_null() {
-                return false;
-            }
-        }
-        while !menu.is_null() {
-            let item = reovim_menu_get_recursive(menu, modes);
-            if nonempty(item) {
-                value::reovim_tv_list_append_dict(
-                    &raw const retired::reovim_value_host,
-                    list,
-                    item,
+    let dict = OwnedDict::new();
+    let displayed = menu.displayed().to_bytes();
+    put_bytes(&dict, b"name", displayed);
+    dict.add_number(b"priority", i64::from(menu.priority));
+    dict.add_number(b"hidden", i64::from(super::menu_is_hidden_bytes(displayed)));
+    if menu.mnemonic != 0 {
+        let mut buffer = [0u8; 7];
+        let len = crate::unicode::char2bytes_slice(menu.mnemonic, &mut buffer);
+        put_bytes(&dict, b"shortcut", &buffer[..len]);
+    }
+    if let Some(accel) = menu.accelerator_bytes() {
+        put_bytes(&dict, b"actext", accel);
+    }
+    if menu.modes.get() & 128 != 0
+        && let Some(tip) = menu.mapping(7)
+    {
+        put_bytes(&dict, b"tooltip", &tip.keys);
+    }
+    if !menu.has_children() {
+        let commands = OwnedDict::new();
+        for bit in 0..8 {
+            if menu.modes.get() & modes & (1 << bit) != 0 {
+                let implementation = OwnedDict::new();
+                let mapping = menu.mapping(bit);
+                let mapping = mapping.as_ref();
+                let noremap = mapping.map_or(0, |mapping| mapping.noremap);
+                let silent = mapping.is_some_and(|mapping| mapping.silent);
+                let rhs = crate::message::with_str2special(
+                    mapping.map_or(&[][..], |mapping| &mapping.keys),
+                    false,
+                    false,
+                    HeapText::copy_of,
                 );
+                implementation.add_owned_text(b"rhs", Some(rhs));
+                implementation.add_number(b"silent", i64::from(silent));
+                implementation
+                    .add_number(b"enabled", i64::from(menu.enabled.get() & (1 << bit) != 0));
+                implementation.add_number(b"noremap", i64::from(noremap == -1));
+                implementation.add_number(b"sid", i64::from(noremap == -2));
+                commands.add_dict(&super::MENU_MODE_NAMES[bit].to_bytes()[..1], implementation);
             }
-            if *path != 0 {
-                break;
-            }
-            menu = (*menu).next;
         }
-        true
+        dict.add_dict(b"mappings", commands);
+    } else {
+        let children = OwnedList::with_capacity(-3);
+        for child in menu.children.menus() {
+            if let Some(item) = describe(&child, modes)
+                && !item.is_empty()
+            {
+                children.append_dict(item);
+            }
+        }
+        dict.add_list(b"submenus", children);
+    }
+    Some(dict)
+}
+
+pub(crate) fn menu_get(path: &CStr, modes: i32, list: &List) -> bool {
+    let append = |menu: &Menu| {
+        if let Some(item) = describe(menu, modes)
+            && !item.is_empty()
+        {
+            list.append_dict(item);
+        }
+    };
+    if path.to_bytes().is_empty() {
+        for menu in with_root_menus(Level::menus) {
+            append(&menu);
+        }
+        return true;
+    }
+    let menu = find_menu(path.to_bytes(), modes);
+    menu.as_deref().map(append).is_some()
+}
+
+/// Puts what `menu_info()` tells of `menu` into `dict`.
+fn put_info(menu: &Menu, modes: i32, dict: &Dict) {
+    put_bytes(dict, b"name", menu.name_bytes());
+    let displayed = menu.displayed().to_bytes();
+    put_bytes(dict, b"display", displayed);
+    if let Some(accel) = menu.accelerator_bytes() {
+        put_bytes(dict, b"accel", accel);
+    }
+    dict.add_number(b"priority", i64::from(menu.priority));
+    put_bytes(dict, b"modes", super::menu_mode_bytes(menu.modes.get()));
+    let mut buffer = [0u8; 7];
+    let shortcut = if menu.mnemonic == 0 {
+        &[][..]
+    } else {
+        let len = crate::unicode::char2bytes_slice(menu.mnemonic, &mut buffer);
+        &buffer[..len]
+    };
+    put_bytes(dict, b"shortcut", shortcut);
+    if !menu.has_children() {
+        let bit = first_mode(modes);
+        if bit < 8 {
+            let mapping = menu.mapping(bit);
+            let mapping = mapping.as_ref();
+            if let Some(mapping) = mapping {
+                let rhs = if mapping.keys.is_empty() {
+                    HeapText::copy_of(b"<Nop>")
+                } else {
+                    crate::message::with_str2special(&mapping.keys, false, false, HeapText::copy_of)
+                };
+                dict.add_owned_text(b"rhs", Some(rhs));
+            }
+            let noremap = mapping.map_or(0, |mapping| mapping.noremap);
+            dict.add_bool(b"noremenu", noremap == -1);
+            dict.add_bool(b"script", noremap == -2);
+            dict.add_bool(b"silent", mapping.is_some_and(|mapping| mapping.silent));
+            dict.add_bool(b"enabled", menu.enabled.get() & (1 << bit) != 0);
+        }
+    } else {
+        let list = OwnedList::with_capacity(-3);
+        for child in menu.children.menus() {
+            list.append_bytes(child.displayed().to_bytes());
+        }
+        dict.add_list(b"submenus", list);
     }
 }
-/// # Safety
-/// Menu and result dictionary obey the Native menuitem_getinfo contract.
-pub(crate) unsafe fn reovim_menuitem_getinfo(
-    name: *const u8,
-    menu: *const Menu,
-    modes: i32,
-    dict: *mut Dict,
-) {
-    unsafe {
-        if *name == 0 {
-            let list = value::reovim_tv_list_alloc(&raw const retired::reovim_value_host, -3);
-            add_list(dict, c"submenus", list);
-            let mut top = menu;
-            while !top.is_null() {
-                if !super::reovim_menu_is_hidden((*top).displayed) {
-                    value::reovim_tv_list_append_string(
-                        &raw const retired::reovim_value_host,
-                        list,
-                        (*top).displayed,
-                        -1,
-                    );
-                }
-                top = (*top).next;
-            }
+
+pub fn reovim_f_menu_info(arguments: &[Value], result: &mut Value) {
+    let Some(dict) = result.alloc_dict() else {
+        return;
+    };
+    let Some(first) = arguments.first() else {
+        return;
+    };
+    let mut buffers = [[0; 65]; 2];
+    let [name_buffer, which_buffer] = &mut buffers;
+    let Some(mut name) = first.text(name_buffer) else {
+        return;
+    };
+    let mut which = c"";
+    if let Some(second) = arguments
+        .get(1)
+        .filter(|value| value.kind() != value::UNKNOWN)
+    {
+        let Some(text) = second.text(which_buffer) else {
             return;
-        }
-        string(dict, c"name", (*menu).name);
-        string(dict, c"display", (*menu).displayed);
-        if !(*menu).accelerator.is_null() {
-            string(dict, c"accel", (*menu).accelerator);
-        }
-        number(dict, c"priority", i64::from((*menu).priority));
-        string(
-            dict,
-            c"modes",
-            super::reovim_get_menu_mode_str((*menu).modes),
-        );
-        let mut buffer = [0u8; 50];
-        let length =
-            crate::unicode::reovim_utf_char2bytes((*menu).mnemonic, buffer.as_mut_ptr()) as usize;
-        buffer[length] = 0;
-        string(dict, c"shortcut", buffer.as_ptr());
-        if (*menu).children.is_null() {
-            let bit = first_mode(modes);
-            if bit < 8 {
-                if !(*menu).strings[bit].is_null() {
-                    let rhs = if *(*menu).strings[bit] == 0 {
-                        reovim_xstrdup(
-                            c"<Nop>".as_ptr().cast(),
-                            &raw const retired::reovim_allocation_host,
-                        )
-                    } else {
-                        retired::str2special_save((*menu).strings[bit], false, false)
-                    };
-                    owned(dict, c"rhs", rhs);
-                }
-                boolean(dict, c"noremenu", (*menu).noremap[bit] == -1);
-                boolean(dict, c"script", (*menu).noremap[bit] == -2);
-                boolean(dict, c"silent", (*menu).silent[bit]);
-                boolean(dict, c"enabled", (*menu).enabled & (1 << bit) != 0);
-            }
-        } else {
-            let list = value::reovim_tv_list_alloc(&raw const retired::reovim_value_host, -3);
-            add_list(dict, c"submenus", list);
-            let mut child = (*menu).children;
-            while !child.is_null() {
-                value::reovim_tv_list_append_string(
-                    &raw const retired::reovim_value_host,
-                    list,
-                    (*child).displayed,
-                    -1,
-                );
-                child = (*child).next;
-            }
-        }
-    }
-}
-/// # Safety
-/// Arguments and return value follow f_menu_info's Native typval contract.
-pub(crate) unsafe fn reovim_f_menu_info(arguments: *const Value, result: *mut Value) {
-    unsafe {
-        value::reovim_tv_dict_alloc_ret(&raw const retired::reovim_value_host, result);
-        let dict = (*result).data.dict;
-        let name = retired::tv_get_string_chk(arguments);
-        if name.is_null() {
-            return;
-        }
-        let which = if (*arguments.add(1)).kind != 0 {
-            retired::tv_get_string_chk(arguments.add(1))
-        } else {
-            c"".as_ptr().cast()
         };
-        if which.is_null() {
-            return;
-        }
-        let modes = super::reovim_get_menu_cmd_modes(
-            which,
-            *which == b'!',
-            ptr::null_mut(),
-            ptr::null_mut(),
-        );
-        let mut menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
-        let allocation = &raw const retired::reovim_allocation_host;
-        let saved = reovim_xstrdup(name, allocation);
-        let mut component = saved;
-        while *component != 0 {
-            let next = reovim_menu_name_skip(component);
-            while !menu.is_null() {
-                if super::reovim_menu_name_equal(
-                    component,
-                    (*menu).name,
-                    (*menu).displayed,
-                    (*menu).english,
-                    (*menu).english_displayed,
-                ) {
-                    break;
-                }
-                menu = (*menu).next;
-            }
-            if menu.is_null() || *next == 0 {
-                break;
-            }
-            menu = (*menu).children;
-            component = next;
-        }
-        (*allocation).free(saved.cast());
-        if !menu.is_null() && (*menu).modes & modes != 0 {
-            reovim_menuitem_getinfo(name, menu, modes, dict);
+        which = text;
+        // C writes both numbers into one buffer.
+        let in_buffer = |value: &Value| matches!(value.kind(), value::NUMBER | value::FLOAT);
+        if in_buffer(first) && in_buffer(second) {
+            name = which;
         }
     }
+    let which = which.to_bytes();
+    let (modes, _, _) = super::parse_menu_cmd_modes_bytes(which, which.first() == Some(&b'!'));
+    let parts = menu_path_parts(name.to_bytes());
+    let mut menu = with_root_menus(|roots| match parts.first() {
+        None => roots.first(),
+        Some(part) => roots.find(part),
+    });
+    for part in parts.iter().skip(1) {
+        menu = menu.and_then(|menu| menu.children.find(part));
+    }
+    let Some(menu) = menu.filter(|menu| menu.modes.get() & modes != 0) else {
+        return;
+    };
+    let dict: &Dict = dict;
+    if !name.to_bytes().is_empty() {
+        put_info(&menu, modes, dict);
+        return;
+    }
+    let list = OwnedList::with_capacity(-3);
+    for top in with_root_menus(Level::menus) {
+        let displayed = top.displayed().to_bytes();
+        if !super::menu_is_hidden_bytes(displayed) {
+            list.append_bytes(displayed);
+        }
+    }
+    dict.add_list(b"submenus", list);
 }
 
 #[cfg(test)]

@@ -1,96 +1,151 @@
 //! Prompt submission prepares buffer state before entering reentrant callbacks.
-use super::retired::hosts;
 use super::*;
+use crate::option_callbacks::{self, CallbackOwner, CallbackUse, HeldCallback};
+use crate::storage::memline::with_buf_line;
+use crate::value::ValueMut;
+use crate::value::expression::safe_tv;
+use reovim_base::buffer_marks::BufferMark;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, buf, win};
+
 pub type PromptHost = u8;
-/// `offsetof(buf_T, b_ml.ml_line_count)`, `b_prompt_start.mark.lnum`, `b_prompt_start.mark.col`,
-/// `b_prompt_callback`, `b_prompt_interrupt`, `b_prompt_append_new_line`; `offsetof(win_T, w_cursor.lnum)`
-const OFFSETS: [usize; 7] = [8, 11224, 11228, 11184, 11200, 11216, 136];
-const LINES: usize = 0;
-const START_LINE: usize = 1;
-const START_COLUMN: usize = 2;
-const CALLBACK: usize = 3;
-const INTERRUPT: usize = 4;
-const APPEND_LINE: usize = 5;
-const CURSOR: usize = 6;
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
+
+fn prompt_callback(buffer: LiveBuffer<'_>, which: CallbackUse) -> HeldCallback {
+    option_callbacks::callback(CallbackOwner::Buffer(BufferNumber::of(buffer)), which)
 }
-fn lookup_host() -> *const buffer_builtins::BufferBuiltinHost {
-    (&raw const hosts::reovim_buffer_builtin_host).cast()
+
+fn prompt_line_tail(line: &[u8], start_col: i32) -> &[u8] {
+    usize::try_from(start_col)
+        .ok()
+        .and_then(|col| line.get(col..))
+        .unwrap_or(line)
 }
-unsafe fn field<T>(b: *mut u8, i: usize) -> *mut T {
-    unsafe { b.add(OFFSETS[i]).cast() }
+
+fn prompt_input_bytes(live_buf: LiveBuffer<'_>) -> Option<Vec<u8>> {
+    if !live_buf.has_type(BufferTypeKind::Prompt) {
+        return None;
+    }
+    let start = live_buf.mark_position(BufferMark::PROMPT);
+    let (first, column) = (start.line, start.col);
+    let last = live_buf.line_count();
+    let mut full = with_buf_line(live_buf, first, |bytes| {
+        let tail = prompt_line_tail(bytes, column);
+        let mut out = Vec::with_capacity(tail.len() + 1);
+        out.extend_from_slice(tail);
+        out
+    });
+    for line in first.saturating_add(1)..=last {
+        with_buf_line(live_buf, line, |line_bytes| {
+            full.push(b'\n');
+            full.extend_from_slice(line_bytes);
+        });
+    }
+    Some(full)
 }
-macro_rules! prompt {
- ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Host offsets and services obey the pinned main-thread prompt contract.
-  pub unsafe extern "C" fn $symbol(_host:*const PromptHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
- };
+
+fn prompt_buffer_from_arg<'a>(args: &mut [Value]) -> Option<LiveBuffer<'a>> {
+    let arg = args.first_mut()?;
+    let live_buf = buffer_builtins::reovim_tv_get_buf_from_arg(arg)?;
+    live_buf
+        .has_type(BufferTypeKind::Prompt)
+        .then_some(live_buf)
 }
-prompt!(prompt_get_input,reovim_prompt_input,(b:*mut u8)->*mut u8,{
- unsafe{
-  if !hosts::bt_prompt(b.cast()){return ptr::null_mut();}
-  let first=*field::<i32>(b,START_LINE);let last=*field::<i32>(b,LINES);let mut text=crate::storage::memline::native::ml_get_buf(b.cast(),first);
-  let column=*field::<i32>(b,START_COLUMN);
-  let mut used=garray::string_len(text);
-  if used as i32>=column{
-   text=text.offset(column as isize);
-   // Valid native columns use the already known suffix length. Retain the
-   // original scan for a negative offset rather than assuming byte ownership.
-   used=if column>=0{used-column as usize}else{garray::string_len(text)};
-  }
-  let allocator=&*values().array();
-  let mut capacity=used+1;
-  let mut full=crate::allocation::xmalloc(capacity).cast::<u8>();
-  ptr::copy_nonoverlapping(text,full,used+1);
-  // ml_get_buf storage is consumed within each iteration. Native allocation
-  // services retain ownership; no line pointer survives the next line lookup.
-  for line in first+1..=last{
-   let text=crate::storage::memline::native::ml_get_buf(b.cast(),line);
-   let length=garray::string_len(text);
-   let required=used+length+2;
-   if required>capacity{
-    capacity=required.max(capacity.saturating_mul(2));
-    full=allocator.realloc(full.cast(),capacity).cast();
-   }
-   *full.add(used)=b'\n';
-   ptr::copy_nonoverlapping(text,full.add(used+1),length+1);
-   used+=length+1;
-  }
-  full
- }
-});
-prompt!(prompt_invoke_callback,reovim_prompt_submit,()->(),{
- unsafe{
-  let curbuf = hosts::curbuf().cast::<u8>();
-  let curwin = hosts::curwin().cast::<u8>();
-  let line=*field::<i32>(curbuf,LINES);let input=prompt_get_input(curbuf);if input.is_null(){return;}
-  crate::storage::memline::native::ml_append(line,c"".as_ptr().cast_mut().cast(),0,false);crate::storage::change::retired::appended_lines_mark(line,1);
-  let cursor=field::<i32>(curwin,CURSOR);*cursor=line+1;*cursor.add(1)=0;
-  *field::<i32>(curbuf,START_LINE)=line+1;
-  let cb=field::<Callback>(curbuf,CALLBACK);
-  if (*cb).kind==0{crate::allocation::xfree(input.cast());}
-  else{
-   let mut argv=[Value{kind:STRING,lock:0,data:Payload{string:input}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=core::mem::MaybeUninit::<Value>::uninit();
-   reovim_callback_call(crate::host_tables::evaluator(),cb,1,argv.as_mut_ptr(),ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(&mut argv[0]);crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());
-  }
-  crate::storage::undo::retired::entry_u_clearallandblockfree(curbuf.cast());*field::<i32>(curbuf,START_LINE)= *field::<i32>(curbuf,LINES);*field::<bool>(curbuf,APPEND_LINE)=true;
- }
-});
-prompt!(invoke_prompt_interrupt,reovim_prompt_interrupt,()->bool,{
- unsafe{
-  let curbuf = hosts::curbuf().cast::<u8>();
-  let cb=field::<Callback>(curbuf,INTERRUPT);if (*cb).kind==0{return false;}
-  let mut argv=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};let mut ret=core::mem::MaybeUninit::<Value>::uninit();*values().got_int().cast_mut()=false;
-  let result=reovim_callback_call(crate::host_tables::evaluator(),cb,0,&mut argv,ret.as_mut_ptr());crate::value::typval_retired::entry_tv_clear(ret.as_mut_ptr());result
- }
-});
-prompt!(f_prompt_getprompt,reovim_f_prompt_getprompt,(args:*mut Value,ret:*mut Value)->(),{
- // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
- unsafe{let _v=values();(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}let text=crate::upcalls_l5_input::reovim_upcall_l5i_edit_buf_prompt_text(b.cast());let size=garray::string_len(text)+1;let copy=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(text,copy,size);(*ret).data.string=copy;}
-});
-prompt!(f_prompt_getinput,reovim_f_prompt_getinput,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let b=buffer_builtins::reovim_tv_get_buf_from_arg(lookup_host(),args);if b.is_null() || !hosts::bt_prompt(b){return;}(*ret).data.string=prompt_get_input(b.cast());}
-});
+
+pub fn prompt_invoke_callback() {
+    let Some(mut cb_buf) = crate::value::window::host::curbuf_live_mut() else {
+        return;
+    };
+    let Some(mut cw) = crate::value::window::host::curwin_live_mut() else {
+        return;
+    };
+    let line = cb_buf.as_ref().line_count();
+    let Some(input) = prompt_input_bytes(cb_buf.as_ref()) else {
+        return;
+    };
+    crate::storage::memline::append_current_line(line, b"");
+    crate::storage::change::retired::appended_lines_mark(line, 1);
+    let mut cursor = cw.read(win::CURSOR);
+    cursor.line = line + 1;
+    cursor.col = 0;
+    cw.write(win::CURSOR, cursor);
+    cb_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).line = line + 1);
+    // The callback can install another one for this buffer while it runs.
+    let cb = prompt_callback(cb_buf.as_ref(), CallbackUse::Prompt);
+    let has_callback = !cb.is_none();
+    let mut argv = [userfunc::empty_value(), userfunc::empty_value()];
+    let mut ret = userfunc::empty_value();
+    if has_callback {
+        safe_tv::set_string_bytes(&mut argv[0], &input);
+    }
+    if has_callback {
+        callback_call(&cb, &mut argv, &mut ret);
+        drop(cb);
+        safe_tv::clear_val(&mut argv[0]);
+        safe_tv::clear_val(&mut ret);
+    }
+    // The callback can have wiped the prompt buffer out, or entered another one: like nvim, the
+    // rest is for the buffer that is the current one now.
+    let Some(mut cb_buf) = crate::value::window::host::curbuf_live_mut() else {
+        return;
+    };
+    crate::storage::undo::clear_undo(&mut cb_buf);
+    let lines = cb_buf.as_ref().line_count();
+    cb_buf.with_marks(|marks| marks.position_mut(BufferMark::PROMPT).line = lines);
+    cb_buf.write(buf::PROMPT_APPEND, true);
+}
+
+pub extern "C" fn reovim_prompt_submit(_host: *const PromptHost) {
+    prompt_invoke_callback();
+}
+
+pub(crate) fn invoke_prompt_interrupt() -> bool {
+    let Some(cb_buf) = crate::value::window::host::curbuf_live() else {
+        return false;
+    };
+    let cb = prompt_callback(cb_buf, CallbackUse::PromptInterrupt);
+    if cb.is_none() {
+        return false;
+    }
+    let mut ret = userfunc::empty_value();
+    reovim_base::editor_globals::set_got_int(false);
+    let result = callback_call(&cb, &mut [userfunc::empty_value()], &mut ret);
+    drop(cb);
+    safe_tv::clear_val(&mut ret);
+    result
+}
+
+pub extern "C" fn reovim_prompt_interrupt(_host: *const PromptHost) -> bool {
+    invoke_prompt_interrupt()
+}
+
+pub fn reovim_f_prompt_getprompt(args: &mut [Value], ret: &mut Value) {
+    ValueMut::from_value(ret).set_empty_string();
+    let Some(live_buf) = prompt_buffer_from_arg(args) else {
+        return;
+    };
+    let prompt = live_buf.read_cstr(buf::PROMPT_TEXT);
+    safe_tv::set_string_bytes(ret, prompt.as_deref().unwrap_or(c"% ").to_bytes());
+}
+
+pub fn reovim_f_prompt_getinput(args: &mut [Value], ret: &mut Value) {
+    ValueMut::from_value(ret).set_empty_string();
+    let Some(live_buf) = prompt_buffer_from_arg(args) else {
+        return;
+    };
+    if let Some(input) = prompt_input_bytes(live_buf) {
+        safe_tv::set_string_bytes(ret, &input);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::prompt_line_tail;
+
+    #[test]
+    fn prompt_line_tail_slices_in_bounds_and_preserves_out_of_bounds() {
+        assert_eq!(prompt_line_tail(b"% hello", 2), b"hello");
+        assert_eq!(prompt_line_tail(b"% ", 2), b"");
+        assert_eq!(prompt_line_tail(b"%", 2), b"%");
+        assert_eq!(prompt_line_tail(b"% hello", -1), b"% hello");
+    }
+}

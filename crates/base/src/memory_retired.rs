@@ -1,80 +1,47 @@
 //! Retired `memory.c` (REOVIM_RUST_CORE): its C entry points (`xmalloc` and friends, the
 //! arena), the `reovim_allocation_host` table, the `static` callbacks and file-scope state
-//! the table named, the `UNIT_TESTING` allocator hooks and, with the `exitfree` feature,
-//! `free_all_mem`. The kernels stay in `crate::allocation`; every entry point calls them
-//! with this table, exactly as the C wrappers did (checked by
-//! `tests/core_retired_garray_memory_verify.py`).
+//! the table named. The kernels stay in `crate::allocation`.
 #![allow(non_upper_case_globals)]
-use crate::allocation::{
-    AllocationHost, Arena, Block, Compare, Get, Set, reovim_alloc_block, reovim_arena_alloc,
-    reovim_arena_alloc_block, reovim_arena_allocz, reovim_arena_finish, reovim_arena_mem_free,
-    reovim_arena_memdupz, reovim_arena_strdup, reovim_free_block, reovim_mergesort_list,
-    reovim_strequal, reovim_strnequal, reovim_time_to_bytes, reovim_try_malloc,
-    reovim_verbose_try_malloc, reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xmallocz,
-    reovim_xmemcpyz, reovim_xmemdup, reovim_xmemdupz, reovim_xmemrchr, reovim_xrealloc,
-    reovim_xstpcpy, reovim_xstrdup, reovim_xstrdupnul, reovim_xstrndup,
+use crate::SyncCell;
+pub use crate::allocation::{
+    reovim_alloc_block as alloc_block, reovim_free_block as free_block,
+    reovim_try_malloc as try_malloc, reovim_verbose_try_malloc as verbose_try_malloc,
+    reovim_xcalloc as xcalloc, reovim_xfree as xfree, reovim_xmalloc as xmalloc,
+    reovim_xmallocz as xmallocz, reovim_xmemdup as xmemdup, reovim_xmemdupz as xmemdupz,
+    reovim_xrealloc as xrealloc, reovim_xstrdup as xstrdup,
 };
+use crate::ffi::libc_ext::free;
 use core::ffi::c_void;
 #[cfg(not(test))]
-use core::ptr;
+use core::sync::atomic::{AtomicBool, Ordering};
 
-use crate::ffi::libc_ext::{calloc, free, malloc, realloc};
-#[cfg(not(test))]
-#[inline(always)]
-pub(crate) unsafe fn release_scrollback(all: bool) {
-    unsafe { crate::upcalls::clear_sb_text(all) }
-}
-
-/// `MemMalloc`/`MemCalloc`/`MemRealloc`/`MemFree` of `memory.h`.
-pub type MemMalloc = unsafe extern "C" fn(usize) -> *mut c_void;
-pub type MemCalloc = unsafe extern "C" fn(usize, usize) -> *mut c_void;
-pub type MemRealloc = unsafe extern "C" fn(*mut c_void, usize) -> *mut c_void;
+/// `MemFree` of `memory.h`.
 pub type MemFree = unsafe extern "C" fn(*mut c_void);
 
-// The ON build compiles memory.c with `UNIT_TESTING` (nvim_bin, LuaJIT builds), which routes
-// `malloc`/`calloc`/`realloc`/`free` through these replaceable hooks for the unit tests.
-#[unsafe(no_mangle)]
-pub static mut mem_malloc: MemMalloc = malloc;
-#[unsafe(no_mangle)]
-pub static mut mem_free: MemFree = free;
-#[unsafe(no_mangle)]
-pub static mut mem_calloc: MemCalloc = calloc;
-#[unsafe(no_mangle)]
-pub static mut mem_realloc: MemRealloc = realloc;
+/// What frees the memory of tree-sitter with the feature `alloc-hooks`. Nothing replaces it: the
+/// hooks of the unit tests of nvim are not exported.
+pub static mem_free: SyncCell<MemFree> = SyncCell::new(free);
 
 // File-scope `static` state of the retired file.
 #[cfg(not(test))]
-static mut reovim_allocation_trying: bool = false;
-#[cfg(not(test))]
-static mut arena_reuse_blk: *mut Block = ptr::null_mut();
-#[cfg(not(test))]
-static mut arena_reuse_blk_count: usize = 0;
+static ALLOCATION_TRYING: AtomicBool = AtomicBool::new(false);
 
 #[cfg(not(test))]
 #[inline(always)]
-pub(crate) fn trying_ptr() -> *mut bool {
-    &raw mut reovim_allocation_trying
+pub(crate) fn try_enter_free() -> bool {
+    !ALLOCATION_TRYING.swap(true, Ordering::AcqRel)
 }
 
 #[cfg(not(test))]
 #[inline(always)]
-pub(crate) fn reuse_ptr() -> *mut *mut Block {
-    &raw mut arena_reuse_blk
+pub(crate) fn leave_free() {
+    ALLOCATION_TRYING.store(false, Ordering::Release);
 }
 
-#[cfg(not(test))]
-#[inline(always)]
-pub(crate) fn reused_ptr() -> *mut usize {
-    &raw mut arena_reuse_blk_count
-}
-
-/// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
-/// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
-#[cfg(not(test))]
-pub(crate) unsafe extern "C" fn reovim_allocation_report(size: usize) {
-    // `semsg` formats into a static buffer before `emsg` sees it; keep that lifetime.
+/// Formats the NUL-terminated E342 OOM message into `report`, returning the total byte count
+/// (including the trailing NUL).
+fn format_oom_report(size: usize, report: &mut [u8; 96]) -> usize {
     // Longest message: 34 + 20 digits + 8 bytes (with NUL) = 62.
-    static mut REPORT: [u8; 96] = [0; 96];
     let mut digits = [0u8; 20];
     let mut n = size as u64;
     let mut start = digits.len();
@@ -91,59 +58,49 @@ pub(crate) unsafe extern "C" fn reovim_allocation_report(size: usize) {
         &digits[start..],
         b" bytes)\0",
     ];
-    let out = (&raw mut REPORT).cast::<u8>();
     let mut len = 0;
     for part in parts {
-        // SAFETY: main thread only; the parts total at most 62 of REPORT's 96 bytes.
-        unsafe { core::ptr::copy_nonoverlapping(part.as_ptr(), out.add(len), part.len()) };
+        report[len..len + part.len()].copy_from_slice(part);
         len += part.len();
     }
-    // SAFETY: `out` holds the NUL-terminated message; main thread only.
-    unsafe { crate::upcalls::emsg(out) };
+    len
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_allocation_host: AllocationHost = AllocationHost(0);
-
-// C entry points of the retired file; each calls the Rust kernel with the table above.
-macro_rules! entry {
-    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
-        /// # Safety
-        /// Arguments satisfy the C contract of the function of the same name in `memory.h`.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* &raw const reovim_allocation_host) }
-        }
-    )*};
+/// `semsg(_("E342: Out of memory!  (allocating %" PRIu64 " bytes)"), (uint64_t)size)`;
+/// `_()` does not translate in this build (`ENABLE_LIBINTL=OFF`).
+#[cfg(not(test))]
+pub(crate) fn reovim_allocation_report(size: usize) {
+    let mut report = [0u8; 96];
+    let len = format_oom_report(size, &mut report);
+    if let Ok(msg) = core::ffi::CStr::from_bytes_with_nul(&report[..len]) {
+        crate::upcalls::emsg_cstr(msg);
+    }
 }
-entry! {
-    try_malloc => reovim_try_malloc(size: usize) -> *mut c_void;
-    verbose_try_malloc => reovim_verbose_try_malloc(size: usize) -> *mut c_void;
-    xmalloc => reovim_xmalloc(size: usize) -> *mut c_void;
-    xfree => reovim_xfree(ptr: *mut c_void) -> ();
-    xcalloc => reovim_xcalloc(count: usize, size: usize) -> *mut c_void;
-    xrealloc => reovim_xrealloc(ptr: *mut c_void, size: usize) -> *mut c_void;
-    xmallocz => reovim_xmallocz(size: usize) -> *mut c_void;
-    xmemdupz => reovim_xmemdupz(data: *const c_void, len: usize) -> *mut c_void;
-    xmemcpyz => reovim_xmemcpyz(dst: *mut c_void, src: *const c_void, len: usize) -> *mut c_void;
-    xstpcpy => reovim_xstpcpy(dst: *mut u8, src: *const u8) -> *mut u8;
-    xstrdup => reovim_xstrdup(str: *const u8) -> *mut u8;
-    xstrdupnul => reovim_xstrdupnul(str: *const u8) -> *mut u8;
-    xmemrchr => reovim_xmemrchr(src: *const c_void, c: u8, len: usize) -> *mut c_void;
-    xstrndup => reovim_xstrndup(str: *const u8, len: usize) -> *mut u8;
-    xmemdup => reovim_xmemdup(data: *const c_void, len: usize) -> *mut c_void;
-    strequal => reovim_strequal(a: *const u8, b: *const u8) -> bool;
-    strnequal => reovim_strnequal(a: *const u8, b: *const u8, n: usize) -> bool;
-    time_to_bytes => reovim_time_to_bytes(time_: i64, buf: *mut u8) -> ();
-    mergesort_list => reovim_mergesort_list(head: *mut c_void, get_next: Get, set_next: Set,
-        get_prev: Get, set_prev: Set, compare: Compare) -> *mut c_void;
-    arena_finish => reovim_arena_finish(arena: *mut Arena) -> *mut Block;
-    alloc_block => reovim_alloc_block() -> *mut c_void;
-    arena_alloc_block => reovim_arena_alloc_block(arena: *mut Arena) -> ();
-    arena_alloc => reovim_arena_alloc(arena: *mut Arena, size: usize, align: bool) -> *mut c_void;
-    free_block => reovim_free_block(block: *mut c_void) -> ();
-    arena_mem_free => reovim_arena_mem_free(mem: *mut Block) -> ();
-    arena_allocz => reovim_arena_allocz(arena: *mut Arena, size: usize) -> *mut u8;
-    arena_memdupz => reovim_arena_memdupz(arena: *mut Arena, buf: *const u8, size: usize) -> *mut u8;
-    arena_strdup => reovim_arena_strdup(arena: *mut Arena, str: *const u8) -> *mut u8;
+
+#[cfg(test)]
+mod tests {
+    use super::format_oom_report;
+
+    #[test]
+    fn format_oom_report_formats_zero_normal_and_max_sizes() {
+        let mut buf = [0u8; 96];
+        let len0 = format_oom_report(0, &mut buf);
+        assert_eq!(
+            &buf[..len0],
+            b"E342: Out of memory!  (allocating 0 bytes)\0"
+        );
+
+        let len_n = format_oom_report(123_456, &mut buf);
+        assert_eq!(
+            &buf[..len_n],
+            b"E342: Out of memory!  (allocating 123456 bytes)\0"
+        );
+
+        let len_max = format_oom_report(usize::MAX, &mut buf);
+        let expected = format!(
+            "E342: Out of memory!  (allocating {} bytes)\0",
+            usize::MAX as u64
+        );
+        assert_eq!(&buf[..len_max], expected.as_bytes());
+    }
 }

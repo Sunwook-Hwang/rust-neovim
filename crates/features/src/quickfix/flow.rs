@@ -1,516 +1,586 @@
 //! Line parsing, directory/file stacks and entry creation share one Quickfix owner.
 use super::{
-    Directory, Entry, List,
-    input::{self, State},
+    Entry, EntryMark, List, ListHandle,
+    input::{LineStatus, State},
     parser::{self, Fields, Format},
     retired,
 };
 use crate::{
+    filesystem::{os_isdir, os_path_exists},
+    paths::native::join,
     storage::buffer,
     value::{self, Value, window},
 };
-use core::ptr;
-const BUFFER_ENTRY: usize = 10168;
-const PATH_FLAGS: u32 = 1;
-unsafe fn duplicate(p: *const u8) -> *mut u8 {
-    unsafe {
-        let n = crate::text::length(p) + 1;
-        let out = crate::allocation::xmalloc(n).cast();
-        ptr::copy_nonoverlapping(p, out, n);
-        out
+use core::ffi::CStr;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::{buf, win};
+use std::{borrow::Cow, ffi::CString};
+
+const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
+
+/// Outcome of parsing one input line against 'errorformat' (C `qf_parse_line`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParsedLine {
+    /// The line yields a new entry (C `QF_OK`).
+    Entry,
+    /// The line was consumed without a new entry: a `%-` match or a `%C`/`%Z` continuation
+    /// merged into the previous entry (C `QF_IGNORE_LINE`). Parsing goes on.
+    Ignored,
+    /// The input is invalid; the whole list is abandoned (C `QF_FAIL`).
+    Failed,
+}
+
+/// Outcome of a `%O`/`%P`/`%Q` file-stack prefix (C `qf_parse_file_pfx`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FilePrefix {
+    Done,
+    /// The rest of the line after the file name is scanned again (C `QF_MULTISCAN`).
+    RescanTail,
+}
+
+/// Outcome of processing the next quickfix input line (C `qf_init_process_nextline`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NextLine {
+    Added,
+    Ignored,
+    Eof,
+    Failed,
+}
+
+/// Semantic classification of a Vim `errorformat` prefix code byte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FormatPrefix {
+    DirectoryEnter,
+    DirectoryLeave,
+    MultilineStart,
+    MultilineCont,
+    MultilineEnd,
+    FilePush,
+    FilePop,
+    FileOpen,
+    Standard,
+}
+
+impl FormatPrefix {
+    #[inline]
+    const fn from_byte(code: u8) -> Self {
+        match code {
+            b'D' => Self::DirectoryEnter,
+            b'X' => Self::DirectoryLeave,
+            b'A' | b'E' | b'W' | b'I' | b'N' => Self::MultilineStart,
+            b'C' => Self::MultilineCont,
+            b'Z' => Self::MultilineEnd,
+            b'P' => Self::FilePush,
+            b'Q' => Self::FilePop,
+            b'O' => Self::FileOpen,
+            _ => Self::Standard,
+        }
     }
 }
-unsafe fn free(p: *mut u8) {
-    unsafe {
-        crate::allocation::xfree(p.cast());
+
+/// Merges unset scalar metadata fields from a multiline continuation line into `entry`.
+fn merge_multiline_metadata(
+    entry: &mut Entry,
+    fields: &Fields,
+    is_printable: impl Fn(i32) -> bool,
+) {
+    if entry.number == -1 {
+        entry.number = fields.number;
+    }
+    if is_printable(fields.kind as i32) && entry.kind == 0 {
+        entry.kind = fields.kind;
+    }
+    if entry.line == 0 {
+        entry.line = fields.line;
+    }
+    if entry.end_line == 0 {
+        entry.end_line = fields.end_line;
+    }
+    if entry.column == 0 {
+        entry.column = fields.column;
+        entry.visual = fields.visual as i8;
+    }
+    if entry.end_column == 0 {
+        entry.end_column = fields.end_column;
     }
 }
-unsafe fn push(name: *mut u8, slot: *mut *mut Directory, file: bool) -> *mut u8 {
-    unsafe {
-        let mut node =
-            crate::allocation::xmalloc(core::mem::size_of::<Directory>()).cast::<Directory>();
-        (*node).next = *slot;
-        *slot = node;
-        if crate::paths::reovim_path_abs_name(name, PATH_FLAGS) || (**slot).next.is_null() || file {
-            (**slot).name = duplicate(name);
-        } else {
-            node = (**slot).next;
-            (**slot).name = ptr::null_mut();
-            while !node.is_null() {
-                let path = crate::paths::native_paths().concat_fnames((*node).name, name);
-                if crate::filesystem::reovim_os_isdir(path) {
-                    free((**slot).name);
-                    (**slot).name = path;
-                    break;
+/// Pushes `name` onto a directory/file stack.
+///
+/// For relative directory pushes (`!is_file && !is_abs`) onto a non-empty stack, searches
+/// from top to bottom for an existing directory formed by `concat_and_check_dir(ancestor, name)`,
+/// unwinding any non-matching entries above it; if none matches, clears the stack and pushes `name`.
+fn push_path_stack_safe(
+    stack: &mut Vec<CString>,
+    name: &CStr,
+    is_file: bool,
+    is_abs: bool,
+    mut concat_if_dir: impl FnMut(&CStr, &CStr) -> Option<CString>,
+) {
+    if is_abs || stack.is_empty() || is_file {
+        stack.push(name.to_owned());
+        return;
+    }
+    for idx in (0..stack.len()).rev() {
+        if let Some(joined) = concat_if_dir(&stack[idx], name) {
+            stack.truncate(idx + 1);
+            stack.push(joined);
+            return;
+        }
+    }
+    stack.clear();
+    stack.push(name.to_owned());
+}
+
+/// Unwinds intermediate entries below the top of `stack` until an ancestor satisfies
+/// `exists_in_dir(ancestor, name)`. Keeps the current top entry intact and returns the index
+/// of the matched ancestor (if any).
+fn guess_dir_stack_safe(
+    stack: &mut Vec<CString>,
+    mut exists_in_dir: impl FnMut(&CStr) -> bool,
+) -> Option<usize> {
+    if stack.len() < 2 {
+        return None;
+    }
+    let top = stack.pop().unwrap();
+    let mut matched = None;
+    for idx in (0..stack.len()).rev() {
+        if exists_in_dir(&stack[idx]) {
+            matched = Some(idx);
+            break;
+        }
+    }
+    match matched {
+        Some(idx) => {
+            stack.truncate(idx + 1);
+            stack.push(top);
+            Some(idx)
+        }
+        None => {
+            stack.clear();
+            stack.push(top);
+            None
+        }
+    }
+}
+
+fn push_path(name: &CStr, stack: &mut Vec<CString>, file: bool) {
+    let is_abs = crate::paths::is_abs_name_bytes(name.to_bytes(), PATH_FLAGS);
+    push_path_stack_safe(stack, name, file, is_abs, |ancestor, rel| {
+        Some(join(ancestor, rel)).filter(|path| os_isdir(path))
+    });
+}
+
+/// The directory of the stack that `name` exists in, the top one left out.
+fn guess<'a>(directories: &'a mut Vec<CString>, name: &CStr) -> Option<&'a CStr> {
+    guess_dir_stack_safe(directories, |ancestor| {
+        os_path_exists(&join(ancestor, name))
+    })
+    .map(|index| directories[index].as_c_str())
+}
+
+/// The file that `name` in the directory of the list means, when that is not `name` itself.
+fn name_in_list_directory(list: &mut List, name: &CStr) -> Option<CString> {
+    let directory = list.directories.last()?;
+    if crate::paths::is_abs_name_bytes(name.to_bytes(), PATH_FLAGS) {
+        return None;
+    }
+    let path = join(directory, name);
+    if os_path_exists(&path) {
+        return Some(path);
+    }
+    // It may be in one of the directories entered before.
+    guess(&mut list.directories, name).map(|directory| join(directory, name))
+}
+
+/// The number of the buffer for the file `name`, made when there is none; 0 without a name.
+///
+/// To make a buffer runs autocommands, which can change the list.
+fn file_number(list: &ListHandle, in_directory: bool, name: Option<&CStr>) -> i32 {
+    let Some(name) = name.filter(|name| !name.is_empty()) else {
+        return 0;
+    };
+    let joined = in_directory
+        .then(|| list.with(|list| name_in_list_directory(list, name)))
+        .flatten();
+    let text = joined.as_deref().unwrap_or(name);
+    let text_bytes = text.to_bytes();
+    let made = retired::last_buffer(text_bytes).unwrap_or_else(|| {
+        // buflist_new runs autocommands, which can wipe the buffer that it made.
+        let made = window::buflist_new(Some(text), None, 0, 16);
+        let made = made.map_or(BufferNumber::NONE, |b| BufferNumber::of(b.as_ref()));
+        retired::set_last_buffer(text_bytes, made);
+        made
+    });
+    let Some(mut b) = made.get_mut() else {
+        return 0;
+    };
+    b.write(buf::HAS_QF_ENTRY, entry_flag(list));
+    b.read(buf::NUMBER)
+}
+
+/// What a buffer with an entry in `list` notes: 1 for a quickfix list, 2 for a location list.
+fn entry_flag(list: &ListHandle) -> i32 {
+    if list.with(|list| list.kind) == 0 {
+        1
+    } else {
+        2
+    }
+}
+fn directory_prefix(code: i32, f: &mut Fields, list: &mut List) -> bool {
+    if code == b'D' as i32 {
+        if !f.has_filename() {
+            return false;
+        }
+        push_path(f.filename(), &mut list.directories, false);
+    } else if code == b'X' as i32 {
+        list.directories.pop();
+    }
+    true
+}
+fn file_prefix(code: i32, f: &mut Fields, list: &mut List, has_tail: bool) -> FilePrefix {
+    f.valid = false;
+    if !f.has_filename() || os_path_exists(f.filename()) {
+        if f.has_filename() && code == b'P' as i32 {
+            push_path(f.filename(), &mut list.files, true);
+        } else if code == b'Q' as i32 {
+            list.files.pop();
+        }
+        f.clear_filename();
+        if has_tail {
+            list.scan = true;
+            return FilePrefix::RescanTail;
+        }
+    }
+    FilePrefix::Done
+}
+/// The file of an entry: the one in its line, or the one that `%P` named. In a directory that `%D`
+/// entered an entry without a file has the empty name. The list can change while autocommands run.
+fn filename<'a>(list: &List, f: &'a Fields) -> Option<Cow<'a, CStr>> {
+    if f.has_filename() || !list.directories.is_empty() {
+        Some(Cow::Borrowed(f.filename()))
+    } else if f.valid {
+        list.files.last().cloned().map(Cow::Owned)
+    } else {
+        None
+    }
+}
+
+/// Adds a `%C` or `%Z` line to the last entry of the list.
+fn multiline(code: i32, list: &ListHandle, f: &Fields) -> ParsedLine {
+    if !list.with(|list| list.ignore) {
+        let merged = list.with(|list| {
+            let last = list.entries.len().checked_sub(1)?;
+            let e = &mut list.entries[last];
+            if f.has_message() {
+                let mut text = core::mem::take(&mut e.text).into_bytes();
+                text.push(b'\n');
+                text.extend_from_slice(f.message().to_bytes());
+                e.text = CString::new(text).expect("two texts without a NUL");
+            }
+            merge_multiline_metadata(e, f, |ch| crate::unicode::CHARTAB.is_printable(ch));
+            Some((e.buffer, EntryMark::new(list, last)))
+        });
+        let Some((buffer, e)) = merged else {
+            return ParsedLine::Failed;
+        };
+        if buffer == 0 {
+            // The autocommands of a new buffer can free the entry.
+            let file = list.with(|list| filename(list, f));
+            let number = file_number(list, true, file.as_deref());
+            list.with(|list| {
+                if e.is_in(list) {
+                    list.entries[e.at].buffer = number;
                 }
-                free(path);
-                node = (*node).next;
-            }
-            while (**slot).next != node {
-                let old = (**slot).next;
-                (**slot).next = (*old).next;
-                free((*old).name);
-                free(old.cast());
-            }
-            if node.is_null() {
-                free((**slot).name);
-                (**slot).name = duplicate(name);
-            }
-        }
-        if !(**slot).name.is_null() {
-            return (**slot).name;
-        }
-        let old = *slot;
-        *slot = (*old).next;
-        free(old.cast());
-        ptr::null_mut()
-    }
-}
-unsafe fn pop(slot: *mut *mut Directory) -> *mut u8 {
-    unsafe {
-        if !(*slot).is_null() {
-            let old = *slot;
-            *slot = (*old).next;
-            free((*old).name);
-            free(old.cast());
-        }
-        if (*slot).is_null() {
-            ptr::null_mut()
-        } else {
-            (**slot).name
+            });
         }
     }
+    if code == b'Z' as i32 {
+        list.with(|list| {
+            list.multiline = false;
+            list.ignore = false;
+        });
+    }
+    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
+    ParsedLine::Ignored
 }
-unsafe fn guess(list: *mut List, name: *mut u8) -> *mut u8 {
-    unsafe {
-        if (*list).directories.is_null() {
-            return ptr::null_mut();
-        }
-        let mut node = (*(*list).directories).next;
-        let mut full = ptr::null_mut();
-        while !node.is_null() {
-            free(full);
-            full = crate::paths::native_paths().concat_fnames((*node).name, name);
-            if crate::filesystem::reovim_os_path_exists(full) {
+/// Matches `text`, a line with its NUL, with the formats.
+fn line(list: &ListHandle, mut text: &[u8], formats: &mut [Format], f: &mut Fields) -> ParsedLine {
+    let mut code = 0;
+    loop {
+        let line = CStr::from_bytes_until_nul(text).unwrap_or_default();
+        let input = &text[..text.len() - 1];
+        let mut rest = None;
+        let start_idx = retired::take_fmt_start_idx().unwrap_or(0);
+        f.valid = true;
+        let mut matched_idx = None;
+        for (idx, fmt) in formats.iter_mut().enumerate().skip(start_idx) {
+            code = fmt.prefix as u8 as i32;
+            if parser::parse_fields(
+                line,
+                input,
+                fmt,
+                f,
+                list.with(|list| list.multiline),
+                list.with(|list| list.scan),
+                &mut rest,
+            ) {
+                matched_idx = Some(idx);
                 break;
             }
-            node = (*node).next;
         }
-        free(full);
-        while (*(*list).directories).next != node {
-            let old = (*(*list).directories).next;
-            (*(*list).directories).next = (*old).next;
-            free((*old).name);
-            free(old.cast());
-        }
-        if node.is_null() {
-            ptr::null_mut()
-        } else {
-            (*node).name
-        }
-    }
-}
-unsafe fn equal(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
-    }
-}
-unsafe fn fnum(list: *mut List, mut directory: *mut u8, name: *mut u8) -> i32 {
-    unsafe {
-        if name.is_null() || *name == 0 {
-            return 0;
-        }
-        let mut allocated = ptr::null_mut();
-        let text = if !directory.is_null() && !crate::paths::reovim_path_abs_name(name, PATH_FLAGS)
-        {
-            allocated = crate::paths::native_paths().concat_fnames(directory, name);
-            if !crate::filesystem::reovim_os_path_exists(allocated) {
-                free(allocated);
-                directory = guess(list, name);
-                allocated = if !directory.is_null() {
-                    crate::paths::native_paths().concat_fnames(directory, name)
-                } else {
-                    duplicate(name)
-                };
-            }
-            allocated
-        } else {
-            name
-        };
-        let windows = retired::window_host() as *const _;
-        let cache_ref = (&raw mut retired::qf_last_bufref).cast::<buffer::Reference>();
-        let b;
-        if !retired::qf_last_bufname.is_null()
-            && equal(text, retired::qf_last_bufname)
-            && window::reovim_bufref_valid(cache_ref.cast(), windows)
-        {
-            b = (*cache_ref).buffer;
-            free(allocated);
-        } else {
-            free(retired::qf_last_bufname);
-            b = window::reovim_buflist_new(text, ptr::null_mut(), 0, 16, windows);
-            retired::qf_last_bufname = if text == allocated {
-                text
-            } else {
-                duplicate(text)
-            };
-            buffer::reovim_buffer_reference(cache_ref.cast(), b, retired::storage_buffer_host());
-        }
-        if b.is_null() {
-            return 0;
-        }
-        *b.add(BUFFER_ENTRY).cast::<i32>() = if (*list).kind == 0 { 1 } else { 2 };
-        *b.add(crate::value::window::BUF_NUMBER).cast::<i32>()
-    }
-}
-unsafe fn directory_prefix(code: i32, f: *mut Fields, list: *mut List) -> i32 {
-    unsafe {
-        if code == b'D' as i32 {
-            if *(*f).filename == 0 {
-                crate::message::emsg(c"E379: Missing or empty directory name".as_ptr().cast());
-                return 0;
-            }
-            (*list).directory = push((*f).filename, &raw mut (*list).directories, false);
-            if (*list).directory.is_null() {
-                return 0;
-            }
-        } else if code == b'X' as i32 {
-            (*list).directory = pop(&raw mut (*list).directories);
-        }
-        1
-    }
-}
-unsafe fn file_prefix(code: i32, f: *mut Fields, list: *mut List, tail: *const u8) -> i32 {
-    unsafe {
-        (*f).valid = false;
-        if *(*f).filename == 0 || crate::filesystem::reovim_os_path_exists((*f).filename) {
-            if *(*f).filename != 0 && code == b'P' as i32 {
-                (*list).filename = push((*f).filename, &raw mut (*list).files, true);
-            } else if code == b'Q' as i32 {
-                (*list).filename = pop(&raw mut (*list).files);
-            }
-            *(*f).filename = 0;
-            if !tail.is_null() && *tail != 0 {
-                (*list).scan = true;
-                return 5;
-            }
-        }
-        1
-    }
-}
-unsafe fn filename(list: *mut List, f: *const Fields) -> *mut u8 {
-    unsafe {
-        if *(*f).filename != 0 || !(*list).directory.is_null() {
-            (*f).filename
-        } else if !(*list).filename.is_null() && (*f).valid {
-            (*list).filename
-        } else {
-            ptr::null_mut()
-        }
-    }
-}
-unsafe fn multiline(code: i32, list: *mut List, f: *mut Fields) -> i32 {
-    unsafe {
-        if !(*list).ignore {
-            let e = (*list).last;
-            if e.is_null() {
-                return 0;
-            }
-            if *(*f).message != 0 {
-                let n = crate::text::length((*e).text);
-                let m = crate::text::length((*f).message);
-                (*e).text = crate::allocation::xrealloc((*e).text.cast(), n + m + 2).cast();
-                *(*e).text.add(n) = b'\n';
-                ptr::copy_nonoverlapping((*f).message, (*e).text.add(n + 1), m + 1);
-            }
-            if (*e).number == -1 {
-                (*e).number = (*f).number;
-            }
-            if crate::unicode::reovim_isprint(
-                (*f).kind as i32,
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            ) && (*e).kind == 0
-            {
-                (*e).kind = (*f).kind;
-            }
-            if (*e).line == 0 {
-                (*e).line = (*f).line;
-            }
-            if (*e).end_line == 0 {
-                (*e).end_line = (*f).end_line;
-            }
-            if (*e).column == 0 {
-                (*e).column = (*f).column;
-                (*e).visual = (*f).visual as i8;
-            }
-            if (*e).end_column == 0 {
-                (*e).end_column = (*f).end_column;
-            }
-            if (*e).buffer == 0 {
-                (*e).buffer = fnum(list, (*list).directory, filename(list, f));
-            }
-        }
-        if code == b'Z' as i32 {
-            (*list).multiline = false;
-            (*list).ignore = false;
-        }
-        crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-        4
-    }
-}
-unsafe fn line(
-    list: *mut List,
-    mut text: *mut u8,
-    mut len: usize,
-    first: *mut Format,
-    f: *mut Fields,
-) -> i32 {
-    unsafe {
-        let mut tail = ptr::null_mut();
-        let mut code = 0;
-        loop {
-            let start = &raw mut retired::fmt_start;
-            let mut format = if (*start).is_null() {
-                first
-            } else {
-                let p = *start;
-                *start = ptr::null_mut();
-                p
-            };
-            (*f).valid = true;
-            while !format.is_null() {
-                code = (*format).prefix as u8 as i32;
-                let result = parser::reovim_qf_parse_fields(
-                    text,
-                    len,
-                    format,
-                    f,
-                    (*list).multiline as i32,
-                    (*list).scan as i32,
-                    &mut tail,
-                );
-                if result == 3 {
-                    return result;
-                }
-                if result == 1 {
-                    break;
-                }
-                format = (*format).next;
-            }
-            (*list).scan = false;
-            if format.is_null() || code == b'D' as i32 || code == b'X' as i32 {
-                if !format.is_null() {
-                    let result = directory_prefix(code, f, list);
-                    if result != 1 {
-                        return result;
-                    }
-                }
-                let result = parser::reovim_qf_nomatch(text, len, f);
-                if result != 1 {
-                    return result;
-                }
-                if format.is_null() {
-                    (*list).multiline = false;
-                    (*list).ignore = false;
-                }
-            } else {
-                if (*format).continue_here != 0 {
-                    *start = format;
-                }
-                if b"AEWIN".contains(&(code as u8)) {
-                    (*list).multiline = true;
-                    (*list).ignore = false;
-                } else if b"CZ".contains(&(code as u8)) {
-                    let result = multiline(code, list, f);
-                    if result != 1 {
-                        return result;
-                    }
-                } else if b"OPQ".contains(&(code as u8)) && file_prefix(code, f, list, tail) == 5 {
-                    let p = crate::text::reovim_text_skipwhite(tail);
-                    let n = crate::text::length(p);
-                    if n >= len {
-                        return 4;
-                    }
-                    text = p;
-                    len = n;
-                    continue;
-                }
-                if (*format).flags == b'-' as i8 {
-                    if (*list).multiline {
-                        (*list).ignore = true;
-                    }
-                    return 4;
-                }
-            }
-            return 1;
-        }
-    }
-}
-#[allow(clippy::too_many_arguments)]
-unsafe fn add(
-    list: *mut List,
-    dir: *mut u8,
-    name: *mut u8,
-    module: *mut u8,
-    number: i32,
-    message: *mut u8,
-    lnum: i32,
-    end: i32,
-    col: i32,
-    end_col: i32,
-    visual: i8,
-    pattern: *mut u8,
-    nr: i32,
-    mut kind: i8,
-    user: *mut Value,
-    valid: i8,
-) -> i32 {
-    unsafe {
-        let windows = retired::window_host() as *const _;
-        let e = crate::allocation::xmalloc(core::mem::size_of::<Entry>()).cast::<Entry>();
-        let b;
-        if number != 0 {
-            b = window::reovim_buflist_findnr(number, windows);
-            (*e).buffer = number;
-            if !b.is_null() {
-                *b.add(BUFFER_ENTRY).cast::<i32>() |= if (*list).kind == 0 { 1 } else { 2 };
-            }
-        } else {
-            (*e).buffer = fnum(list, dir, name);
-            b = window::reovim_buflist_findnr((*e).buffer, windows);
-        }
-        let full = if !name.is_null() {
-            crate::paths::native_paths().fix_name(name)
-        } else {
-            ptr::null_mut()
-        };
-        (*e).filename = ptr::null_mut();
-        if !b.is_null() {
-            let bname = *b
-                .add(crate::value::window::BUFFER_FULL_NAME)
-                .cast::<*mut u8>();
-            if !bname.is_null()
-                && !full.is_null()
-                && crate::paths::native_paths().fnamecmp(full, bname) != 0
-            {
-                let p = super::try_shorten_fname(full);
-                if !p.is_null() {
-                    (*e).filename = duplicate(p);
-                }
-            }
-        }
-        free(full);
-        (*e).text = duplicate(message);
-        (*e).line = lnum;
-        (*e).end_line = end;
-        (*e).column = col;
-        (*e).end_column = end_col;
-        (*e).visual = visual;
-        if user.is_null() || (*user).kind == 0 {
-            (*e).user.kind = 0;
-        } else {
-            value::reovim_tv_copy(
-                &raw const retired::reovim_value_host,
-                user,
-                &raw mut (*e).user,
-            );
-            (*list).has_user = true;
-        }
-        (*e).pattern = if pattern.is_null() || *pattern == 0 {
-            ptr::null_mut()
-        } else {
-            duplicate(pattern)
-        };
-        (*e).module = if module.is_null() || *module == 0 {
-            ptr::null_mut()
-        } else {
-            duplicate(module)
-        };
-        (*e).number = nr;
-        if kind != 1
-            && !crate::unicode::reovim_isprint(
-                kind as i32,
-                crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
+        let tail = rest.map_or(&b""[..], |at| line.to_bytes().get(at..).unwrap_or_default());
+        list.with(|list| list.scan = false);
+        let prefix = FormatPrefix::from_byte(code as u8);
+        if matched_idx.is_none()
+            || matches!(
+                prefix,
+                FormatPrefix::DirectoryEnter | FormatPrefix::DirectoryLeave
             )
         {
-            kind = 0;
+            if matched_idx.is_some() && !list.with(|list| directory_prefix(code, f, list)) {
+                crate::message::emsg_cstr(c"E379: Missing or empty directory name");
+                return ParsedLine::Failed;
+            }
+            f.set_nomatch(input);
+            if matched_idx.is_none() {
+                list.with(|list| {
+                    list.multiline = false;
+                    list.ignore = false;
+                });
+            }
+        } else if let Some(idx) = matched_idx {
+            if formats[idx].continue_here != 0 {
+                retired::set_fmt_start_idx(Some(idx));
+            }
+            match prefix {
+                FormatPrefix::MultilineStart => {
+                    list.with(|list| {
+                        list.multiline = true;
+                        list.ignore = false;
+                    });
+                }
+                FormatPrefix::MultilineCont | FormatPrefix::MultilineEnd => {
+                    return multiline(code, list, f);
+                }
+                FormatPrefix::FileOpen | FormatPrefix::FilePush | FormatPrefix::FilePop
+                    if list.with(|list| file_prefix(code, f, list, !tail.is_empty()))
+                        == FilePrefix::RescanTail =>
+                {
+                    let white = tail.iter().take_while(|&&c| matches!(c, b' ' | b'\t'));
+                    let start = line.count_bytes() - tail.len() + white.count();
+                    if line.count_bytes() - start >= input.len() {
+                        return ParsedLine::Ignored;
+                    }
+                    text = &text[start..=line.count_bytes()];
+                    continue;
+                }
+                _ => {}
+            }
+            if formats[idx].flags == b'-' as i8 {
+                list.with(|list| list.ignore |= list.multiline);
+                return ParsedLine::Ignored;
+            }
         }
-        (*e).kind = kind;
-        (*e).valid = valid;
-        let last = &raw mut (*list).last;
-        if (*list).count <= 0 {
-            (*list).first = e;
-            (*list).current = e;
-            (*list).index = 0;
-            (*e).previous = ptr::null_mut();
+        return ParsedLine::Entry;
+    }
+}
+
+/// What a new entry is made of.
+#[derive(Default)]
+pub(super) struct NewEntry<'a> {
+    /// The buffer; 0 for the one of the file `name`.
+    pub buffer: i32,
+    pub name: Option<&'a CStr>,
+    /// Whether `name` can be in the directory that the list is in.
+    pub in_directory: bool,
+    pub module: Option<&'a CStr>,
+    pub text: Cow<'a, CStr>,
+    pub line: i32,
+    pub end_line: i32,
+    pub column: i32,
+    pub end_column: i32,
+    pub visual: i8,
+    pub pattern: Option<&'a CStr>,
+    pub number: i32,
+    pub kind: i8,
+    pub user: Option<Value>,
+    pub valid: bool,
+}
+
+/// Adds an entry at the end of the list.
+///
+/// This can make a buffer, and its autocommands can change the list: the entry goes to what is in
+/// the place of the list then.
+pub(super) fn reovim_qf_add_entry(list: &ListHandle, new: NewEntry<'_>) {
+    let number = if new.buffer != 0 {
+        if let Some(mut b) = BufferNumber::from(new.buffer).get_mut() {
+            b.write(
+                buf::HAS_QF_ENTRY,
+                b.read(buf::HAS_QF_ENTRY) | entry_flag(list),
+            );
+        }
+        new.buffer
+    } else {
+        file_number(list, new.in_directory, new.name)
+    };
+    // The name matters only when it is another one than that of the buffer. An entry without a buffer
+    // can get one from a later line; until then number 0 is the alternate file, as everywhere.
+    let filename = new.name.and_then(|name| {
+        let buffer = if number != 0 {
+            BufferNumber::from(number).get()
         } else {
-            assert!(!(*last).is_null());
-            (*e).previous = *last;
-            (**last).next = e;
+            BufferNumber::from(window::host::curwin_live()?.read(win::ALT_FNUM)).get()
+        };
+        let known = buffer.as_ref()?.read_cstr(buf::FULL_NAME)?;
+        let full = crate::paths::native::fix_name_text(name);
+        (!crate::paths::native::same_name(&full, &known))
+            .then(|| super::try_shorten_fname(&full).to_owned())
+    });
+    let given = |text: Option<&CStr>| text.filter(|text| !text.is_empty()).map(CStr::to_owned);
+    let entry = Entry {
+        line: new.line,
+        end_line: new.end_line,
+        buffer: number,
+        column: new.column,
+        end_column: new.end_column,
+        number: new.number,
+        module: given(new.module),
+        filename,
+        pattern: given(new.pattern),
+        text: new.text.into_owned(),
+        user: new.user.unwrap_or_default(),
+        visual: new.visual,
+        kind: if new.kind == 1 || crate::unicode::CHARTAB.is_printable(i32::from(new.kind)) {
+            new.kind
+        } else {
+            0
+        },
+        cleared: false,
+        valid: new.valid,
+    };
+    list.with(|list| {
+        list.has_user |= entry.user.kind() != 0;
+        list.push(entry);
+    });
+}
+pub(super) fn reovim_qf_process_line(
+    list: &ListHandle,
+    formats: &mut [Format],
+    s: &mut State,
+    f: &mut Fields,
+) -> NextLine {
+    match s.next_line() {
+        LineStatus::Line => {}
+        LineStatus::Eof => return NextLine::Eof,
+        LineStatus::Error => return NextLine::Failed,
+    }
+    match line(list, s.line(), formats, f) {
+        ParsedLine::Entry => {}
+        ParsedLine::Ignored => return NextLine::Ignored,
+        ParsedLine::Failed => return NextLine::Failed,
+    }
+    let file = list.with(|list| filename(list, f));
+    let new = NewEntry {
+        buffer: f.buffer,
+        name: file.as_deref(),
+        in_directory: true,
+        module: Some(f.module()),
+        text: Cow::Borrowed(f.message()),
+        line: f.line,
+        end_line: f.end_line,
+        column: f.column,
+        end_column: f.end_column,
+        visual: f.visual as i8,
+        pattern: Some(f.pattern()),
+        number: f.number,
+        kind: f.kind,
+        user: None,
+        valid: f.valid,
+    };
+    reovim_qf_add_entry(list, new);
+    NextLine::Added
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_prefix_classifies_all_errorformat_codes() {
+        assert_eq!(FormatPrefix::from_byte(b'D'), FormatPrefix::DirectoryEnter);
+        assert_eq!(FormatPrefix::from_byte(b'X'), FormatPrefix::DirectoryLeave);
+        for b in *b"AEWIN" {
+            assert_eq!(FormatPrefix::from_byte(b), FormatPrefix::MultilineStart);
         }
-        (*e).next = ptr::null_mut();
-        (*e).cleared = 0;
-        *last = e;
-        (*list).count = (*list).count.wrapping_add(1);
-        if (*list).index == 0 && (*e).valid != 0 {
-            (*list).index = (*list).count;
-            (*list).current = e;
-        }
-        1
+        assert_eq!(FormatPrefix::from_byte(b'C'), FormatPrefix::MultilineCont);
+        assert_eq!(FormatPrefix::from_byte(b'Z'), FormatPrefix::MultilineEnd);
+        assert_eq!(FormatPrefix::from_byte(b'P'), FormatPrefix::FilePush);
+        assert_eq!(FormatPrefix::from_byte(b'Q'), FormatPrefix::FilePop);
+        assert_eq!(FormatPrefix::from_byte(b'O'), FormatPrefix::FileOpen);
+        assert_eq!(FormatPrefix::from_byte(0), FormatPrefix::Standard);
+        assert_eq!(FormatPrefix::from_byte(b'S'), FormatPrefix::Standard);
+    }
+
+    #[test]
+    fn merge_multiline_metadata_fills_only_unset_fields() {
+        let mut entry = Entry {
+            end_line: 9,
+            number: -1,
+            valid: true,
+            ..Entry::default()
+        };
+        let fields = Fields {
+            filename: Vec::new(),
+            module: Vec::new(),
+            message: Vec::new(),
+            pattern: Vec::new(),
+            number: 42,
+            kind: b'W' as i8,
+            valid: true,
+            line: 12,
+            end_line: 99,
+            column: 7,
+            end_column: 15,
+            visual: true,
+            buffer: 0,
+        };
+        merge_multiline_metadata(&mut entry, &fields, |ch| (0x20..=0x7e).contains(&ch));
+        assert_eq!(entry.number, 42);
+        assert_eq!(entry.kind, b'W' as i8);
+        assert_eq!(entry.line, 12);
+        assert_eq!(entry.end_line, 9); // already set, must not be overwritten
+        assert_eq!(entry.column, 7);
+        assert_eq!(entry.visual, 1);
+        assert_eq!(entry.end_column, 15);
+    }
+
+    #[test]
+    fn dir_and_file_stack_push_and_guess_unwind_stale_ancestors() {
+        let mut dirs: Vec<CString> = Vec::new();
+        push_path_stack_safe(&mut dirs, c"/root", false, true, |_, _| None);
+        assert_eq!(dirs, vec![c"/root".to_owned()]);
+
+        // Relative subdir found under /root
+        push_path_stack_safe(&mut dirs, c"sub", false, false, |anc, rel| {
+            if anc == c"/root" && rel == c"sub" {
+                Some(c"/root/sub".to_owned())
+            } else {
+                None
+            }
+        });
+        assert_eq!(dirs, vec![c"/root".to_owned(), c"/root/sub".to_owned()]);
+
+        // Push a third nested dir, then guess finds /root (index 0) and unwinds /root/sub
+        push_path_stack_safe(&mut dirs, c"/other", false, true, |_, _| None);
+        let found = guess_dir_stack_safe(&mut dirs, |anc| anc == c"/root");
+        assert_eq!(found, Some(0));
+        assert_eq!(dirs, vec![c"/root".to_owned(), c"/other".to_owned()]);
+
+        // File stack always pushes without directory lookup
+        let mut files: Vec<CString> = Vec::new();
+        push_path_stack_safe(&mut files, c"a.rs", true, false, |_, _| unreachable!());
+        push_path_stack_safe(&mut files, c"b.rs", true, false, |_, _| unreachable!());
+        assert_eq!(files.pop(), Some(c"b.rs".to_owned()));
+        assert_eq!(files, vec![c"a.rs".to_owned()]);
     }
 }
-unsafe fn process(list: *mut List, first: *mut Format, s: *mut State, f: *mut Fields) -> i32 {
-    unsafe {
-        let result = input::reovim_qf_input_next(s);
-        if result != 1 {
-            return result;
-        }
-        let result = line(list, (*s).line, (*s).length, first, f);
-        if result != 1 {
-            return result;
-        }
-        add(
-            list,
-            (*list).directory,
-            filename(list, f),
-            (*f).module,
-            (*f).buffer,
-            (*f).message,
-            (*f).line,
-            (*f).end_line,
-            (*f).column,
-            (*f).end_column,
-            (*f).visual as i8,
-            (*f).pattern,
-            (*f).number,
-            (*f).kind,
-            (*f).user,
-            (*f).valid as i8,
-        )
-    }
-}
-macro_rules! export{($symbol:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Arguments retain the corresponding Native Quickfix contracts.
- #[allow(clippy::too_many_arguments)]
- pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-};}
-export!(reovim_qf_push_directory,push,(name:*mut u8,slot:*mut *mut Directory,file:bool)->*mut u8);
-export!(reovim_qf_pop_directory,pop,(slot:*mut *mut Directory)->*mut u8);
-export!(reovim_qf_guess_filepath,guess,(list:*mut List,name:*mut u8)->*mut u8);
-export!(reovim_qf_file_number,fnum,(list:*mut List,directory:*mut u8,name:*mut u8)->i32);
-export!(reovim_qf_directory_prefix,directory_prefix,(code:i32,f:*mut Fields,list:*mut List)->i32);
-export!(reovim_qf_file_prefix,file_prefix,(code:i32,f:*mut Fields,list:*mut List,tail:*const u8)->i32);
-export!(reovim_qf_multiline,multiline,(code:i32,list:*mut List,f:*mut Fields)->i32);
-export!(reovim_qf_parse_line,line,(list:*mut List,text:*mut u8,len:usize,first:*mut Format,f:*mut Fields)->i32);
-export!(reovim_qf_add_entry,add,(list:*mut List,dir:*mut u8,name:*mut u8,module:*mut u8,number:i32,message:*mut u8,lnum:i32,end:i32,col:i32,end_col:i32,visual:i8,pattern:*mut u8,nr:i32,kind:i8,user:*mut Value,valid:i8)->i32);
-export!(reovim_qf_process_line,process,(list:*mut List,first:*mut Format,s:*mut State,f:*mut Fields)->i32);

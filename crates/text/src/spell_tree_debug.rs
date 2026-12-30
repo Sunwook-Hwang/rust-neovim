@@ -1,80 +1,132 @@
-//! Render the spell builder's word tree when the host enables SPELL_PRINTTREE.
-use crate::{spell_sugtable::reovim_spell_sug_clear_flags, spell_wordtree::Node};
+//! Render the spell builder's word tree for debugging (equivalent to SPELL_PRINTTREE).
+use crate::{
+    spell_sugtable::clear_flags,
+    spell_wordtree::{NodeId, WordTreeArena},
+};
 use std::io::Write;
 
-#[repr(C)]
-pub struct TreeDebug {
-    pub sequence: usize,
-    pub added: unsafe extern "C" fn(*const u8),
-    msg: unsafe extern "C" fn(*const u8, i32) -> bool,
+pub fn print_tree(arena: &mut WordTreeArena, root: Option<NodeId>, mut emit: impl FnMut(&[u8])) {
+    if let Some(root_id) = root {
+        clear_flags(arena, Some(root_id));
+        print_node(arena, root_id, 0, &mut Default::default(), &mut emit);
+    }
 }
 
-impl TreeDebug {
-    /// # Safety
-    /// Caller guarantees `root` is either null or a valid spell wordtree root.
-    pub unsafe fn print_tree(&self, root: *mut Node) {
-        if !root.is_null() {
-            // SAFETY: `root` is a valid non-null wordtree root.
-            unsafe {
-                reovim_spell_sug_clear_flags(root);
-                self.print_node(root, 0, &mut Default::default());
-            }
+fn print_node(
+    arena: &mut WordTreeArena,
+    node: NodeId,
+    depth: usize,
+    lines: &mut [Vec<u8>; 3],
+    emit: &mut impl FnMut(&[u8]),
+) {
+    // Each child begins six columns after its parent, overwriting the
+    // right end of long sequence/reference numbers in the parent's cell.
+    for line in lines.iter_mut() {
+        line.truncate(depth * 6);
+    }
+    let [top, middle, bottom] = lines;
+    let snapshot = *arena.node(node);
+    let repeated = snapshot.index != 0;
+    if repeated {
+        write!(top, "({})", snapshot.number).unwrap();
+        middle.extend_from_slice(b"    ");
+        bottom.extend_from_slice(b"    ");
+    } else {
+        arena.node_mut(node).index = 1;
+        if snapshot.byte == 0 {
+            top.extend_from_slice(b" $    ");
+        } else {
+            top.extend_from_slice(&[b' ', snapshot.byte]);
+            top.extend_from_slice(if snapshot.child.is_none() {
+                b" ???"
+            } else {
+                b" -> "
+            });
+        }
+        write!(middle, "{}/{}    ", snapshot.number, snapshot.refs).unwrap();
+        bottom.extend_from_slice(if snapshot.sibling.is_none() {
+            b"      "
+        } else {
+            b" |    "
+        });
+    }
+    if repeated || snapshot.byte == 0 {
+        for line in lines.iter() {
+            emit(line);
         }
     }
+    if !repeated {
+        if snapshot.byte != 0
+            && let Some(ch) = snapshot.child
+        {
+            print_node(arena, ch, depth + 1, lines, emit);
+        }
+        if let Some(sib) = snapshot.sibling {
+            let [top, middle, bottom] = lines;
+            top.clone_from(bottom);
+            middle.clone_from(bottom);
+            print_node(arena, sib, depth, lines, emit);
+        }
+    }
+}
 
-    unsafe fn print_node(&self, node: *mut Node, depth: usize, lines: &mut [Vec<u8>; 3]) {
-        // Each child begins six columns after its parent, overwriting the
-        // right end of long sequence/reference numbers in the parent's cell.
-        for line in lines.iter_mut() {
-            line.truncate(depth * 6);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn print_tree_empty_emits_nothing() {
+        let mut arena = WordTreeArena::new();
+        let mut count = 0;
+        print_tree(&mut arena, None, |_| count += 1);
+        assert_eq!(count, 0);
+    }
+
+    #[test]
+    fn print_tree_formats_branch_and_shared_leaf() {
+        let mut arena = WordTreeArena::new();
+        let root_a = arena.alloc_node();
+        let root_b = arena.alloc_node();
+        let end = arena.alloc_node();
+
+        {
+            let n = arena.node_mut(end);
+            n.byte = 0;
+            n.number = 2;
+            n.refs = 2;
         }
-        let [top, middle, bottom] = lines;
-        unsafe {
-            let seen = node.cast::<i32>();
-            let number = (*node).number;
-            let byte = (*node).byte;
-            let repeated = *seen != 0;
-            if repeated {
-                write!(top, "({number})").unwrap();
-                middle.extend_from_slice(b"    ");
-                bottom.extend_from_slice(b"    ");
-            } else {
-                *seen = 1;
-                if byte == 0 {
-                    top.extend_from_slice(b" $    ");
-                } else {
-                    top.extend_from_slice(&[b' ', byte]);
-                    top.extend_from_slice(if (*node).child.is_null() {
-                        b" ???"
-                    } else {
-                        b" -> "
-                    });
-                }
-                write!(middle, "{number}/{}    ", (*node).refs).unwrap();
-                bottom.extend_from_slice(if (*node).sibling.is_null() {
-                    b"      "
-                } else {
-                    b" |    "
-                });
-            }
-            if repeated || byte == 0 {
-                for line in lines.iter_mut() {
-                    line.push(0);
-                    (self.msg)(line.as_ptr(), 0);
-                    line.pop();
-                }
-            }
-            if !repeated {
-                if byte != 0 && !(*node).child.is_null() {
-                    self.print_node((*node).child, depth + 1, lines);
-                }
-                if !(*node).sibling.is_null() {
-                    let [top, middle, bottom] = lines;
-                    top.clone_from(bottom);
-                    middle.clone_from(bottom);
-                    self.print_node((*node).sibling, depth, lines);
-                }
-            }
+        {
+            let n = arena.node_mut(root_a);
+            n.byte = b'a';
+            n.number = 1;
+            n.refs = 1;
+            n.child = Some(end);
+            n.sibling = Some(root_b);
         }
+        {
+            let n = arena.node_mut(root_b);
+            n.byte = b'b';
+            n.number = 3;
+            n.refs = 1;
+            n.child = Some(end);
+        }
+
+        let mut lines = Vec::new();
+        print_tree(&mut arena, Some(root_a), |line| {
+            assert!(!line.contains(&0));
+            lines.push(String::from_utf8(line.to_vec()).unwrap());
+        });
+
+        assert_eq!(
+            lines,
+            [
+                " a ->  $    ",
+                "1/1   2/2    ",
+                " |          ",
+                " b -> (2)",
+                "3/1       ",
+                "          ",
+            ]
+        );
     }
 }

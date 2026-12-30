@@ -6,41 +6,35 @@
 //! numbers with the expression in a comment; `tests/storage_retired_memline_verify.py` checks
 //! every one of them (and the callback constants below) against the C headers.
 use super::{
-    Host, ZeroBlock,
-    discovery::{
-        reovim_storage_find_recovery, reovim_storage_make_swap, reovim_storage_swap_dictionary,
-    },
+    FirstBlock, ZeroBlock, buf_line_len, buf_line_ptr,
+    discovery::{reovim_storage_find_recovery, swap_dictionary},
+    find_line_or_offset,
     lifecycle::{
-        FileStat, LifecycleHost, reovim_storage_all, reovim_storage_check_swap,
-        reovim_storage_close, reovim_storage_file_in_directory, reovim_storage_goto_byte,
-        reovim_storage_open, reovim_storage_open_file, reovim_storage_percent_name,
-        reovim_storage_preserve, reovim_storage_set_flags, reovim_storage_set_name,
-        reovim_storage_sync_all, reovim_storage_update_header,
+        FileStat, open_file, reovim_storage_all, reovim_storage_check_swap,
+        reovim_storage_goto_byte, reovim_storage_open, reovim_storage_preserve,
+        reovim_storage_set_flags, reovim_storage_sync_all,
     },
     recovery::reovim_storage_recover,
-    reovim_ml_allocated, reovim_ml_append_buffer, reovim_ml_append_current,
-    reovim_ml_bytes_to_long, reovim_ml_clear_marked, reovim_ml_current_deleted,
-    reovim_ml_decrement, reovim_ml_decrement_skip, reovim_ml_delete_buffer,
-    reovim_ml_delete_current, reovim_ml_deleted_len, reovim_ml_find_offset, reovim_ml_first_marked,
-    reovim_ml_flush_deleted, reovim_ml_get, reovim_ml_get_buf, reovim_ml_get_length,
-    reovim_ml_get_mut, reovim_ml_increment, reovim_ml_increment_skip, reovim_ml_length,
-    reovim_ml_mark, reovim_ml_position, reovim_ml_position_char, reovim_ml_position_length,
-    reovim_ml_replace, reovim_ml_replace_buf, reovim_ml_replace_current,
-    reovim_ml_replace_current_len, report, selection,
+    reovim_ml_allocated, reovim_ml_clear_marked, reovim_ml_decrement, reovim_ml_decrement_skip,
+    reovim_ml_delete_current, reovim_ml_first_marked, reovim_ml_get, reovim_ml_increment,
+    reovim_ml_increment_skip, reovim_ml_length, reovim_ml_mark, reovim_ml_position,
+    reovim_ml_position_char, reovim_ml_position_length, report, selection,
 };
+use crate::fileio::names::NameDirectory;
 use crate::upcalls_l5_input::reovim_upcall_l5i_buf_flush_buffers as flush_buffers;
 use crate::{
-    allocation::{AllocationHost, xfree, xrealloc},
     decoration::ApiString,
-    message::{self, Host as MessageHost},
-    storage::{change::ChangeHost, memfile::Host as MemfileHost, undo::UndoHost},
-    value::{Dict, List, ValueHost, mbyte::Position, window::WindowHost},
+    message::{self},
+    value::{Dict, List, mbyte::Position},
 };
+use core::sync::atomic::{AtomicI32, Ordering};
 use core::{
-    ffi::{c_char, c_void},
-    mem::MaybeUninit,
+    ffi::{CStr, c_char, c_void},
     ptr,
 };
+use reovim_base::cstr_arg::{CStrArg, CStrMut};
+use reovim_base::typed_refs::{LiveBuffer, buf};
+use std::ffi::CString;
 
 // Constants the retired callbacks used (verified against C by the retirement test).
 /// `EVENT_SWAPEXISTS`
@@ -50,146 +44,97 @@ const EVENT_BUFREADPOST: i32 = 13;
 /// `EVENT_BUFWINENTER`
 const EVENT_BUFWINENTER: i32 = 16;
 /// `kUIMessages`
-const UI_MESSAGES: i32 = 4;
 /// `FLUSH_TYPEAHEAD`
 const FLUSH_TYPEAHEAD: i32 = 1;
-/// `VIM_WARNING`
-const VIM_WARNING: i32 = 2;
 /// `UPD_NOT_VALID`
 const UPD_NOT_VALID: i32 = 40;
 /// `OPT_LOCAL`
 const OPT_LOCAL: i32 = 2;
 /// `kOptFileencoding`
-const OPT_FILEENCODING: i32 = 92;
-/// `kOptValTypeString`
-const OPT_VAL_STRING: i32 = 2;
+const OPT_FILEENCODING: i32 = crate::options::ids::K_OPT_FILEENCODING;
 /// `HLF_E`
 const HLF_E: i32 = 6;
 /// `IOSIZE`
 pub const IOSIZE: usize = 1025;
-/// `offsetof(buf_T, b_fnum)` (`b_fnum` is `handle`)
-const BUF_FNUM: usize = 0;
-/// `offsetof(buf_T, b_fname)`
-pub(super) const BUF_FNAME: usize = 176;
 
-/// `uv_stat_t` inside `FileInfo`: 12 `uint64_t` fields and four `uv_timespec_t`.
-#[repr(C)]
-struct FileInfo {
-    dev: u64,
-    mode: u64,
-    nlink: u64,
-    uid: u64,
-    rest: [u64; 10],
-    mtime_seconds: i64,
-    mtime_nanos: i64,
-    times: [i64; 4],
+/// Typed status notice emitted by swapfile selection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SelectionNotice {
+    DeletingUnused,
+    Newline,
+    TooManySwapFiles,
 }
-/// `StringBuilder` (`kvec_t(char)`).
-#[repr(C)]
-struct StringBuilder {
-    size: usize,
-    capacity: usize,
-    items: *mut u8,
+
+/// Typed storage/swapfile lifecycle error or status notice (replacing magic integer IDs).
+#[derive(Clone, Copy)]
+pub(super) enum StorageError<'a> {
+    LostSwapFile,
+    RenameFailed,
+    Block0Missing,
+    UnableToOpen(LiveBuffer<'a>),
+    CannotPreserve,
+    FilePreserved,
+    PreserveFailed,
+    BlockMissing(FirstBlock),
 }
-/// API `String`.
-#[repr(C)]
-struct NvimString {
-    data: *mut u8,
-    size: usize,
-}
-/// `OptVal` holding a string.
-#[repr(C)]
-struct OptVal {
-    kind: i32,
-    data: NvimString,
+
+impl StorageError<'_> {
+    /// Returns `(is_internal_error, is_error, message)` for static-message variants.
+    #[inline]
+    pub(super) const fn static_message(self) -> Option<(bool, bool, &'static core::ffi::CStr)> {
+        match self {
+            Self::LostSwapFile => Some((false, true, c"E301: Oops, lost the swap file!!!")),
+            Self::RenameFailed => Some((false, true, c"E302: Could not rename swap file")),
+            Self::Block0Missing => {
+                Some((true, false, c"E304: ml_upd_block0(): Didn't get block 0??"))
+            }
+            Self::UnableToOpen(_) => None,
+            Self::CannotPreserve => {
+                Some((false, true, c"E313: Cannot preserve, there is no swap file"))
+            }
+            Self::FilePreserved => Some((false, false, c"File preserved")),
+            Self::PreserveFailed => Some((false, true, c"E314: Preserve failed")),
+            Self::BlockMissing(FirstBlock::Header) => {
+                Some((true, false, c"E298: Didn't get block nr 0?"))
+            }
+            Self::BlockMissing(FirstBlock::Pointer) => {
+                Some((true, false, c"E298: Didn't get block nr 1?"))
+            }
+            Self::BlockMissing(FirstBlock::Data) => {
+                Some((true, false, c"E298: Didn't get block nr 2?"))
+            }
+        }
+    }
 }
 
 // The declarations use the exact Host field types; other modules declare some of the same C
 // functions with differently spelled pointee types or without the unwind marker.
-use crate::autocmd::apply_autocmds;
-use crate::decoration_provider::reovim_message_core_host;
-use crate::environment::expand::reovim_expand_env as expand_env;
-use crate::environment::home::home_replace_save_c as home_replace_save;
-use crate::environment::users::entry_os_get_uname as os_get_uname;
-pub(crate) use crate::environment::users::entry_os_get_username as os_get_username;
-pub(super) use crate::ffi::libc_ext::close;
+pub(crate) use crate::environment::users::current_username;
 #[cfg(unix)]
-use crate::ffi::libc_ext::readlink;
 pub(crate) use crate::ffi::libc_ext::strcasecmp;
-pub(super) use crate::fileio::retired::{
-    c_modname as modname, c_read_eintr as read_eintr, c_readfile as readfile,
-};
+use crate::fileio::read::readfile;
 pub(crate) use crate::fileio::retired::{
-    c_vim_deltempdir as vim_deltempdir, c_vim_rename as vim_rename, c_vim_tempname as vim_tempname,
+    c_vim_deltempdir as vim_deltempdir, c_vim_tempname as vim_tempname,
 };
-use crate::filesystem::operations::os_mkdir_recurse_c as os_mkdir_recurse;
 use crate::runtime_rs::uv::error::UvError;
-pub unsafe fn copy_option_part(
-    option: *mut *mut u8,
-    buf: *mut u8,
-    size: usize,
-    seps: *const u8,
-) -> usize {
-    unsafe { crate::options::copy_option_part(option, buf, size, seps.cast_mut()) }
-}
-use crate::paths::after_pathsep;
 pub(super) use crate::startup::main_retired::getout;
 use crate::storage::buffer_retired::{buf_spname, setfname};
 use crate::upcalls_l6_ui::reovim_upcall_l6u_has as ui_has;
 
-pub(super) unsafe fn msg_reset_scroll() {
-    unsafe { message::reovim_msg_reset_scroll(MESSAGE) }
-}
-unsafe fn do_dialog(
-    kind: i32,
-    title: *const u8,
-    text: *const u8,
-    buttons: *const u8,
-    default: i32,
-    field: *const u8,
-    ex_command: i32,
-) -> i32 {
-    unsafe {
-        message::reovim_do_dialog(
-            kind, title, text, buttons, default, field, ex_command, MESSAGE,
-        )
-    }
-}
-unsafe fn shorten_dir(text: *mut u8) {
-    unsafe { crate::paths::native_paths().shorten_dir(text, 0) }
-}
+pub(super) use message::reovim_msg_reset_scroll as msg_reset_scroll;
 
-pub(crate) use crate::environment::home::home_replace_c as home_replace;
-pub(crate) use crate::environment::identity::{os_get_hostname, reovim_os_get_pid as os_get_pid};
-pub(super) use crate::filesystem::descriptors::reovim_os_open as os_open;
-pub(super) use crate::filesystem::operations::reovim_os_remove as os_remove;
-pub(super) use crate::filesystem::reovim_os_isdir as os_isdir;
-use crate::filesystem::{
-    reovim_os_fileinfo as os_fileinfo, reovim_os_fileinfo_link as os_fileinfo_link,
-    reovim_os_path_exists as os_path_exists,
-};
-use crate::filesystem::{
-    reovim_os_fileinfo_inode as os_fileinfo_inode, reovim_os_fileinfo_size as os_fileinfo_size,
-};
-use crate::options::option_retired::c_get_fileformat as get_fileformat;
+pub(crate) use crate::environment::identity::reovim_os_get_pid as os_get_pid;
+pub(super) use crate::filesystem::operations::os_remove;
+pub(super) use crate::filesystem::os_isdir;
+use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
 pub(crate) use crate::os_proc::os_proc_running;
 pub(crate) use crate::os_time::entry_os_time as os_time;
-pub(crate) use crate::paths::retired::{
-    entry_concat_fnames as concat_fnames, entry_fix_fname as fix_fname,
-    entry_path_fnamecmp as path_fnamecmp, entry_path_tail as path_tail,
-    entry_same_directory as same_directory, entry_vim_full_name as vim_FullName,
-    entry_vim_ispathsep as vim_ispathsep,
-};
-pub(super) use crate::paths::retired::{
-    entry_expand_wildcards as expand_wildcards, entry_free_wild as FreeWild,
-    entry_path_full_compare as path_full_compare, entry_path_is_absolute as path_is_absolute,
-};
-pub(super) use crate::startup::globals_retired::NameBuff;
-pub(super) use crate::storage::change::retired::reovim_storage_change_host;
+pub(crate) use crate::paths::retired::same_directory;
+use crate::storage::buffer_retired::open_buffer;
 pub(crate) use crate::upcalls_l3::reovim_upcall_l3_spell_delete_wordlist as spell_delete_wordlist;
 pub(super) use crate::upcalls_l4_eval::{
-    reovim_upcall_l4e_v_get_str as get_vim_var_str,
-    reovim_upcall_l4e_v_set_str as set_vim_var_string,
+    reovim_upcall_l4e_v_get_text as get_vim_var_text,
+    reovim_upcall_l4e_v_set_text as set_vim_var_text,
 };
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
 pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
@@ -197,921 +142,718 @@ pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark as setpcmar
 pub(super) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as line_breakcheck;
 pub(super) use crate::upcalls_l6_ui::reovim_upcall_l6u_flush as ui_flush;
 pub(crate) use crate::value::mbyte::retired::mb_adjust_cursor;
-pub(super) use crate::value::typval_retired::reovim_value_host;
-pub(super) unsafe fn os_ctime_r(
-    clock: *const i64,
-    out: *mut u8,
-    len: usize,
-    newline: bool,
-) -> *mut u8 {
-    unsafe { crate::os_time::entry_os_ctime_r(clock.cast(), out, len, newline) }
-}
-use crate::options::option_retired::c_set_fileformat as dn_set_fileformat;
-use crate::storage::buffer_retired::open_buffer;
-use crate::upcalls_l6_grid::reovim_upcall_l6g_stl_get_trans_bufname as dn_get_trans_bufname;
-// passb-adapter:get_trans_bufname
 #[inline]
-unsafe fn get_trans_bufname(buf: *mut c_void) {
-    unsafe { dn_get_trans_bufname(buf as _) }
-}
-// passb-adapter:set_fileformat
-#[inline]
-unsafe fn set_fileformat(format: i32, flags: i32) {
-    unsafe { dn_set_fileformat(format as _, flags as _) }
+fn set_fileformat(format: i32, flags: i32) {
+    dn_set_fileformat(format as _, flags as _)
 }
 
 use crate::autocmd::retired::has_autocmd;
-use crate::options::option_retired::c_set_option_value_give_err as dn_set_option_value_give_err;
-use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as dn_prompt_for_input;
+use crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input as prompt_for_input;
 use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later;
 
-#[inline]
-unsafe fn prompt_for_input(
-    prompt: *const c_char,
-    highlight: i32,
-    one_key: bool,
-    mouse: *mut bool,
-) -> i32 {
-    unsafe { dn_prompt_for_input(prompt.cast_mut().cast(), highlight, one_key, mouse) }
-}
-
-#[inline]
-unsafe fn set_option_value_give_err(index: i32, value: OptVal, flags: i32) {
-    unsafe {
-        dn_set_option_value_give_err(
-            index,
-            core::mem::transmute::<OptVal, crate::options::OptionValue>(value),
-            flags,
-        )
-    }
-}
-
 // The C message functions are thin wrappers over these Rust kernels; call them directly.
-const MESSAGE: *const MessageHost = &raw const reovim_message_core_host;
-unsafe fn iemsg(text: *const c_char) {
-    unsafe { message::reovim_iemsg(text.cast(), MESSAGE) }
-}
-unsafe fn emsg(text: *const c_char) -> bool {
-    unsafe { message::reovim_emsg(text.cast(), MESSAGE) }
-}
-unsafe fn msg(text: *const c_char, highlight: i32) -> bool {
-    unsafe { message::reovim_msg(text.cast(), highlight, MESSAGE) }
-}
-unsafe fn verb_msg(text: *const c_char) -> i32 {
-    unsafe { message::reovim_verb_msg(text.cast(), MESSAGE) }
-}
-unsafe fn set_keep_msg(text: *const c_char, highlight: i32) {
-    unsafe { message::reovim_set_keep_msg(text.cast(), highlight, MESSAGE) }
-}
-unsafe fn msg_ext_set_kind(kind: *const c_char) {
-    unsafe { message::reovim_msg_ext_set_kind(kind.cast(), MESSAGE) }
-}
-unsafe fn msg_putchar(c: i32) {
-    unsafe { message::reovim_msg_putchar(c, MESSAGE) }
-}
-unsafe fn msg_puts(text: *const c_char) {
-    unsafe { message::reovim_msg_puts(text.cast(), MESSAGE) }
-}
-unsafe fn msg_puts_hl(text: *const c_char, highlight: i32, history: bool) {
-    unsafe { message::reovim_msg_puts_hl(text.cast(), highlight, history, MESSAGE) }
-}
-unsafe fn msg_outtrans(text: *const u8, highlight: i32, history: bool) -> i32 {
-    unsafe { message::reovim_msg_outtrans(text, highlight, history, MESSAGE) }
-}
-unsafe fn msg_outnum(n: i32) {
-    unsafe { message::reovim_msg_outnum(n, MESSAGE) }
-}
-unsafe fn msg_home_replace(name: *const u8) {
-    unsafe { message::reovim_msg_home_replace(name, MESSAGE) }
-}
-unsafe fn msg_multiline(
-    text: ApiString,
-    highlight: i32,
-    check_int: bool,
-    history: bool,
-    clear: *mut bool,
-) {
-    unsafe { message::reovim_msg_multiline(text, highlight, check_int, history, clear, MESSAGE) }
-}
-unsafe fn msg_start() {
-    unsafe { message::reovim_msg_start(MESSAGE) }
-}
-unsafe fn msg_end() -> bool {
-    unsafe { message::reovim_msg_end(MESSAGE) }
-}
+use message::{reovim_msg_end as msg_end, reovim_msg_start as msg_start};
 
 // File-scope state of the retired memline.c.
 
 /// PID of swapfile owner, or zero if not running.
-pub(super) static mut PROC_RUNNING: i32 = 0;
+static PROC_RUNNING: AtomicI32 = AtomicI32::new(0);
 
-#[repr(transparent)]
-pub struct SyncWrap<T>(pub T);
-unsafe impl<T> Sync for SyncWrap<T> {}
+#[inline]
+pub(super) fn proc_running() -> i32 {
+    PROC_RUNNING.load(Ordering::Relaxed)
+}
+
+#[inline]
+pub(super) fn set_proc_running(pid: i32) {
+    PROC_RUNNING.store(pid, Ordering::Relaxed);
+}
 
 // `_()` is the identity here: the REOVIM_RUST_CORE build has no HAVE_WORKING_LIBINTL.
 
-pub(crate) unsafe extern "C-unwind" fn ml_error(kind: i32, buf: *mut c_void, number: i64) {
-    unsafe {
-        match kind {
-            0 => {
-                let text = format!("E315: ml_get: Invalid lnum: {number}");
-                crate::message::siemsg_bytes(text.as_bytes());
-            }
-            1 => {
-                get_trans_bufname(buf);
-                shorten_dir((&raw mut NameBuff).cast());
-                let fnum = *buf.cast::<u8>().add(BUF_FNUM).cast::<i32>();
-                let name = crate::logging::cstr_lossy((&raw const NameBuff).cast());
-                let text =
-                    format!("E316: ml_get: Cannot find line {number}in buffer {fnum} {name}");
-                crate::message::siemsg_bytes(text.as_bytes());
-            }
-            2 => iemsg(c"E317: Pointer block id wrong".as_ptr()),
-            3 => {
-                let text = format!("E322: Line number out of range: {number} past the end");
-                crate::message::siemsg_bytes(text.as_bytes());
-            }
-            4 => {
-                let text = format!("E323: Line count wrong in block {number}");
-                crate::message::siemsg_bytes(text.as_bytes());
-            }
-            5 => iemsg(c"E317: Pointer block id wrong 2".as_ptr()),
-            6 => {
-                let text = format!("E320: Cannot find line {number}");
-                crate::message::siemsg_bytes(text.as_bytes());
-            }
-            7 => iemsg(c"E317: Pointer block id wrong 3".as_ptr()),
-            8 => iemsg(c"E318: Updated too many blocks?".as_ptr()),
-            9 => set_keep_msg(
-                (&raw const crate::startup::globals_retired::no_lines_msg).cast(),
-                0,
-            ),
-            10 => iemsg(c"E317: Pointer block id wrong 4".as_ptr()),
-            _ => {}
-        }
-    }
-}
-pub(crate) unsafe extern "C-unwind" fn ml_open_buffer() -> i32 {
-    unsafe { open_buffer(false, ptr::null_mut(), 0) }
-}
-
-pub static REOVIM_MEMLINE_HOST: SyncWrap<Host> = SyncWrap(Host(0));
-
-pub(crate) unsafe extern "C-unwind" fn find_swap_name(
-    buf: *mut c_void,
-    dirp: *mut *mut u8,
-    old_fname: *mut u8,
-    found_existing_dir: *mut bool,
-) -> *mut u8 {
-    unsafe { selection::select_swap(buf, dirp, old_fname, found_existing_dir) }
-}
-pub(crate) unsafe extern "C" fn storage_stat(name: *const u8, out: *mut FileStat) -> bool {
-    unsafe {
-        let mut info = MaybeUninit::<FileInfo>::uninit();
-        if !os_fileinfo(name, info.as_mut_ptr().cast()) {
-            return false;
-        }
-        let info = info.as_ptr();
-        *out = FileStat {
-            seconds: (*info).mtime_seconds,
-            nanos: (*info).mtime_nanos,
-            size: os_fileinfo_size(info.cast()),
-            inode: os_fileinfo_inode(info.cast()),
-            mode: (*info).mode as i32,
-        };
-        true
-    }
-}
-pub(crate) unsafe extern "C-unwind" fn storage_error(id: i32, buf: *mut c_void) {
-    unsafe {
-        match id {
-            1 => {
-                emsg(c"E301: Oops, lost the swap file!!!".as_ptr());
-            }
-            2 => {
-                emsg(c"E302: Could not rename swap file".as_ptr());
-            }
-            3 => iemsg(c"E304: ml_upd_block0(): Didn't get block 0??".as_ptr()),
-            4 => {
-                let special = buf_spname(buf);
-                let name = if special.is_null() {
-                    *buf.cast::<u8>().add(BUF_FNAME).cast::<*const u8>()
-                } else {
-                    special
-                };
-                crate::message::semsg_fmt(
-                    c"E303: Unable to open swap file for \"%s\", recovery impossible"
-                        .as_ptr()
-                        .cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            5 => {
-                emsg(c"E313: Cannot preserve, there is no swap file".as_ptr());
-            }
-            6 => {
-                msg(c"File preserved".as_ptr(), 0);
-            }
-            7 => {
-                emsg(c"E314: Preserve failed".as_ptr());
-            }
-            10 => iemsg(c"E298: Didn't get block nr 0?".as_ptr()),
-            11 => iemsg(c"E298: Didn't get block nr 1?".as_ptr()),
-            12 => iemsg(c"E298: Didn't get block nr 2?".as_ptr()),
-            _ => {}
-        }
+fn format_ml_error_message(kind: i32, number: i64) -> Option<String> {
+    match kind {
+        0 => Some(format!("E315: ml_get: Invalid lnum: {number}")),
+        2 => Some("E317: Pointer block id wrong".to_owned()),
+        3 => Some(format!(
+            "E322: Line number out of range: {number} past the end"
+        )),
+        4 => Some(format!("E323: Line count wrong in block {number}")),
+        5 => Some("E317: Pointer block id wrong 2".to_owned()),
+        6 => Some(format!("E320: Cannot find line {number}")),
+        7 => Some("E317: Pointer block id wrong 3".to_owned()),
+        8 => Some("E318: Updated too many blocks?".to_owned()),
+        10 => Some("E317: Pointer block id wrong 4".to_owned()),
+        _ => None,
     }
 }
 
-pub static REOVIM_STORAGE_LIFECYCLE_HOST: SyncWrap<LifecycleHost> = SyncWrap(LifecycleHost(0));
-
-pub(super) unsafe extern "C" fn read_link(
-    name: *const u8,
-    out: *mut u8,
-    capacity: usize,
-    stop: *mut bool,
-) -> i32 {
-    unsafe {
-        let ret = readlink(name, out, capacity) as i32;
-        let errno = std::io::Error::last_os_error().raw_os_error();
-        // EINVAL, ENOENT
-        *stop = matches!(errno, Some(22) | Some(2));
-        ret
-    }
-}
-pub(super) unsafe extern "C-unwind" fn symlink_error(name: *const u8) {
-    unsafe {
-        crate::message::semsg_fmt(
-            c"E773: Symlink loop for \"%s\"".as_ptr().cast(),
-            &[crate::message::FormatArg::Str(name)],
-        );
-    }
-}
-pub(super) unsafe extern "C" fn after_separator(base: *const u8, p: *const u8) -> bool {
-    unsafe { after_pathsep(base, p) }
-}
-pub(super) unsafe extern "C-unwind" fn swap_event(name: *const u8) {
-    unsafe {
-        apply_autocmds(EVENT_SWAPEXISTS, name, ptr::null(), false, ptr::null_mut());
-    }
-}
-pub(super) unsafe extern "C-unwind" fn recovery_start() {
-    unsafe {
-        msg_ext_set_kind(c"list_cmd".as_ptr());
-        msg(c"Swap files found:".as_ptr(), 0);
-        msg_putchar(i32::from(b'\n'));
-    }
-}
-pub(super) unsafe extern "C-unwind" fn recovery_directory(name: *const u8, unnamed: bool) {
-    unsafe {
-        if *name == b'.' && *name.add(1) == 0 {
-            msg_puts(if unnamed {
-                c"   In current directory:\n".as_ptr()
-            } else {
-                c"   Using specified name:\n".as_ptr()
-            });
-        } else {
-            msg_puts(c"   In directory ".as_ptr());
-            msg_home_replace(name);
-            msg_puts(c":\n".as_ptr());
-        }
-    }
-}
-pub(super) unsafe extern "C-unwind" fn recovery_file(count: i32, name: *mut u8) {
-    unsafe {
-        msg_outnum(count);
-        msg_puts(c".    ".as_ptr());
-        msg_puts(path_tail(name).cast());
-        msg_putchar(i32::from(b'\n'));
-        let mut message = StringBuilder {
-            size: 0,
-            capacity: IOSIZE,
-            items: xrealloc(ptr::null_mut(), IOSIZE).cast(),
-        };
-        report::swap_info(name, (&raw mut message).cast());
-        let mut need_clear = false;
-        msg_multiline(
-            ApiString {
-                data: message.items,
-                size: message.size,
-            },
-            0,
-            false,
-            false,
-            &mut need_clear,
-        );
-        xfree(message.items.cast());
-    }
-}
-pub(super) unsafe extern "C-unwind" fn recovery_none() {
-    unsafe { msg_puts(c"      -- none --\n".as_ptr()) }
-}
-pub(super) unsafe extern "C" fn expand(source: *const u8, dest: *mut u8, size: usize) {
-    unsafe {
-        expand_env(source, dest, size as i32);
-    }
+fn format_ml_missing_line_message(number: i64, fnum: i32, name: &[u8]) -> Vec<u8> {
+    let start = format!("E316: ml_get: Cannot find line {number}in buffer {fnum} ");
+    [start.as_bytes(), name].concat()
 }
 
-pub(super) unsafe extern "C" fn report_stat(
-    name: *const u8,
-    stamp: *mut i64,
-    uid: *mut u64,
-) -> bool {
-    unsafe {
-        let mut info = MaybeUninit::<FileInfo>::uninit();
-        if !os_fileinfo(name, info.as_mut_ptr().cast()) {
-            return false;
+fn emit_iemsg_bytes(bytes: &[u8]) {
+    let mut buf = [0u8; IOSIZE];
+    let text = format_stack_cstr(&mut buf, &[bytes]);
+    message::iemsg_cstr(text);
+}
+
+pub(crate) fn ml_error(kind: i32, buffer: LiveBuffer<'_>, number: i64) {
+    if let Some(text) = format_ml_error_message(kind, number) {
+        emit_iemsg_bytes(text.as_bytes());
+        return;
+    }
+    match kind {
+        1 => {
+            let mut name = [0; 4096];
+            crate::upcalls_l6_grid::reovim_upcall_l6g_trans_bufname(buffer, &mut name);
+            let length = crate::paths::native::shorten_dir_name(&mut name, 0);
+            let text = format_ml_missing_line_message(number, buffer.number(), &name[..length]);
+            emit_iemsg_bytes(&text);
         }
-        *stamp = (*info.as_ptr()).mtime_seconds;
-        *uid = (*info.as_ptr()).uid;
-        true
+        9 => message::set_keep_msg_cstr(reovim_base::errors::NO_LINES_MSG, 0),
+        _ => {}
     }
 }
-pub(super) unsafe extern "C" fn report_username(uid: u64, out: *mut u8, len: usize) -> i32 {
-    unsafe { os_get_uname(uid as u32, out, len) }
+pub(crate) fn ml_open_buffer() -> i32 {
+    open_buffer(false, None, 0)
 }
-pub(super) unsafe extern "C-unwind" fn report_append(
-    out: *mut c_void,
-    kind: i32,
-    text: *const u8,
-    number: i32,
+
+fn cstr_to_path(name: &core::ffi::CStr) -> &std::path::Path {
+    use std::os::unix::ffi::OsStrExt;
+    std::path::Path::new(std::ffi::OsStr::from_bytes(name.to_bytes()))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SwapReadError {
+    Open,
+    Read,
+}
+
+pub(super) fn read_zero_block(name: &core::ffi::CStr) -> Result<ZeroBlock, SwapReadError> {
+    use std::io::Read as _;
+    let mut file = std::fs::File::open(cstr_to_path(name)).map_err(|_| SwapReadError::Open)?;
+    let mut bytes = [0u8; core::mem::size_of::<ZeroBlock>()];
+    file.read_exact(&mut bytes)
+        .map_err(|_| SwapReadError::Read)?;
+    ZeroBlock::read(&bytes).ok_or(SwapReadError::Read)
+}
+
+fn format_stack_cstr<'a>(buf: &'a mut [u8; IOSIZE], parts: &[&[u8]]) -> &'a core::ffi::CStr {
+    let mut len = 0;
+    let max_len = IOSIZE - 1;
+    for &part in parts {
+        let avail = max_len.saturating_sub(len);
+        if avail == 0 {
+            break;
+        }
+        let take = part.len().min(avail);
+        buf[len..len + take].copy_from_slice(&part[..take]);
+        len += take;
+    }
+    buf[len] = 0;
+    core::ffi::CStr::from_bytes_until_nul(&buf[..=len]).unwrap_or(c"")
+}
+
+fn emsg_with_arg(prefix: &[u8], arg: &core::ffi::CStr, suffix: &[u8]) {
+    let mut buf = [0u8; IOSIZE];
+    let text = format_stack_cstr(&mut buf, &[prefix, arg.to_bytes(), suffix]);
+    message::emsg_cstr(text);
+}
+
+fn smsg_with_arg(highlight: i32, prefix: &[u8], arg: &core::ffi::CStr, suffix: &[u8]) {
+    let mut buf = [0u8; IOSIZE];
+    let text = format_stack_cstr(&mut buf, &[prefix, arg.to_bytes(), suffix]);
+    message::msg_cstr(text, highlight);
+}
+
+#[inline]
+fn msg_outnum_safe(number: i32) {
+    let text = number.to_string();
+    message::msg_puts_hl_bytes(text.as_bytes(), 0, false);
+}
+
+#[inline]
+fn with_msg_block(f: impl FnOnce()) {
+    msg_start();
+    f();
+    msg_end();
+}
+
+pub(crate) fn storage_stat(name: &core::ffi::CStr) -> Option<FileStat> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(cstr_to_path(name)).ok()?;
+    Some(FileStat {
+        seconds: meta.mtime(),
+        nanos: meta.mtime_nsec(),
+        size: meta.len(),
+        inode: meta.ino(),
+        mode: meta.mode() as i32,
+    })
+}
+#[inline]
+fn emit_multiline_bytes(bytes: &[u8]) {
+    let mut clear = false;
+    message::msg_multiline_bytes(bytes, 0, false, false, &mut clear);
+}
+
+#[inline]
+fn apply_storage_autocmd(
+    event_id: i32,
+    fname: Option<&core::ffi::CStr>,
+    buffer: Option<LiveBuffer<'_>>,
 ) {
-    let msg = out.cast::<crate::format::output::Builder>();
-    let fixed = |s: &core::ffi::CStr| unsafe {
-        crate::format::output::kv_push_bytes(msg, s.to_bytes());
-    };
-    let push_cstr = |p: *const u8| unsafe {
-        if !p.is_null() {
-            crate::format::output::kv_push_bytes(
-                msg,
-                core::ffi::CStr::from_ptr(p.cast()).to_bytes(),
-            );
-        }
-    };
-    unsafe {
-        match kind {
-            3 => push_cstr(text),
-            16 => {
-                crate::format::output::kv_push_fmt(msg, format_args!("{number}"));
-            }
-            21 => fixed(c"\n"),
-            23 => {
-                push_cstr(text);
-                fixed(c"\"\n");
-            }
-            0 => {
-                fixed(c"          owned by: ");
-                push_cstr(text);
-            }
-            1 => fixed(c"   dated: "),
-            2 => fixed(c"             dated: "),
-            4 => fixed(c"         [from Vim version 3.0]"),
-            5 => fixed(c"         [does not look like a Nvim swap file]"),
-            6 => fixed(c"         [garbled strings (not nul terminated)]"),
-            7 => fixed(c"         file name: "),
-            8 => fixed(c"[No Name]"),
-            9 => fixed(c"\n          modified: "),
-            10 => fixed(c"YES"),
-            11 => fixed(c"no"),
-            12 => fixed(c"\n         user name: "),
-            13 => fixed(c"   host name: "),
-            14 => fixed(c"\n         host name: "),
-            15 => fixed(c"\n        process ID: "),
-            17 => fixed(c" (STILL RUNNING)"),
-            18 => fixed(c"\n         [not usable on this computer]"),
-            19 => fixed(c"         [cannot be read]"),
-            20 => fixed(c"         [cannot be opened]"),
-            22 => fixed(c"Found a swap file by the name \""),
-            24 => fixed(c"While opening file \""),
-            25 => fixed(c"      CANNOT BE FOUND"),
-            26 => fixed(c"      NEWER than swap file!\n"),
-            27 => fixed(
-                c"\n(1) Another program may be editing the same file.  If this is the case,\n    be careful not to end up with two different instances of the same\n    file when making changes.  Quit, or continue with caution.\n",
-            ),
-            28 => fixed(c"(2) An edit session for this file crashed.\n"),
-            29 => fixed(c"    If this is the case, use \":recover\" or \"nvim -r "),
-            30 => fixed(c"\"\n    to recover the changes (see \":help recovery\").\n"),
-            31 => fixed(c"    If you did this already, delete the swap file \""),
-            32 => fixed(c"\"\n    to avoid this message.\n"),
-            _ => {}
-        }
-    }
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::new(
+            event_id,
+            reovim_base::buffer_store::BufferNumber::of_opt(buffer),
+        )
+        .named(fname)
+        .file(crate::autocmd::AutoText::BufferName),
+    );
 }
-pub(super) unsafe extern "C-unwind" fn attention_error() {
-    unsafe {
-        emsg(c"E325: ATTENTION".as_ptr());
+
+#[inline]
+fn with_buffer_display_name<R>(
+    buf_ref: LiveBuffer<'_>,
+    f: impl FnOnce(&core::ffi::CStr) -> R,
+) -> R {
+    let name = special_name(buf_ref).or_else(|| {
+        buf_ref
+            .has_text(buf::FNAME)
+            .then(|| CString::new(buf_ref.read_cstr_bytes(buf::FNAME)).unwrap_or_default())
+    });
+    f(name.as_deref().unwrap_or(c"[NULL]"))
+}
+
+/// The name shown for a buffer that is not a normal file.
+pub(super) fn special_name(buf_ref: LiveBuffer<'_>) -> Option<CString> {
+    buf_spname(Some(buf_ref)).map(|name| (*name).to_owned())
+}
+
+pub(super) fn storage_error(error: StorageError<'_>) {
+    if let Some((is_iemsg, is_emsg, text)) = error.static_message() {
+        if is_iemsg {
+            message::iemsg_cstr(text);
+        } else if is_emsg {
+            message::emsg_cstr(text);
+        } else {
+            message::msg_cstr(text, 0);
+        }
+        return;
+    }
+    if let StorageError::UnableToOpen(buf_ref) = error {
+        with_buffer_display_name(buf_ref, |name| {
+            emsg_with_arg(
+                b"E303: Unable to open swap file for \"",
+                name,
+                b"\", recovery impossible",
+            );
+        });
     }
 }
 
-pub(super) unsafe extern "C" fn link_exists(name: *const u8) -> bool {
-    let mut info = MaybeUninit::<FileInfo>::uninit();
-    unsafe { os_fileinfo_link(name, info.as_mut_ptr().cast()) }
-}
-pub(super) unsafe extern "C" fn has_swap_event(name: *mut u8, buffer: *mut c_void) -> bool {
-    unsafe { has_autocmd(EVENT_SWAPEXISTS, name, buffer) }
-}
-pub(super) unsafe extern "C" fn home_name(name: *const u8) -> *mut u8 {
-    unsafe { home_replace_save(ptr::null_mut(), name) }
-}
-pub(super) unsafe extern "C" fn flush_input() {
-    unsafe { flush_buffers(FLUSH_TYPEAHEAD) }
-}
-pub(super) unsafe extern "C-unwind" fn make_directory(name: *const u8) {
-    unsafe {
-        let mut failed: *mut u8 = ptr::null_mut();
-        let ret = os_mkdir_recurse(name, 0o755, &mut failed, ptr::null_mut());
-        if ret != 0 {
-            crate::message::semsg_fmt(
-                c"E303: Unable to create directory \"%s\" for swap file, recovery impossible: %s"
-                    .as_ptr()
-                    .cast(),
-                &[
-                    crate::message::FormatArg::Str(failed),
-                    crate::message::FormatArg::Str(UvError(ret).message_ptr().cast()),
-                ],
-            );
-            xfree(failed.cast());
+pub(super) fn read_link(name: &core::ffi::CStr, out: &mut [u8]) -> (i32, bool) {
+    use std::os::unix::ffi::OsStrExt;
+    match std::fs::read_link(cstr_to_path(name)) {
+        Ok(target) => {
+            let bytes = target.as_os_str().as_bytes();
+            let len = bytes.len().min(out.len());
+            out[..len].copy_from_slice(&bytes[..len]);
+            (len as i32, false)
+        }
+        Err(err) => {
+            // EINVAL, ENOENT
+            let stop = matches!(err.raw_os_error(), Some(22) | Some(2));
+            (-1, stop)
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn selection_message(kind: i32) {
-    unsafe {
-        if kind == 0 {
-            verb_msg(c"Found a swap file that is not useful, deleting it".as_ptr());
-        } else if kind == 1 {
-            msg_puts(c"\n".as_ptr());
-        } else {
-            emsg(c"E326: Too many swap files found".as_ptr());
+pub(super) fn symlink_error(name: &core::ffi::CStr) {
+    emsg_with_arg(b"E773: Symlink loop for \"", name, b"\"");
+}
+pub(super) fn swap_event(name: Option<&core::ffi::CStr>) {
+    apply_storage_autocmd(EVENT_SWAPEXISTS, name, None);
+}
+pub(super) fn recovery_start() {
+    message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    message::msg_cstr(c"Swap files found:", 0);
+    message::msg_puts_hl_bytes(b"\n", 0, false);
+}
+fn recovery_directory_heading(name: &core::ffi::CStr, unnamed: bool) -> Option<&'static [u8]> {
+    (name.to_bytes() == b".").then_some(if unnamed {
+        b"   In current directory:\n"
+    } else {
+        b"   Using specified name:\n"
+    })
+}
+pub(super) fn recovery_directory(name: &core::ffi::CStr, unnamed: bool) {
+    if let Some(heading) = recovery_directory_heading(name, unnamed) {
+        message::msg_puts_hl_bytes(heading, 0, false);
+    } else {
+        message::msg_puts_hl_bytes(b"   In directory ", 0, false);
+        message::msg_home_replace_cstr(Some(name), 0);
+        message::msg_puts_hl_bytes(b":\n", 0, false);
+    }
+}
+pub(super) fn recovery_file(count: i32, name: &core::ffi::CStr) {
+    let mut message = Vec::with_capacity(IOSIZE);
+    report::swap_info(name, &mut message);
+    msg_outnum_safe(count);
+    message::msg_puts_hl_bytes(b".    ", 0, false);
+    message::msg_puts_hl_bytes(
+        crate::paths::native::path_tail_slice(name.to_bytes()),
+        0,
+        false,
+    );
+    message::msg_putchar_safe(i32::from(b'\n'));
+    emit_multiline_bytes(&message);
+}
+pub(super) fn recovery_none() {
+    crate::message::msg_puts_hl_bytes(b"      -- none --\n", 0, false);
+}
+pub(super) fn expand(source: &core::ffi::CStr, dest: &mut [u8]) {
+    crate::environment::expand::expand_env_to(source, dest);
+}
+
+pub(super) fn report_stat_pair(name: &core::ffi::CStr) -> Option<(i64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    let meta = std::fs::metadata(cstr_to_path(name)).ok()?;
+    Some((meta.mtime(), u64::from(meta.uid())))
+}
+pub(super) fn report_username(uid: u64, out: &mut [u8]) -> i32 {
+    reovim_base::environment_users::format_uname(uid as u32, out)
+}
+pub(super) fn attention_error() {
+    crate::message::emsg_cstr(c"E325: ATTENTION");
+}
+
+pub(super) use crate::paths::native::same_name;
+/// Whether the last parts of the two names are the same.
+pub(super) fn same_tail(a: &core::ffi::CStr, b: &core::ffi::CStr) -> bool {
+    let tail_at = |name: &core::ffi::CStr| {
+        let name = name.to_bytes();
+        name.len() - crate::paths::native::path_tail_slice(name).len()
+    };
+    same_name(&a[tail_at(a)..], &b[tail_at(b)..])
+}
+pub(super) fn link_exists(name: &core::ffi::CStr) -> bool {
+    std::fs::symlink_metadata(cstr_to_path(name)).is_ok()
+}
+pub(super) fn has_swap_event(name: &core::ffi::CStr, buffer: LiveBuffer<'_>) -> bool {
+    has_autocmd(EVENT_SWAPEXISTS, name, Some(buffer))
+}
+/// Adds the names of the swap files in 'directory' to `list`, or shows them.
+pub fn swap_files(list: Option<&List>) {
+    let show = list.is_none();
+    reovim_storage_find_recovery(None, show, list, 0, &mut None);
+}
+pub(super) fn home_name(name: &core::ffi::CStr) -> CString {
+    CString::new(crate::environment::home_replaced(name.to_bytes())).unwrap_or_default()
+}
+pub(super) fn flush_input() {
+    flush_buffers(FLUSH_TYPEAHEAD)
+}
+pub(super) fn make_directory(name: &core::ffi::CStr) {
+    if let Err(error) = crate::filesystem::operations::mkdir_recurse(name, 0o755) {
+        message::semsg_bytes(
+            &[
+                b"E303: Unable to create directory \"",
+                error.failed.to_bytes(),
+                b"\" for swap file, recovery impossible: ",
+                crate::runtime_rs::uv::error::UvError(error.status)
+                    .message()
+                    .as_bytes(),
+            ]
+            .concat(),
+        );
+    }
+}
+pub(super) fn selection_message(notice: SelectionNotice) {
+    match notice {
+        SelectionNotice::DeletingUnused => {
+            message::verb_msg_cstr(c"Found a swap file that is not useful, deleting it");
+        }
+        SelectionNotice::Newline => message::msg_puts_hl_bytes(b"\n", 0, false),
+        SelectionNotice::TooManySwapFiles => {
+            message::emsg_cstr(c"E326: Too many swap files found");
         }
     }
 }
-pub(super) unsafe extern "C-unwind" fn dialog_tail(out: *mut c_void, name: *const u8) {
-    let msg = out.cast::<crate::format::output::Builder>();
-    unsafe {
-        crate::format::output::kv_push_bytes(msg, b"Swap file \"");
-        if !name.is_null() {
-            crate::format::output::kv_push_bytes(
-                msg,
-                core::ffi::CStr::from_ptr(name.cast()).to_bytes(),
-            );
-        }
-        crate::format::output::kv_push_bytes(msg, b"\" already exists!");
-    }
-}
-pub(super) unsafe extern "C-unwind" fn swap_dialog(message: *const u8, running: bool) -> i32 {
+pub(super) fn swap_dialog(message: &core::ffi::CStr, running: bool) -> i32 {
     let buttons = if running {
         c"&Open Read-Only\n&Edit anyway\n&Recover\n&Quit\n&Abort"
     } else {
         c"&Open Read-Only\n&Edit anyway\n&Recover\n&Delete it\n&Quit\n&Abort"
     };
-    unsafe {
-        do_dialog(
-            VIM_WARNING,
-            c"VIM - ATTENTION".as_ptr().cast(),
-            message,
-            buttons.as_ptr().cast(),
-            1,
-            ptr::null(),
-            0,
-        )
-    }
+    message::do_dialog_bytes(message.to_bytes(), buttons.to_bytes(), 1, false)
 }
-pub(super) unsafe extern "C-unwind" fn swap_multiline(out: *mut c_void) {
-    unsafe {
-        let msg = out.cast::<StringBuilder>();
-        let mut clear = false;
-        msg_ext_set_kind(c"wmsg".as_ptr());
-        msg_multiline(
-            ApiString {
-                data: (*msg).items,
-                size: (*msg).size,
-            },
-            0,
-            false,
-            false,
-            &mut clear,
-        );
+pub(super) fn swap_multiline(bytes: &[u8]) {
+    message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::Wmsg);
+    emit_multiline_bytes(bytes);
+}
+
+/// Whether a UI shows the messages itself.
+pub(super) fn recovery_external() -> bool {
+    crate::upcalls_l6_ui::reovim_upcall_l6u_has(crate::upcalls_l6_ui::K_UI_MESSAGES)
+}
+pub(super) fn recovery_choose() -> i32 {
+    prompt_for_input(
+        Some(c"Enter number of swap file to use (0 to quit): "),
+        0,
+        false,
+        None,
+    )
+}
+/// Typed message kind for swapfile recovery output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecoveryMsgKind {
+    Error,
+    Warning,
+}
+
+/// Typed post-recovery autocmd event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecoveryAutocmd {
+    BufReadPost,
+    BufWinEnter,
+}
+
+/// Typed placeholder line markers inserted during damaged swapfile recovery.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum RecoveryMarker {
+    ManyLinesMissing,
+    LineCountWrong,
+    EmptyBlock,
+    LinesMissing,
+    IllegalBlockNumber,
+    BlockMissing,
+    LinesMessedUp,
+    LinesInsertedDeleted,
+    MayBeMissing,
+    End,
+}
+
+impl RecoveryMarker {
+    #[inline]
+    pub(super) const fn as_cstr(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::ManyLinesMissing => c"???MANY LINES MISSING",
+            Self::LineCountWrong => c"???LINE COUNT WRONG",
+            Self::EmptyBlock => c"???EMPTY BLOCK",
+            Self::LinesMissing => c"???LINES MISSING",
+            Self::IllegalBlockNumber => c"???ILLEGAL BLOCK NUMBER",
+            Self::BlockMissing => c"???BLOCK MISSING",
+            Self::LinesMessedUp => c"??? from here until ???END lines may be messed up",
+            Self::LinesInsertedDeleted => {
+                c"??? from here until ???END lines may have been inserted/deleted"
+            }
+            Self::MayBeMissing => c"??? lines may be missing",
+            Self::End => c"???END",
+        }
     }
 }
 
-pub(super) unsafe extern "C" fn recovery_external() -> bool {
-    unsafe { ui_has(UI_MESSAGES) }
+/// Typed diagnostics emitted during `:recover` (replacing 22 magic integer codes).
+pub(super) enum RecoveryMessage<'a> {
+    NoSwapFileFound(&'a core::ffi::CStr),
+    Newline,
+    CannotOpen(&'a core::ffi::CStr),
+    UnableToReadBlock0(&'a core::ffi::CStr),
+    Vim30(&'a core::ffi::CStr),
+    NotSwapFile(&'a core::ffi::CStr),
+    CannotUseOnComputer {
+        name: &'a core::ffi::CStr,
+        block: &'a mut ZeroBlock,
+    },
+    PageSizeTooSmall(&'a core::ffi::CStr),
+    UsingSwapFile(&'a core::ffi::CStr),
+    OriginalFile(&'a core::ffi::CStr),
+    OriginalFileChanged,
+    UnableToReadBlock1(&'a core::ffi::CStr),
+    PointerBlockCorrupted,
+    Block1IdWrong(&'a core::ffi::CStr),
+    Interrupted,
+    ErrorsDetectedHeader,
+    ErrorsDetectedFooter,
+    CompletedModified,
+    CompletedUnchanged,
+    DeleteSwapHint,
+    ProcessStillRunning(&'a ZeroBlock),
+    TrailingBlankLines,
 }
-pub(super) unsafe extern "C-unwind" fn recovery_choose() -> i32 {
-    unsafe {
-        prompt_for_input(
-            c"Enter number of swap file to use (0 to quit): ".as_ptr(),
-            0,
-            false,
-            ptr::null_mut(),
-        )
-    }
+
+pub(super) fn recovery_kind(kind: RecoveryMsgKind) {
+    let label = match kind {
+        RecoveryMsgKind::Error => reovim_base::message_kind::MessageKind::Emsg,
+        RecoveryMsgKind::Warning => reovim_base::message_kind::MessageKind::Wmsg,
+    };
+    crate::message::reovim_msg_ext_set_kind(label);
 }
-pub(super) unsafe extern "C" fn recovery_kind(kind: i32) {
-    unsafe { msg_ext_set_kind(if kind == 0 { c"emsg" } else { c"wmsg" }.as_ptr()) }
+pub(super) fn recovery_name(buffer: LiveBuffer<'_>, name: &core::ffi::CStr) -> i32 {
+    setfname(
+        reovim_base::buffer_store::BufferNumber::of(buffer).get_mut(),
+        Some(name),
+        None,
+        true,
+    )
 }
-pub(super) unsafe extern "C" fn recovery_special(buffer: *mut c_void) -> *const u8 {
-    unsafe { buf_spname(buffer) }
-}
-pub(super) unsafe extern "C-unwind" fn recovery_name(buffer: *mut c_void, name: *const u8) -> i32 {
-    unsafe { setfname(buffer, name.cast_mut(), ptr::null_mut(), true) }
-}
-pub(super) unsafe extern "C-unwind" fn recovery_read(
-    name: *const u8,
+pub(super) fn recovery_read(
+    name: Option<&core::ffi::CStr>,
     line: i32,
     skip: i32,
     count: i32,
     flags: i32,
 ) -> i32 {
-    unsafe {
-        readfile(
-            name.cast_mut(),
-            ptr::null_mut(),
-            line,
-            skip,
-            count,
-            ptr::null_mut(),
-            flags,
-            false,
-        )
-    }
+    let lines = crate::value::abi_types::LinesToRead {
+        below: line,
+        skip,
+        count,
+    };
+    readfile(name, None, lines, None, flags, false)
 }
-pub(super) unsafe extern "C" fn recovery_format(format: i32) {
-    unsafe { set_fileformat(format, OPT_LOCAL) }
+pub(super) fn recovery_format(format: i32) {
+    set_fileformat(format, OPT_LOCAL);
 }
-pub(super) unsafe extern "C-unwind" fn recovery_encoding(encoding: *const u8) {
-    unsafe {
-        // CSTR_AS_OPTVAL(encoding)
-        let size = core::ffi::CStr::from_ptr(encoding.cast()).count_bytes();
-        let value = OptVal {
-            kind: OPT_VAL_STRING,
-            data: NvimString {
-                data: encoding.cast_mut(),
-                size,
-            },
-        };
-        set_option_value_give_err(OPT_FILEENCODING, value, OPT_LOCAL);
-    }
+pub(super) fn recovery_encoding(encoding: &core::ffi::CStr) {
+    crate::options::set_value_or_report(
+        OPT_FILEENCODING,
+        crate::options::GivenValue::Text(encoding),
+        OPT_LOCAL,
+    );
 }
-pub(super) unsafe extern "C" fn recovery_redraw() {
-    unsafe { redraw_curbuf_later(UPD_NOT_VALID) }
+pub(super) fn recovery_redraw() {
+    redraw_curbuf_later(UPD_NOT_VALID)
 }
-pub(super) unsafe extern "C-unwind" fn recovery_post(kind: i32, buffer: *mut c_void) {
-    unsafe {
-        let name = *buffer.cast::<u8>().add(BUF_FNAME).cast::<*mut u8>();
-        apply_autocmds(
-            if kind == 0 {
-                EVENT_BUFREADPOST
-            } else {
-                EVENT_BUFWINENTER
-            },
-            ptr::null(),
-            name.cast_const(),
-            false,
-            buffer,
-        );
-    }
+pub(super) fn recovery_post(event: RecoveryAutocmd, buffer: LiveBuffer<'_>) {
+    let event_id = match event {
+        RecoveryAutocmd::BufReadPost => EVENT_BUFREADPOST,
+        RecoveryAutocmd::BufWinEnter => EVENT_BUFWINENTER,
+    };
+    apply_storage_autocmd(event_id, None, Some(buffer));
 }
-static RECOVERY_TEXT: [&core::ffi::CStr; 10] = [
-    c"???MANY LINES MISSING",
-    c"???LINE COUNT WRONG",
-    c"???EMPTY BLOCK",
-    c"???LINES MISSING",
-    c"???ILLEGAL BLOCK NUMBER",
-    c"???BLOCK MISSING",
-    c"??? from here until ???END lines may be messed up",
-    c"??? from here until ???END lines may have been inserted/deleted",
-    c"??? lines may be missing",
-    c"???END",
-];
-pub(super) unsafe extern "C" fn recovery_text(kind: i32) -> *mut u8 {
-    RECOVERY_TEXT[kind as usize].as_ptr().cast_mut().cast()
-}
-pub(super) unsafe extern "C-unwind" fn recovery_message(
-    kind: i32,
-    name: *const u8,
-    block: *mut ZeroBlock,
-) {
+
+pub(super) fn recovery_message(msg_kind: RecoveryMessage<'_>) {
     let hl_id = HLF_E;
-    unsafe {
-        match kind {
-            0 => {
-                crate::message::semsg_fmt(
-                    c"E305: No swap file found for %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            1 => msg_putchar(i32::from(b'\n')),
-            2 => {
-                crate::message::semsg_fmt(
-                    c"E306: Cannot open %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            3 => {
-                msg_start();
-                msg_puts_hl(c"Unable to read block 0 from ".as_ptr(), hl_id, true);
-                msg_outtrans(name, hl_id, true);
-                msg_puts_hl(
-                    c"\nMaybe no changes were made or Nvim did not update the swap file.".as_ptr(),
-                    hl_id,
-                    true,
-                );
-                msg_end();
-            }
-            4 => {
-                msg_start();
-                msg_outtrans(name, 0, true);
-                msg_puts_hl(
-                    c" cannot be used with this version of Nvim.\n".as_ptr(),
-                    0,
-                    true,
-                );
-                msg_puts_hl(c"Use Vim version 3.0.\n".as_ptr(), 0, true);
-                msg_end();
-            }
-            5 => {
-                crate::message::semsg_fmt(
-                    c"E307: %s does not look like a Nvim swap file"
-                        .as_ptr()
-                        .cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            6 => {
-                msg_start();
-                msg_outtrans(name, hl_id, true);
-                msg_puts_hl(c" cannot be used on this computer.\n".as_ptr(), hl_id, true);
-                msg_puts_hl(c"The file was created on ".as_ptr(), hl_id, true);
-                (*block).filename[0] = 0;
-                msg_puts_hl((&raw const (*block).hostname).cast(), hl_id, true);
-                msg_puts_hl(c",\nor the file has been damaged.".as_ptr(), hl_id, true);
-                msg_end();
-            }
-            7 => {
-                msg_start();
-                msg_outtrans(name, hl_id, true);
-                msg_puts_hl(
-                    c" has been damaged (page size is smaller than minimum value).\n".as_ptr(),
-                    hl_id,
-                    true,
-                );
-                msg_end();
-            }
-            8 => {
-                crate::message::smsg_fmt(
-                    0,
-                    c"Using swap file \"%s\"".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            9 => {
-                msg_putchar(i32::from(b'\n'));
-                crate::message::smsg_fmt(
-                    0,
-                    c"Original file \"%s\"".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-                msg_putchar(i32::from(b'\n'));
-            }
-            10 => {
-                emsg(c"E308: Warning: Original file may have been changed".as_ptr());
-            }
-            11 => {
-                crate::message::semsg_fmt(
-                    c"E309: Unable to read block 1 from %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            12 => {
-                emsg(c"E1364: Warning: Pointer block corrupted".as_ptr());
-            }
-            13 => {
-                crate::message::semsg_fmt(
-                    c"E310: Block 1 ID wrong (%s not a .swp file?)"
-                        .as_ptr()
-                        .cast(),
-                    &[crate::message::FormatArg::Str(name)],
-                );
-            }
-            14 => {
-                emsg(c"E311: Recovery Interrupted".as_ptr());
-            }
-            15 => {
-                msg(c">>>>>>>>>>>>>\n".as_ptr(), 0);
-                emsg(
-                    c"E312: Errors detected while recovering; look for lines starting with ???"
-                        .as_ptr(),
-                );
-            }
-            16 => {
-                msg_putchar(i32::from(b'\n'));
-                msg(c"See \":help E312\" for more information.".as_ptr(), 0);
-                msg(c"\n>>>>>>>>>>>>>".as_ptr(), 0);
-            }
-            17 => {
-                msg(
-                    c"Recovery completed. You should check if everything is OK.".as_ptr(),
-                    0,
-                );
-                msg_puts(c"\n(You might want to write out this file under another name\n".as_ptr());
-                msg_puts(c"and run diff with the original file to check for changes)".as_ptr());
-            }
-            18 => {
-                msg(
-                    c"Recovery completed. Buffer contents equals file contents.".as_ptr(),
-                    0,
-                );
-            }
-            19 => msg_puts(c"\nYou may want to delete the .swp file now.".as_ptr()),
-            20 => {
-                msg_puts(c"\nNote: process STILL RUNNING: ".as_ptr());
-                msg_outnum(reovim_ml_bytes_to_long((&raw const (*block).pid).cast()) as i32);
-            }
-            21 => msg_puts(c"\n\n".as_ptr()),
-            _ => {}
+    match msg_kind {
+        RecoveryMessage::NoSwapFileFound(name) => {
+            emsg_with_arg(b"E305: No swap file found for ", name, b"");
         }
+        RecoveryMessage::Newline => message::msg_putchar_safe(i32::from(b'\n')),
+        RecoveryMessage::CannotOpen(name) => {
+            emsg_with_arg(b"E306: Cannot open ", name, b"");
+        }
+        RecoveryMessage::UnableToReadBlock0(name) => {
+            with_msg_block(|| {
+                message::msg_puts_hl_bytes(b"Unable to read block 0 from ", hl_id, true);
+                message::msg_outtrans_bytes(name.to_bytes(), hl_id, true);
+                message::msg_puts_hl_bytes(
+                    b"\nMaybe no changes were made or Nvim did not update the swap file.",
+                    hl_id,
+                    true,
+                );
+            });
+        }
+        RecoveryMessage::Vim30(name) => {
+            with_msg_block(|| {
+                message::msg_outtrans_bytes(name.to_bytes(), 0, true);
+                message::msg_puts_hl_bytes(
+                    b" cannot be used with this version of Nvim.\n",
+                    0,
+                    true,
+                );
+                message::msg_puts_hl_bytes(b"Use Vim version 3.0.\n", 0, true);
+            });
+        }
+        RecoveryMessage::NotSwapFile(name) => {
+            emsg_with_arg(b"E307: ", name, b" does not look like a Nvim swap file");
+        }
+        RecoveryMessage::CannotUseOnComputer { name, block } => {
+            with_msg_block(|| {
+                message::msg_outtrans_bytes(name.to_bytes(), hl_id, true);
+                message::msg_puts_hl_bytes(b" cannot be used on this computer.\n", hl_id, true);
+                message::msg_puts_hl_bytes(b"The file was created on ", hl_id, true);
+                block.filename[0] = 0;
+                let host_len = block
+                    .hostname
+                    .iter()
+                    .position(|&b| b == 0)
+                    .unwrap_or(block.hostname.len());
+                message::msg_puts_hl_bytes(&block.hostname[..host_len], hl_id, true);
+                message::msg_puts_hl_bytes(b",\nor the file has been damaged.", hl_id, true);
+            });
+        }
+        RecoveryMessage::PageSizeTooSmall(name) => {
+            with_msg_block(|| {
+                message::msg_outtrans_bytes(name.to_bytes(), hl_id, true);
+                message::msg_puts_hl_bytes(
+                    b" has been damaged (page size is smaller than minimum value).\n",
+                    hl_id,
+                    true,
+                );
+            });
+        }
+        RecoveryMessage::UsingSwapFile(name) => {
+            smsg_with_arg(0, b"Using swap file \"", name, b"\"");
+        }
+        RecoveryMessage::OriginalFile(name) => {
+            message::msg_putchar_safe(i32::from(b'\n'));
+            smsg_with_arg(0, b"Original file \"", name, b"\"");
+            message::msg_putchar_safe(i32::from(b'\n'));
+        }
+        RecoveryMessage::OriginalFileChanged => {
+            message::emsg_cstr(c"E308: Warning: Original file may have been changed");
+        }
+        RecoveryMessage::UnableToReadBlock1(name) => {
+            emsg_with_arg(b"E309: Unable to read block 1 from ", name, b"");
+        }
+        RecoveryMessage::PointerBlockCorrupted => {
+            message::emsg_cstr(c"E1364: Warning: Pointer block corrupted");
+        }
+        RecoveryMessage::Block1IdWrong(name) => {
+            emsg_with_arg(b"E310: Block 1 ID wrong (", name, b" not a .swp file?)");
+        }
+        RecoveryMessage::Interrupted => {
+            message::emsg_cstr(c"E311: Recovery Interrupted");
+        }
+        RecoveryMessage::ErrorsDetectedHeader => {
+            message::msg_cstr(c">>>>>>>>>>>>>\n", 0);
+            message::emsg_cstr(
+                c"E312: Errors detected while recovering; look for lines starting with ???",
+            );
+        }
+        RecoveryMessage::ErrorsDetectedFooter => {
+            message::msg_putchar_safe(i32::from(b'\n'));
+            message::msg_cstr(c"See \":help E312\" for more information.", 0);
+            message::msg_cstr(c"\n>>>>>>>>>>>>>", 0);
+        }
+        RecoveryMessage::CompletedModified => {
+            message::msg_cstr(
+                c"Recovery completed. You should check if everything is OK.",
+                0,
+            );
+            message::msg_puts_hl_bytes(
+                b"\n(You might want to write out this file under another name\n",
+                0,
+                false,
+            );
+            message::msg_puts_hl_bytes(
+                b"and run diff with the original file to check for changes)",
+                0,
+                false,
+            );
+        }
+        RecoveryMessage::CompletedUnchanged => {
+            message::msg_cstr(
+                c"Recovery completed. Buffer contents equals file contents.",
+                0,
+            );
+        }
+        RecoveryMessage::DeleteSwapHint => {
+            message::msg_puts_hl_bytes(b"\nYou may want to delete the .swp file now.", 0, false);
+        }
+        RecoveryMessage::ProcessStillRunning(block) => {
+            message::msg_puts_hl_bytes(b"\nNote: process STILL RUNNING: ", 0, false);
+            let pid = i64::from(u32::from_le_bytes(block.pid)) as i32;
+            msg_outnum_safe(pid);
+        }
+        RecoveryMessage::TrailingBlankLines => message::msg_puts_hl_bytes(b"\n\n", 0, false),
     }
 }
 
-const MEMLINE: *const Host = &raw const REOVIM_MEMLINE_HOST.0;
-const LIFECYCLE: *const LifecycleHost = &raw const REOVIM_STORAGE_LIFECYCLE_HOST.0;
-
-/// Defines the C entry points of the retired memline.c; each calls the Rust kernel with the
-/// Rust-owned Host directly.
-macro_rules! entry {
+/// Defines safe C entry points of the retired memline.c whose Rust kernels are safe.
+macro_rules! safe_entry {
     ($($c:literal fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? = $body:expr;)*) => {$(
-        /// # Safety
-        /// Retains the C entry point contract of the retired `memline.c` function.
         #[unsafe(export_name = $c)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
-            unsafe { $body }
+        pub extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
+            $body
         }
     )*};
 }
-entry! {
-    "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf, LIFECYCLE);
-    "ml_setname" fn ml_setname(buf: *mut c_void) = reovim_storage_set_name(buf, LIFECYCLE);
-    "ml_open_files" fn ml_open_files() = reovim_storage_all(0, false, LIFECYCLE);
-    "ml_open_file" fn ml_open_file(buf: *mut c_void) = reovim_storage_open_file(buf, LIFECYCLE);
-    "check_need_swap" fn check_need_swap(newfile: bool) =
-        reovim_storage_check_swap(newfile, LIFECYCLE);
-    "ml_close" fn ml_close(buf: *mut c_void, del_file: i32) =
-        reovim_storage_close(buf, del_file, LIFECYCLE);
-    "ml_close_all" fn ml_close_all(del_file: bool) = reovim_storage_all(1, del_file, LIFECYCLE);
-    "ml_close_notmod" fn ml_close_notmod() = reovim_storage_all(2, true, LIFECYCLE);
-    "ml_timestamp" fn ml_timestamp(buf: *mut c_void) =
-        reovim_storage_update_header(buf, 0, LIFECYCLE);
-    "ml_recover" fn ml_recover(checkext: bool) =
-        reovim_storage_recover(checkext);
-    "recover_names" fn recover_names(
-        fname: *mut u8,
-        do_list: bool,
-        ret_list: *mut List,
-        nr: i32,
-        fname_out: *mut *mut u8
-    ) -> i32 = reovim_storage_find_recovery(fname, do_list, ret_list, nr, fname_out);
-    "make_percent_swname" fn make_percent_swname(
-        dir: *mut u8,
-        dir_end: *mut u8,
-        name: *const u8
-    ) -> *mut u8 = reovim_storage_percent_name(dir, dir_end, name, LIFECYCLE);
-    "swapfile_dict" fn swapfile_dict(fname: *const u8, d: *mut Dict) =
-        reovim_storage_swap_dictionary(fname, d);
+safe_entry! {
+    "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf);
     "ml_sync_all" fn ml_sync_all(check_file: i32, check_char: i32, do_fsync: bool) =
-        reovim_storage_sync_all(check_file, check_char, do_fsync, LIFECYCLE);
-    "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
-        reovim_storage_preserve(buf, message, do_fsync, LIFECYCLE);
-    "ml_get" fn ml_get(lnum: i32) -> *mut u8 = reovim_ml_get(lnum, MEMLINE);
-    "ml_get_buf" fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8 =
-        reovim_ml_get_buf(buf, lnum, MEMLINE);
-    "ml_get_buf_mut" fn ml_get_buf_mut(buf: *mut c_void, lnum: i32) -> *mut u8 =
-        reovim_ml_get_mut(buf, lnum, MEMLINE);
-    "ml_get_pos" fn ml_get_pos(pos: *const Position) -> *mut u8 = reovim_ml_position(pos, MEMLINE);
-    "ml_get_len" fn ml_get_len(lnum: i32) -> i32 = reovim_ml_length(lnum, MEMLINE);
-    "ml_get_pos_len" fn ml_get_pos_len(pos: *const Position) -> i32 =
-        reovim_ml_position_length(pos, MEMLINE);
-    "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
-        reovim_ml_get_length(buf, lnum, MEMLINE);
-    "gchar_pos" fn gchar_pos(pos: *const Position) -> i32 = reovim_ml_position_char(pos, MEMLINE);
-    "ml_line_alloced" fn ml_line_alloced() -> i32 = reovim_ml_allocated(MEMLINE);
-    // newfile ? ML_APPEND_NEW : 0
-    "ml_append" fn ml_append(lnum: i32, line: *mut u8, len: i32, newfile: bool) -> i32 =
-        reovim_ml_append_current(lnum, line, len, i32::from(newfile), MEMLINE);
-    "ml_append_flags" fn ml_append_flags(lnum: i32, line: *mut u8, len: i32, flags: i32) -> i32 =
-        reovim_ml_append_current(lnum, line, len, flags, MEMLINE);
-    "ml_append_buf" fn ml_append_buf(
-        buf: *mut c_void,
-        lnum: i32,
-        line: *mut u8,
-        len: i32,
-        newfile: bool
-    ) -> i32 = reovim_ml_append_buffer(buf, lnum, line, len, newfile, MEMLINE);
-    "ml_add_deleted_len" fn ml_add_deleted_len(text: *mut u8, len: isize) =
-        reovim_ml_current_deleted(text, len, MEMLINE);
-    "ml_add_deleted_len_buf" fn ml_add_deleted_len_buf(buf: *mut c_void, text: *mut u8, len: isize) =
-        reovim_ml_deleted_len(buf, text, len, MEMLINE);
-    "ml_replace" fn ml_replace(lnum: i32, line: *mut u8, copy: bool) -> i32 =
-        reovim_ml_replace_current(lnum, line, copy, MEMLINE);
-    "ml_replace_len" fn ml_replace_len(lnum: i32, line: *mut u8, len: usize, copy: bool) -> i32 =
-        reovim_ml_replace_current_len(lnum, line, len, copy, MEMLINE);
-    "ml_replace_buf" fn ml_replace_buf(
-        buf: *mut c_void,
-        lnum: i32,
-        line: *mut u8,
-        copy: bool,
-        noalloc: bool
-    ) -> i32 = reovim_ml_replace_buf(buf, lnum, line, copy, noalloc, MEMLINE);
-    "ml_replace_buf_len" fn ml_replace_buf_len(
-        buf: *mut c_void,
-        lnum: i32,
-        line: *mut u8,
-        len: usize,
-        copy: bool,
-        noalloc: bool
-    ) -> i32 = reovim_ml_replace(buf, lnum, line, len, copy, noalloc, MEMLINE);
-    "ml_delete_buf" fn ml_delete_buf(buf: *mut c_void, lnum: i32, message: bool) -> i32 =
-        reovim_ml_delete_buffer(buf, lnum, message, MEMLINE);
-    "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0, MEMLINE);
+        reovim_storage_sync_all(check_file, check_char, do_fsync);
+    "ml_delete" fn ml_delete(lnum: i32) -> i32 = reovim_ml_delete_current(lnum, 0);
     "ml_delete_flags" fn ml_delete_flags(lnum: i32, flags: i32) -> i32 =
-        reovim_ml_delete_current(lnum, flags, MEMLINE);
-    "ml_setmarked" fn ml_setmarked(lnum: i32) = reovim_ml_mark(lnum, MEMLINE);
-    "ml_firstmarked" fn ml_firstmarked() -> i32 = reovim_ml_first_marked(MEMLINE);
-    "ml_clearmarked" fn ml_clearmarked() = reovim_ml_clear_marked(MEMLINE);
-    "ml_flush_deleted_bytes" fn ml_flush_deleted_bytes(
-        buf: *mut c_void,
-        codepoints: *mut usize,
-        codeunits: *mut usize
-    ) -> usize = reovim_ml_flush_deleted(buf, codepoints, codeunits, MEMLINE);
+        reovim_ml_delete_current(lnum, flags);
+    "ml_open_files" fn ml_open_files() = reovim_storage_all(0, false);
+    "check_need_swap" fn check_need_swap(newfile: bool) = reovim_storage_check_swap(newfile);
+    "ml_close_all" fn ml_close_all(del_file: bool) = reovim_storage_all(1, del_file);
+    "ml_close_notmod" fn ml_close_notmod() = reovim_storage_all(2, true);
+    "ml_setmarked" fn ml_setmarked(lnum: i32) = reovim_ml_mark(lnum);
+    "ml_firstmarked" fn ml_firstmarked() -> i32 = reovim_ml_first_marked();
+    "ml_clearmarked" fn ml_clearmarked() = reovim_ml_clear_marked();
+    "ml_recover" fn ml_recover(checkext: bool) = reovim_storage_recover(checkext);
+    "goto_byte" fn goto_byte(cnt: i32) = reovim_storage_goto_byte(cnt);
+    "ml_get" fn ml_get(lnum: i32) -> *mut u8 = reovim_ml_get(lnum);
+    "ml_get_len" fn ml_get_len(lnum: i32) -> i32 = reovim_ml_length(lnum);
+    "ml_line_alloced" fn ml_line_alloced() -> i32 = reovim_ml_allocated();
+    "ml_get_pos" fn ml_get_pos(pos: &Position) -> *mut u8 = reovim_ml_position(pos);
+    "ml_get_pos_len" fn ml_get_pos_len(pos: &Position) -> i32 =
+        reovim_ml_position_length(pos);
+    "gchar_pos" fn gchar_pos(pos: &Position) -> i32 = reovim_ml_position_char(pos);
+    "inc" fn inc(lp: &mut Position) -> i32 = reovim_ml_increment(lp);
+    "incl" fn incl(lp: &mut Position) -> i32 = reovim_ml_increment_skip(lp);
+    "dec" fn dec(lp: &mut Position) -> i32 = reovim_ml_decrement(lp);
+    "decl" fn decl(lp: &mut Position) -> i32 = reovim_ml_decrement_skip(lp);
+    "ml_open_file" fn ml_open_file(buf: *mut c_void) = if let Some(mut buffer) = reovim_base::typed_refs::LiveBufferMut::find(buf) { open_file(&mut buffer) };
+    "ml_get_buf" fn ml_get_buf(buf: *mut c_void, lnum: i32) -> *mut u8 =
+        LiveBuffer::find(buf).map_or(ptr::null_mut(), |buf| buf_line_ptr(buf, lnum));
+    "ml_get_buf_len" fn ml_get_buf_len(buf: *mut c_void, lnum: i32) -> i32 =
+        LiveBuffer::find(buf).map_or(0, |buf| buf_line_len(buf, lnum));
+    "ml_open" fn ml_open(buf: *mut c_void) -> i32 = reovim_storage_open(buf);
+    "swapfile_dict" fn swapfile_dict(fname: Option<CStrArg<'_>>, d: Option<&Dict>) =
+        if let Some(d) = d {
+            swap_dictionary(fname.map(CStrArg::text), d);
+        };
+    "ml_preserve" fn ml_preserve(buf: *mut c_void, message: bool, do_fsync: bool) =
+        reovim_storage_preserve(buf, message, do_fsync);
     "makeswapname" fn makeswapname(
-        fname: *mut u8,
+        fname: Option<CStrArg<'_>>,
         _ffname: *mut u8,
         _buf: *mut c_void,
-        dir_name: *mut u8
-    ) -> *mut u8 = reovim_storage_make_swap(fname, dir_name);
-    "get_file_in_dir" fn get_file_in_dir(fname: *mut u8, dname: *mut u8) -> *mut u8 =
-        reovim_storage_file_in_directory(fname, dname, LIFECYCLE);
-    "ml_setflags" fn ml_setflags(buf: *mut c_void) = reovim_storage_set_flags(buf, LIFECYCLE);
+        dir_name: CStrArg<'_>
+    ) -> *mut u8 = super::discovery::make_swap_name(
+        fname.map(CStrArg::text),
+        dir_name.text().to_bytes(),
+    )
+    .map_or(ptr::null_mut(), |name| reovim_base::c_memory::text(name.to_bytes()));
+    "get_file_in_dir" fn get_file_in_dir(fname: CStrArg<'_>, dname: CStrArg<'_>) -> *mut u8 =
+        reovim_base::c_memory::text(&super::lifecycle::file_in_directory(
+            fname.text().to_bytes(),
+            dname.text().to_bytes(),
+        ));
     "ml_find_line_or_offset" fn ml_find_line_or_offset(
         buf: *mut c_void,
         lnum: i32,
-        offp: *mut i32,
+        offp: Option<&mut i32>,
         no_ff: bool
-    ) -> i32 = reovim_ml_find_offset(buf, lnum, offp, no_ff, MEMLINE);
-    "goto_byte" fn goto_byte(cnt: i32) = reovim_storage_goto_byte(cnt, LIFECYCLE);
-    "inc" fn inc(lp: *mut Position) -> i32 = reovim_ml_increment(lp, MEMLINE);
-    "incl" fn incl(lp: *mut Position) -> i32 = reovim_ml_increment_skip(lp, MEMLINE);
-    "dec" fn dec(lp: *mut Position) -> i32 = reovim_ml_decrement(lp, MEMLINE);
-    "decl" fn decl(lp: *mut Position) -> i32 = reovim_ml_decrement_skip(lp, MEMLINE);
-}
-/// # Safety
-/// Retains the C `resolve_symlink` contract (HAVE_READLINK only): `buf` has MAXPATHL bytes.
-#[cfg(unix)]
-pub unsafe extern "C-unwind" fn resolve_symlink(fname: *const u8, buf: *mut u8) -> i32 {
-    unsafe { super::discovery::reovim_storage_resolve_symlink(fname, buf) }
+    ) -> i32 = LiveBuffer::find(buf)
+        .map_or(-1, |buf| find_line_or_offset(buf, lnum, offp, no_ff));
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use core::mem::{offset_of, size_of};
-
-    #[test]
-    fn test_native_layouts_match_c() {
-        // sizeof(FileInfo), offsetof(FileInfo, stat.st_{mode,uid,mtim.tv_sec,mtim.tv_nsec})
-        assert_eq!(size_of::<FileInfo>(), 160);
-        assert_eq!(offset_of!(FileInfo, mode), 8);
-        assert_eq!(offset_of!(FileInfo, uid), 24);
-        assert_eq!(offset_of!(FileInfo, mtime_seconds), 112);
-        assert_eq!(offset_of!(FileInfo, mtime_nanos), 120);
-        // sizeof(OptVal), offsetof(OptVal, data); sizeof(StringBuilder)
-        assert_eq!(size_of::<OptVal>(), 24);
-        assert_eq!(offset_of!(OptVal, data), 8);
-        assert_eq!(size_of::<StringBuilder>(), 24);
-        assert_eq!(offset_of!(StringBuilder, items), 16);
+/// `make_percent_swname()`: `dir_end` is the end of the text `dir`, whose last byte, a separator, is
+/// cut off.
+#[unsafe(export_name = "make_percent_swname")]
+pub extern "C-unwind" fn make_percent_swname(
+    mut dir: CStrMut<'_>,
+    dir_end: *const u8,
+    name: Option<CStrArg<'_>>,
+) -> *mut u8 {
+    let name = CStrArg::text_or_empty(name);
+    let dir = dir.bytes();
+    let percent = NameDirectory::new(dir).percent_name(name);
+    let last = dir_end.addr().wrapping_sub(dir.as_ptr().addr() + 1);
+    if let Some(separator) = dir.get_mut(last) {
+        *separator = 0;
     }
+    reovim_base::c_memory::text(&percent)
 }
 
 #[cfg(test)]
 mod memline_tests {
-    use crate::{
-        grapheme::reovim_utfc_ptr2len,
-        value::mbyte::{MbyteHost, reovim_utf_head_off},
-    };
-
-    unsafe extern "C" fn compose_combining(
-        _first: *const u8,
-        second: *const u8,
-        _state: *mut i32,
-    ) -> bool {
-        // Treat U+0301 COMBINING ACUTE ACCENT (0xCC 0x81) as composing.
-        unsafe { *second == 0xcc && *second.add(1) == 0x81 }
-    }
-
-    fn mock_mbyte_host(_arabic: &i32, _bidi: &i32) -> MbyteHost {
-        MbyteHost(0)
-    }
 
     #[test]
     fn memline_has_no_utf_extern_trampolines() {
@@ -1130,104 +872,120 @@ mod memline_tests {
     }
 
     #[test]
-    fn direct_utf_head_off_and_utfc_ptr2len_handle_ascii_multibyte_and_invalid() {
-        let (arabic, bidi) = (0i32, 0i32);
-        let host = mock_mbyte_host(&arabic, &bidi);
-        // SAFETY: Test passes valid NUL-terminated local byte slices and mock host.
-        unsafe {
-            // ASCII + NUL
-            let ascii = b"ab\0";
-            assert_eq!(reovim_utfc_ptr2len(ascii.as_ptr(), compose_combining), 1);
-            assert_eq!(
-                reovim_utfc_ptr2len(ascii.as_ptr().add(2), compose_combining),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr(), &host),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(ascii.as_ptr(), ascii.as_ptr().add(1), &host),
-                0
-            );
+    fn format_ml_error_message_covers_all_diagnostic_codes() {
+        use super::format_ml_error_message;
 
-            // 2-byte ('é' = C3 A9), 3-byte ('日' = E6 97 A5), 4-byte ('😀' = F0 9F 98 80)
-            let multi = "é日😀\0".as_bytes();
-            assert_eq!(reovim_utfc_ptr2len(multi.as_ptr(), compose_combining), 2);
-            assert_eq!(
-                reovim_utfc_ptr2len(multi.as_ptr().add(2), compose_combining),
-                3
-            );
-            assert_eq!(
-                reovim_utfc_ptr2len(multi.as_ptr().add(5), compose_combining),
-                4
-            );
-            assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr(), &host),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(1), &host),
-                1
-            );
-            assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(4), &host),
-                2
-            );
-            assert_eq!(
-                reovim_utf_head_off(multi.as_ptr(), multi.as_ptr().add(8), &host),
-                3
-            );
-
-            // Composing cluster: 'e' + U+0301 (0x65 0xCC 0x81)
-            let cluster = b"e\xcc\x81x\0";
-            assert_eq!(reovim_utfc_ptr2len(cluster.as_ptr(), compose_combining), 3);
-            assert_eq!(
-                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(1), &host),
-                1
-            );
-            assert_eq!(
-                reovim_utf_head_off(cluster.as_ptr(), cluster.as_ptr().add(2), &host),
-                2
-            );
-
-            // Invalid lead bytes and lone continuation bytes
-            let invalid = b"\xff\x80\xe2x\0";
-            assert_eq!(reovim_utfc_ptr2len(invalid.as_ptr(), compose_combining), 1);
-            assert_eq!(
-                reovim_utfc_ptr2len(invalid.as_ptr().add(1), compose_combining),
-                1
-            );
-            assert_eq!(
-                reovim_utfc_ptr2len(invalid.as_ptr().add(2), compose_combining),
-                1
-            );
-            assert_eq!(
-                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr(), &host),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(1), &host),
-                0
-            );
-            assert_eq!(
-                reovim_utf_head_off(invalid.as_ptr(), invalid.as_ptr().add(2), &host),
-                0
-            );
-        }
+        assert_eq!(
+            format_ml_error_message(0, 7).as_deref(),
+            Some("E315: ml_get: Invalid lnum: 7")
+        );
+        assert_eq!(
+            format_ml_error_message(2, 0).as_deref(),
+            Some("E317: Pointer block id wrong")
+        );
+        assert_eq!(
+            format_ml_error_message(3, 99).as_deref(),
+            Some("E322: Line number out of range: 99 past the end")
+        );
+        assert_eq!(
+            format_ml_error_message(4, 3).as_deref(),
+            Some("E323: Line count wrong in block 3")
+        );
+        assert_eq!(
+            format_ml_error_message(6, 12).as_deref(),
+            Some("E320: Cannot find line 12")
+        );
+        assert_eq!(
+            format_ml_error_message(8, 0).as_deref(),
+            Some("E318: Updated too many blocks?")
+        );
+        assert_eq!(
+            format_ml_error_message(10, 0).as_deref(),
+            Some("E317: Pointer block id wrong 4")
+        );
+        assert_eq!(format_ml_error_message(1, 0), None);
+        assert_eq!(format_ml_error_message(9, 0), None);
+        assert_eq!(format_ml_error_message(99, 0), None);
     }
 
     #[test]
-    fn rs_088_097_130_has_bulk_range_delete_and_append() {
-        let src = include_str!("../../../../storage/src/memline.rs")
-            .split("#[cfg(test)]")
-            .next()
-            .unwrap();
-        assert!(
-            src.contains("fn reovim_ml_delete_range(")
-                && src.contains("fn reovim_ml_append_bulk_ptrs(")
-                && src.contains("fn delete_block_lines_one_by_one("),
-            "RS-088/097/130: memline.rs must provide bulk range delete (with null-chunks fallback) and bulk append helpers"
+    fn storage_error_static_messages_cover_all_variants() {
+        use super::{FirstBlock, StorageError};
+        assert_eq!(
+            StorageError::LostSwapFile.static_message(),
+            Some((false, true, c"E301: Oops, lost the swap file!!!"))
         );
+        assert_eq!(
+            StorageError::RenameFailed.static_message(),
+            Some((false, true, c"E302: Could not rename swap file"))
+        );
+        assert_eq!(
+            StorageError::Block0Missing.static_message(),
+            Some((true, false, c"E304: ml_upd_block0(): Didn't get block 0??"))
+        );
+        assert_eq!(
+            StorageError::CannotPreserve.static_message(),
+            Some((false, true, c"E313: Cannot preserve, there is no swap file"))
+        );
+        assert_eq!(
+            StorageError::FilePreserved.static_message(),
+            Some((false, false, c"File preserved"))
+        );
+        assert_eq!(
+            StorageError::PreserveFailed.static_message(),
+            Some((false, true, c"E314: Preserve failed"))
+        );
+        assert_eq!(
+            StorageError::BlockMissing(FirstBlock::Header).static_message(),
+            Some((true, false, c"E298: Didn't get block nr 0?"))
+        );
+        assert_eq!(
+            StorageError::BlockMissing(FirstBlock::Pointer).static_message(),
+            Some((true, false, c"E298: Didn't get block nr 1?"))
+        );
+        assert_eq!(
+            StorageError::BlockMissing(FirstBlock::Data).static_message(),
+            Some((true, false, c"E298: Didn't get block nr 2?"))
+        );
+    }
+
+    #[test]
+    fn format_stack_cstr_formats_and_truncates_safely() {
+        use super::{IOSIZE, format_stack_cstr};
+
+        let mut buf = [0u8; IOSIZE];
+        let msg = format_stack_cstr(&mut buf, &[b"E773: Symlink loop for \"", b"/tmp/a", b"\""]);
+        assert_eq!(msg.to_bytes(), b"E773: Symlink loop for \"/tmp/a\"");
+
+        let long = [b'x'; IOSIZE + 32];
+        let truncated = format_stack_cstr(&mut buf, &[b"prefix:", &long]);
+        assert_eq!(truncated.to_bytes().len(), IOSIZE - 1);
+        assert!(truncated.to_bytes().starts_with(b"prefix:"));
+    }
+
+    #[test]
+    fn format_ml_missing_line_message_formats_buffer_and_path() {
+        use super::format_ml_missing_line_message;
+
+        assert_eq!(
+            format_ml_missing_line_message(42, 3, b"src/\xe9.rs"),
+            b"E316: ml_get: Cannot find line 42in buffer 3 src/\xe9.rs"
+        );
+    }
+
+    #[test]
+    fn recovery_directory_heading_handles_dot_and_named_paths() {
+        use super::recovery_directory_heading;
+
+        assert_eq!(
+            recovery_directory_heading(c".", true),
+            Some(b"   In current directory:\n".as_slice())
+        );
+        assert_eq!(
+            recovery_directory_heading(c".", false),
+            Some(b"   Using specified name:\n".as_slice())
+        );
+        assert_eq!(recovery_directory_heading(c"/tmp/swap", true), None);
+        assert_eq!(recovery_directory_heading(c"/tmp/swap", false), None);
     }
 }

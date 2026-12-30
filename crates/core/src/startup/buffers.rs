@@ -1,142 +1,99 @@
 //! Open command-line buffers, tags, stdin and error lists.
 #![cfg_attr(any(test, not(feature = "nvim-main")), allow(dead_code))]
 
-use super::{globals_retired, main_retired as host};
+use super::main_retired as host;
 use crate::{
+    upcalls_features::reovim_upcall_feat_qf_init as qf_init,
     upcalls_l2::reovim_upcall_l2_readfile as readfile,
     upcalls_l2_storage::reovim_upcall_l2s_buffer_empty as buf_is_empty,
-    upcalls_l3::reovim_upcall_l3_qf_init as qf_init,
     upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
     upcalls_l6_ui::reovim_upcall_l6u_c_error_exit as ui_call_error_exit,
+    value::abi_types::LinesToRead,
     value::window::frame::direct::{
         buflist_new, handle_swap_exists, open_buffer, set_buflisted, set_curbuf,
     },
 };
-use core::ffi::{c_char, c_int};
-use core::ptr;
+use core::ffi::{CStr, c_int};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::buf;
 
-unsafe fn check_swap_exists_action() {
-    unsafe {
-        if *(&raw const globals_retired::swap_exists_action).cast::<c_int>() == 2 {
-            ui_call_error_exit(1);
-            super::getout(1);
-        }
-        handle_swap_exists(ptr::null_mut());
+fn check_swap_exists_action() {
+    if reovim_base::editor_globals::swap_exists_action() == 2 {
+        ui_call_error_exit(1);
+        super::getout(1);
     }
+    handle_swap_exists(BufferNumber::NONE);
 }
 
-pub(super) unsafe fn handle_quickfix(edit_type: c_int, file: *mut c_char) {
+pub(super) fn handle_quickfix(edit_type: c_int, file: Option<&CStr>) {
     if edit_type != 4 {
         return;
     }
-    unsafe {
-        if !file.is_null() {
-            host::startup_set_errorfile(file);
-        }
-        let io = (&raw mut globals_retired::IObuff).cast::<u8>();
-        let p_ef = *(&raw const globals_retired::p_ef).cast::<*mut c_char>();
-        let p_efm = *(&raw const globals_retired::p_efm).cast::<*mut c_char>();
-        let p_menc = *(&raw const globals_retired::p_menc).cast::<*mut c_char>();
-        let ef = if p_ef.is_null() {
-            b"[NULL]" as &[u8]
-        } else {
-            core::ffi::CStr::from_ptr(p_ef).to_bytes()
-        };
-        let mut msg = Vec::with_capacity(6 + ef.len());
-        msg.extend_from_slice(b"cfile ");
-        msg.extend_from_slice(ef);
-        crate::message::copy_bytes_to_buf(io, host::IOSIZE, &msg);
-        if qf_init(
-            ptr::null_mut(),
-            p_ef.cast(),
-            p_efm.cast(),
-            1,
-            io.cast(),
-            p_menc.cast(),
-        ) < 0
-        {
-            crate::message::msg_putchar(i32::from(b'\n'));
-            host::os_exit(3);
-        }
-        host::startup_time_msg(c"reading errorfile".as_ptr());
+    if let Some(file) = file {
+        host::startup_set_errorfile(file);
     }
+    if qf_init() < 0 {
+        crate::message::msg_putchar(i32::from(b'\n'));
+        host::os_exit(3);
+    }
+    host::startup_time_msg(c"reading errorfile");
 }
 
-pub(super) unsafe fn handle_tag(tag: *const c_char) {
-    if tag.is_null() {
+pub(super) fn handle_tag(tag: Option<&CStr>) {
+    let Some(tag) = tag else {
         return;
-    }
-    unsafe {
-        let io = (&raw mut globals_retired::IObuff).cast::<u8>();
-        *(&raw mut globals_retired::swap_exists_did_quit).cast::<bool>() = false;
-        let tag_bytes = core::ffi::CStr::from_ptr(tag).to_bytes();
-        let mut cmd = Vec::with_capacity(3 + tag_bytes.len());
-        cmd.extend_from_slice(b"ta ");
-        cmd.extend_from_slice(tag_bytes);
-        crate::message::copy_bytes_to_buf(io, host::IOSIZE, &cmd);
-        do_cmdline_cmd(io);
-        host::startup_time_msg(c"jumping to tag".as_ptr());
-        if *(&raw const globals_retired::swap_exists_did_quit).cast::<bool>() {
-            ui_call_error_exit(1);
-            super::getout(1);
-        }
+    };
+    reovim_base::editor_globals::set_swap_exists_did_quit(false);
+    let tag_bytes = tag.to_bytes();
+    let mut cmd = Vec::with_capacity(3 + tag_bytes.len());
+    cmd.extend_from_slice(b"ta ");
+    cmd.extend_from_slice(tag_bytes);
+    let mut cmd_buf = [0u8; host::IOSIZE];
+    crate::message::copy_fixed_message(&mut cmd_buf, &cmd);
+    do_cmdline_cmd(CStr::from_bytes_until_nul(&cmd_buf).unwrap_or_default());
+    host::startup_time_msg(c"jumping to tag");
+    if reovim_base::editor_globals::swap_exists_did_quit() {
+        ui_call_error_exit(1);
+        super::getout(1);
     }
 }
 
-pub(super) unsafe fn read_stdin() {
-    unsafe {
-        *(&raw mut globals_retired::swap_exists_action).cast::<c_int>() = 1;
-        *(&raw mut globals_retired::no_wait_return).cast::<c_int>() = 1;
-        let didany = *(&raw const globals_retired::msg_didany).cast::<bool>();
-        let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
-        if !(*curbuf.add(host::BUF_B_FFNAME).cast::<*mut c_char>()).is_null() {
-            let stdin = buflist_new(ptr::null_mut(), ptr::null_mut(), 0, 2);
-            if stdin.is_null() {
-                crate::message::semsg_bytes(b"Failed to create buffer for stdin");
-                return;
-            }
-            let initial_handle = *curbuf.add(host::BUF_HANDLE).cast::<c_int>();
-            set_curbuf(stdin, 0, false);
-            readfile(
-                ptr::null_mut(),
-                ptr::null_mut(),
-                0,
-                0,
-                host::MAXLNUM,
-                ptr::null_mut(),
-                5,
-                true,
-            );
-            let stdin_handle = *stdin.cast::<u8>().add(host::BUF_HANDLE).cast::<c_int>();
-            let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
-            let empty = buf_is_empty(curbuf.cast());
-            let mut command = [0u8; 100];
-            let text = format!("silent! buffer {initial_handle}");
-            crate::message::copy_bytes_to_buf(command.as_mut_ptr(), command.len(), text.as_bytes());
-            do_cmdline_cmd(command.as_ptr());
-            if empty {
-                let text = format!("silent! bwipeout! {stdin_handle}");
-                crate::message::copy_bytes_to_buf(
-                    command.as_mut_ptr(),
-                    command.len(),
-                    text.as_bytes(),
-                );
-                do_cmdline_cmd(command.as_ptr());
-            }
-        } else {
-            set_buflisted(1);
-            open_buffer(true, ptr::null_mut(), 0);
-            let curbuf = *(&raw const globals_retired::curbuf).cast::<*mut u8>();
-            if buf_is_empty(curbuf.cast())
-                && !(*curbuf.add(host::BUF_B_NEXT).cast::<*mut u8>()).is_null()
-            {
-                do_cmdline_cmd(c"silent! bnext".as_ptr().cast());
-                do_cmdline_cmd(c"silent! bwipeout 1".as_ptr().cast());
-            }
+pub(super) fn read_stdin() {
+    reovim_base::editor_globals::set_swap_exists_action(1);
+    reovim_base::editor_globals::set_no_wait_return(1);
+    let didany = reovim_base::editor_globals::msg_didany();
+    let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    if curbuf.has_text(buf::FULL_NAME) {
+        let Some(stdin) = buflist_new(None, None, 0, 2) else {
+            crate::message::semsg_bytes(b"Failed to create buffer for stdin");
+            return;
+        };
+        let initial_handle = curbuf.number();
+        set_curbuf(Some(stdin.as_ref()), 0, false);
+        // READ_NEW + READ_STDIN
+        readfile(None, None, LinesToRead::all(0), None, 5, true);
+        let stdin_handle = stdin.as_ref().number();
+        let empty = buf_is_empty(reovim_base::live_state::current_buffer_ptr());
+        let run = |text: String| do_cmdline_cmd(&std::ffi::CString::new(text).unwrap_or_default());
+        run(format!("silent! buffer {initial_handle}"));
+        if empty {
+            run(format!("silent! bwipeout! {stdin_handle}"));
         }
-        *(&raw mut globals_retired::no_wait_return).cast::<c_int>() = 0;
-        *(&raw mut globals_retired::msg_didany).cast::<bool>() = didany;
-        host::startup_time_msg(c"reading stdin".as_ptr());
-        check_swap_exists_action();
+    } else {
+        set_buflisted(1);
+        open_buffer(true, None, 0);
+        if let Some(curbuf_after) = crate::value::window::host::curbuf_live()
+            && buf_is_empty(curbuf_after.as_ptr())
+            && !curbuf_after.read(buf::NEXT).is_null()
+        {
+            do_cmdline_cmd(c"silent! bnext");
+            do_cmdline_cmd(c"silent! bwipeout 1");
+        }
     }
+    reovim_base::editor_globals::set_no_wait_return(0);
+    reovim_base::editor_globals::set_msg_didany(didany);
+    host::startup_time_msg(c"reading stdin");
+    check_swap_exists_action();
 }

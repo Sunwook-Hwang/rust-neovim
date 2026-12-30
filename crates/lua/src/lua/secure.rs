@@ -1,144 +1,179 @@
 //! Secure-file and trust-command Lua dispatch with exact stack restoration.
-#![allow(dead_code)]
 use super::*;
-use crate::ffi::luajit::{lua_getfield, lua_settable};
-use crate::lua::converter::executor::retired::reovim_lua_runtime_host;
-use crate::value::expression::evaluator::userfunc::ExCommand;
 use core::ffi::CStr;
 
-const INVALID_ARG: *const u8 = c"E475: Invalid argument: %s".as_ptr().cast();
-const TRUST_ERROR: *const u8 = c"E5570: Cannot update trust file: %s".as_ptr().cast();
+const INVALID_ARG: &core::ffi::CStr = c"E475: Invalid argument: %s";
+const TRUST_ERROR: &core::ffi::CStr = c"E5570: Cannot update trust file: %s";
 
-unsafe fn secure_function(state: *mut State, name: *const u8) {
-    unsafe {
-        lua_getfield(state, -10002, c"vim".as_ptr().cast());
-        lua_getfield(state, -1, c"secure".as_ptr().cast());
-        lua_getfield(state, -1, name);
-    }
+/// Classified `:trust` action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustAction {
+    Allow,
+    Deny,
+    Remove,
 }
-/// # Safety
-/// Path is borrowed Native storage; Lua state belongs to this thread.
-pub unsafe extern "C-unwind" fn reovim_lua_read_secure(path: *const u8) -> *mut u8 {
-    unsafe {
-        let runtime = &raw const reovim_lua_runtime_host;
-        let state = executor::reovim_lua_get_global(runtime);
-        let top = lua_gettop(state);
-        secure_function(state, c"read".as_ptr().cast());
-        lua_pushstring(state, path);
-        if executor::reovim_lua_pcall(state, 1, 1, runtime) != 0 {
-            executor::reovim_lua_error(
-                state,
-                crate::os_shell::reovim_text_gettext(c"vim.secure.read: %.*s".as_ptr().cast()),
-                runtime,
-            );
-            lua_settop(state, top);
-            return ptr::null_mut();
-        }
-        let mut length = 0;
-        let contents = lua_tolstring(state, -1, &mut length);
-        let mut buffer = ptr::null_mut();
-        if !contents.is_null() {
-            buffer = crate::allocation::xcalloc(length + 1, 1).cast::<u8>();
-            ptr::copy_nonoverlapping(contents, buffer, length + 1);
-        }
-        lua_settop(state, top);
-        buffer
-    }
-}
-/// # Safety
-/// Action/path are borrowed C strings; Lua stack cleanup follows protected calls.
-pub unsafe extern "C-unwind" fn reovim_lua_trust(action: *const u8, path: *const u8) -> bool {
-    unsafe {
-        let runtime = &raw const reovim_lua_runtime_host;
-        let state = executor::reovim_lua_get_global(runtime);
-        let top = lua_gettop(state);
-        secure_function(state, c"trust".as_ptr().cast());
-        lua_createtable(state, 0, 0);
-        lua_pushstring(state, c"action".as_ptr().cast());
-        lua_pushstring(state, action);
-        lua_settable(state, -3);
-        if path.is_null() {
-            lua_pushstring(state, c"bufnr".as_ptr().cast());
-            lua_pushnumber(state, 0.0);
-        } else {
-            lua_pushstring(state, c"path".as_ptr().cast());
-            lua_pushstring(state, path);
-        }
-        lua_settable(state, -3);
-        if executor::reovim_lua_pcall(state, 1, 2, runtime) != 0 {
-            executor::reovim_lua_error(
-                state,
-                crate::os_shell::reovim_text_gettext(c"vim.secure.trust: %.*s".as_ptr().cast()),
-                runtime,
-            );
-            lua_settop(state, top);
-            return false;
-        }
-        let success = lua_toboolean(state, -2) != 0;
-        let message = lua_tolstring(state, -1, ptr::null_mut());
-        if !message.is_null() {
-            if success {
-                let format = match CStr::from_ptr(action.cast()).to_bytes() {
-                    b"allow" => Some(c"Allowed in trust database: \"%s\""),
-                    b"deny" => Some(c"Denied in trust database: \"%s\""),
-                    b"remove" => Some(c"Removed from trust database: \"%s\""),
-                    _ => None,
-                };
-                if let Some(format) = format {
-                    crate::message::smsg_fmt(
-                        0,
-                        format.as_ptr().cast(),
-                        &[crate::message::FormatArg::Str(message)],
-                    );
-                }
-            } else {
-                crate::message::semsg_fmt(TRUST_ERROR, &[crate::message::FormatArg::Str(message)]);
-            }
-        }
-        lua_settop(state, top);
-        success
-    }
-}
-/// # Safety
-/// ExCommand layout and Native allocator match the command host ABI.
-pub unsafe extern "C-unwind" fn reovim_lua_ex_trust(command: *mut ExCommand) {
-    unsafe {
-        let start = (*command).arg;
-        let end = crate::text::reovim_text_skiptowhite(start);
-        let length = end.offset_from(start) as usize;
-        let action = match core::slice::from_raw_parts(start, length) {
-            b"++deny" => Some(c"deny"),
-            b"++remove" => Some(c"remove"),
-            b"" => Some(c"allow"),
+
+impl TrustAction {
+    /// Pure Safe Rust parser for `:trust` flag tokens (`""`, `"++deny"`, `"++remove"`).
+    pub fn parse_ex_flag(token: &[u8]) -> Option<Self> {
+        match token {
+            b"" => Some(Self::Allow),
+            b"++deny" => Some(Self::Deny),
+            b"++remove" => Some(Self::Remove),
             _ => None,
-        };
-        if let Some(action) = action {
-            let path = crate::text::reovim_text_skipwhite(end);
-            reovim_lua_trust(
-                action.as_ptr().cast(),
-                if *path == 0 { ptr::null() } else { path },
-            );
-        } else {
-            // Only the error service requires a terminated token. Valid actions
-            // are selected from the borrowed command span without allocating.
-            let first = crate::allocation::xmalloc(length + 1).cast::<u8>();
-            ptr::copy_nonoverlapping(start, first, length);
-            *first.add(length) = 0;
-            crate::message::semsg_fmt(INVALID_ARG, &[crate::message::FormatArg::Str(first)]);
-            crate::allocation::xfree(first.cast());
+        }
+    }
+
+    /// Pure Safe Rust parser for `vim.secure.trust` action names.
+    pub fn parse_name(action: &[u8]) -> Option<Self> {
+        match action {
+            b"allow" => Some(Self::Allow),
+            b"deny" => Some(Self::Deny),
+            b"remove" => Some(Self::Remove),
+            _ => None,
+        }
+    }
+
+    pub const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Allow => c"allow",
+            Self::Deny => c"deny",
+            Self::Remove => c"remove",
+        }
+    }
+
+    pub const fn success_message_fmt(self) -> &'static CStr {
+        match self {
+            Self::Allow => c"Allowed in trust database: \"%s\"",
+            Self::Deny => c"Denied in trust database: \"%s\"",
+            Self::Remove => c"Removed from trust database: \"%s\"",
         }
     }
 }
 
-/// # Safety
-/// Retains Neovim's `nlua_read_secure` C entry point contract.
-pub unsafe extern "C-unwind" fn entry_nlua_read_secure(path: *const u8) -> *mut u8 {
-    unsafe { reovim_lua_read_secure(path) }
+/// Parse `:trust` command arguments into a typed action and optional path,
+/// or return the unrecognized leading flag token.
+fn parse_ex_trust_args(arg: &CStr) -> Result<(TrustAction, Option<&CStr>), &[u8]> {
+    let bytes = arg.to_bytes();
+    let token_end = bytes
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len());
+    let token = &bytes[..token_end];
+    let action = TrustAction::parse_ex_flag(token).ok_or(token)?;
+    let path_offset = bytes[token_end..]
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .map_or(bytes.len(), |offset| token_end + offset);
+    let path = (path_offset < bytes.len()).then(|| {
+        CStr::from_bytes_with_nul(&arg.to_bytes_with_nul()[path_offset..])
+            .expect("suffix of CStr retains trailing NUL")
+    });
+    Ok((action, path))
 }
 
-/// # Safety
-/// Retains Neovim's `ex_trust` C entry point contract.
-#[unsafe(export_name = "ex_trust")]
-pub unsafe extern "C-unwind" fn entry_ex_trust(eap: *mut ExCommand) {
-    unsafe { reovim_lua_ex_trust(eap) }
+fn lua_trust(action: TrustAction, path: Option<&CStr>) -> bool {
+    let Some(lua) = executor::global_lua_stack() else {
+        return false;
+    };
+    let top = lua.get_top();
+    lua.get_field(-10002, c"vim");
+    lua.get_field(-1, c"secure");
+    lua.get_field(-1, c"trust");
+    lua.create_table(0, 2);
+    lua.push_cstr(action.as_cstr());
+    lua.set_field(-2, c"action");
+    match path {
+        Some(path) => {
+            lua.set_up_call(|lua| lua.push_cstr(path));
+            lua.set_field(-2, c"path");
+        }
+        None => {
+            lua.push_number(0.0);
+            lua.set_field(-2, c"bufnr");
+        }
+    }
+    if executor::pcall_lua(lua, 1, 2) != 0 {
+        executor::report(lua, c"vim.secure.trust: %.*s");
+        lua.set_top(top);
+        return false;
+    }
+    let success = lua.to_bool(-2);
+    if lua.is_string(-1) {
+        let message = lua.bytes_at(-1);
+        if success {
+            crate::message::smsg_fmt(
+                0,
+                action.success_message_fmt(),
+                &[crate::message::FormatArg::Bytes(message)],
+            );
+        } else {
+            crate::message::semsg_fmt(TRUST_ERROR, &[crate::message::FormatArg::Bytes(message)]);
+        }
+    }
+    lua.set_top(top);
+    success
+}
+
+/// `:trust`.
+pub fn ex_trust(command: &crate::value::abi_types::Exarg) {
+    match parse_ex_trust_args(command.argument()) {
+        Ok((action, path)) => {
+            lua_trust(action, path);
+        }
+        Err(token) => {
+            crate::message::semsg_fmt(INVALID_ARG, &[crate::message::FormatArg::Bytes(token)]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trust_action_parses_flags_and_names() {
+        assert_eq!(TrustAction::parse_ex_flag(b""), Some(TrustAction::Allow));
+        assert_eq!(
+            TrustAction::parse_ex_flag(b"++deny"),
+            Some(TrustAction::Deny)
+        );
+        assert_eq!(
+            TrustAction::parse_ex_flag(b"++remove"),
+            Some(TrustAction::Remove)
+        );
+        assert_eq!(TrustAction::parse_ex_flag(b"++unknown"), None);
+
+        assert_eq!(TrustAction::parse_name(b"allow"), Some(TrustAction::Allow));
+        assert_eq!(TrustAction::parse_name(b"deny"), Some(TrustAction::Deny));
+        assert_eq!(
+            TrustAction::parse_name(b"remove"),
+            Some(TrustAction::Remove)
+        );
+        assert_eq!(TrustAction::parse_name(b"other"), None);
+        assert_eq!(TrustAction::Allow.as_cstr(), c"allow");
+        assert_eq!(TrustAction::Deny.as_cstr(), c"deny");
+        assert_eq!(TrustAction::Remove.as_cstr(), c"remove");
+    }
+
+    #[test]
+    fn parse_ex_trust_args_handles_flags_paths_and_errors() {
+        assert_eq!(parse_ex_trust_args(c""), Ok((TrustAction::Allow, None)));
+        assert_eq!(
+            parse_ex_trust_args(c" \t /tmp/a.vim"),
+            Ok((TrustAction::Allow, Some(c"/tmp/a.vim")))
+        );
+        assert_eq!(
+            parse_ex_trust_args(c"++deny\t/tmp/b.lua"),
+            Ok((TrustAction::Deny, Some(c"/tmp/b.lua")))
+        );
+        assert_eq!(
+            parse_ex_trust_args(c"++remove  \t"),
+            Ok((TrustAction::Remove, None))
+        );
+        assert_eq!(
+            parse_ex_trust_args(c"++bad /tmp/c.vim"),
+            Err(b"++bad".as_slice())
+        );
+    }
 }

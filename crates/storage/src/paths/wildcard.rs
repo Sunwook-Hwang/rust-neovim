@@ -1,14 +1,12 @@
 //! Filter filesystem matches and collect the output of backtick expansion.
-use super::directory::reovim_path_add_separator;
 use super::retired::{
-    K_SHELL_OPT_SILENT, MAXPATHL, PATHSEP_STR, eval_to_string, get_cmd_output, os_can_exe,
-    os_isdir, os_path_exists, path_link_exists, reovim_allocation_host, reovim_array_host,
+    K_SHELL_OPT_SILENT, PATHSEP_BYTE, get_cmd_output, os_can_exe, os_isdir, os_path_exists,
+    path_link_exists,
 };
-use super::with_url;
-use core::{ffi::c_char, ptr};
-use reovim_base::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
-use reovim_base::garray::{GArray, grow};
-use reovim_base::text::{length, reovim_text_skipwhite};
+use super::separator;
+use core::ffi::{CStr, c_char};
+use reovim_base::found_names::FoundNames;
+use std::ffi::CString;
 
 const EW_DIR: i32 = 0x01;
 const EW_FILE: i32 = 0x02;
@@ -19,173 +17,136 @@ const EW_EXEC: i32 = 0x40;
 const EW_ALLLINKS: i32 = 0x1000;
 const EW_SHELLCMD: i32 = 0x2000;
 
-pub unsafe extern "C" fn reovim_path_backtick(p: *const u8) -> bool {
-    unsafe { *p == b'`' && *p.add(1) != 0 && *p.add(length(p) - 1) == b'`' }
+/// Returns `true` if `bytes` is a backtick-quoted command (`len >= 2`, starts and ends with `` ` ``).
+pub(super) fn is_backtick_quoted(bytes: &[u8]) -> bool {
+    bytes.len() >= 2 && bytes[0] == b'`' && bytes[bytes.len() - 1] == b'`'
 }
 
-pub unsafe extern "C" fn reovim_path_adjust_slashes(
-    path: *mut u8,
-    normal: c_char,
-    opposite: c_char,
-) {
-    unsafe {
-        if with_url(path) != 0 || (*path == b'`' && length(path) > 2 && reovim_path_backtick(path))
-        {
-            return;
-        }
-        let mut p = path;
-        while *p != 0 {
-            if *p == opposite as u8 {
-                *p = normal as u8;
-            }
-            p = p.add(1);
+/// Replaces every occurrence of `opposite` with `normal` in `bytes` unless `has_url` is set or
+/// `bytes` is a backtick-quoted command of length > 2.
+pub fn adjust_slashes_bytes(bytes: &mut [u8], normal: u8, opposite: u8, has_url: bool) {
+    if has_url || (bytes.len() > 2 && is_backtick_quoted(bytes)) {
+        return;
+    }
+    for b in bytes {
+        if *b == opposite {
+            *b = normal;
         }
     }
 }
 
 /// Adds a path whose existence and directory status are already known (e.g. from `d_type`),
 /// skipping redundant `os_path_exists` and `os_isdir` syscalls.
-///
-/// # Safety
-/// `gap` is a live `GArray` of `*mut u8`; `name` is a valid NUL-terminated path string.
-pub(super) unsafe fn reovim_path_add_file_known(
-    gap: *mut GArray,
-    name: *const u8,
+pub(super) fn add_file_known(
+    found: &mut FoundNames,
+    name: &CStr,
     expand: i32,
     platform: u32,
     dir: bool,
 ) {
-    // SAFETY: Caller guarantees `gap` and `name` are valid and `dir` matches `os_isdir(name)`.
-    unsafe {
-        if expand & (if dir { EW_DIR } else { EW_FILE }) == 0 {
-            return;
+    if expand & (if dir { EW_DIR } else { EW_FILE }) == 0
+        || (!dir && expand & EW_EXEC != 0 && !os_can_exe(name, expand & EW_SHELLCMD == 0))
+    {
+        return;
+    }
+    let bytes = name.to_bytes();
+    let add_separator = dir
+        && expand & EW_ADDSLASH != 0
+        && bytes
+            .last()
+            .is_some_and(|&b| !separator(i32::from(b as c_char), platform, false));
+    found.push_with(|text| {
+        text.extend_from_slice(bytes);
+        if add_separator {
+            text.push(PATHSEP_BYTE);
         }
-        if !dir
-            && expand & EW_EXEC != 0
-            && !os_can_exe(name, ptr::null_mut(), expand & EW_SHELLCMD == 0)
-        {
-            return;
-        }
-        let size = length(name);
-        let owned = reovim_xmalloc(
-            size + 1 + usize::from(dir),
-            &raw const reovim_allocation_host,
-        )
-        .cast();
-        ptr::copy_nonoverlapping(name, owned, size + 1);
-        let normal = *PATHSEP_STR as c_char;
-        if dir && expand & EW_ADDSLASH != 0 {
-            reovim_path_add_separator(owned, MAXPATHL, platform, normal);
-        }
-        grow(&raw const reovim_array_host, gap, 1);
-        *(*gap).data.cast::<*mut u8>().add((*gap).len as usize) = owned;
-        (*gap).len += 1;
+    });
+}
+
+/// Whether there is a file `name`: with `EW_ALLLINKS` a link to nothing is one too.
+pub(super) fn file_exists(name: &CStr, expand: i32) -> bool {
+    if expand & EW_ALLLINKS != 0 {
+        path_link_exists(name)
+    } else {
+        os_path_exists(name)
     }
 }
 
-pub unsafe extern "C" fn reovim_path_add_file(
-    gap: *mut GArray,
-    name: *const u8,
+/// Adds the file `name` when it exists and is of a kind that `expand` asks for.
+pub(super) fn add_file(found: &mut FoundNames, name: &CStr, expand: i32, platform: u32) {
+    if expand & EW_NOTFOUND != 0 || file_exists(name, expand) {
+        add_file_known(found, name, expand, platform, os_isdir(name));
+    }
+}
+
+/// What the command or, after a `=`, the expression in the backticks of `pattern` gives.
+fn backtick_output(pattern: &[u8], expand: i32) -> Option<Vec<u8>> {
+    let command = pattern.get(1..pattern.len().checked_sub(1)?)?;
+    if let Some(expression) = command.strip_prefix(b"=") {
+        let expression = CString::new(expression).ok()?;
+        return crate::upcalls::reovim_upcall_l4e_e_eval_to_string(&expression, true, false)
+            .map(|text| text.to_bytes().to_vec());
+    }
+    let flags = if expand & EW_SILENT != 0 {
+        K_SHELL_OPT_SILENT
+    } else {
+        0
+    };
+    get_cmd_output(&CString::new(command).ok()?, flags)
+}
+
+/// Adds the files that the lines name which the backticks of `pattern` give. Returns the number of
+/// lines, or `None` when there is no output.
+pub(super) fn expand_backtick(
+    found: &mut FoundNames,
+    pattern: &[u8],
     expand: i32,
     platform: u32,
-) {
-    unsafe {
-        if expand & EW_NOTFOUND == 0 {
-            let exists = if expand & EW_ALLLINKS != 0 {
-                path_link_exists(name)
-            } else {
-                os_path_exists(name)
-            };
-            if !exists {
-                return;
+) -> Option<usize> {
+    let output = backtick_output(pattern, expand)?;
+    let mut count = 0;
+    let mut name = Vec::new();
+    for line in output.split(|&b| matches!(b, b'\r' | b'\n')) {
+        let blanks = line.iter().take_while(|&&b| matches!(b, b' ' | b'\t'));
+        let line = &line[blanks.count()..];
+        if !line.is_empty() {
+            name.clear();
+            name.extend_from_slice(line);
+            name.push(0);
+            if let Ok(name) = CStr::from_bytes_until_nul(&name) {
+                add_file(found, name, expand, platform);
             }
+            count += 1;
         }
-        let dir = os_isdir(name);
-        reovim_path_add_file_known(gap, name, expand, platform, dir);
     }
-}
-
-pub unsafe extern "C" fn reovim_path_free_wild(
-    count: i32,
-    files: *mut *mut u8,
-    allocation: *const AllocationHost,
-) {
-    unsafe {
-        if count <= 0 || files.is_null() {
-            return;
-        }
-        for i in (0..count as usize).rev() {
-            reovim_xfree((*files.add(i)).cast(), allocation);
-        }
-        reovim_xfree(files.cast(), allocation);
-    }
-}
-
-pub unsafe extern "C-unwind" fn reovim_path_expand_backtick(
-    gap: *mut GArray,
-    pattern: *const u8,
-    expand: i32,
-    platform: u32,
-) -> i32 {
-    unsafe {
-        let alloc = &raw const reovim_allocation_host;
-        let cmd = reovim_xmemdupz(pattern.add(1).cast(), length(pattern) - 2, alloc).cast::<u8>();
-        let output = if *cmd == b'=' {
-            eval_to_string(cmd.add(1), true, false)
-        } else {
-            let flags = if expand & EW_SILENT != 0 {
-                K_SHELL_OPT_SILENT
-            } else {
-                0
-            };
-            get_cmd_output(cmd, ptr::null_mut(), flags, ptr::null_mut())
-        };
-        reovim_xfree(cmd.cast(), alloc);
-        if output.is_null() {
-            return -1;
-        }
-        let mut count = 0;
-        let mut p = output;
-        while *p != 0 {
-            let start = reovim_text_skipwhite(p);
-            p = start;
-            while !matches!(*p, 0 | b'\r' | b'\n') {
-                p = p.add(1);
-            }
-            if p > start {
-                let saved = *p;
-                *p = 0;
-                reovim_path_add_file(gap, start, expand, platform);
-                *p = saved;
-                count += 1;
-            }
-            while matches!(*p, b'\r' | b'\n') {
-                p = p.add(1);
-            }
-        }
-        reovim_xfree(output.cast(), alloc);
-        count
-    }
+    Some(count)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backtick_quoted_checks_delimiters_and_length() {
+        assert!(!is_backtick_quoted(b""));
+        assert!(!is_backtick_quoted(b"`"));
+        assert!(is_backtick_quoted(b"``"));
+        assert!(is_backtick_quoted(b"`ls`"));
+        assert!(!is_backtick_quoted(b"`ls"));
+    }
+
     #[test]
     fn slash_adjust_respects_quoted_commands_and_urls() {
-        for (input, expected) in [
-            ("a/b\\c", "a\\b\\c"),
-            ("file:/dir/a", "file:/dir/a"),
-            ("`a/b`", "`a/b`"),
-            ("`a/b", "`a\\b"),
-            ("a/́/b", "a\\́\\b"),
+        for (input, has_url, expected) in [
+            ("a/b\\c", false, "a\\b\\c"),
+            ("file:/dir/a", true, "file:/dir/a"),
+            ("`a/b`", false, "`a/b`"),
+            ("`a/b", false, "`a\\b"),
+            ("a/́/b", false, "a\\́\\b"),
         ] {
             let mut buf = input.as_bytes().to_vec();
-            buf.push(0);
-            unsafe {
-                reovim_path_adjust_slashes(buf.as_mut_ptr(), b'\\' as c_char, b'/' as c_char);
-            }
-            assert_eq!(&buf[..buf.len() - 1], expected.as_bytes());
+            adjust_slashes_bytes(&mut buf, b'\\', b'/', has_url);
+            assert_eq!(buf, expected.as_bytes());
         }
     }
 }

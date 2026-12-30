@@ -469,19 +469,6 @@ function Client.create(config)
     notification = function(...)
       self:_notification(...)
     end,
-    _on_parsed_publish_diagnostics = function(uri, job_id, count)
-      if self:is_stopped() then
-        return true
-      end
-      if
-        self.handlers['textDocument/publishDiagnostics'] ~= nil
-        or lsp.handlers['textDocument/publishDiagnostics'] ~= lsp.handlers._orig_publish_diagnostics
-        or lsp.diagnostic.on_publish_diagnostics ~= lsp.diagnostic._orig_on_publish_diagnostics
-      then
-        return false
-      end
-      return vim.lsp.diagnostic._on_parsed_publish_diagnostics(uri, self.id, job_id, count)
-    end,
     server_request = function(...)
       return self:_server_request(...)
     end,

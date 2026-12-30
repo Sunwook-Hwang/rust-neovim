@@ -1,1056 +1,884 @@
 //! Window/tab API contracts compose canonical window and cursor owners.
 #![allow(clippy::too_many_arguments)]
 use super::helpers;
+use super::{helpers::OwnedError, variables::Scope};
+use crate::event_args::{Arg, leading};
+use crate::script::{Call, Keep};
 use crate::{
     allocation::Arena,
     command::editing,
     cursor,
     decoration::{
-        ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
-        ApiPair as Pair, ApiString as String,
+        ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
+        ApiString as String,
     },
     screen, upcalls as executor,
     value::{
         mbyte::Position,
-        window::{self, WindowHost},
+        window::{self},
     },
 };
+use reovim_base::arena::TabpageId;
 const WINDOW_KIND: i32 = 9;
 use core::{
     ffi::{CStr, c_void},
     mem, ptr,
 };
-#[repr(C)]
-pub struct HeightOptions {
-    pub present: u64,
-    pub start_row: i64,
-    pub end_row: i64,
-    pub start_vcol: i64,
-    pub end_vcol: i64,
-    pub max_height: i64,
+pub use reovim_state::script::keyset::KeyDict_win_text_height as HeightOptions;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ValidatedHeightRange {
+    start_vcol: i64,
+    end_vcol: i64,
+    max_height: i64,
 }
-#[repr(C)]
-pub struct TabOptions {
-    pub present: u64,
-    pub after: i64,
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeightOptionError {
+    LineOutOfBounds,
+    StartHigherThanEnd,
+    StartVcolWithoutStartRow,
+    StartVcolOutOfRange,
+    EndVcolWithoutEndRow,
+    EndVcolOutOfRange,
+    MaxHeightOutOfRange,
+    StartVcolHigherThanEndVcol,
 }
-unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
-    unsafe { p.byte_add(o).cast() }
-}
-unsafe fn read<T: Copy>(p: *mut c_void, o: usize) -> T {
-    unsafe { field::<T>(p, o).read() }
-}
-unsafe fn win(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe {
-        helpers::reovim_api_find_window_by_handle(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            id,
-            e,
-        )
+
+impl HeightOptionError {
+    fn emit(self, e: &mut Error) {
+        match self {
+            Self::LineOutOfBounds => invalid(e, b"Line index out of bounds"),
+            Self::StartHigherThanEnd => invalid(e, b"'start_row' is higher than 'end_row'"),
+            Self::StartVcolWithoutStartRow => {
+                invalid(e, b"'start_vcol' specified without 'start_row'")
+            }
+            Self::StartVcolOutOfRange => range(e, c"start_vcol"),
+            Self::EndVcolWithoutEndRow => invalid(e, b"'end_vcol' specified without 'end_row'"),
+            Self::EndVcolOutOfRange => range(e, c"end_vcol"),
+            Self::MaxHeightOutOfRange => range(e, c"max_height"),
+            Self::StartVcolHigherThanEndVcol => {
+                invalid(e, b"'start_vcol' is higher than 'end_vcol'")
+            }
+        }
     }
 }
+
+fn validate_height_options(
+    opts: &HeightOptions,
+    start: i32,
+    end: i32,
+    oob: bool,
+    max_col: i64,
+) -> Result<ValidatedHeightRange, HeightOptionError> {
+    if oob {
+        return Err(HeightOptionError::LineOutOfBounds);
+    }
+    if start > end {
+        return Err(HeightOptionError::StartHigherThanEnd);
+    }
+    let start_vcol = if opts.has(win_text_height::BIT_START_VCOL) {
+        if !opts.has(win_text_height::BIT_START_ROW) {
+            return Err(HeightOptionError::StartVcolWithoutStartRow);
+        }
+        if opts.start_vcol < 0 || opts.start_vcol > max_col {
+            return Err(HeightOptionError::StartVcolOutOfRange);
+        }
+        opts.start_vcol
+    } else {
+        -1
+    };
+    let end_vcol = if opts.has(win_text_height::BIT_END_VCOL) {
+        if !opts.has(win_text_height::BIT_END_ROW) {
+            return Err(HeightOptionError::EndVcolWithoutEndRow);
+        }
+        if opts.end_vcol < 0 || opts.end_vcol > max_col {
+            return Err(HeightOptionError::EndVcolOutOfRange);
+        }
+        opts.end_vcol
+    } else {
+        -1
+    };
+    let max_height = if opts.has(win_text_height::BIT_MAX_HEIGHT) {
+        if opts.max_height <= 0 {
+            return Err(HeightOptionError::MaxHeightOutOfRange);
+        }
+        opts.max_height
+    } else {
+        i64::MAX
+    };
+    if start == end && start_vcol >= 0 && end_vcol >= 0 && start_vcol > end_vcol {
+        return Err(HeightOptionError::StartVcolHigherThanEndVcol);
+    }
+    Ok(ValidatedHeightRange {
+        start_vcol,
+        end_vcol,
+        max_height,
+    })
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CursorPosError {
+    InvalidShape,
+    LineOutOfRange,
+    ColOutOfRange,
+}
+
+impl CursorPosError {
+    fn emit(self, e: &mut Error) {
+        match self {
+            Self::InvalidShape => helpers::expect_cstr_bytes(e, c"pos", b"[row, col] array", None),
+            Self::LineOutOfRange => range(e, c"cursor line"),
+            Self::ColOutOfRange => range(e, c"cursor column"),
+        }
+    }
+}
+
+fn validate_cursor_pos(
+    coords: Option<(i64, i64)>,
+    max_line: i64,
+    max_col: i64,
+) -> Result<(i32, i32), CursorPosError> {
+    let Some((row, col)) = coords else {
+        return Err(CursorPosError::InvalidShape);
+    };
+    if row <= 0 || row > max_line {
+        return Err(CursorPosError::LineOutOfRange);
+    }
+    if col < 0 || col > max_col {
+        return Err(CursorPosError::ColOutOfRange);
+    }
+    Ok((row as i32, col as i32))
+}
+
+use super::keydict_masks::{tabpage_config, win_text_height};
+pub use reovim_state::script::keyset::KeyDict_tabpage_config as TabOptions;
+
+fn after_index(options: &TabOptions) -> i32 {
+    if options.has(tabpage_config::BIT_AFTER) {
+        options.after as i32
+    } else {
+        -1
+    }
+}
+
+/// Unwind-safe RAII guard balancing `autocmd_no_enter`/`autocmd_no_leave` increments.
+pub(super) struct AutocmdBlockGuard {
+    active: bool,
+}
+
+impl AutocmdBlockGuard {
+    pub(super) fn enter(active: bool) -> Self {
+        if active {
+            reovim_base::editor_globals::add_autocmd_no_enter(1);
+            reovim_base::editor_globals::add_autocmd_no_leave(1);
+        }
+        Self { active }
+    }
+}
+
+impl Drop for AutocmdBlockGuard {
+    fn drop(&mut self) {
+        if self.active {
+            reovim_base::editor_globals::add_autocmd_no_enter(-1);
+            reovim_base::editor_globals::add_autocmd_no_leave(-1);
+        }
+    }
+}
+use super::helpers::{
+    set_exception as error, set_out_of_range as range, set_validation as invalid,
+};
+use reovim_state::typed_refs::{
+    BufferRef, LiveBuffer, LiveWindow, LiveWindowMut, WindowRef, win as win_fields,
+};
+
+fn find_window_live_mut<'a>(id: i32, err: &mut Error) -> Option<LiveWindowMut<'a>> {
+    let w = helpers::find_window_live(id, err)?;
+    LiveWindowMut::from_raw(w.as_ptr())
+}
+
+fn tabpage_has_win_live(tab: TabpageId, target: WindowRef) -> bool {
+    tab.is_listed() && tab.windows().any(|win| win.raw() == target)
+}
+
+fn with_try<R>(e: &mut Error, f: impl FnOnce() -> R) -> R {
+    let saved = helpers::try_enter();
+    let result = f();
+    helpers::try_leave(saved, e);
+    result
+}
+
+fn window_object(handle: i32) -> Object {
+    Object {
+        kind: WINDOW_KIND,
+        data: crate::decoration::ApiData {
+            integer: i64::from(handle),
+        },
+    }
+}
+
+fn emit_cmdwin_error(e: &mut Error) {
+    error(e, reovim_base::errors::E_CMDWIN.to_bytes());
+}
+
+fn win_set_buf_live(win: LiveWindow<'_>, buf: LiveBuffer<'_>, e: &mut Error) {
+    window::win_set_buf(Some(win), Some(buf), e);
+}
+
+fn redraw_window_later(win: &mut LiveWindowMut<'_>, kind: i32) {
+    screen::redraw_live_later(win, kind);
+}
+
+fn is_cmdwin_restricted(
+    win: WindowRef,
+    buf: BufferRef,
+    cmdwin: Option<WindowRef>,
+    cmdwin_old: Option<WindowRef>,
+    cmdwin_buf: Option<BufferRef>,
+) -> bool {
+    Some(win) == cmdwin || Some(win) == cmdwin_old || Some(buf) == cmdwin_buf
+}
+
+fn should_block_open_tab(cmdwin_type: i32, enter: bool, is_cmdwin_buf: bool) -> bool {
+    (cmdwin_type != 0 && enter) || is_cmdwin_buf
+}
+
+fn resolve_hl_ns(ns: i64) -> Option<i32> {
+    (ns >= -1).then_some(ns as i32)
+}
+
+struct SwitchWinGuard {
+    saved: window::SwitchWin,
+}
+
+impl SwitchWinGuard {
+    fn enter(win: LiveWindow<'_>) -> Self {
+        let mut saved = window::SwitchWin::default();
+        window::switch_win(&mut saved, Some(win.raw()), None, true);
+        Self { saved }
+    }
+}
+
+impl Drop for SwitchWinGuard {
+    fn drop(&mut self) {
+        window::restore_win(&mut self.saved, true);
+    }
+}
+
 /// Re-evaluate expression fold levels without resetting manually opened folds.
 pub fn update_folds(id: i32, last: i32) {
-    let mut err = Error {
-        kind: -1,
-        message: ptr::null_mut(),
+    let mut err = OwnedError::default();
+    if let Some(w) = helpers::find_window_live(id, err.slot()) {
+        reovim_features::reovim_upcall_feat_fold_update(w, 1, last);
+    }
+}
+
+use super::helpers::integer as number;
+fn get_buf(id: i32, e: &mut Error) -> i32 {
+    helpers::find_window_live(id, e)
+        .and_then(LiveWindow::buffer)
+        .map_or(0, LiveBuffer::number)
+}
+
+fn set_buf(id: i32, bid: i32, e: &mut Error) {
+    let p = helpers::find_window_live(id, e);
+    let b = helpers::find_buffer_live(bid, e);
+    let (Some(p), Some(b)) = (p, b) else {
+        return;
     };
-    // SAFETY: Called on the editor main thread, with window lookup before fold evaluation.
-    unsafe {
-        let window = win(id, &raw mut err);
-        if !window.is_null() {
-            reovim_features::reovim_upcall_feat_fold_update(window, 1, last);
-        }
-        helpers::reovim_api_api_clear_error(
-            &raw const helpers::reovim_api_helpers_host,
-            &raw mut err,
-        );
+    let cmdwin = WindowRef::from_raw(window::host::command_win_ptr());
+    let cmdwin_old = WindowRef::from_raw(window::host::cmdwin_old_win_ptr());
+    let cmdwin_buf = BufferRef::from_raw(window::host::cmdwin_buffer_ptr());
+    if is_cmdwin_restricted(p.raw(), b.raw(), cmdwin, cmdwin_old, cmdwin_buf) {
+        emit_cmdwin_error(e);
+        return;
     }
+    win_set_buf_live(p, b, e);
 }
-
-unsafe fn tab(id: i32, e: *mut Error) -> *mut c_void {
-    unsafe {
-        helpers::reovim_api_find_tab_by_handle(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            id,
-            e,
-        )
-    }
-}
-unsafe fn error(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(&crate::api::helpers::reovim_api_helpers_host, e, 0, text) }
-}
-unsafe fn invalid(e: *mut Error, text: &[u8]) {
-    unsafe { helpers::set_error(&crate::api::helpers::reovim_api_helpers_host, e, 1, text) }
-}
-unsafe fn range(e: *mut Error, name: &CStr) {
-    unsafe {
-        helpers::reovim_api_api_err_invalid(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            e,
-            name.as_ptr().cast(),
-            c"out of range".as_ptr().cast(),
-            0,
-            false,
-        )
-    }
-}
-fn number(n: i64) -> Object {
-    Object {
-        kind: 2,
-        data: ApiData { integer: n },
-    }
-}
-unsafe fn pair(a: *mut Arena, x: i64, y: i64) -> Array {
-    unsafe {
-        let mut r = helpers::reovim_api_arena_array(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            a,
-            2,
-        );
-        r.items.write(number(x));
-        r.items.add(1).write(number(y));
-        r.size = 2;
-        r
-    }
-}
-unsafe fn get_buf(id: i32, e: *mut Error) -> i32 {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            0
-        } else {
-            read(
-                read(p, crate::value::window::WIN_BUFFER),
-                crate::value::window::BUF_NUMBER,
-            )
-        }
-    }
-}
-
-unsafe fn set_buf(id: i32, bid: i32, e: *mut Error) {
-    unsafe {
-        let p = win(id, e);
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            bid,
-            e,
-        );
-        if p.is_null() || b.is_null() {
-            return;
-        }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if p == *w.command_win() || p == *w.cmdwin_old_win() || b == *w.cmdwin_buffer() {
-            error(
-                e,
-                helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
-            );
-            return;
-        }
-        window::reovim_win_set_buf(
-            p,
-            b,
-            e.cast(),
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-    }
-}
-unsafe fn get_cursor(id: i32, a: *mut Arena, e: *mut Error) -> Array {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            helpers::empty_array()
-        } else {
-            let pos = read::<Position>(
-                p,
-                (*(&raw const reovim_window_host).cast::<WindowHost>()).win_cursor(),
-            );
-            pair(a, pos.line as i64, pos.col as i64)
-        }
-    }
+fn get_cursor(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return helpers::empty_array();
+    };
+    let pos = w.read(win_fields::CURSOR);
+    helpers::arena_array_of(a, &[number(pos.line as i64), number(pos.col as i64)])
 }
 /// `nvim_win_get_cursor` for Rust callers: (1-based line, byte column).
 #[cfg(not(test))]
 pub(crate) fn cursor(id: i32) -> Result<(i64, i64), std::string::String> {
-    let mut e = Error {
-        kind: -1,
-        message: ptr::null_mut(),
+    let mut err = OwnedError::default();
+    let Some(w) = helpers::find_window_live(id, err.slot()) else {
+        return Err(err.take_message("Invalid window id"));
     };
-    // SAFETY: main-thread lookup; `e` is local and cleared below.
-    unsafe {
-        let p = win(id, &mut e);
-        if p.is_null() {
-            let message = if e.message.is_null() {
-                std::string::String::from("Invalid window id")
-            } else {
-                core::ffi::CStr::from_ptr(e.message.cast())
-                    .to_string_lossy()
-                    .into_owned()
-            };
-            helpers::reovim_api_api_clear_error(
-                &raw const helpers::reovim_api_helpers_host,
-                &mut e,
-            );
-            return Err(message);
-        }
-        let pos = read::<Position>(
-            p,
-            (*(&raw const reovim_window_host).cast::<WindowHost>()).win_cursor(),
-        );
-        Ok((pos.line as i64, pos.col as i64))
-    }
+    let pos = w.read(win_fields::CURSOR);
+    Ok((pos.line as i64, pos.col as i64))
 }
-unsafe fn set_cursor(id: i32, pos: Array, e: *mut Error) {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
+fn set_cursor(id: i32, coords: Option<(i64, i64)>, e: &mut Error) {
+    let Some(mut w) = find_window_live_mut(id, e) else {
+        return;
+    };
+    let max_line = w.as_ref().buffer().map_or(0, LiveBuffer::line_count) as i64;
+    let max_col = helpers::helpers_hf::max_column();
+    let (row, col) = match validate_cursor_pos(coords, max_line, max_col) {
+        Ok(coords) => coords,
+        Err(err) => {
+            err.emit(e);
             return;
         }
-        if pos.size != 2 || (*pos.items).kind != 2 || (*pos.items.add(1)).kind != 2 {
-            helpers::expected(
-                &crate::api::helpers::reovim_api_helpers_host,
-                e,
-                c"pos".as_ptr().cast(),
-                c"[row, col] array".as_ptr().cast(),
-                ptr::null(),
-            );
-            return;
-        }
-        let row = (*pos.items).data.integer;
-        let col = (*pos.items.add(1)).data.integer;
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if row <= 0
-            || row
-                > read::<i32>(
-                    read(p, crate::value::window::WIN_BUFFER),
-                    crate::value::window::BUF_LINES,
-                ) as i64
-        {
-            range(e, c"cursor line");
-            return;
-        }
-        if col < 0 || col > crate::api::helpers::helpers_hf::max_column() {
-            range(e, c"cursor column");
-            return;
-        }
-        *field::<Position>(p, w.win_cursor()) = Position {
-            line: row as i32,
-            col: col as i32,
+    };
+    w.write(
+        win_fields::CURSOR,
+        Position {
+            line: row,
+            col,
             extra: 0,
-        };
-        let viewport = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        cursor::reovim_check_cursor_col(p, crate::cursor::hosts::cursor());
-        *field::<bool>(p, crate::value::window::WIN_SET_CURSWANT) = true;
-        let mut saved = mem::zeroed();
-        window::reovim_switch_win(
-            &mut saved,
-            p,
-            ptr::null_mut(),
-            true,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        cursor::viewport::scroll::reovim_update_topline(
-            *w.current_win(),
-            crate::cursor::hosts::scroll(),
-        );
-        cursor::viewport::reovim_validate_cursor(*w.current_win(), viewport);
-        window::reovim_restore_win(
-            &mut saved,
-            true,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        screen::reovim_redraw_later(p, 10i32);
-        *field::<bool>(p, crate::value::window::WIN_REDR_STATUS) = true;
+        },
+    );
+    cursor::check_cursor_col(w.as_ref());
+    w.write(win_fields::SET_CURSWANT, 1);
+    {
+        let _switch_guard = SwitchWinGuard::enter(w.as_ref());
+        cursor::viewport::scroll::update_topline(window::host::curwin());
+        cursor::viewport::validate_cursor_win(window::host::curwin());
+    }
+    redraw_window_later(&mut w, 10);
+    w.set_redr_status(true);
+}
+fn dimension<const HEIGHT: bool>(id: i32, e: &mut Error) -> i64 {
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return 0;
+    };
+    if HEIGHT {
+        w.height() as i64
+    } else {
+        w.width() as i64
     }
 }
-unsafe fn dimension<const HEIGHT: bool>(id: i32, e: *mut Error) -> i64 {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            0
-        } else {
-            read::<i32>(
-                p,
-                if HEIGHT {
-                    crate::value::window::WIN_HEIGHT
-                } else {
-                    crate::value::window::WIN_WIDTH
-                },
-            ) as i64
-        }
+fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: &mut Error) {
+    let window = find_window_live_mut(id, e);
+    if window.is_none() {
+        return;
     }
-}
-unsafe fn set_dimension<const HEIGHT: bool>(id: i32, n: i64, e: *mut Error) {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            return;
-        }
-        let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
+    with_try(e, || {
         if HEIGHT {
-            window::reovim_win_setheight_win(
-                n as i32,
-                p,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
+            window::win_setheight_win(n as i32, window);
         } else {
-            window::reovim_win_setwidth_win(
-                n as i32,
-                p,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
+            window::win_setwidth_win(n as i32, window);
         }
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
+    });
+}
+fn get_height(id: i32, e: &mut Error) -> i64 {
+    dimension::<true>(id, e)
+}
+fn get_width(id: i32, e: &mut Error) -> i64 {
+    dimension::<false>(id, e)
+}
+fn set_height(id: i32, n: i64, e: &mut Error) {
+    set_dimension::<true>(id, n, e)
+}
+fn set_width(id: i32, n: i64, e: &mut Error) {
+    set_dimension::<false>(id, n, e)
+}
+fn scope<const TAB: bool>(id: i32) -> Scope {
+    if TAB {
+        Scope::Tabpage(id)
+    } else {
+        Scope::Window(id)
     }
 }
-unsafe fn get_height(id: i32, e: *mut Error) -> i64 {
-    unsafe { dimension::<true>(id, e) }
+fn get_var<const TAB: bool>(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
+    scope::<TAB>(id).get(&n, a, e)
 }
-unsafe fn get_width(id: i32, e: *mut Error) -> i64 {
-    unsafe { dimension::<false>(id, e) }
-}
-unsafe fn set_height(id: i32, n: i64, e: *mut Error) {
-    unsafe { set_dimension::<true>(id, n, e) }
-}
-unsafe fn set_width(id: i32, n: i64, e: *mut Error) {
-    unsafe { set_dimension::<false>(id, n, e) }
-}
-unsafe fn vars<const TAB: bool>(id: i32, e: *mut Error) -> *mut crate::value::Dict {
-    unsafe {
-        let p = if TAB { tab(id, e) } else { win(id, e) };
-        if p.is_null() {
-            ptr::null_mut()
-        } else {
-            read(
-                p,
-                if TAB {
-                    crate::value::window::TAB_VARS
-                } else {
-                    crate::value::window::WIN_VARS
-                },
-            )
-        }
-    }
-}
-unsafe fn get_var<const TAB: bool>(id: i32, n: String, a: *mut Arena, e: *mut Error) -> Object {
-    unsafe {
-        let d = vars::<TAB>(id, e);
-        if d.is_null() {
-            helpers::nil()
-        } else {
-            helpers::reovim_api_dict_get_value(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                d,
-                n,
-                a,
-                e,
-            )
-        }
-    }
-}
-unsafe fn set_var<const TAB: bool, const DELETE: bool>(
-    id: i32,
-    n: String,
-    v: Object,
-    e: *mut Error,
-) {
-    unsafe {
-        let d = vars::<TAB>(id, e);
-        if !d.is_null() {
-            helpers::reovim_api_dict_set_var(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                d,
-                n,
-                v,
-                DELETE,
-                false,
-                ptr::null_mut(),
-                e,
-            );
-        }
+fn set_var<const TAB: bool, const DELETE: bool>(id: i32, n: String, v: Object, e: &mut Error) {
+    let Some(variables) = scope::<TAB>(id).variables(e) else {
+        return;
+    };
+    if DELETE {
+        variables.remove(&n, false, None, e);
+    } else {
+        variables.set(&n, v, false, None, e);
     }
 }
 /// Non-erroring window variable lookup (zero allocations on miss).
-///
-/// # Safety
-/// Runs on the main editor thread; `n` is a live `ApiString` and `a` is caller-owned.
-pub unsafe fn try_win_get_var(id: i32, n: String, a: *mut Arena) -> Option<Object> {
-    unsafe {
-        let mut err = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let d = vars::<false>(id, &mut err);
-        if d.is_null() {
-            if err.kind != -1 {
-                helpers::api_clear_error(&mut err);
-            }
-            return None;
+pub fn try_win_get_var(id: i32, n: String, a: Option<&mut Arena>) -> Option<Object> {
+    let mut err = OwnedError::default();
+    Scope::Window(id).variables(err.slot())?.get(&n, a)
+}
+
+fn win_get_var(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
+    get_var::<false>(id, n, a, e)
+}
+fn win_set_var(id: i32, n: String, v: Object, e: &mut Error) {
+    set_var::<false, false>(id, n, v, e)
+}
+fn win_del_var(id: i32, n: String, e: &mut Error) {
+    set_var::<false, true>(id, n, helpers::nil(), e)
+}
+fn get_position(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return helpers::empty_array();
+    };
+    helpers::arena_array_of(a, &[number(w.row() as i64), number(w.col() as i64)])
+}
+fn get_tabpage(id: i32, e: &mut Error) -> i32 {
+    helpers::find_window_live(id, e)
+        .and_then(|win| window::win_find_tabpage(win.raw()))
+        .map_or(0, TabpageId::handle)
+}
+fn resolve_window_number(
+    windows: impl IntoIterator<Item = (WindowRef, bool)>,
+    target: WindowRef,
+) -> Option<i64> {
+    let mut winnr = 1i64;
+    for (win, visible) in windows {
+        if win == target {
+            return Some(if visible { winnr } else { 0 });
         }
-        helpers::try_dict_get_value(d, n, a)
+        winnr += i64::from(visible);
+    }
+    None
+}
+
+fn window_number_in_tab(target: WindowRef) -> i64 {
+    TabpageId::all()
+        .find_map(|tp| {
+            resolve_window_number(
+                tp.windows()
+                    .map(|wp| (wp.raw(), window::win_has_winnr_live(wp, tp))),
+                target,
+            )
+        })
+        .unwrap_or(0)
+}
+
+fn get_number(id: i32, e: &mut Error) -> i64 {
+    helpers::find_window_live(id, e).map_or(0, |w| window_number_in_tab(w.raw()))
+}
+fn valid<const TAB: bool>(id: i32) -> bool {
+    let mut err = OwnedError::default();
+    if TAB {
+        helpers::find_tab_live(id, err.slot()).is_some()
+    } else {
+        helpers::find_window_live(id, err.slot()).is_some()
+    }
+}
+fn is_valid(id: i32) -> bool {
+    valid::<false>(id)
+}
+
+struct CloseTarget<'a> {
+    win: LiveWindow<'a>,
+    tab: Option<TabpageId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CmdwinCloseDecision {
+    Allow,
+    QuitCmdwin,
+    BlockedOldWin,
+}
+
+fn check_cmdwin_close(
+    win: WindowRef,
+    cmdwin_type: i32,
+    cmdwin: Option<WindowRef>,
+    cmdwin_old: Option<WindowRef>,
+) -> CmdwinCloseDecision {
+    if cmdwin_type != 0 {
+        if Some(win) == cmdwin {
+            return CmdwinCloseDecision::QuitCmdwin;
+        }
+        if Some(win) == cmdwin_old {
+            return CmdwinCloseDecision::BlockedOldWin;
+        }
+    }
+    CmdwinCloseDecision::Allow
+}
+
+fn can_close_in_cmdwin_live(win: LiveWindow<'_>, e: &mut Error) -> bool {
+    let cmdwin = WindowRef::from_raw(window::host::command_win_ptr());
+    let cmdwin_old = WindowRef::from_raw(window::host::cmdwin_old_win_ptr());
+    match check_cmdwin_close(
+        win.raw(),
+        reovim_base::editor_globals::cmdwin_type(),
+        cmdwin,
+        cmdwin_old,
+    ) {
+        CmdwinCloseDecision::Allow => true,
+        CmdwinCloseDecision::QuitCmdwin => {
+            reovim_base::editor_globals::set_cmdwin_result(window::CTRL_C);
+            false
+        }
+        CmdwinCloseDecision::BlockedOldWin => {
+            if e.kind == -1 {
+                emit_cmdwin_error(e);
+            }
+            false
+        }
     }
 }
 
-unsafe fn win_get_var(id: i32, n: String, a: *mut Arena, e: *mut Error) -> Object {
-    unsafe { get_var::<false>(id, n, a, e) }
+fn prepare_window_close<'a>(id: i32, e: &mut Error) -> Option<CloseTarget<'a>> {
+    let win = helpers::find_window_live(id, e)?;
+    if !can_close_in_cmdwin_live(win, e) {
+        return None;
+    }
+    let tab = window::win_find_tabpage(win.raw());
+    Some(CloseTarget { win, tab })
 }
-unsafe fn win_set_var(id: i32, n: String, v: Object, e: *mut Error) {
-    unsafe { set_var::<false, false>(id, n, v, e) }
-}
-unsafe fn win_del_var(id: i32, n: String, e: *mut Error) {
-    unsafe { set_var::<false, true>(id, n, helpers::nil(), e) }
-}
-unsafe fn get_position(id: i32, a: *mut Arena, e: *mut Error) -> Array {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            helpers::empty_array()
+
+fn hide(id: i32, e: &mut Error) {
+    let Some(target) = prepare_window_close(id, e) else {
+        return;
+    };
+    with_try(e, || {
+        if crate::value::window::host::is_window_aucmd(target.win) {
+            crate::message::emsg_cstr(reovim_base::errors::E_AUTOCMD_CLOSE);
+        } else if let Some(tab) = target.tab.and_then(TabpageId::unless_current) {
+            window::frame::win_close_othertab(Some(target.win), 0, Some(tab), false);
         } else {
-            pair(
-                a,
-                read::<i32>(p, crate::value::window::WIN_ROW) as i64,
-                read::<i32>(p, crate::value::window::WIN_COL) as i64,
-            )
+            window::frame::win_close(Some(target.win), false, false);
+        }
+    });
+}
+fn close(id: i32, force: bool, e: &mut Error) {
+    let Some(target) = prepare_window_close(id, e) else {
+        return;
+    };
+    let other_tab = target.tab.and_then(TabpageId::unless_current);
+    with_try(e, || editing::close_window(force, target.win, other_tab));
+}
+
+/// State of one `nvim_win_call`: [`WinCallGuard`] borrows it.
+struct WinCallFrame {
+    context: window::ExecuteContext,
+    /// From the start of the call to its end.
+    saved: Option<helpers::TryState>,
+}
+
+impl WinCallFrame {
+    fn new() -> Self {
+        Self {
+            context: window::ExecuteContext::default(),
+            saved: None,
         }
     }
 }
-unsafe fn get_tabpage(id: i32, e: *mut Error) -> i32 {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            0
-        } else {
-            read(
-                window::reovim_win_find_tabpage(
-                    p,
-                    (&raw const reovim_window_host).cast::<WindowHost>(),
-                ),
-                crate::value::window::TAB_HANDLE,
-            )
-        }
-    }
+
+struct WinCallGuard<'a> {
+    frame: &'a mut WinCallFrame,
+    restored: bool,
 }
-unsafe fn get_number(id: i32, e: *mut Error) -> i64 {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            return 0;
-        }
-        let mut t = 0;
-        let mut n = 0;
-        window::reovim_win_get_tabwin(
-            read(p, crate::value::window::WIN_HANDLE),
-            &mut t,
-            &mut n,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        n as i64
-    }
-}
-unsafe fn valid<const TAB: bool>(id: i32) -> bool {
-    unsafe {
-        let mut e = Error {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        let p = if TAB {
-            tab(id, &mut e)
-        } else {
-            win(id, &mut e)
-        };
-        helpers::reovim_api_api_clear_error(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut e,
-        );
-        !p.is_null()
-    }
-}
-unsafe fn is_valid(id: i32) -> bool {
-    unsafe { valid::<false>(id) }
-}
-unsafe fn hide(id: i32, e: *mut Error) {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null()
-            || !window::reovim_can_close_in_cmdwin(
-                p,
-                e.cast(),
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
-            return;
-        }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let t = window::reovim_win_find_tabpage(
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
-        if crate::value::window::eval_retired::reovim_window_aucmd(p) {
-            crate::command::ex_docmd_retired::filename_native::error(
-                crate::command::ex_docmd_retired::reovim_editing_error_text(3),
-            );
-        } else if t == *w.current_tab() {
-            window::reovim_win_close(
-                p,
-                false,
-                false,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            );
-        } else {
-            window::reovim_win_close_othertab(
-                p,
-                0,
-                t,
-                false,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            );
-        }
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
-    }
-}
-unsafe fn close(id: i32, force: bool, e: *mut Error) {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null()
-            || !window::reovim_can_close_in_cmdwin(
-                p,
-                e.cast(),
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
-            return;
-        }
-        let t = window::reovim_win_find_tabpage(
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
-        editing::reovim_ex_window_close(
-            i32::from(force),
-            p,
-            if t == *(*(&raw const reovim_window_host).cast::<WindowHost>()).current_tab() {
-                ptr::null_mut()
-            } else {
-                t
+
+impl<'a> WinCallGuard<'a> {
+    fn enter(
+        win: LiveWindow<'_>,
+        tab: Option<TabpageId>,
+        frame: &'a mut WinCallFrame,
+    ) -> (Self, bool) {
+        frame.saved = Some(helpers::try_enter());
+        let entered = window::win_execute_before(&mut frame.context, win, tab);
+        (
+            Self {
+                frame,
+                restored: false,
             },
-        );
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
+            entered,
+        )
+    }
+
+    fn restore(&mut self, err: &mut Error) {
+        window::win_execute_after(&mut self.frame.context);
+        if let Some(saved) = self.frame.saved.take() {
+            helpers::try_leave(saved, err);
+        }
+    }
+
+    fn finish(mut self, err: &mut Error) {
+        self.restored = true;
+        self.restore(err);
     }
 }
-unsafe fn call(id: i32, fun: i32, e: *mut Error, scratch: *mut c_void) -> Object {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            return helpers::nil();
+
+impl Drop for WinCallGuard<'_> {
+    fn drop(&mut self) {
+        if !self.restored {
+            let mut ignore_err = OwnedError::default();
+            self.restore(ignore_err.slot());
         }
-        let t = window::reovim_win_find_tabpage(
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
-        let mut result = helpers::nil();
-        if window::reovim_win_execute_before(
-            scratch,
-            p,
-            t,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        ) {
-            result = executor::reovim_lua_call_ref(
-                fun,
-                ptr::null(),
-                helpers::empty_array(),
-                2,
-                ptr::null_mut(),
-                e,
-                crate::host_tables::lua_runtime().cast(),
-            );
-        }
-        window::reovim_win_execute_after(
-            scratch,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
-        result
     }
 }
-unsafe fn set_hl_ns(id: i32, ns: i64, e: *mut Error) {
-    unsafe {
-        let p = win(id, e);
-        if p.is_null() {
-            return;
+
+fn call(id: i32, fun: i32, e: &mut Error) -> Object {
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return helpers::nil();
+    };
+    let tab = window::win_find_tabpage(w.raw());
+    let mut frame = WinCallFrame::new();
+    let (guard, entered) = WinCallGuard::enter(w, tab, &mut frame);
+    let result = if entered {
+        Call::new(&[], Keep::Reference).function_in(fun, None, e)
+    } else {
+        helpers::nil()
+    };
+    guard.finish(e);
+    result
+}
+fn set_hl_ns(id: i32, ns: i64, e: &mut Error) {
+    let Some(mut w) = find_window_live_mut(id, e) else {
+        return;
+    };
+    let Some(ns_val) = resolve_hl_ns(ns) else {
+        helpers::set_invalid_bytes(e, b"namespace", Some(b""), 0, false);
+        return;
+    };
+    w.write(win_fields::HIGHLIGHT_NAMESPACE, ns_val);
+    w.write(win_fields::HIGHLIGHT_UPDATE, 1);
+    redraw_window_later(&mut w, 40);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct TextHeightMetrics {
+    all: i64,
+    fill: i64,
+    end_row: i64,
+    end_vcol: i64,
+}
+
+impl TextHeightMetrics {
+    fn from_raw(all: i64, fill: i64, fill_extra: i64, end_line: i32, end_vcol: i64) -> Self {
+        Self {
+            all: all + fill_extra,
+            fill: fill + fill_extra,
+            end_row: i64::from(end_line) - 1,
+            end_vcol,
         }
-        if ns < -1 {
-            helpers::reovim_api_api_err_invalid(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                e,
-                c"namespace".as_ptr().cast(),
-                c"".as_ptr().cast(),
-                0,
-                false,
-            );
-            return;
-        }
-        *field::<i32>(p, crate::value::window::WIN_NS_HL) = ns as i32;
-        *field::<i32>(p, 100usize) = 1;
-        screen::reovim_redraw_later(p, 40i32);
+    }
+
+    fn to_entries(self) -> [(&'static CStr, Object); 4] {
+        [
+            (c"all", number(self.all)),
+            (c"fill", number(self.fill)),
+            (c"end_row", number(self.end_row)),
+            (c"end_vcol", number(self.end_vcol)),
+        ]
     }
 }
-unsafe fn put(d: *mut Dict, key: &CStr, value: Object) {
-    unsafe {
-        (*d).items.add((*d).size).write(Pair {
-            key: String {
-                data: key.as_ptr().cast_mut().cast(),
-                size: key.to_bytes().len(),
-            },
-            value,
+
+fn text_height(id: i32, o: &HeightOptions, a: Option<&mut Arena>, e: &mut Error) -> Dict {
+    let Some(w) = helpers::find_window_live(id, e) else {
+        return helpers::empty_dict();
+    };
+    let Some(b) = w.buffer() else {
+        return helpers::empty_dict();
+    };
+    let count = b.line_count();
+    let mut start = 1;
+    let mut end = count;
+    let mut oob = false;
+    if o.has(win_text_height::BIT_START_ROW) {
+        start = helpers::normalize(b, o.start_row, false, &mut oob) as i32;
+    }
+    if o.has(win_text_height::BIT_END_ROW) {
+        end = helpers::normalize(b, o.end_row, false, &mut oob) as i32;
+    }
+    let max_col = crate::api::helpers::helpers_hf::max_column();
+    let validated = match validate_height_options(o, start, end, oob, max_col) {
+        Ok(v) => v,
+        Err(err) => {
+            err.emit(e);
+            return helpers::empty_dict();
+        }
+    };
+    let sc = validated.start_vcol;
+    let ec = validated.end_vcol;
+    let max = validated.max_height;
+    let measured = cursor::plines::text_height(w, start, sc, end, ec, max);
+    let fill_extra = if o.has(win_text_height::BIT_END_ROW) {
+        0
+    } else {
+        i64::from(cursor::plines::fill(w, count + 1))
+    };
+    let metrics = TextHeightMetrics::from_raw(
+        measured.height,
+        measured.fill,
+        fill_extra,
+        measured.last_line,
+        measured.last_col,
+    );
+    let pairs = metrics
+        .to_entries()
+        .map(|(key, value)| helpers::pair(key, value));
+    helpers::arena_dict_of(a, 4, &pairs)
+}
+fn list_wins(id: i32, a: Option<&mut Arena>, e: &mut Error) -> Array {
+    let Some(t) = helpers::find_tab_live(id, e) else {
+        return helpers::empty_array();
+    };
+    if !t.is_listed() {
+        return helpers::empty_array();
+    }
+    let items: Vec<Object> = t.windows().map(|w| window_object(w.handle())).collect();
+    helpers::arena_array_of(a, &items)
+}
+fn tab_get_var(id: i32, n: String, a: Option<&mut Arena>, e: &mut Error) -> Object {
+    get_var::<true>(id, n, a, e)
+}
+fn tab_set_var(id: i32, n: String, v: Object, e: &mut Error) {
+    set_var::<true, false>(id, n, v, e)
+}
+fn tab_del_var(id: i32, n: String, e: &mut Error) {
+    set_var::<true, true>(id, n, helpers::nil(), e)
+}
+fn tab_get_win(id: i32, e: &mut Error) -> i32 {
+    let Some(t) = helpers::find_tab_live(id, e) else {
+        return 0;
+    };
+    if !t.is_listed() {
+        return 0;
+    }
+    if reovim_base::live_state::current_tab() == Some(t) {
+        return window::host::curwin_live().map_or(0, LiveWindow::handle);
+    }
+    if let Some(current) = t.current_win()
+        && let Some(found) = t.windows().find(|w| w.raw() == current.raw())
+    {
+        return found.handle();
+    }
+    std::process::abort()
+}
+fn tab_set_win(id: i32, wid: i32, e: &mut Error) {
+    let Some(t) = helpers::find_tab_live(id, e) else {
+        return;
+    };
+    let Some(w) = helpers::find_window_live(wid, e) else {
+        return;
+    };
+    if !tabpage_has_win_live(t, w.raw()) {
+        let message = format!("Window does not belong to tabpage {}", t.handle());
+        error(e, message.as_bytes());
+        return;
+    }
+    if reovim_base::live_state::current_tab() == Some(t) {
+        with_try(e, || {
+            window::win_goto(Some(w));
         });
-        (*d).size += 1
+    } else if t.current_win().is_none_or(|cw| cw.raw() != w.raw()) {
+        t.set_prev_win(t.current_win().and_then(LiveWindow::id));
+        t.set_current_win(w.id());
     }
 }
-unsafe fn text_height(id: i32, opts: *const HeightOptions, a: *mut Arena, e: *mut Error) -> Dict {
-    unsafe {
-        let mut r = helpers::reovim_api_arena_dict(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            a,
-            4,
-        );
-        let p = win(id, e);
-        if p.is_null() {
-            return r;
-        }
-        let _w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let b = read(p, crate::value::window::WIN_BUFFER);
-        let count = read::<i32>(b, crate::value::window::BUF_LINES);
-        let o = &*opts;
-        let has = |i: usize| o.present & [1u64 << 3, 1 << 1, 1 << 5, 1 << 2, 1 << 4][i] != 0;
-        let mut start = 1;
-        let mut end = count;
-        let mut sc = -1;
-        let mut ec = -1;
-        let mut oob = false;
-        if has(0) {
-            start = helpers::reovim_api_normalize_index(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                b,
-                o.start_row,
-                false,
-                &mut oob,
-            ) as i32;
-        }
-        if has(1) {
-            end = helpers::reovim_api_normalize_index(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                b,
-                o.end_row,
-                false,
-                &mut oob,
-            ) as i32;
-        }
-        if oob {
-            invalid(e, b"Line index out of bounds");
-            return r;
-        }
-        if start > end {
-            invalid(e, b"'start_row' is higher than 'end_row'");
-            return r;
-        }
-        if has(2) {
-            if !has(0) {
-                invalid(e, b"'start_vcol' specified without 'start_row'");
-                return r;
-            }
-            sc = o.start_vcol;
-            if sc < 0 || sc > crate::api::helpers::helpers_hf::max_column() {
-                range(e, c"start_vcol");
-                return r;
-            }
-        }
-        if has(3) {
-            if !has(1) {
-                invalid(e, b"'end_vcol' specified without 'end_row'");
-                return r;
-            }
-            ec = o.end_vcol;
-            if ec < 0 || ec > crate::api::helpers::helpers_hf::max_column() {
-                range(e, c"end_vcol");
-                return r;
-            }
-        }
-        let max = if has(4) {
-            if o.max_height <= 0 {
-                range(e, c"max_height");
-                return r;
-            }
-            o.max_height
-        } else {
-            i64::MAX
-        };
-        if start == end && sc >= 0 && ec >= 0 && sc > ec {
-            invalid(e, b"'start_vcol' is higher than 'end_vcol'");
-            return r;
-        }
-        let text = crate::cursor::hosts::plines();
-        let mut fill = 0;
-        let mut all = cursor::plines::reovim_win_text_height(
-            p, start, sc, &mut end, &mut ec, &mut fill, max, text,
-        );
-        if !has(1) {
-            let extra = cursor::plines::reovim_win_get_fill(p, count + 1, text) as i64;
-            fill += extra;
-            all += extra;
-        }
-        put(&mut r, c"all", number(all));
-        put(&mut r, c"fill", number(fill));
-        put(&mut r, c"end_row", number(end as i64 - 1));
-        put(&mut r, c"end_vcol", number(ec));
-        r
-    }
+fn tab_number(id: i32, e: &mut Error) -> i64 {
+    helpers::find_tab_live(id, e).map_or(0, |t| window::tabpage_index(Some(t)) as i64)
 }
-unsafe fn first(h: &WindowHost, t: *mut c_void) -> *mut c_void {
-    unsafe {
-        if t == *h.current_tab() {
-            *h.first_win()
-        } else {
-            read(t, crate::value::window::TAB_FIRST)
-        }
-    }
+fn tab_valid(id: i32) -> bool {
+    valid::<true>(id)
 }
-unsafe fn list_wins(id: i32, a: *mut Arena, e: *mut Error) -> Array {
-    unsafe {
-        let t = tab(id, e);
-        if t.is_null()
-            || !window::reovim_valid_tabpage(
-                t,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
-            return helpers::empty_array();
-        }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        let mut p = first(w, t);
-        let mut n = 0;
-        while !p.is_null() {
-            n += 1;
-            p = read(p, crate::value::window::WIN_NEXT)
-        }
-        let mut r = helpers::reovim_api_arena_array(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            a,
-            n,
-        );
-        p = first(w, t);
-        while !p.is_null() {
-            r.items.add(r.size).write(Object {
-                kind: WINDOW_KIND,
-                data: ApiData {
-                    integer: read::<i32>(p, crate::value::window::WIN_HANDLE) as i64,
-                },
-            });
-            r.size += 1;
-            p = read(p, crate::value::window::WIN_NEXT)
-        }
-        r
-    }
-}
-unsafe fn tab_get_var(id: i32, n: String, a: *mut Arena, e: *mut Error) -> Object {
-    unsafe { get_var::<true>(id, n, a, e) }
-}
-unsafe fn tab_set_var(id: i32, n: String, v: Object, e: *mut Error) {
-    unsafe { set_var::<true, false>(id, n, v, e) }
-}
-unsafe fn tab_del_var(id: i32, n: String, e: *mut Error) {
-    unsafe { set_var::<true, true>(id, n, helpers::nil(), e) }
-}
-unsafe fn tab_get_win(id: i32, e: *mut Error) -> i32 {
-    unsafe {
-        let t = tab(id, e);
-        if t.is_null()
-            || !window::reovim_valid_tabpage(
-                t,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            )
-        {
-            return 0;
-        }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if t == *w.current_tab() {
-            return read(*w.current_win(), crate::value::window::WIN_HANDLE);
-        }
-        let current = read::<*mut c_void>(t, crate::value::window::TAB_CURRENT);
-        let mut p = first(w, t);
-        while !p.is_null() {
-            if p == current {
-                return read(p, crate::value::window::WIN_HANDLE);
-            }
-            p = read(p, crate::value::window::WIN_NEXT)
-        }
-        abort()
-    }
-}
-use crate::ffi::libc_ext::abort;
-pub(super) use crate::value::window::eval_retired::REOVIM_WINDOW_HOST as reovim_window_host;
-unsafe fn tab_set_win(id: i32, wid: i32, e: *mut Error) {
-    unsafe {
-        let t = tab(id, e);
-        if t.is_null() {
-            return;
-        }
-        let p = win(wid, e);
-        if p.is_null() {
-            return;
-        }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if !window::reovim_tabpage_win_valid(
-            t,
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        ) {
-            let message = format!(
-                "Window does not belong to tabpage {}",
-                read::<i32>(t, crate::value::window::TAB_HANDLE)
-            );
-            error(e, message.as_bytes());
-            return;
-        }
-        if t == *w.current_tab() {
-            let mut saved = mem::zeroed();
-            helpers::reovim_api_try_enter(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                &mut saved,
-            );
-            window::reovim_win_goto(p, (&raw const reovim_window_host).cast::<WindowHost>());
-            helpers::reovim_api_try_leave(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                &saved,
-                e,
-            );
-        } else if read::<*mut c_void>(t, crate::value::window::TAB_CURRENT) != p {
-            *field::<*mut c_void>(t, crate::value::window::TAB_PREV) =
-                read(t, crate::value::window::TAB_CURRENT);
-            *field::<*mut c_void>(t, crate::value::window::TAB_CURRENT) = p;
-        }
-    }
-}
-unsafe fn tab_number(id: i32, e: *mut Error) -> i64 {
-    unsafe {
-        let t = tab(id, e);
-        if t.is_null() {
-            0
-        } else {
-            window::reovim_tabpage_index(t, (&raw const reovim_window_host).cast::<WindowHost>())
-                as i64
-        }
-    }
-}
-unsafe fn tab_valid(id: i32) -> bool {
-    unsafe { valid::<true>(id) }
-}
-unsafe fn open_tab(bid: i32, enter: bool, opts: *const TabOptions, e: *mut Error) -> i32 {
-    unsafe {
-        let b = helpers::reovim_api_find_buffer_by_handle(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            bid,
-            e,
-        );
-        if b.is_null() {
-            return 0;
-        }
-        let w = &*(&raw const reovim_window_host).cast::<WindowHost>();
-        if (*w.cmdwin_type() != 0 && enter) || b == *w.cmdwin_buffer() {
-            error(
-                e,
-                helpers::bytes((&raw const crate::startup::globals_retired::e_cmdwin).cast()),
-            );
-            return 0;
-        }
-        let after = if (*opts).present & (1u64 << 1) != 0 {
-            (*opts).after as i32
-        } else {
-            -1
-        };
-        let mut p = ptr::null_mut();
-        let mut saved = mem::zeroed();
-        helpers::reovim_api_try_enter(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &mut saved,
-        );
-        let t = window::reovim_win_new_tabpage(
-            after.wrapping_add(1),
-            ptr::null(),
-            enter,
-            &mut p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        helpers::reovim_api_try_leave(
-            (&raw const crate::api::helpers::reovim_api_helpers_host),
-            &saved,
-            e,
-        );
-        if t.is_null() {
-            if (*e).kind == -1 {
-                error(e, b"Failed to create new tabpage")
-            }
-            return 0;
-        }
-        if !window::reovim_valid_tabpage(t, (&raw const reovim_window_host).cast::<WindowHost>()) {
-            helpers::reovim_api_api_clear_error(
-                (&raw const crate::api::helpers::reovim_api_helpers_host),
-                e,
-            );
-            error(e, b"Tabpage was closed immediately");
-            return 0;
-        }
-        if window::reovim_tabpage_win_valid(
-            t,
-            p,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        ) && read::<*mut c_void>(p, crate::value::window::WIN_BUFFER) != b
-        {
-            let block = *w.current_win() != p;
-            if block {
-                *w.buffer_no_enter() += 1;
-                *w.buffer_no_leave() += 1
-            }
-            window::reovim_win_set_buf(
-                p,
-                b,
-                e.cast(),
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            );
-            if block {
-                *w.buffer_no_enter() -= 1;
-                *w.buffer_no_leave() -= 1
-            }
-            if !window::reovim_valid_tabpage(
-                t,
-                (&raw const reovim_window_host).cast::<WindowHost>(),
-            ) {
-                helpers::reovim_api_api_clear_error(
-                    (&raw const crate::api::helpers::reovim_api_helpers_host),
-                    e,
-                );
-                error(e, b"Tabpage was closed immediately");
-                return 0;
-            }
-        }
-        read(t, crate::value::window::TAB_HANDLE)
-    }
-}
-macro_rules! export {
-    ($name:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Actual Native Host and API values must retain their original ownership/ABI.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name(h: *const Host, $($arg: $ty),*) -> $ret {
-            unsafe { $kernel(&*h, $($arg),*) }
-        }
+fn open_tab(bid: i32, enter: bool, opts: &TabOptions, e: &mut Error) -> i32 {
+    let Some(b) = helpers::find_buffer_live(bid, e) else {
+        return 0;
     };
-    (entry $c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's C tabpage API entry point contract (`C-unwind` for LuaJIT/error unwinding).
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C-unwind" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg),*) }
+    let cmdwin_buf = BufferRef::from_raw(window::host::cmdwin_buffer_ptr());
+    if should_block_open_tab(
+        reovim_base::editor_globals::cmdwin_type(),
+        enter,
+        cmdwin_buf.is_some_and(|cb| cb == b.raw()),
+    ) {
+        emit_cmdwin_error(e);
+        return 0;
+    }
+    let after = after_index(opts);
+    let mut p = ptr::null_mut();
+    let t = with_try(e, || {
+        window::win_new_tabpage(after.wrapping_add(1), None, enter, Some(&mut p))
+    });
+    let Some(tref) = t else {
+        if e.kind == -1 {
+            error(e, b"Failed to create new tabpage")
+        }
+        return 0;
+    };
+    let Some(live_tp) = tref.listed_in_place() else {
+        helpers::clear_error(e);
+        error(e, b"Tabpage was closed immediately");
+        return 0;
+    };
+    if let Some(target_win) = WindowRef::from_raw(p)
+        && let Some(live_win) = live_tp.windows().find(|w| w.raw() == target_win)
+        && live_win.buffer().is_none_or(|wb| wb.raw() != b.raw())
+    {
+        let block =
+            crate::value::window::host::curwin_live().is_none_or(|cw| cw.raw() != live_win.raw());
+        {
+            let _autocmd_guard = AutocmdBlockGuard::enter(block);
+            win_set_buf_live(live_win, b, e);
+        }
+    }
+    let Some(live_tp) = live_tp.listed_in_place() else {
+        helpers::clear_error(e);
+        error(e, b"Tabpage was closed immediately");
+        return 0;
+    };
+    live_tp.handle()
+}
+macro_rules! entry_export {
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// Entry point of the retired `api/window.c`.
+        #[unsafe(export_name = $c)]
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            $body
         }
     };
 }
-export!(entry "nvim_tabpage_list_wins", entry_nvim_tabpage_list_wins, list_wins, (tabpage: i32, arena: *mut Arena, err: *mut Error) -> Array);
-export!(entry "nvim_tabpage_get_var", entry_nvim_tabpage_get_var, tab_get_var, (tabpage: i32, name: String, arena: *mut Arena, err: *mut Error) -> Object);
-export!(entry "nvim_tabpage_set_var", entry_nvim_tabpage_set_var, tab_set_var, (tabpage: i32, name: String, value: Object, err: *mut Error) -> ());
-export!(entry "nvim_tabpage_del_var", entry_nvim_tabpage_del_var, tab_del_var, (tabpage: i32, name: String, err: *mut Error) -> ());
-export!(entry "nvim_tabpage_get_win", entry_nvim_tabpage_get_win, tab_get_win, (tabpage: i32, err: *mut Error) -> i32);
-export!(entry "nvim_tabpage_set_win", entry_nvim_tabpage_set_win, tab_set_win, (tabpage: i32, win: i32, err: *mut Error) -> ());
-export!(entry "nvim_tabpage_get_number", entry_nvim_tabpage_get_number, tab_number, (tabpage: i32, err: *mut Error) -> i64);
-export!(entry "nvim_tabpage_is_valid", entry_nvim_tabpage_is_valid, tab_valid, (tabpage: i32) -> bool);
-export!(entry "nvim_open_tabpage", entry_nvim_open_tabpage, open_tab, (buf: i32, enter: bool, config: *const TabOptions, err: *mut Error) -> i32);
+entry_export!("nvim_tabpage_list_wins",entry_nvim_tabpage_list_wins,safe,(tabpage:i32,arena:Option<&mut Arena>,err:&mut Error)->Array,list_wins(tabpage,arena,err));
+entry_export!("nvim_tabpage_get_var",entry_nvim_tabpage_get_var,safe,(tabpage:i32,name:String,arena:Option<&mut Arena>,err:&mut Error)->Object,tab_get_var(tabpage,name,arena,err));
+entry_export!("nvim_tabpage_set_var",entry_nvim_tabpage_set_var,safe,(tabpage:i32,name:String,value:Object,err:&mut Error)->(),tab_set_var(tabpage,name,value,err));
+entry_export!("nvim_tabpage_del_var",entry_nvim_tabpage_del_var,safe,(tabpage:i32,name:String,err:&mut Error)->(),tab_del_var(tabpage,name,err));
+entry_export!("nvim_tabpage_get_win",entry_nvim_tabpage_get_win,safe,(tabpage:i32,err:&mut Error)->i32,tab_get_win(tabpage,err));
+entry_export!("nvim_tabpage_set_win",entry_nvim_tabpage_set_win,safe,(tabpage:i32,win:i32,err:&mut Error)->(),tab_set_win(tabpage,win,err));
+entry_export!("nvim_tabpage_get_number",entry_nvim_tabpage_get_number,safe,(tabpage:i32,err:&mut Error)->i64,tab_number(tabpage,err));
+entry_export!("nvim_tabpage_is_valid",entry_nvim_tabpage_is_valid,safe,(tabpage:i32)->bool,tab_valid(tabpage));
+entry_export!("nvim_open_tabpage",entry_nvim_open_tabpage,safe,(buf:i32,enter:bool,config:&TabOptions,err:&mut Error)->i32,open_tab(buf,enter,config,err));
 
 // Retired `api/window.c`: the host table and the C entry points now live here.
 // SAFETY: the table is immutable; its pointers name process-lifetime Native objects.
-/// Stack scratch with the `sizeof`/`_Alignof` of `win_execute_T` (4160/8).
-#[repr(C, align(8))]
-pub(crate) struct WinExecute(mem::MaybeUninit<[u8; 4160]>);
-macro_rules! entry {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Retains the C entry point of the retired `api/window.c`.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-}}
-macro_rules! entry_export {($c:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Retains the C entry point of the retired `api/window.c`.
- #[unsafe(export_name = $c)] pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
-}}
-entry!("nvim_win_get_buf",entry_nvim_win_get_buf,get_buf,(id:i32,e:*mut Error)->i32);
-entry!("nvim_win_set_buf",entry_nvim_win_set_buf,set_buf,(id:i32,bid:i32,e:*mut Error)->());
-entry_export!("nvim_win_get_cursor",entry_nvim_win_get_cursor,get_cursor,(id:i32,a:*mut Arena,e:*mut Error)->Array);
-entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,set_cursor,(id:i32,pos:Array,e:*mut Error)->());
-entry!("nvim_win_get_height",entry_nvim_win_get_height,get_height,(id:i32,e:*mut Error)->i64);
-entry!("nvim_win_set_height",entry_nvim_win_set_height,set_height,(id:i32,n:i64,e:*mut Error)->());
-entry!("nvim_win_get_width",entry_nvim_win_get_width,get_width,(id:i32,e:*mut Error)->i64);
-entry!("nvim_win_set_width",entry_nvim_win_set_width,set_width,(id:i32,n:i64,e:*mut Error)->());
-entry!("nvim_win_get_var",entry_nvim_win_get_var,win_get_var,(id:i32,n:String,a:*mut Arena,e:*mut Error)->Object);
-entry!("nvim_win_set_var",entry_nvim_win_set_var,win_set_var,(id:i32,n:String,v:Object,e:*mut Error)->());
-entry!("nvim_win_del_var",entry_nvim_win_del_var,win_del_var,(id:i32,n:String,e:*mut Error)->());
-entry!("nvim_win_get_position",entry_nvim_win_get_position,get_position,(id:i32,a:*mut Arena,e:*mut Error)->Array);
-entry!("nvim_win_get_tabpage",entry_nvim_win_get_tabpage,get_tabpage,(id:i32,e:*mut Error)->i32);
-entry!("nvim_win_get_number",entry_nvim_win_get_number,get_number,(id:i32,e:*mut Error)->i64);
-entry!("nvim_win_is_valid",entry_nvim_win_is_valid,is_valid,(id:i32)->bool);
-entry!("nvim_win_hide",entry_nvim_win_hide,hide,(id:i32,e:*mut Error)->());
-entry!("nvim_win_close",entry_nvim_win_close,close,(id:i32,force:bool,e:*mut Error)->());
-entry_export!("nvim_win_set_hl_ns",entry_nvim_win_set_hl_ns,set_hl_ns,(id:i32,ns:i64,e:*mut Error)->());
-entry!("nvim_win_text_height",entry_nvim_win_text_height,text_height,(id:i32,opts:*const HeightOptions,a:*mut Arena,e:*mut Error)->Dict);
-/// # Safety
-/// Retains the C entry point of the retired `api/window.c` (stack `win_execute_T` scratch).
-pub unsafe extern "C-unwind" fn entry_nvim_win_call(id: i32, fun: i32, e: *mut Error) -> Object {
-    let mut scratch = WinExecute(mem::MaybeUninit::uninit());
-    unsafe { call(id, fun, e, (&raw mut scratch).cast()) }
+macro_rules! entry {
+    ($c:literal,$name:ident,safe,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr) => {
+        /// Entry point of the retired `api/window.c`.
+        pub extern "C-unwind" fn $name($($arg:$ty),*) -> $ret {
+            $body
+        }
+    };
 }
+entry!("nvim_win_get_buf",entry_nvim_win_get_buf,safe,(id:i32,e:&mut Error)->i32,get_buf(id,e));
+entry!("nvim_win_set_buf",entry_nvim_win_set_buf,safe,(id:i32,bid:i32,e:&mut Error)->(),set_buf(id,bid,e));
+entry_export!("nvim_win_get_cursor",entry_nvim_win_get_cursor,safe,(id:i32,a:Option<&mut Arena>,e:&mut Error)->Array,get_cursor(id,a,e));
+entry_export!("nvim_win_set_cursor",entry_nvim_win_set_cursor,safe,(id:i32,pos:Array,e:&mut Error)->(),{
+    let coords = match leading(&pos) {
+        Some([Arg::Int(row), Arg::Int(col)]) if pos.size == 2 => Some((row, col)),
+        _ => None,
+    };
+    set_cursor(id, coords, e)
+});
+entry!("nvim_win_get_height",entry_nvim_win_get_height,safe,(id:i32,e:&mut Error)->i64,get_height(id,e));
+entry!("nvim_win_set_height",entry_nvim_win_set_height,safe,(id:i32,n:i64,e:&mut Error)->(),set_height(id,n,e));
+entry!("nvim_win_get_width",entry_nvim_win_get_width,safe,(id:i32,e:&mut Error)->i64,get_width(id,e));
+entry!("nvim_win_set_width",entry_nvim_win_set_width,safe,(id:i32,n:i64,e:&mut Error)->(),set_width(id,n,e));
+entry!("nvim_win_get_var",entry_nvim_win_get_var,safe,(id:i32,n:String,a:Option<&mut Arena>,e:&mut Error)->Object,win_get_var(id,n,a,e));
+entry!("nvim_win_set_var",entry_nvim_win_set_var,safe,(id:i32,n:String,v:Object,e:&mut Error)->(),win_set_var(id,n,v,e));
+entry!("nvim_win_del_var",entry_nvim_win_del_var,safe,(id:i32,n:String,e:&mut Error)->(),win_del_var(id,n,e));
+entry!("nvim_win_get_position",entry_nvim_win_get_position,safe,(id:i32,a:Option<&mut Arena>,e:&mut Error)->Array,get_position(id,a,e));
+entry!("nvim_win_get_tabpage",entry_nvim_win_get_tabpage,safe,(id:i32,e:&mut Error)->i32,get_tabpage(id,e));
+entry!("nvim_win_get_number",entry_nvim_win_get_number,safe,(id:i32,e:&mut Error)->i64,get_number(id,e));
+entry!("nvim_win_is_valid",entry_nvim_win_is_valid,safe,(id:i32)->bool,is_valid(id));
+entry!("nvim_win_hide",entry_nvim_win_hide,safe,(id:i32,e:&mut Error)->(),hide(id,e));
+entry!("nvim_win_close",entry_nvim_win_close,safe,(id:i32,force:bool,e:&mut Error)->(),close(id,force,e));
+entry_export!("nvim_win_set_hl_ns",entry_nvim_win_set_hl_ns,safe,(id:i32,ns:i64,e:&mut Error)->(),set_hl_ns(id,ns,e));
+entry!("nvim_win_text_height",entry_nvim_win_text_height,safe,(id:i32,opts:&HeightOptions,a:Option<&mut Arena>,e:&mut Error)->Dict,text_height(id,opts,a,e));
+entry!("nvim_win_call",entry_nvim_win_call,safe,(id:i32,fun:i32,e:&mut Error)->Object,call(id,fun,e));
 
 #[allow(dead_code)]
 fn api_error_message(err: &mut Error) -> std::string::String {
-    let msg = if !err.message.is_null() {
-        // SAFETY: `err.message` is NUL-terminated when non-null per Neovim `Error` contract.
-        unsafe { CStr::from_ptr(err.message.cast()) }
-            .to_string_lossy()
-            .into_owned()
-    } else {
-        "nvim_win_call failed".to_owned()
-    };
-    // SAFETY: `err` is caller-owned.
-    unsafe { helpers::api_clear_error(err) };
-    msg
+    helpers::take_error_message(err, "nvim_win_call failed")
 }
 
 /// Native Rust closure form of `nvim_win_call(win, f)` (E-11).
@@ -1062,104 +890,28 @@ pub fn win_call<T>(
     win_id: i32,
     f: impl FnOnce() -> Result<T, std::string::String>,
 ) -> Result<T, std::string::String> {
-    struct WinCallGuard {
-        scratch: WinExecute,
-        saved: helpers::TryState,
-        restored: bool,
-    }
-    impl Drop for WinCallGuard {
-        fn drop(&mut self) {
-            if !self.restored {
-                let mut ignore_err = Error {
-                    kind: -1,
-                    message: ptr::null_mut(),
-                };
-                // SAFETY: `scratch` and `saved` were initialized before constructing this guard.
-                unsafe {
-                    window::reovim_win_execute_after(
-                        (&raw mut self.scratch).cast(),
-                        (&raw const reovim_window_host).cast::<WindowHost>(),
-                    );
-                    helpers::reovim_api_try_leave(
-                        &raw const crate::api::helpers::reovim_api_helpers_host,
-                        &self.saved,
-                        &mut ignore_err,
-                    );
-                    if ignore_err.kind != -1 {
-                        helpers::api_clear_error(&mut ignore_err);
-                    }
-                }
-            }
-        }
-    }
+    let mut err = OwnedError::default();
+    let Some(w) = helpers::find_window_live(win_id, err.slot()) else {
+        return Err(api_error_message(err.slot()));
+    };
+    let t = window::win_find_tabpage(w.raw());
 
-    let mut err = Error {
-        kind: -1,
-        message: ptr::null_mut(),
-    };
-    // SAFETY: `win` validates the window handle and sets `err` on failure.
-    let p = unsafe { win(win_id, &mut err) };
-    if p.is_null() {
-        return Err(api_error_message(&mut err));
-    }
-    // SAFETY: `p` is a live window pointer.
-    let t = unsafe {
-        window::reovim_win_find_tabpage(p, (&raw const reovim_window_host).cast::<WindowHost>())
-    };
-
-    let mut guard = WinCallGuard {
-        scratch: WinExecute(mem::MaybeUninit::uninit()),
-        // SAFETY: `TryState` is a plain C struct initialized by `reovim_api_try_enter`.
-        saved: unsafe { mem::zeroed() },
-        restored: false,
-    };
-    // SAFETY: `saved` and `scratch` are exclusively owned on stack; `p` and `t` are live.
-    let entered = unsafe {
-        helpers::reovim_api_try_enter(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &mut guard.saved,
-        );
-        window::reovim_win_execute_before(
-            (&raw mut guard.scratch).cast(),
-            p,
-            t,
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        )
-    };
-
+    let mut frame = WinCallFrame::new();
+    let (guard, entered) = WinCallGuard::enter(w, t, &mut frame);
     let result = if entered { Some(f()) } else { None };
-
-    guard.restored = true;
-    // SAFETY: Mirrors `call()` restoration order (`reovim_win_execute_after` then `reovim_api_try_leave`).
-    unsafe {
-        window::reovim_win_execute_after(
-            (&raw mut guard.scratch).cast(),
-            (&raw const reovim_window_host).cast::<WindowHost>(),
-        );
-        helpers::reovim_api_try_leave(
-            &raw const crate::api::helpers::reovim_api_helpers_host,
-            &guard.saved,
-            &mut err,
-        );
-    }
+    guard.finish(err.slot());
 
     match result {
         Some(Ok(val)) => {
-            if err.kind != -1 {
-                Err(api_error_message(&mut err))
+            if err.has_error() {
+                Err(api_error_message(err.slot()))
             } else {
                 Ok(val)
             }
         }
-        Some(Err(e)) => {
-            if err.kind != -1 {
-                // SAFETY: `err` is caller-owned.
-                unsafe { helpers::api_clear_error(&mut err) };
-            }
-            Err(e)
-        }
-        None => Err(if err.kind != -1 {
-            api_error_message(&mut err)
+        Some(Err(e)) => Err(e),
+        None => Err(if err.has_error() {
+            api_error_message(err.slot())
         } else {
             "nvim_win_call: failed to enter window context".to_owned()
         }),
@@ -1177,3 +929,243 @@ pub fn win_call_fn(
 
 #[allow(non_upper_case_globals)]
 pub static reovim_api_window_host: u8 = 0;
+
+#[cfg(test)]
+mod window_api_safe_tests {
+    use super::{
+        CmdwinCloseDecision, CursorPosError, HeightOptionError, HeightOptions, OwnedError,
+        TabOptions, TextHeightMetrics, ValidatedHeightRange, WINDOW_KIND, check_cmdwin_close,
+        is_cmdwin_restricted, resolve_hl_ns, resolve_window_number, should_block_open_tab,
+        validate_cursor_pos, validate_height_options, window_object,
+    };
+    use super::{after_index, tabpage_config, win_text_height};
+    use reovim_state::typed_refs::{BufferRef, WindowRef};
+
+    #[test]
+    fn validate_cursor_pos_checks_shape_and_bounds() {
+        assert_eq!(
+            validate_cursor_pos(None, 10, 100),
+            Err(CursorPosError::InvalidShape)
+        );
+        assert_eq!(
+            validate_cursor_pos(Some((0, 0)), 10, 100),
+            Err(CursorPosError::LineOutOfRange)
+        );
+        assert_eq!(
+            validate_cursor_pos(Some((11, 0)), 10, 100),
+            Err(CursorPosError::LineOutOfRange)
+        );
+        assert_eq!(
+            validate_cursor_pos(Some((1, -1)), 10, 100),
+            Err(CursorPosError::ColOutOfRange)
+        );
+        assert_eq!(
+            validate_cursor_pos(Some((1, 101)), 10, 100),
+            Err(CursorPosError::ColOutOfRange)
+        );
+        assert_eq!(validate_cursor_pos(Some((10, 100)), 10, 100), Ok((10, 100)));
+    }
+
+    #[test]
+    fn validate_height_options_covers_all_masks_and_errors() {
+        let empty = HeightOptions {
+            present: 0,
+            start_row: 0,
+            end_row: 0,
+            start_vcol: 0,
+            end_vcol: 0,
+            max_height: 0,
+        };
+        assert_eq!(
+            validate_height_options(&empty, 1, 5, false, 1000),
+            Ok(ValidatedHeightRange {
+                start_vcol: -1,
+                end_vcol: -1,
+                max_height: i64::MAX,
+            })
+        );
+        assert_eq!(
+            validate_height_options(&empty, 1, 5, true, 1000),
+            Err(HeightOptionError::LineOutOfBounds)
+        );
+        assert_eq!(
+            validate_height_options(&empty, 6, 5, false, 1000),
+            Err(HeightOptionError::StartHigherThanEnd)
+        );
+
+        let sv_no_sr = HeightOptions {
+            present: win_text_height::BIT_START_VCOL,
+            start_vcol: 2,
+            ..empty
+        };
+        assert_eq!(
+            validate_height_options(&sv_no_sr, 1, 5, false, 1000),
+            Err(HeightOptionError::StartVcolWithoutStartRow)
+        );
+
+        let ev_no_er = HeightOptions {
+            present: win_text_height::BIT_END_VCOL,
+            end_vcol: 2,
+            ..empty
+        };
+        assert_eq!(
+            validate_height_options(&ev_no_er, 1, 5, false, 1000),
+            Err(HeightOptionError::EndVcolWithoutEndRow)
+        );
+
+        let inverted_vcol = HeightOptions {
+            present: win_text_height::BIT_START_ROW
+                | win_text_height::BIT_END_ROW
+                | win_text_height::BIT_START_VCOL
+                | win_text_height::BIT_END_VCOL,
+            start_vcol: 10,
+            end_vcol: 5,
+            ..empty
+        };
+        assert_eq!(
+            validate_height_options(&inverted_vcol, 3, 3, false, 1000),
+            Err(HeightOptionError::StartVcolHigherThanEndVcol)
+        );
+
+        let bad_max = HeightOptions {
+            present: win_text_height::BIT_MAX_HEIGHT,
+            max_height: 0,
+            ..empty
+        };
+        assert_eq!(
+            validate_height_options(&bad_max, 1, 5, false, 1000),
+            Err(HeightOptionError::MaxHeightOutOfRange)
+        );
+
+        let full = HeightOptions {
+            present: win_text_height::BIT_START_ROW
+                | win_text_height::BIT_END_ROW
+                | win_text_height::BIT_START_VCOL
+                | win_text_height::BIT_END_VCOL
+                | win_text_height::BIT_MAX_HEIGHT,
+            start_row: 1,
+            end_row: 1,
+            start_vcol: 2,
+            end_vcol: 8,
+            max_height: 20,
+        };
+        assert_eq!(
+            validate_height_options(&full, 1, 1, false, 1000),
+            Ok(ValidatedHeightRange {
+                start_vcol: 2,
+                end_vcol: 8,
+                max_height: 20,
+            })
+        );
+    }
+
+    #[test]
+    fn tab_options() {
+        assert_eq!(
+            after_index(&TabOptions {
+                present: 0,
+                after: 42
+            }),
+            -1
+        );
+        assert_eq!(
+            after_index(&TabOptions {
+                present: tabpage_config::BIT_AFTER,
+                after: 3
+            }),
+            3
+        );
+    }
+
+    #[test]
+    fn text_height_metrics_and_entries() {
+        let metrics = TextHeightMetrics::from_raw(10, 2, 3, 5, 12);
+        assert_eq!(
+            metrics,
+            TextHeightMetrics {
+                all: 13,
+                fill: 5,
+                end_row: 4,
+                end_vcol: 12,
+            }
+        );
+        let entries = metrics.to_entries();
+        assert_eq!(entries[0].0, c"all");
+        assert_eq!(entries[1].0, c"fill");
+        assert_eq!(entries[2].0, c"end_row");
+        assert_eq!(entries[3].0, c"end_vcol");
+        assert!(entries.iter().all(|(_, obj)| obj.kind == 2));
+    }
+
+    fn windows<const N: usize>() -> [WindowRef; N] {
+        [(); N]
+            .map(|()| WindowRef::from_raw(reovim_base::arena::WindowId::alloc().as_ptr()).unwrap())
+    }
+
+    #[test]
+    fn window_predicate_helpers_are_pure_safe_rust() {
+        let [win1, win2] = windows();
+        let [buf1, buf2] = [(); 2]
+            .map(|()| BufferRef::from_raw(reovim_base::arena::BufferId::alloc().as_ptr()).unwrap());
+
+        assert!(!is_cmdwin_restricted(win1, buf1, None, None, None));
+        assert!(is_cmdwin_restricted(win1, buf1, Some(win1), None, None));
+        assert!(is_cmdwin_restricted(win1, buf1, None, Some(win1), None));
+        assert!(is_cmdwin_restricted(win1, buf1, None, None, Some(buf1)));
+        assert!(!is_cmdwin_restricted(
+            win1,
+            buf1,
+            Some(win2),
+            Some(win2),
+            Some(buf2)
+        ));
+
+        assert!(!should_block_open_tab(0, true, false));
+        assert!(!should_block_open_tab(1, false, false));
+        assert!(should_block_open_tab(1, true, false));
+        assert!(should_block_open_tab(0, false, true));
+
+        assert_eq!(resolve_hl_ns(-2), None);
+        assert_eq!(resolve_hl_ns(-1), Some(-1));
+        assert_eq!(resolve_hl_ns(42), Some(42));
+
+        assert_eq!(window_object(1000).kind, WINDOW_KIND);
+    }
+
+    #[test]
+    fn resolve_window_number_and_owned_error_are_pure_safe_rust() {
+        let [win1, win2, win3, win4] = windows();
+
+        let entries = [(win1, true), (win2, false), (win3, true)];
+        assert_eq!(resolve_window_number(entries, win1), Some(1));
+        assert_eq!(resolve_window_number(entries, win2), Some(0));
+        assert_eq!(resolve_window_number(entries, win3), Some(2));
+        assert_eq!(resolve_window_number(entries, win4), None);
+
+        let mut err = OwnedError::default();
+        assert!(!err.has_error());
+        assert_eq!(err.take_message("fallback"), "fallback");
+    }
+
+    #[test]
+    fn check_cmdwin_close_decisions_are_pure_safe_rust() {
+        let [win1, win2, win3] = windows();
+
+        assert_eq!(
+            check_cmdwin_close(win1, 0, Some(win1), Some(win2)),
+            CmdwinCloseDecision::Allow
+        );
+        assert_eq!(
+            check_cmdwin_close(win1, 1, Some(win1), Some(win2)),
+            CmdwinCloseDecision::QuitCmdwin
+        );
+        assert_eq!(
+            check_cmdwin_close(win2, 1, Some(win1), Some(win2)),
+            CmdwinCloseDecision::BlockedOldWin
+        );
+        assert_eq!(
+            check_cmdwin_close(win3, 1, Some(win1), Some(win2)),
+            CmdwinCloseDecision::Allow
+        );
+    }
+}

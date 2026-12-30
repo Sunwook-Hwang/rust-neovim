@@ -17,673 +17,380 @@ mod transfer;
 mod update;
 pub(crate) mod windows;
 
-pub use edit::reovim_diff_mark_adjust;
-pub(crate) use retired::diff_tabs;
+pub use edit::diff_mark_adjust;
 pub use status::reovim_diff_redraw;
-pub(crate) use transfer::storage_buffer_host;
 
-use crate::allocation::{xcalloc, xfree};
-use crate::garray::{GArray, ga_clear, ga_init};
-use crate::linematch::{File, linematch_nbuffers};
-use crate::options::{field, load};
-use core::{ffi::c_void, ptr};
+use crate::linematch::linematch_slices;
+use crate::value::window::host::{curbuf_live, curwin_live, curwin_live_mut, firstwin_live};
+use core::ops::Range;
+use reovim_base::arena::TabpageId;
+use reovim_base::diff_blocks::{
+    BlockSpan, active_indices, active_mask, active_slots, apply_linematch,
+    calculate_topfill_and_topline_spans, corresponding_line_in_spans, diff_copy_entry,
+    find_top_diff_group, is_line_in_fold, lnum_for_win_in_spans, max_diff_length,
+    next_diff_line_in_spans, plan_linematch_blocks,
+};
+use reovim_base::diff_store::{Block, Buffers, SLOTS, TabDiff};
+use reovim_base::live_state::{DrawnExpression, current_tab};
+use reovim_base::tabpage_store::read_current_diff;
+use reovim_base::typed_refs::{
+    BufferRef, Field, LiveBuffer, LiveWindow, LiveWindowMut, WindowTag, win,
+};
 
-const SLOTS: usize = 8;
-type Buffers = [*mut c_void; SLOTS];
-
-// Shared with diff_T so native consumers can traverse the same list.
-#[repr(C)]
-struct Block {
-    next: *mut Block,
-    line: [i32; SLOTS],
-    count: [i32; SLOTS],
-    matched: bool,
-    has_changes: bool,
-    changes: GArray,
+/// Reads the diff state of the current tab page.
+fn current_diff<R: Default>(read: impl FnOnce(&TabDiff) -> R) -> R {
+    read_current_diff(|_, diff| read(diff)).unwrap_or_default()
 }
 
-unsafe extern "C" fn reovim_diff_copy_entry(
-    prev: *const Block,
-    block: *mut Block,
-    src: i32,
-    dst: i32,
-) {
-    let (src, dst) = (src as usize, dst as usize);
-    unsafe {
-        let offset = prev.as_ref().map_or(0, |p| {
-            (p.line[src] + p.count[src]) - (p.line[dst] + p.count[dst])
-        });
-        (*block).line[dst] = (*block).line[src] - offset;
-        (*block).count[dst] = (*block).count[src];
+/// Changes the diff state of the current tab page.
+fn update_current_diff<R: Default>(change: impl FnOnce(&mut TabDiff) -> R) -> R {
+    current_tab().map_or_else(R::default, |tab| tab.update_diff(change))
+}
+
+/// The current tab page, after its blocks were computed again when they were out of date.
+/// That can change the current tab page. The caller goes on with the windows `used`, so the function
+/// in 'diffexpr' cannot close them; from `:diffupdate` it can close any.
+fn refreshed_tab<const N: usize>(used: [LiveWindow<'_>; N]) -> Option<TabpageId> {
+    let tab = current_tab()?;
+    if !tab.with_diff(|diff| diff.invalid.get()) {
+        return Some(tab);
     }
+    let _kept = DrawnExpression::enter_for(used);
+    update::reovim_ex_diffupdate(false);
+    current_tab()
 }
 
-fn active_slots(buffers: &Buffers) -> impl Iterator<Item = usize> + '_ {
-    (0..SLOTS).filter(|&i| !buffers[i].is_null())
+/// Reads the diff state of the current tab page, after its blocks were computed again when
+/// they were out of date.
+fn refreshed_diff<R: Default>(used: LiveWindow<'_>, read: impl FnOnce(&TabDiff) -> R) -> R {
+    refreshed_tab([used]).map_or_else(R::default, |tab| tab.with_diff(read))
 }
 
-unsafe extern "C" fn reovim_diff_linematch(
-    block: *const Block,
-    buffers: &Buffers,
-    enabled: bool,
-    limit: i32,
-) -> bool {
-    enabled
-        && active_slots(buffers)
-            .try_fold(0i64, |total, i| {
-                let count = unsafe { (*block).count[i] };
-                (count >= 0).then_some(total + i64::from(count))
-            })
-            .is_some_and(|total| total <= i64::from(limit))
+fn current_slot(buffer: BufferRef) -> Option<usize> {
+    current_diff(|diff| diff.slot(buffer))
 }
 
-extern "C" fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i32 {
-    active_slots(buffers).fold(0, |max, i| max.max(block.count[i]))
+fn reovim_diff_linematch(block: &BlockSpan, buffers: &Buffers, enabled: bool, limit: i32) -> bool {
+    block.within_linematch_limit(active_mask(buffers), enabled, limit)
 }
 
-unsafe fn link(first: *mut *mut Block, prev: *mut Block, next: *mut Block) {
-    unsafe {
-        if prev.is_null() {
-            *first = next;
-        } else {
-            (*prev).next = next;
-        }
-    }
+fn reovim_get_max_diff_length(block: &Block, buffers: &Buffers) -> i32 {
+    max_diff_length(&block.count, active_mask(buffers))
 }
 
-unsafe extern "C" fn reovim_diff_alloc_new(
-    first: *mut *mut Block,
-    prev: *mut Block,
-    next: *mut Block,
-) -> *mut Block {
-    unsafe {
-        let block = xcalloc(1, size_of::<Block>()).cast::<Block>();
-        (*block).next = next;
-        link(first, prev, block);
-        ga_init(
-            &raw mut (*block).changes,
-            size_of::<[[i32; SLOTS]; 4]>() as i32,
-            20,
-        );
-        block
-    }
-}
-
-unsafe extern "C" fn reovim_clear_diffblock(block: *mut Block) {
-    unsafe {
-        ga_clear(&raw mut (*block).changes);
-        xfree(block.cast());
-    }
-}
-
-unsafe extern "C" fn reovim_diff_free(
-    first: *mut *mut Block,
-    prev: *mut Block,
-    block: *mut Block,
-) -> *mut Block {
-    unsafe {
-        let next = (*block).next;
-        reovim_clear_diffblock(block);
-        link(first, prev, next);
-        next
-    }
-}
-
-unsafe extern "C" fn reovim_diff_clear(first: *mut *mut Block) {
-    unsafe {
-        let mut block = *first;
-        while !block.is_null() {
-            let next = (*block).next;
-            reovim_clear_diffblock(block);
-            block = next;
-        }
-        *first = ptr::null_mut();
-    }
-}
-
-unsafe fn apply_linematch_results(
-    mut block: *mut Block,
-    buffers: &Buffers,
-    decisions: &[i32],
-    first: *mut *mut Block,
-) {
-    let mut lines = unsafe { (*block).line };
-    unsafe {
-        (*block).matched = true;
-    }
-    for slot in active_slots(buffers) {
-        unsafe {
-            (*block).count[slot] = 0;
-        }
-    }
-    for (i, &decision) in decisions.iter().enumerate() {
-        if i > 0 && decision != decisions[i - 1] {
-            unsafe {
-                block = reovim_diff_alloc_new(first, block, (*block).next);
-                (*block).matched = true;
-                for slot in active_slots(buffers) {
-                    (*block).line[slot] = lines[slot];
-                }
-            }
-        }
-        for (bit, slot) in active_slots(buffers).enumerate() {
-            if decision & (1 << bit) != 0 {
-                unsafe {
-                    (*block).count[slot] += 1;
-                }
-                lines[slot] += 1;
-            }
-        }
-    }
-}
-
-unsafe extern "C" fn reovim_run_linematch_algorithm(
-    block: *mut Block,
+/// Line up the lines of a block. Returns the blocks to use instead of it, none to keep it as it
+/// is, or `None` when the text could not be read.
+fn linematch_blocks(
+    initial: BlockSpan,
     buffers: &Buffers,
     white: bool,
-    first: *mut *mut Block,
     ignore_case: bool,
-) {
-    let mut files = [File {
-        data: ptr::null_mut(),
-        size: 0,
-    }; SLOTS];
+) -> Option<Vec<BlockSpan>> {
+    let mut texts: [Option<Vec<u8>>; SLOTS] = core::array::from_fn(|_| None);
     let mut lengths = [0; SLOTS];
     let mut used = 0;
-    for slot in active_slots(buffers) {
-        let count = unsafe { (*block).count[slot] };
+    for (slot, buffer) in buffers.iter().enumerate() {
+        let Some(buffer) = buffer else {
+            continue;
+        };
+        let count = initial.count[slot];
         if count > 0 {
-            let start = unsafe { (*block).line[slot] };
-            if !unsafe {
-                engine::reovim_diff_write_buffer(
-                    buffers[slot],
-                    &mut files[used],
-                    start,
-                    start + (count - 1),
-                    ignore_case,
-                )
-            } {
-                for file in &files[..used] {
-                    unsafe {
-                        xfree(file.data.cast());
-                    }
-                }
-                return;
-            }
+            let start = initial.line[slot];
+            let live_buf = buffer.as_live();
+            texts[used] = engine::write_buffer(live_buf, start, start + (count - 1), ignore_case)?;
         }
         lengths[used] = count;
         used += 1;
     }
-    let decisions = unsafe { linematch_nbuffers(&files[..used], &lengths[..used], white) };
-    for file in &files[..used] {
-        unsafe {
-            xfree(file.data.cast());
-        }
+    let mut slices: [Option<&[u8]>; SLOTS] = [None; SLOTS];
+    for (dst, text) in slices[..used].iter_mut().zip(&texts[..used]) {
+        *dst = text.as_deref();
     }
+    let decisions = linematch_slices(&slices[..used], &lengths[..used], white);
     if decisions.is_empty() && lengths[..used].iter().any(|&n| n > 0) {
-        // SAFETY: `block` is a live diff block owned by the caller for the duration of this call.
-        unsafe {
-            (*block).matched = true;
-        }
+        return Some(Vec::new());
+    }
+    Some(plan_linematch_blocks(
+        initial,
+        active_mask(buffers),
+        &decisions,
+    ))
+}
+
+/// `diff_set_topline()`: gives `to_win` the top line that shows the same text as `from_win`.
+pub fn set_topline(from_win: LiveWindow<'_>, mut to_win: LiveWindowMut<'_>) {
+    let Some(from_buf) = from_win.buffer() else {
         return;
-    }
-    unsafe {
-        apply_linematch_results(block, buffers, &decisions, first);
-    }
-}
-
-/// Return the first and past-the-end blocks of the adjacent group containing line.
-unsafe fn find_top_diff_block(
-    mut current: *const Block,
-    slot: usize,
-    line: i32,
-) -> (*const Block, *const Block) {
-    let mut first = current;
-    let mut found = false;
-    while let Some(block) = unsafe { current.as_ref() } {
-        let end = block.line[slot] + block.count[slot];
-        found |= (block.line[slot]..=end).contains(&line);
-        current = block.next;
-        if unsafe { current.as_ref() }.is_none_or(|next| next.line[slot] != end) {
-            if found {
-                return (first, current);
-            }
-            first = current;
-        }
-    }
-    (ptr::null(), ptr::null())
-}
-
-unsafe fn reovim_calculate_topfill_and_topline(
-    first: *const Block,
-    buffers: &Buffers,
-    src: i32,
-    dst: i32,
-    line: i32,
-    fill: i32,
-    filler: bool,
-) -> (i32, i32) {
-    let (src, dst) = (src as usize, dst as usize);
-    let (start, end) = unsafe { find_top_diff_block(first, src, line) };
-    // Distance in screen rows from the start of the group in the source window.
-    let mut passed = 0;
-    let mut current = start;
-    while let Some(block) = unsafe { current.as_ref() } {
-        if block.line[src] + block.count[src] > line {
-            if current != end {
-                passed += line - block.line[src];
-            }
-            break;
-        }
-        passed += reovim_get_max_diff_length(block, buffers);
-        current = block.next;
-    }
-    passed = (passed - fill).max(0);
-
-    let mut target = unsafe { start.as_ref() }.map_or(1, |b| b.line[dst]);
-    let mut left = passed;
-    current = start;
-    while left > 0 && current != end {
-        let block = unsafe { &*current };
-        target += left.min(block.count[dst]);
-        left -= left.min(reovim_get_max_diff_length(block, buffers));
-        current = block.next;
-    }
-    if !filler {
-        return (target, 0);
-    }
-    let mut rows = 0;
-    current = start;
-    while let Some(block) = unsafe { current.as_ref() } {
-        if block.line[dst] + block.count[dst] > target {
-            rows += (target - block.line[dst]).max(0);
-            break;
-        }
-        rows += reovim_get_max_diff_length(block, buffers);
-        current = block.next;
-    }
-    (target, rows - passed)
-}
-
-fn buffer_slot(buffers: &Buffers, buffer: *mut c_void) -> Option<usize> {
-    buffers.iter().position(|&b| b == buffer)
-}
-
-extern "C" fn reovim_diff_buf_idx(buffer: *mut c_void, buffers: &Buffers) -> i32 {
-    buffer_slot(buffers, buffer).unwrap_or(SLOTS) as i32
-}
-
-unsafe extern "C" fn reovim_diff_set_topline(from: *mut c_void, to: *mut c_void, tabs: &DiffTabs) {
-    unsafe {
-        let windows = &*crate::host_tables::window();
-        let from_buffer = load(from, crate::value::window::WIN_BUFFER);
-        let tab = *windows.current_tab();
-        let src = reovim_diff_buf_idx(from_buffer, &*field(tab, tabs.buffers));
-        if src == SLOTS as i32 {
+    };
+    let Some(src) = current_slot(from_buf.raw()) else {
+        return;
+    };
+    let Some(tab) = refreshed_tab([from_win, to_win.as_ref()]) else {
+        return;
+    };
+    let line = from_win.read(win::TOPLINE);
+    let fill = from_win.read(win::TOPFILL);
+    let (to_buf, last) = {
+        let Some(to_buf) = to_win.as_ref().buffer() else {
             return;
-        }
-        if load::<i32>(tab, tabs.invalid) != 0 {
-            update::reovim_ex_diffupdate(false);
-        }
-        // Updating the diff can rebuild the list or change the current tab.
-        let tab = *windows.current_tab();
-        let first = load::<*const Block>(tab, tabs.first);
-        let mut cur = first;
-        let line = load::<i32>(from, crate::value::window::WIN_TOPLINE);
-        let to_line = field::<i32>(to, crate::value::window::WIN_TOPLINE);
-        let to_fill = field::<i32>(to, crate::value::window::WIN_TOPFILL);
-        let to_buffer = load(to, crate::value::window::WIN_BUFFER);
-        let last = load::<i32>(to_buffer, crate::value::window::BUF_LINES);
-        *to_fill = 0;
-        while let Some(block) = cur.as_ref() {
-            if line <= block.line[src as usize] + block.count[src as usize] {
-                break;
+        };
+        (to_buf.raw(), to_buf.line_count())
+    };
+    to_win.write(win::TOPFILL, 0);
+    let filler = reovim_base::diff_state::diff_flags() & 1 != 0;
+    let target = tab.with_diff(|diff| {
+        let blocks = &diff.blocks;
+        let block = blocks.iter().find(|b| line <= b.line[src] + b.count[src])?;
+        Some(diff.slot(to_buf).map(|dst| {
+            if line < block.line[src] {
+                return (line + (block.line[dst] - block.line[src]), 0);
             }
-            cur = block.next;
+            let mask = active_mask(&diff.buffers);
+            calculate_topfill_and_topline_spans(blocks, mask, src, dst, line, fill, filler)
+        }))
+    });
+    let mut new_topline = match target {
+        Some(None) => return,
+        Some(Some((topline, topfill))) => {
+            to_win.write(win::TOPFILL, topfill);
+            topline
         }
-        if let Some(block) = cur.as_ref() {
-            let buffers = &*field(tab, tabs.buffers);
-            let dst = reovim_diff_buf_idx(to_buffer, buffers);
-            if dst == SLOTS as i32 {
-                return;
-            }
-            *to_line = line + (block.line[dst as usize] - block.line[src as usize]);
-            if line >= block.line[src as usize] {
-                (*to_line, *to_fill) = reovim_calculate_topfill_and_topline(
-                    first,
-                    buffers,
-                    src,
-                    dst,
-                    load(from, crate::value::window::WIN_TOPLINE),
-                    load(from, crate::value::window::WIN_TOPFILL),
-                    *tabs.flags & 1 != 0,
-                );
-            }
-        } else {
-            *to_line = last - (load::<i32>(from_buffer, crate::value::window::BUF_LINES) - line);
+        None => {
+            let from_lines = from_win.buffer().map_or(0, |b| b.line_count());
+            last - (from_lines - line)
         }
-        let botfill = field::<bool>(to, crate::value::abi_types::W_BOTFILL);
-        *botfill = *to_line > last;
-        if *botfill {
-            *to_line = last;
-        }
-        if *to_line < 1 {
-            *to_line = 1;
-            *to_fill = 0;
-        }
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(to);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs_win(to);
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(to, false);
-        crate::value::window::eval_retired::reovim_window_folding(
-            to,
-            *to_line,
-            to_line,
-            ptr::null_mut(),
-        );
+    };
+    let botfill = new_topline > last;
+    to_win.write(win::BOTFILL, botfill);
+    if botfill {
+        new_topline = last;
+    }
+    if new_topline < 1 {
+        new_topline = 1;
+        to_win.write(win::TOPFILL, 0);
+    }
+    to_win.write(win::TOPLINE, new_topline);
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(to_win.as_ref());
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_changed_line_abv_curs_win(to_win.as_ref());
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_topfill(to_win.as_ref(), false);
+    let mut topline = to_win.read(win::TOPLINE);
+    if crate::value::window::eval_retired::has_folding(
+        to_win.as_ref(),
+        topline,
+        Some(&mut topline),
+        None,
+    ) {
+        to_win.write(win::TOPLINE, topline);
     }
 }
 
-unsafe extern "C" fn reovim_diff_check_sanity(
-    block: &Block,
-    buffers: &Buffers,
-    line_count: usize,
-) -> bool {
-    active_slots(buffers).all(|slot| {
-        let last = i64::from(block.line[slot]) + i64::from(block.count[slot]) - 1;
-        last <= i64::from(unsafe { load::<i32>(buffers[slot], line_count) })
-    })
+/// The buffers of a diff, to read their lines.
+fn listed_buffers(buffers: &Buffers) -> [Option<LiveBuffer<'_>>; SLOTS] {
+    // SAFETY: a buffer leaves the list before it is freed.
+    buffers.map(|buffer| buffer.map(|buffer| buffer.as_live()))
 }
 
-#[repr(C)]
-pub(crate) struct DiffTabs {
-    pub(super) buffers: usize,
-    pub(super) invalid: usize,
-    pub(super) update: usize,
-    pub(super) first: usize,
-    pub(super) flags: *mut i32,
-    pub(super) match_limit: *const i32,
+/// Returns `false` when the text changed so much that a buffer has no longer all lines of the block.
+fn reovim_diff_check_sanity(block: &BlockSpan, buffers: &[Option<LiveBuffer<'_>>; SLOTS]) -> bool {
+    buffers.iter().enumerate().all(|(slot, buffer)| {
+        let last = i64::from(block.line[slot]) + i64::from(block.count[slot]) - 1;
+        buffer.is_none_or(|buffer| last <= i64::from(buffer.line_count()))
+    })
 }
 
 use status::reovim_diff_redraw as diff_redraw;
 
-impl DiffTabs {
-    unsafe fn windows(&self) -> &crate::value::window::WindowHost {
-        unsafe { &*crate::host_tables::window() }
+pub(crate) fn reovim_diff_buf_add(buffer: BufferRef) -> bool {
+    let Some(tab) = current_tab() else {
+        return false;
+    };
+    if tab.with_diff(|diff| diff.slot(buffer)).is_some() {
+        return true;
     }
-
-    unsafe fn slot(&self, tab: *mut c_void, buffer: *mut c_void) -> Option<usize> {
-        let slots = unsafe { &*field::<Buffers>(tab, self.buffers) };
-        buffer_slot(slots, buffer)
-    }
-
-    unsafe fn set_slot(&self, tab: *mut c_void, slot: usize, buffer: *mut c_void) {
-        unsafe {
-            (*field::<Buffers>(tab, self.buffers))[slot] = buffer;
-            *field::<i32>(tab, self.invalid) = 1;
-        }
-    }
+    let Some(slot) = tab.with_diff(TabDiff::free_slot) else {
+        return false;
+    };
+    tab.update_diff(|diff| diff.set_slot(slot, Some(buffer)));
+    diff_redraw(true);
+    true
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_buf_add(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
-    unsafe {
-        let tab = *tabs.windows().current_tab();
-        if tabs.slot(tab, buffer).is_some() {
+fn reovim_diff_buf_adjust(win: LiveWindow<'_>) -> bool {
+    let Some(buffer) = win.buffer().map(|buffer| buffer.raw()) else {
+        return false;
+    };
+    if win.read(win::DIFF) != 0 {
+        return reovim_diff_buf_add(buffer);
+    }
+    let mut other = firstwin_live();
+    while let Some(ow) = other {
+        if ow.buffer().is_some_and(|b| b.raw() == buffer) && ow.read(win::DIFF) != 0 {
             return true;
         }
-        let Some(slot) = tabs.slot(tab, ptr::null_mut()) else {
-            return false;
-        };
-        tabs.set_slot(tab, slot, buffer);
-        diff_redraw(true);
-        true
+        other = ow.next();
     }
+    if let Some(tab) = current_tab()
+        && let Some(slot) = tab.with_diff(|diff| diff.slot(buffer))
+    {
+        tab.update_diff(|diff| diff.set_slot(slot, None));
+        diff_redraw(true);
+    }
+    true
 }
 
-unsafe extern "C" fn reovim_diff_buf_adjust(win: *mut c_void, tabs: &DiffTabs) -> bool {
-    unsafe {
-        let windows = tabs.windows();
-        let buf = load(win, crate::value::window::WIN_BUFFER);
-        if load::<i32>(win, crate::value::window::WIN_DIFF) != 0 {
-            return reovim_diff_buf_add(buf, tabs);
-        }
-        let mut other = *windows.first_win();
-        while !other.is_null() {
-            if load::<*mut c_void>(other, crate::value::window::WIN_BUFFER) == buf
-                && load::<i32>(other, crate::value::window::WIN_DIFF) != 0
-            {
-                return true;
+fn reovim_diff_buf_clear() {
+    for slot in 0..SLOTS {
+        let removed = update_current_diff(|diff| {
+            let used = diff.buffers[slot].is_some();
+            if used {
+                diff.set_slot(slot, None);
             }
-            other = load(other, crate::value::window::WIN_NEXT);
-        }
-        let tab = *windows.current_tab();
-        if let Some(slot) = tabs.slot(tab, buf) {
-            tabs.set_slot(tab, slot, ptr::null_mut());
+            used
+        });
+        if removed {
             diff_redraw(true);
         }
-        true
     }
 }
 
-unsafe extern "C" fn reovim_diff_buf_clear(tabs: &DiffTabs) {
-    unsafe {
-        for slot in 0..SLOTS {
-            let tab = *tabs.windows().current_tab();
-            if !(*field::<Buffers>(tab, tabs.buffers))[slot].is_null() {
-                tabs.set_slot(tab, slot, ptr::null_mut());
-                diff_redraw(true);
+pub(crate) fn reovim_diff_buf_delete(buffer: BufferRef, valid: i32) {
+    for tab in TabpageId::all() {
+        let Some(slot) = tab.with_diff(|diff| diff.slot(buffer)) else {
+            continue;
+        };
+        tab.update_diff(|diff| diff.set_slot(slot, None));
+        if current_tab() == Some(tab) {
+            reovim_base::editor_globals::set_need_diff_redraw(true);
+            if let Some(window) = curwin_live() {
+                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(window, valid);
             }
         }
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_buf_delete(
-    buf: *mut c_void,
-    tabs: &DiffTabs,
-    redraw: *mut bool,
-    valid: i32,
-) {
-    unsafe {
-        let windows = tabs.windows();
-        let mut tab = *windows.first_tab();
-        while !tab.is_null() {
-            if let Some(slot) = tabs.slot(tab, buf) {
-                tabs.set_slot(tab, slot, ptr::null_mut());
-                if tab == *windows.current_tab() {
-                    *redraw = true;
-                    crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                        *windows.current_win(),
-                        valid,
-                    );
-                }
-            }
-            tab = load(tab, crate::value::window::TAB_NEXT);
+pub(crate) fn reovim_diff_invalidate(buffer: BufferRef) {
+    for tab in TabpageId::all() {
+        if tab.with_diff(|diff| diff.slot(buffer)).is_none() {
+            continue;
+        }
+        tab.update_diff(|diff| diff.invalid.set(true));
+        if current_tab() == Some(tab) {
+            diff_redraw(true);
         }
     }
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_invalidate(buf: *mut c_void, tabs: &DiffTabs) {
-    unsafe {
-        let windows = tabs.windows();
-        let mut tab = *windows.first_tab();
-        while !tab.is_null() {
-            if tabs.slot(tab, buf).is_some() {
-                *field::<i32>(tab, tabs.invalid) = 1;
-                if tab == *windows.current_tab() {
-                    diff_redraw(true);
-                }
-            }
-            tab = load(tab, crate::value::window::TAB_NEXT);
-        }
-    }
+pub(crate) fn reovim_diff_mode_buf(buffer: BufferRef) -> bool {
+    TabpageId::all().any(|tab| tab.with_diff(|diff| diff.slot(buffer)).is_some())
 }
 
-pub(crate) unsafe extern "C" fn reovim_diff_mode_buf(buffer: *mut c_void, tabs: &DiffTabs) -> bool {
-    unsafe {
-        let windows = tabs.windows();
-        let mut tab = *windows.first_tab();
-        while !tab.is_null() {
-            if tabs.slot(tab, buffer).is_some() {
-                return true;
-            }
-            tab = load(tab, crate::value::window::TAB_NEXT);
-        }
-        false
-    }
-}
-
-impl DiffTabs {
-    unsafe fn current_head(&self) -> *const Block {
-        unsafe { load(*self.windows().current_tab(), self.first) }
-    }
-
-    unsafe fn updated_head(&self) -> *const Block {
-        unsafe {
-            if load::<i32>(*self.windows().current_tab(), self.invalid) != 0 {
-                update::reovim_ex_diffupdate(false);
-            }
-            self.current_head()
-        }
-    }
-}
-
-// The caller keeps the list live and unchanged for the duration of the traversal.
-unsafe fn blocks(first: Option<&Block>) -> impl Iterator<Item = &Block> {
-    core::iter::successors(first, |block| unsafe { block.next.as_ref() })
-}
-
-unsafe extern "C" fn reovim_diff_move_to(dir: i32, count: i32, tabs: &DiffTabs) -> bool {
+fn reovim_diff_move_to(dir: i32, count: i32) -> bool {
     use crate::value::mbyte::Position;
-    unsafe {
-        let w = tabs.windows();
-        let mut line = load::<Position>(*w.current_win(), w.win_cursor()).line;
-        let Some(slot) = tabs.slot(*w.current_tab(), *w.current_buf()) else {
-            return false;
-        };
-        if tabs.current_head().is_null() {
-            return false;
-        }
-        let Some(first) = tabs.updated_head().as_ref() else {
-            return false;
-        };
-        for _ in 0..count {
-            let next = match dir {
-                1 => blocks(Some(first)).find(|b| b.line[slot] > line),
-                -1 if line > first.line[slot] => blocks(Some(first))
-                    .find(|b| b.next.as_ref().is_none_or(|n| n.line[slot] >= line)),
-                _ => None,
-            };
-            let Some(block) = next else {
-                break;
-            };
-            line = block.line[slot];
-        }
-        line = line.min(load(*w.current_buf(), crate::value::window::BUF_LINES));
-        if line == load::<Position>(*w.current_win(), w.win_cursor()).line {
-            return false;
-        }
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
-        let cursor = field::<Position>(*w.current_win(), w.win_cursor());
-        (*cursor).line = line;
-        (*cursor).col = 0;
-        true
+    let Some(mut cur_win) = curwin_live_mut() else {
+        return false;
+    };
+    let Some(cur_buf) = curbuf_live() else {
+        return false;
+    };
+    let cursor_off = win::CURSOR;
+    let mut cursor = cur_win.read(cursor_off);
+    let cur_line = cursor.line;
+    let Some(slot) = current_slot(cur_buf.raw()) else {
+        return false;
+    };
+    if current_diff(|diff| diff.blocks.is_empty()) {
+        return false;
     }
+    let target = refreshed_diff(cur_win.as_ref(), |diff| {
+        (!diff.blocks.is_empty())
+            .then(|| next_diff_line_in_spans(&diff.blocks, slot, cur_line, dir, count))
+    });
+    let Some(line) = target.map(|line| line.min(cur_buf.line_count())) else {
+        return false;
+    };
+    if line == cur_line {
+        return false;
+    }
+    crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
+    cursor.line = line;
+    cursor.col = 0;
+    cur_win.write(cursor_off, cursor);
+    true
 }
 
-unsafe fn diff_get_corresponding_line_int(source: *mut c_void, line: i32, tabs: &DiffTabs) -> i32 {
-    unsafe {
-        let w = tabs.windows();
-        let tab = *w.current_tab();
-        let (Some(src), Some(dst)) = (tabs.slot(tab, source), tabs.slot(tab, *w.current_buf()))
-        else {
-            return line;
+fn reovim_diff_get_corresponding_line(source: BufferRef, line: i32) -> i32 {
+    let Some(cur_buf) = curbuf_live() else {
+        return line;
+    };
+    let max_line = cur_buf.line_count();
+    let slots = current_diff(|diff| {
+        let slots = diff.slot(source).zip(diff.slot(cur_buf.raw()));
+        slots.filter(|_| !diff.blocks.is_empty())
+    });
+    let mapped = slots.map_or(line, |(src, dst)| {
+        let tab = match curwin_live() {
+            Some(window) => refreshed_tab([window]),
+            None => refreshed_tab([]),
         };
-        if tabs.current_head().is_null() {
-            return line;
-        }
-        let head = tabs.updated_head();
-        let cursor = load::<crate::value::mbyte::Position>(*w.current_win(), w.win_cursor()).line;
-        let mut offset = 0;
-        for b in blocks(head.as_ref()) {
-            if line < b.line[src] {
-                break;
-            }
-            if line < b.line[src] + b.count[src] {
-                return b.line[dst] + (line - b.line[src]).min(b.count[dst]);
-            }
-            // Keep the target cursor in an insertion when switching windows repeatedly.
-            if line == b.line[src]
-                && b.count[src] == 0
-                && (b.line[dst]..b.line[dst] + b.count[dst]).contains(&cursor)
-            {
-                return cursor;
-            }
-            offset = (b.line[src] + b.count[src]) - (b.line[dst] + b.count[dst]);
-        }
-        line - offset
-    }
+        let cursor_off = win::CURSOR;
+        let cursor = curwin_live().map_or(0, |w| w.read(cursor_off).line);
+        tab.map_or(line, |tab| {
+            tab.with_diff(|diff| corresponding_line_in_spans(&diff.blocks, src, dst, line, cursor))
+        })
+    });
+    mapped.min(max_line)
 }
 
-unsafe extern "C" fn reovim_diff_get_corresponding_line(
-    source: *mut c_void,
-    line: i32,
-    tabs: &DiffTabs,
-) -> i32 {
-    unsafe {
-        let mapped = diff_get_corresponding_line_int(source, line, tabs);
-        let w = tabs.windows();
-        mapped.min(load(*w.current_buf(), crate::value::window::BUF_LINES))
-    }
+fn reovim_diff_lnum_win(line: i32, target: LiveWindow<'_>) -> i32 {
+    let Some(cur_buf) = curbuf_live() else {
+        return 0;
+    };
+    let Some(src) = current_slot(cur_buf.raw()) else {
+        return 0;
+    };
+    let tab = refreshed_tab([target]);
+    let Some(dest_buf) = target.buffer() else {
+        return 0;
+    };
+    // Whether a block matches comes first: only without one does the buffer not need a slot.
+    let mapped = tab.and_then(|tab| {
+        tab.with_diff(|diff| {
+            diff.slot(dest_buf.raw()).map_or_else(
+                || {
+                    let matches = |b: &Block| line <= b.line[src] + b.count[src];
+                    diff.blocks.iter().any(matches).then_some(0)
+                },
+                |dst| lnum_for_win_in_spans(&diff.blocks, src, dst, line),
+            )
+        })
+    });
+    mapped.unwrap_or_else(|| dest_buf.line_count() - (cur_buf.line_count() - line))
 }
 
-unsafe extern "C" fn reovim_diff_lnum_win(line: i32, target: *mut c_void, tabs: &DiffTabs) -> i32 {
-    unsafe {
-        let w = tabs.windows();
-        let Some(src) = tabs.slot(*w.current_tab(), *w.current_buf()) else {
-            return 0;
-        };
-        let head = tabs.updated_head();
-        let dest = load(target, crate::value::window::WIN_BUFFER);
-        let Some(b) = blocks(head.as_ref()).find(|b| line <= b.line[src] + b.count[src]) else {
-            return load::<i32>(dest, crate::value::window::BUF_LINES)
-                - (load::<i32>(*w.current_buf(), crate::value::window::BUF_LINES) - line);
-        };
-        let Some(dst) = tabs.slot(*w.current_tab(), dest) else {
-            return 0;
-        };
-        (line + (b.line[dst] - b.line[src])).min(b.line[dst] + b.count[dst])
+fn reovim_diff_infold(win: LiveWindow<'_>, line: i32, context: i32) -> bool {
+    if win.read(win::DIFF) == 0 {
+        return false;
     }
-}
-
-unsafe extern "C" fn reovim_diff_infold(
-    win: *mut c_void,
-    line: i32,
-    context: *const i32,
-    tabs: &DiffTabs,
-) -> bool {
-    unsafe {
-        let w = tabs.windows();
-        if load::<i32>(win, crate::value::window::WIN_DIFF) == 0 {
-            return false;
-        }
-        let buf = load(win, crate::value::window::WIN_BUFFER);
-        let slots = &*field::<Buffers>(*w.current_tab(), tabs.buffers);
-        let Some(slot) = buffer_slot(slots, buf) else {
-            return false;
-        };
-        if !slots.iter().any(|&b| !b.is_null() && b != buf) {
-            return false;
-        }
-        let head = tabs.updated_head();
-        let context = i64::from(*context);
-        for b in blocks(head.as_ref()) {
-            let start = i64::from(b.line[slot]);
-            if start - context > i64::from(line) {
-                break;
-            }
-            if start + i64::from(b.count[slot]) + context > i64::from(line) {
-                return false;
-            }
-        }
-        true
-    }
+    let Some(buffer) = win.buffer().map(|buffer| buffer.raw()) else {
+        return false;
+    };
+    let compared = |diff: &TabDiff| {
+        let others = diff.buffers.iter().flatten().any(|&used| used != buffer);
+        diff.slot(buffer).filter(|_| others)
+    };
+    let in_fold = |diff: &TabDiff, slot| {
+        // The blocks before this one end too far above the line.
+        let near = line.saturating_sub(context).saturating_add(1);
+        let from = diff.block_from(slot, near).unwrap_or(diff.blocks.len());
+        is_line_in_fold(&diff.blocks[from..], slot, line, i64::from(context))
+    };
+    let answer = current_diff(|diff| match compared(diff) {
+        None => Some(false),
+        Some(slot) => (!diff.invalid.get()).then(|| in_fold(diff, slot)),
+    });
+    answer.unwrap_or_else(|| {
+        refreshed_diff(win, |diff| {
+            compared(diff).is_some_and(|slot| in_fold(diff, slot))
+        })
+    })
 }

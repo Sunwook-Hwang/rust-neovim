@@ -5,115 +5,37 @@ mod keys;
 mod mode;
 pub(crate) use mode::reovim_terminal_enter;
 mod owner;
+mod record;
 mod refresh;
 pub(crate) use refresh::{
     reovim_terminal_init, reovim_terminal_set_state, reovim_terminal_teardown,
 };
 mod requests;
 pub(crate) mod retired;
-use crate::cursor::shape_retired::shape_table;
-use crate::{
-    allocation::xrealloc,
-    api::helpers::reovim_api_helpers_host,
-    decoration::ApiString,
-    event::{
-        loop_state::{read, write},
-        multiqueue::{Event, Queue, reovim_multiqueue_put_event},
-    },
-    format::output::Builder,
-    ui::vim_beep,
-    utf8::{reovim_utf_ptr2char, reovim_utf_ptr2len},
-};
-use core::{ffi::c_void, ptr, slice};
-pub(crate) use reovim_base::vterm;
-type Terminal = *mut c_void;
-type Writer = unsafe extern "C" fn(*const u8, usize, *mut c_void);
-
-#[repr(C)]
-pub(super) struct Transport {
-    pub(super) vt: usize,
-    pub(super) closed: usize,
-    pub(super) suspended: usize,
-    pub(super) buf_handle: usize,
-    pub(super) pending_send: usize,
-    pub(super) stream: usize,
-    pub(super) theme: usize,
-    pub(super) crlf: usize,
-    pub(super) sync_pending: usize,
-    pub(super) start: usize,
-    pub(super) end: usize,
-    pub(super) write_cb: usize,
-    pub(super) data: usize,
-    pub(super) buf_term: usize,
-    pub(super) events: *mut *mut Queue,
-    pub(super) refresh: unsafe extern "C" fn(Terminal),
-    pub(super) bell: u32,
-}
-use crate::input::buffer::retired::getcmdkeycmd;
-use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::startup::globals_retired as globals;
-#[cfg(feature = "exitfree")]
-use crate::startup::shutdown::exitfree::entered_free_all_mem;
-/// `&curbuf`
-const CURBUF: *mut *mut c_void = (&raw mut globals::curbuf).cast();
-/// `&State`
-const STATE: *mut i32 = (&raw mut globals::State).cast();
-/// `&exiting`
-const EXITING: *const bool = (&raw const globals::exiting).cast();
+use crate::{decoration::ApiString, ui::vim_beep};
+use core::{ffi::c_void, ptr, slice};
+use reovim_base::terminal_id::TerminalId;
+pub(crate) use reovim_base::vterm;
+use std::borrow::Cow;
 /// `&main_loop`
-const MAIN_LOOP: *mut [u64; 1] = (&raw mut globals::main_loop).cast();
+const MAIN_LOOP: *mut [u64; 1] = globals::main_loop.get().cast();
 use crate::autocmd::{block_autocmds, unblock_autocmds};
-unsafe fn current() -> Terminal {
-    unsafe { read(*CURBUF, retired::transport().buf_term) }
-}
+use record::{TermData, current};
 /// `vterm_keyboard_start_paste` / `vterm_keyboard_end_paste`.
-unsafe fn paste_bracket(term: Terminal, start: bool) {
-    unsafe {
-        emulator::with(term, |vt, host| {
-            vt.with_dispatch(host, |st, d| {
-                if start {
-                    st.keyboard_start_paste(d);
-                } else {
-                    st.keyboard_end_paste(d);
-                }
-            });
-        });
-    }
-}
-unsafe fn append(builder: *mut Builder, data: *const u8, len: usize) {
-    if len == 0 {
-        return;
-    }
-    unsafe {
-        let end = (*builder).size + len;
-        if end > (*builder).capacity {
-            let mut capacity = end - 1;
-            for shift in [1, 2, 4, 8, 16] {
-                capacity |= capacity >> shift;
+fn paste_bracket(term: &TermData, start: bool) {
+    emulator::with(term, |vt, host| {
+        vt.with_dispatch(host, |st, d| {
+            if start {
+                st.keyboard_start_paste(d);
+            } else {
+                st.keyboard_end_paste(d);
             }
-            (*builder).capacity = capacity + 1;
-            (*builder).items = xrealloc((*builder).items.cast(), (*builder).capacity).cast();
-        }
-        ptr::copy_nonoverlapping(data, (*builder).items.add((*builder).size), len);
-        (*builder).size = end;
-    }
+        });
+    });
 }
-unsafe extern "C" fn reovim_terminal_send(term: Terminal, data: *const u8, len: usize) {
-    unsafe {
-        let h = retired::transport();
-        if read::<bool>(term, h.closed) {
-            return;
-        }
-        let pending = read::<*mut Builder>(term, h.pending_send);
-        if pending.is_null() {
-            read::<Writer>(term, h.write_cb)(data, len, read(term, h.data));
-        } else {
-            append(pending, data, len);
-        }
-    }
-}
-unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
-    let flag = match c {
+const fn filter_char_flag(c: i32) -> u32 {
+    match c {
         8 => 1,
         9 => 2,
         10 | 13 => 0,
@@ -123,158 +45,208 @@ unsafe extern "C" fn reovim_terminal_is_filter_char(c: i32) -> bool {
         ..=31 => 32,
         128..=159 => 64,
         _ => 0,
+    }
+}
+
+const fn is_filter_char(c: i32, flags: u32) -> bool {
+    filter_char_flag(c) & flags != 0
+}
+
+fn tpf_flags() -> u32 {
+    reovim_base::editor_globals::TPF_FLAGS.get()
+}
+
+fn filter_paste_line(bytes: &[u8], flags: u32, out: &mut Vec<u8>) {
+    out.clear();
+    let mut rest = bytes.split(|&b| b == 0).next().unwrap_or(&[]);
+    while !rest.is_empty() {
+        let (len, ch) = crate::utf8::decode_with_length_slice(rest);
+        if !is_filter_char(ch, flags) {
+            out.extend_from_slice(&rest[..len]);
+        }
+        rest = &rest[len..];
+    }
+}
+
+fn normalize_crlf(bytes: &[u8], force_crlf: bool) -> Cow<'_, [u8]> {
+    if !force_crlf || !bytes.contains(&b'\n') {
+        return Cow::Borrowed(bytes);
+    }
+    let mut buf = Vec::with_capacity(bytes.len());
+    for (i, &byte) in bytes.iter().enumerate() {
+        if byte == b'\n' && (i == 0 || bytes[i - 1] != b'\r') {
+            buf.push(b'\r');
+        }
+        buf.push(byte);
+    }
+    Cow::Owned(buf)
+}
+
+const fn theme_response(dark: bool) -> &'static [u8] {
+    if dark { b"\x1b[997;1n" } else { b"\x1b[997;2n" }
+}
+
+fn reovim_terminal_send(term: &TermData, data: &[u8]) {
+    if !term.running() {
+        return;
+    }
+    if let Some(reply) = &*term.pending_send.borrow() {
+        reply.borrow_mut().extend_from_slice(data);
+        return;
+    }
+    term.write_to_job(data);
+}
+pub fn reovim_terminal_set_streamed_paste(term: TerminalId, streamed: bool) {
+    let Some(term) = record::find(term) else {
+        return;
     };
-    unsafe { *(&raw mut crate::startup::globals_retired::tpf_flags).cast::<u32>() & flag != 0 }
-}
-unsafe extern "C" fn reovim_terminal_set_streamed_paste(term: Terminal, streamed: bool) {
-    unsafe {
-        let field = retired::transport().stream;
-        if read::<bool>(term, field) != streamed {
-            paste_bracket(current(), streamed);
-        }
-        write(term, field, streamed);
+    if term.streamed_paste.get() != streamed
+        && let Some(cur) = current()
+    {
+        paste_bracket(&cur, streamed);
     }
+    term.streamed_paste.set(streamed);
 }
-pub(crate) unsafe extern "C" fn reovim_terminal_paste(
-    count: i32,
-    lines: *const ApiString,
-    n: usize,
-) {
-    if n == 0 {
+/// Sends `lines` to the terminal of the current buffer, `count` times. What it writes can run
+/// editor code, so each step asks for the current terminal again.
+pub(crate) fn paste_lines(count: i32, lines: &[&[u8]]) {
+    let Some(first) = lines.first() else {
         return;
-    }
-    unsafe {
-        let stream = retired::transport().stream;
-        if !read::<bool>(current(), stream) {
-            paste_bracket(current(), true);
-        }
-        let mut buffer = Vec::with_capacity((*lines).size);
-        for _ in 0..count {
-            for (j, line) in slice::from_raw_parts(lines, n).iter().enumerate() {
-                if j != 0 {
-                    let eol: &[u8] = if cfg!(windows) { b"\r\n" } else { b"\n" };
-                    reovim_terminal_send(current(), eol.as_ptr(), eol.len());
-                }
-                buffer.clear();
-                let mut src = line.data.cast_const();
-                while *src != 0 {
-                    let len = reovim_utf_ptr2len(src) as usize;
-                    if !reovim_terminal_is_filter_char(reovim_utf_ptr2char(src)) {
-                        buffer.extend_from_slice(slice::from_raw_parts(src, len));
-                    }
-                    src = src.add(len);
-                }
-                reovim_terminal_send(current(), buffer.as_ptr(), buffer.len());
-            }
-        }
-        if !read::<bool>(current(), stream) {
-            paste_bracket(current(), false);
-        }
-    }
-}
-unsafe extern "C" fn reovim_terminal_on_sync_flush(argv: *mut *mut c_void) {
-    unsafe {
-        if *EXITING {
-            return;
-        }
-        let h = retired::transport();
-        let buf = reovim_api_helpers_host.find_buffer(*argv as isize as i32);
-        if !buf.is_null() {
-            let term: Terminal = read(buf, h.buf_term);
-            if !term.is_null() {
-                block_autocmds();
-                (h.refresh)(term);
-                unblock_autocmds();
-            }
-        }
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_terminal_receive(
-    term: Terminal,
-    data: *const u8,
-    len: usize,
-) {
-    if data.is_null() {
+    };
+    let Some(cur) = current() else {
         return;
+    };
+    let flags = tpf_flags();
+    let eol: &[u8] = if cfg!(windows) { b"\r\n" } else { b"\n" };
+    if !cur.streamed_paste.get() {
+        paste_bracket(&cur, true);
     }
-    unsafe {
-        let h = retired::transport();
-        if read::<bool>(term, h.crlf) {
-            let bytes = slice::from_raw_parts(data, len);
-            let mut buf = Vec::with_capacity(len);
-            for (i, &byte) in bytes.iter().enumerate() {
-                if byte == b'\n' && (i == 0 || bytes[i - 1] != b'\r') {
-                    buf.push(b'\r');
-                }
-                buf.push(byte);
+    let mut buffer = Vec::with_capacity(first.len());
+    for _ in 0..count {
+        for (j, line) in lines.iter().enumerate() {
+            if j != 0
+                && let Some(cur) = current()
+            {
+                reovim_terminal_send(&cur, eol);
             }
-            if !emulator::input(term, &buf) {
-                return;
+            filter_paste_line(line, flags, &mut buffer);
+            if let Some(cur) = current() {
+                reovim_terminal_send(&cur, &buffer);
             }
-        } else if !emulator::input(term, slice::from_raw_parts(data, len)) {
-            return;
-        }
-        emulator::with(term, |vt, host| vt.screen.flush_damage(host));
-        if read::<bool>(term, h.sync_pending) {
-            write(term, h.sync_pending, false);
-            let height = emulator::size(term).map_or(0, |(rows, _)| rows);
-            write(term, h.start, 0i32);
-            write(term, h.end, height);
-            let mut argv = [ptr::null_mut(); 10];
-            argv[0] = read::<i32>(term, h.buf_handle) as isize as *mut c_void;
-            reovim_multiqueue_put_event(
-                *h.events,
-                Event {
-                    handler: Some(reovim_terminal_on_sync_flush),
-                    argv,
-                },
-                crate::allocation::host(),
-            );
         }
     }
-}
-unsafe extern "C" fn reovim_terminal_buf(term: Terminal) -> i32 {
-    unsafe { read(term, retired::transport().buf_handle) }
-}
-unsafe extern "C" fn reovim_terminal_running(term: Terminal) -> bool {
-    unsafe { !read::<bool>(term, retired::transport().closed) }
-}
-unsafe extern "C" fn reovim_terminal_suspended(term: Terminal) -> bool {
-    unsafe { read(term, retired::transport().suspended) }
-}
-unsafe extern "C" fn reovim_terminal_notify_theme(term: Terminal, dark: bool) {
-    unsafe {
-        if read::<bool>(term, retired::transport().theme) {
-            let response = if dark { b"\x1b[997;1n" } else { b"\x1b[997;2n" };
-            reovim_terminal_send(term, response.as_ptr(), response.len());
-        }
+    if let Some(cur) = current()
+        && !cur.streamed_paste.get()
+    {
+        paste_bracket(&cur, false);
     }
 }
-unsafe extern "C" fn reovim_terminal_focus(term: Terminal, focus: bool) {
-    unsafe {
-        emulator::with(term, |vt, host| {
-            vt.with_dispatch(host, |st, d| {
-                if focus {
-                    st.focus_in(d);
-                } else {
-                    st.focus_out(d);
-                }
-            });
+/// `terminal_receive`: what the job wrote.
+pub(crate) fn reovim_terminal_receive(term: TerminalId, bytes: &[u8]) {
+    if let Some(term) = record::find(term) {
+        receive(&term, bytes);
+    }
+}
+fn receive(term: &TermData, bytes: &[u8]) {
+    let input = normalize_crlf(bytes, term.force_crlf());
+    emulator::input(term, &input);
+    emulator::with(term, |vt, host| vt.screen.flush_damage(host));
+    if term.sync_flush_pending.replace(false) {
+        let height = emulator::size(term).map_or(0, |(rows, _)| rows);
+        term.set_invalid(0, height);
+        requests::post(requests::MainWork::SyncFlush(term.buf_handle.get()));
+    }
+}
+pub fn reovim_terminal_buf(term: TerminalId) -> i32 {
+    record::find(term).map_or(0, |term| term.buf_handle.get())
+}
+pub fn reovim_terminal_running(term: TerminalId) -> bool {
+    record::find(term).is_some_and(|term| term.running())
+}
+pub fn reovim_terminal_suspended(term: TerminalId) -> bool {
+    record::find(term).is_some_and(|term| term.suspended.get())
+}
+pub fn reovim_terminal_notify_theme(term: TerminalId, dark: bool) {
+    if let Some(term) = record::find(term)
+        && term.theme_updates.get()
+    {
+        reovim_terminal_send(&term, theme_response(dark));
+    }
+}
+fn reovim_terminal_focus(term: &TermData, focus: bool) {
+    emulator::with(term, |vt, host| {
+        vt.with_dispatch(host, |st, d| {
+            if focus {
+                st.focus_in(d);
+            } else {
+                st.focus_out(d);
+            }
         });
-    }
+    });
 }
-unsafe extern "C" fn reovim_terminal_is_focused(term: Terminal) -> bool {
-    unsafe { *STATE & 0x80 != 0 && current() == term }
+fn in_terminal_mode() -> bool {
+    reovim_base::live_state::mode_state() & 0x80 != 0
 }
-unsafe extern "C" fn reovim_term_bell(_: Terminal) -> i32 {
-    unsafe {
-        vim_beep(retired::transport().bell);
-    }
-    1
+/// Whether the terminal of the current buffer is `term` and gets the keys.
+fn reovim_terminal_is_focused(term: &TermData) -> bool {
+    in_terminal_mode()
+        && crate::value::window::host::curbuf_live().is_some_and(|buffer| {
+            buffer.read(reovim_base::typed_refs::buf::TERMINAL) == Some(term.id())
+        })
 }
-unsafe extern "C" fn reovim_term_theme(dark: *mut bool, _: Terminal) -> i32 {
-    unsafe {
-        *dark = **(&raw mut crate::startup::globals_retired::p_bg).cast::<*mut u8>() == b'd';
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn filter_char_flags_match_control_table() {
+        assert_eq!(filter_char_flag(8), 1);
+        assert_eq!(filter_char_flag(9), 2);
+        assert_eq!(filter_char_flag(10), 0);
+        assert_eq!(filter_char_flag(13), 0);
+        assert_eq!(filter_char_flag(12), 4);
+        assert_eq!(filter_char_flag(27), 8);
+        assert_eq!(filter_char_flag(127), 16);
+        assert_eq!(filter_char_flag(0), 32);
+        assert_eq!(filter_char_flag(31), 32);
+        assert_eq!(filter_char_flag(128), 64);
+        assert_eq!(filter_char_flag(159), 64);
+        assert_eq!(filter_char_flag(b'a' as i32), 0);
     }
-    1
+
+    #[test]
+    fn filter_paste_line_strips_masked_controls_and_preserves_utf8() {
+        let mut out = Vec::new();
+        // Filter ESC (8) and C0 controls (32), keep TAB (2) and printable/UTF-8.
+        let flags = 8 | 32;
+        filter_paste_line(b"a\x1bb\x07\t\xed\x95\x9c!\0ignored", flags, &mut out);
+        assert_eq!(out, b"ab\t\xed\x95\x9c!");
+
+        // C1 control U+0085 (UTF-8: C2 85) is filtered when flag 64 is set.
+        filter_paste_line(b"x\xc2\x85y", 64, &mut out);
+        assert_eq!(out, b"xy");
+    }
+
+    #[test]
+    fn normalize_crlf_expands_only_bare_newlines() {
+        assert!(matches!(
+            normalize_crlf(b"hello\nworld", false),
+            Cow::Borrowed(s) if s == b"hello\nworld"
+        ));
+        assert!(matches!(
+            normalize_crlf(b"no newlines", true),
+            Cow::Borrowed(s) if s == b"no newlines"
+        ));
+        assert_eq!(
+            normalize_crlf(b"\na\r\nb\nc\n", true).as_ref(),
+            b"\r\na\r\nb\r\nc\r\n"
+        );
+    }
+
+    #[test]
+    fn theme_response_formats_dark_and_light() {
+        assert_eq!(theme_response(true), b"\x1b[997;1n");
+        assert_eq!(theme_response(false), b"\x1b[997;2n");
+    }
 }

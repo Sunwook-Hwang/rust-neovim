@@ -1,378 +1,357 @@
 //! Exception allocation, caught stack and diagnostics on Native-owned storage.
-use super::{Message, reovim_free_msglist};
-use crate::allocation::{reovim_xmalloc, reovim_xstrdup, reovim_xstrnsave};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
+use super::retired::{exc, life};
+use super::{
+    cleanup::reovim_do_throw,
+    conditionals::ConditionalStack,
+    current_exception,
+    messages::{self, ErrorMessages},
+    replace_current_exception, set_current_exception,
 };
-#[repr(C)]
-pub struct Exception {
-    pub kind: i32,
-    pub value: *mut u8,
-    pub messages: *mut Message,
-    pub throw_name: *mut u8,
-    pub throw_line: i32,
-    pub stacktrace: *mut c_void,
-    pub caught: *mut Exception,
+pub use crate::value::exception::{Exception, ExceptionKind};
+use crate::value::shared::OwnedList;
+use core::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+    mem::ManuallyDrop,
+};
+use std::{borrow::Cow, ffi::CString, rc::Rc};
+
+const VV_SLOT_EXCEPTION: i32 = 0;
+const VV_SLOT_THROWPOINT: i32 = 1;
+const TEXT_VIM_PREFIX_ERROR: i32 = 5;
+const VERBOSE_REPORT_THRESHOLD: i64 = 13;
+
+/// Diagnostic message selector passed to `exception_text`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+enum ReportKind {
+    Thrown = 0,
+    Finished = 1,
+    Discarded = 2,
+    Caught = 7,
 }
-#[repr(C)]
-pub struct LifecycleHost(pub u8);
-unsafe fn length(s: *const u8) -> usize {
-    unsafe { CStr::from_ptr(s.cast()).to_bytes().len() }
-}
-unsafe fn copy_z(source: *const u8, dest: *mut u8) {
-    unsafe {
-        ptr::copy_nonoverlapping(source, dest, length(source) + 1);
-    }
-}
-unsafe fn report(ex: *mut Exception, kind: i32, preserve_io: bool, h: &LifecycleHost) {
-    unsafe {
-        if *h.verbose() < 13 && *h.debug() <= 0 {
-            return;
-        }
-        let silent = *h.silent();
-        let allocation = (*h.primitive()).allocation();
-        let saved = if preserve_io {
-            reovim_xstrdup(h.io(), allocation)
+
+impl ReportKind {
+    #[inline]
+    const fn from_finished(finished: bool) -> Self {
+        if finished {
+            Self::Finished
         } else {
-            ptr::null_mut()
-        };
-        if *h.debug() > 0 {
-            *h.silent() = 0;
-        } else {
-            (h.verbose_enter())();
-        }
-        *h.no_wait() += 1;
-        if *h.debug() > 0 || **h.verbose_file() == 0 {
-            *h.scroll() = 1;
-        }
-        (h.emit())((h.text())(kind), (*ex).value);
-        (h.puts())(c"\n".as_ptr().cast());
-        if *h.debug() > 0 || **h.verbose_file() == 0 {
-            *h.command_row() = *h.message_row();
-        }
-        *h.no_wait() -= 1;
-        if *h.debug() > 0 {
-            *h.silent() = silent;
-        } else {
-            (h.verbose_leave())();
-        }
-        if preserve_io {
-            let n = length(saved).min(h.io_size() - 1);
-            ptr::copy_nonoverlapping(saved, h.io(), n);
-            *h.io().add(n) = 0;
-            (*allocation).free(saved.cast());
+            Self::Discarded
         }
     }
 }
-/// # Safety
-/// Inputs and message mutation permissions follow get_exception_string's Native contract.
-pub unsafe extern "C-unwind" fn reovim_get_exception_string(
-    value: *mut c_void,
-    kind: i32,
-    command: *const u8,
-    should_free: *mut bool,
-    host: *const LifecycleHost,
-) -> *mut u8 {
-    unsafe {
-        let h = &*host;
-        if kind != 1 {
-            *should_free = false;
-            return value.cast();
+
+/// Pure Safe Rust check for Vim's reserved `"Vim"`, `"Vim:..."`, `"Vim(...)"` exception prefixes.
+#[inline]
+pub(crate) fn is_reserved_vim_exception(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"Vim") && matches!(bytes.get(3), None | Some(b':' | b'('))
+}
+
+/// Pure Safe Rust check for a leading `"E<1..3 digits>:"` Vim error code prefix.
+#[inline]
+pub(crate) fn starts_with_error_code(bytes: &[u8]) -> bool {
+    let Some(after_e) = bytes.strip_prefix(b"E") else {
+        return false;
+    };
+    let digits = after_e
+        .iter()
+        .take(3)
+        .take_while(|b| b.is_ascii_digit())
+        .count();
+    (1..=3).contains(&digits) && after_e.get(digits) == Some(&b':')
+}
+
+/// Pure Safe Rust formatter for Vim error exceptions (`reovim_get_exception_string`).
+/// Formats `"Vim:"` or `"Vim(<cmd>):"` followed by the message, moving a leading
+/// `"\"<file>\" E<1..3 digits>:"` filename into the trailing `" (<file>)"` form (capped to
+/// 4 bytes matching Native `snprintf(..., 5, " (%s)", ...)`).
+pub(crate) fn format_exception_string_bytes(message: &[u8], command: Option<&[u8]>) -> Vec<u8> {
+    let cmd = command.filter(|c| !c.is_empty());
+    let mut out = Vec::with_capacity(5 + message.len() + cmd.map_or(0, |c| c.len() + 2));
+    if let Some(c) = cmd {
+        out.extend_from_slice(b"Vim(");
+        out.extend_from_slice(c);
+        out.extend_from_slice(b"):");
+    } else {
+        out.extend_from_slice(b"Vim:");
+    }
+    if message.starts_with(b"\"")
+        && let Some(i) = (3..message.len())
+            .find(|&i| message[i - 2..i] == *b"\" " && starts_with_error_code(&message[i..]))
+    {
+        out.extend_from_slice(&message[i..]);
+        // Native snprintf uses size 5, intentionally retaining at most
+        // four output bytes even for a multibyte filename.
+        out.extend_from_slice(b" (");
+        let file = &message[1..i - 2];
+        let copied = file.len().min(2);
+        out.extend_from_slice(&file[..copied]);
+        if 2 + copied < 4 {
+            out.push(b')');
         }
-        *should_free = true;
-        let message = (*value.cast::<Message>()).throw_message;
-        let command_length = if command.is_null() {
-            0
-        } else {
-            length(command)
-        };
-        let message_length = length(message);
-        let total = 4
-            + message_length
-            + if command_length == 0 {
-                0
-            } else {
-                command_length + 2
-            };
-        let result = reovim_xstrnsave(
-            if command_length == 0 {
-                c"Vim:"
-            } else {
-                c"Vim("
-            }
-            .as_ptr()
-            .cast(),
-            total,
-            (*h.primitive()).allocation(),
-        );
-        let val = if command_length == 0 {
-            result.add(4)
-        } else {
-            copy_z(command, result.add(4));
-            copy_z(c"):".as_ptr().cast(), result.add(4 + command_length));
-            result.add(6 + command_length)
-        };
-        let mut p = message;
-        loop {
-            let is_error = *p == b'E'
-                && (*p.add(1)).is_ascii_digit()
-                && (*p.add(2) == b':'
-                    || ((*p.add(2)).is_ascii_digit()
-                        && (*p.add(3) == b':'
-                            || ((*p.add(3)).is_ascii_digit() && *p.add(4) == b':'))));
-            if *p == 0 || is_error {
-                if *p == 0 || p == message {
-                    ptr::copy_nonoverlapping(message, val, message_length + 1);
-                } else {
-                    if *message != b'"'
-                        || p.offset_from(message) < 3
-                        || *p.sub(2) != b'"'
-                        || *p.sub(1) != b' '
-                    {
-                        p = p.add(1);
-                        continue;
-                    }
-                    let remaining = message_length - p.offset_from(message) as usize;
-                    ptr::copy_nonoverlapping(p, val, remaining + 1);
-                    *p.sub(2) = 0;
-                    // Native snprintf uses size 5, intentionally retaining at most
-                    // four output bytes even for a multibyte filename.
-                    let tail = val.add(remaining);
-                    *tail = b' ';
-                    *tail.add(1) = b'(';
-                    let file_length = p.offset_from(message) as usize - 3;
-                    let copied = file_length.min(2);
-                    ptr::copy_nonoverlapping(message.add(1), tail.add(2), copied);
-                    let end = 2 + copied;
-                    if end < 4 {
-                        *tail.add(end) = b')';
-                        *tail.add(end + 1) = 0;
-                    } else {
-                        *tail.add(4) = 0;
-                    }
-                    *p.sub(2) = b'"';
-                }
-                break;
-            }
-            p = p.add(1);
-        }
-        result
+        return out;
+    }
+    out.extend_from_slice(message);
+    out
+}
+
+/// The text of the exception that `errors` of `command` become.
+pub fn exception_text(errors: &ErrorMessages, command: Option<&CStr>) -> CString {
+    let shown = errors.thrown_text().unwrap_or_default();
+    let command = command.map(CStr::to_bytes);
+    CString::new(format_exception_string_bytes(shown, command)).unwrap_or_default()
+}
+
+fn report(ex: &Exception, kind: ReportKind) {
+    if reovim_base::option_values::VERBOSE.get() < VERBOSE_REPORT_THRESHOLD
+        && reovim_base::editor_globals::debug_break_level() <= 0
+    {
+        return;
+    }
+    let silent = reovim_base::editor_globals::msg_silent();
+    if reovim_base::editor_globals::debug_break_level() > 0 {
+        reovim_base::editor_globals::set_msg_silent(0);
+    } else {
+        crate::message::reovim_verbose_enter();
+    }
+    reovim_base::editor_globals::adjust_no_wait_return(1);
+    if reovim_base::editor_globals::debug_break_level() > 0
+        || reovim_base::option_values::VERBOSEFILE.first_byte() == 0
+    {
+        reovim_base::editor_globals::set_msg_scroll(1);
+    }
+    crate::message::smsg_fmt(
+        0,
+        super::retired::exception_text(kind as i32),
+        &[crate::message::FormatArg::Str(ex.text())],
+    );
+    crate::message::msg_puts_bytes(b"\n");
+    if reovim_base::editor_globals::debug_break_level() > 0
+        || reovim_base::option_values::VERBOSEFILE.first_byte() == 0
+    {
+        reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+    }
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
+    if reovim_base::editor_globals::debug_break_level() > 0 {
+        reovim_base::editor_globals::set_msg_silent(silent);
+    } else {
+        crate::message::reovim_verbose_leave();
     }
 }
-/// # Safety
-/// Exception storage and services follow the original throw_exception contract.
-pub unsafe extern "C-unwind" fn reovim_throw_exception(
-    value: *mut c_void,
-    kind: i32,
-    command: *const u8,
-    host: *const LifecycleHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let p = &*h.primitive();
-        let s = value.cast::<u8>();
-        if kind == 0
-            && *s == b'V'
-            && *s.add(1) == b'i'
-            && *s.add(2) == b'm'
-            && matches!(*s.add(3), 0 | b':' | b'(')
-        {
-            (h.error())((h.text())(5));
-            *p.current() = ptr::null_mut();
-            return 0;
-        }
-        let ex = reovim_xmalloc(size_of::<Exception>(), p.allocation()).cast::<Exception>();
-        if kind == 1 {
-            (*ex).messages = value.cast();
-        }
-        let mut owned = false;
-        (*ex).value = reovim_get_exception_string(value, kind, command, &mut owned, h);
-        if (*ex).value.is_null() && owned {
-            (*p.allocation()).free(ex.cast());
-            *h.suppress() = true;
-            (h.error())((h.text())(6));
-            *p.current() = ptr::null_mut();
-            return 0;
-        }
-        (*ex).kind = kind;
-        if kind == 1 && !(*value.cast::<Message>()).source.is_null() {
-            let entry = value.cast::<Message>();
-            (*ex).throw_name = (*entry).source;
-            (*entry).source = ptr::null_mut();
-            (*ex).throw_line = (*entry).source_line;
-        } else {
-            (*ex).throw_name = (h.source_name())();
-            if (*ex).throw_name.is_null() {
-                (*ex).throw_name = reovim_xstrdup(c"".as_ptr().cast(), p.allocation());
-            }
-            (*ex).throw_line = (h.source_line())();
-        }
-        (*ex).stacktrace = (h.stacktrace())();
-        (h.list_ref())((*ex).stacktrace);
-        report(ex, 0, false, h);
-        *p.current() = ex.cast();
-        1
+/// Makes the exception that is thrown now. `messages` are the errors it stands for.
+fn throw(kind: ExceptionKind, text: Cow<'static, CStr>, mut messages: ErrorMessages) {
+    let place = messages.take_source().unwrap_or_else(|| {
+        let (name, line) = super::retired::source_place();
+        (name.unwrap_or_default(), line)
+    });
+    let stacktrace = crate::runtime::retired::c_stacktrace_create();
+    let exception = Rc::new(Exception::new(kind, text, messages, place, stacktrace));
+    report(&exception, ReportKind::Thrown);
+    set_current_exception(Some(exception));
+}
+/// Throws `text`, the string of a `:throw`. False when it may not be thrown.
+pub(super) fn throw_text(text: CString) -> bool {
+    if is_reserved_vim_exception(text.to_bytes()) {
+        crate::message::emsg_cstr(super::retired::exception_text(TEXT_VIM_PREFIX_ERROR));
+        set_current_exception(None);
+        return false;
+    }
+    throw(ExceptionKind::User, text.into(), ErrorMessages::default());
+    true
+}
+fn is_same(one: Option<&Rc<Exception>>, other: Option<&Rc<Exception>>) -> bool {
+    match (one, other) {
+        (Some(one), Some(other)) => Rc::ptr_eq(one, other),
+        (None, None) => true,
+        _ => false,
     }
 }
-/// # Safety
-/// Exception and owned fields are valid until the original discard points.
-pub unsafe extern "C-unwind" fn reovim_discard_exception(
-    ex: *mut Exception,
-    finished: bool,
-    host: *const LifecycleHost,
-) {
-    unsafe {
-        let h = &*host;
-        let p = &*h.primitive();
-        if *p.current() == ex.cast() {
-            *p.current() = ptr::null_mut();
-        }
-        if ex.is_null() {
-            (h.internal_error())(c"discard_exception()".as_ptr().cast());
-            return;
-        }
-        report(ex, if finished { 1 } else { 2 }, true, h);
-        if (*ex).kind != 2 {
-            (*p.allocation()).free((*ex).value.cast());
-        }
-        if (*ex).kind == 1 {
-            reovim_free_msglist((*ex).messages, p);
-        }
-        (*p.allocation()).free((*ex).throw_name.cast());
-        (h.list_unref())((*ex).stacktrace);
-        (*p.allocation()).free(ex.cast());
+/// Whether `exception`, or none, is the one that is thrown now.
+pub(super) fn is_current(exception: Option<&Rc<Exception>>) -> bool {
+    is_same(exception, current_exception().as_ref())
+}
+/// Ends `exception`: it is `finished` after a `:catch`, otherwise it was dropped.
+pub fn discard_exception(exception: Option<Rc<Exception>>, finished: bool) {
+    if is_current(exception.as_ref()) {
+        set_current_exception(None);
+    }
+    match exception {
+        Some(exception) => report(&exception, ReportKind::from_finished(finished)),
+        None => crate::message::internal_error(c"discard_exception()"),
     }
 }
-/// # Safety
-/// Native current exception and global slots obey the original contract.
-pub unsafe extern "C-unwind" fn reovim_discard_current_exception(host: *const LifecycleHost) {
-    unsafe {
-        let h = &*host;
-        let p = &*h.primitive();
-        if !(*p.current()).is_null() {
-            reovim_discard_exception((*p.current()).cast(), false, h);
-        }
-        *p.thrown() = false;
-        *p.rethrow() = false;
+/// Discards the currently active exception, if any, and clears throw flags.
+pub extern "C-unwind" fn reovim_discard_current_exception() {
+    if let Some(exception) = replace_current_exception(None) {
+        discard_exception(Some(exception), false);
+    }
+    reovim_base::editor_globals::set_did_throw(false);
+    reovim_base::editor_globals::set_need_rethrow(false);
+}
+
+thread_local! {
+    /// The exceptions whose `:catch` clause runs, the innermost last. The end of the thread drops
+    /// nothing.
+    static CAUGHT: ManuallyDrop<RefCell<Vec<Rc<Exception>>>> =
+        const { ManuallyDrop::new(RefCell::new(Vec::new())) };
+}
+
+/// The exceptions that were caught when the debugger started, which are none for its commands.
+#[derive(Default)]
+pub struct CaughtExceptions(Vec<Rc<Exception>>);
+
+impl CaughtExceptions {
+    pub fn set_aside() -> Self {
+        Self(CAUGHT.with(|caught| caught.take()))
+    }
+
+    pub fn restore(self) {
+        drop(CAUGHT.with(|caught| caught.replace(self.0)));
     }
 }
-unsafe fn throwpoint(ex: *mut Exception, h: &LifecycleHost) {
-    unsafe {
-        if *(*ex).throw_name != 0 {
-            let n = (h.format_point())(
-                h.io(),
-                h.io_size(),
-                (h.text())(if (*ex).throw_line != 0 { 3 } else { 4 }),
-                (*ex).throw_name,
-                i64::from((*ex).throw_line),
-            );
-            (h.set_string())(1, h.io(), n as isize);
-        } else {
-            (h.set_string())(1, ptr::null(), -1);
+
+/// Sets `v:exception`, `v:throwpoint` and `v:stacktrace` for the `:catch` clause that runs.
+fn show_caught(exception: Option<&Exception>) {
+    let text = exception.map(|exception| exception.text().to_bytes());
+    life::set_text(VV_SLOT_EXCEPTION, text);
+    super::retired::set_stacktrace(exception.map(|exception| exception.stacktrace()));
+    match exception.map(Exception::place) {
+        Some((name, line)) if !name.is_empty() => {
+            let mut text = [0u8; super::retired::IOSIZE];
+            let n = super::retired::format_throwpoint(&mut text, name, i64::from(line));
+            life::set_text(VV_SLOT_THROWPOINT, Some(&text[..n]));
         }
+        _ => life::set_text(VV_SLOT_THROWPOINT, None),
     }
 }
-/// # Safety
-/// Exception/caught stack and Native variable setters obey the original contract.
-pub unsafe extern "C-unwind" fn reovim_catch_exception(
-    ex: *mut Exception,
-    host: *const LifecycleHost,
-) {
-    unsafe {
-        let h = &*host;
-        (*ex).caught = *h.caught();
-        *h.caught() = ex;
-        (h.set_string())(0, (*ex).value, -1);
-        (h.set_list())((*ex).stacktrace);
-        throwpoint(ex, h);
-        report(ex, 7, false, h);
-    }
+pub(crate) fn catch_exception(exception: Rc<Exception>) {
+    CAUGHT.with(|caught| caught.borrow_mut().push(Rc::clone(&exception)));
+    show_caught(Some(&exception));
+    report(&exception, ReportKind::Caught);
 }
-/// # Safety
-/// Caught stack is nonempty and exception ownership follows finish_exception.
-pub unsafe extern "C-unwind" fn reovim_finish_exception(
-    ex: *mut Exception,
-    host: *const LifecycleHost,
-) {
-    unsafe {
-        let h = &*host;
-        if ex != *h.caught() {
-            (h.internal_error())(c"finish_exception()".as_ptr().cast());
-        }
-        *h.caught() = (**h.caught()).caught;
-        if !(*h.caught()).is_null() {
-            (h.set_string())(0, (**h.caught()).value, -1);
-            (h.set_list())((**h.caught()).stacktrace);
-            throwpoint(*h.caught(), h);
-        } else {
-            (h.set_string())(0, ptr::null(), -1);
-            (h.set_string())(1, ptr::null(), -1);
-            (h.set_list())(ptr::null_mut());
-        }
-        reovim_discard_exception(ex, true, h);
+/// The `:catch` clause of `exception` is over; the one around it goes on.
+pub(crate) fn finish_exception(exception: Option<Rc<Exception>>) {
+    let innermost = CAUGHT.with(|caught| caught.borrow().last().cloned());
+    if !is_same(exception.as_ref(), innermost.as_ref()) {
+        crate::message::internal_error(c"finish_exception()");
     }
+    let around = CAUGHT.with(|caught| {
+        let mut caught = caught.borrow_mut();
+        // `innermost` keeps it alive here.
+        caught.pop();
+        caught.last().cloned()
+    });
+    show_caught(around.as_deref());
+    discard_exception(exception, true);
 }
-/// # Safety
-/// Native pending messages and conditional stack follow do_errthrow.
-pub unsafe extern "C-unwind" fn reovim_do_errthrow(
-    stack: *mut c_void,
-    command: *const u8,
-    host: *const LifecycleHost,
-) {
-    unsafe {
-        let h = &*host;
-        let p = &*h.primitive();
-        if *p.cause_abort() {
-            *p.cause_abort() = false;
-            *p.force_abort() = true;
-        }
-        if (*p.messages()).is_null() || (**p.messages()).is_null() {
-            return;
-        }
-        if reovim_throw_exception((**p.messages()).cast(), 1, command, h) == 0 {
-            reovim_free_msglist(**p.messages(), p);
-        } else if !stack.is_null() {
-            (h.do_throw())(stack);
-        } else {
-            *p.rethrow() = true;
-        }
-        **p.messages() = ptr::null_mut();
+/// Whether [`reovim_do_errthrow`] has something to do.
+#[inline]
+pub fn errors_wait() -> bool {
+    exc::get_cause_abort() || messages::are_collected()
+}
+
+/// Turns the errors that were collected into an exception. `command` is the name of the command that
+/// gave them.
+pub fn reovim_do_errthrow(stack: Option<&mut ConditionalStack>, command: Option<&CStr>) {
+    if exc::get_cause_abort() {
+        exc::set_cause_abort(false);
+        reovim_base::editor_globals::set_force_abort(true);
     }
+    let Some(errors) = messages::take() else {
+        return;
+    };
+    let text = exception_text(&errors, command);
+    throw(ExceptionKind::Error, text.into(), *errors);
+    if let Some(stack) = stack {
+        reovim_do_throw(stack);
+    } else {
+        reovim_base::editor_globals::set_need_rethrow(true);
+    }
+    // An error of the report about the exception is not thrown again.
+    drop(messages::take());
 }
-/// # Safety
-/// Native interrupt/exception/conditional state follows do_intthrow.
-pub unsafe extern "C-unwind" fn reovim_do_intthrow(
-    stack: *mut c_void,
-    host: *const LifecycleHost,
-) -> bool {
-    unsafe {
-        let h = &*host;
-        let p = &*h.primitive();
-        if !*p.interrupted() || (*p.try_level() == 0 && !*p.thrown()) {
+/// Turns an interrupt inside `:try` into an exception; false when there is nothing to throw.
+#[inline]
+pub fn reovim_do_intthrow(stack: &mut ConditionalStack) -> bool {
+    reovim_base::editor_globals::got_int() && throw_interrupt(stack)
+}
+
+fn throw_interrupt(stack: &mut ConditionalStack) -> bool {
+    let thrown = reovim_base::editor_globals::did_throw();
+    if reovim_base::editor_globals::trylevel() == 0 && !thrown {
+        return false;
+    }
+    if thrown {
+        if current_exception().is_some_and(|thrown| thrown.kind() == ExceptionKind::Interrupt) {
             return false;
         }
-        if !(h.interrupt_throws())() {
-            if *p.thrown() {
-                reovim_discard_current_exception(h);
-            }
-            return true;
-        }
-        if *p.thrown() {
-            if (*(*p.current()).cast::<Exception>()).kind == 2 {
-                return false;
-            }
-            reovim_discard_current_exception(h);
-        }
-        if reovim_throw_exception(
-            c"Vim:Interrupt".as_ptr().cast_mut().cast(),
-            2,
-            ptr::null(),
-            h,
-        ) != 0
-        {
-            (h.do_throw())(stack);
-        }
-        true
+        reovim_discard_current_exception();
+    }
+    let text = Cow::Borrowed(c"Vim:Interrupt");
+    throw(ExceptionKind::Interrupt, text, ErrorMessages::default());
+    reovim_do_throw(stack);
+    true
+}
+
+#[cfg(test)]
+mod exception_safe_tests {
+    use super::{
+        ReportKind, format_exception_string_bytes, is_reserved_vim_exception,
+        starts_with_error_code,
+    };
+
+    #[test]
+    fn reserved_vim_exception_matches_exact_prefixes() {
+        assert!(is_reserved_vim_exception(b"Vim"));
+        assert!(is_reserved_vim_exception(b"Vim:E123"));
+        assert!(is_reserved_vim_exception(b"Vim(edit):E1"));
+        assert!(!is_reserved_vim_exception(b"Vimmer"));
+        assert!(!is_reserved_vim_exception(b"Vi"));
+    }
+
+    #[test]
+    fn error_code_prefix_accepts_one_to_three_digits() {
+        assert!(starts_with_error_code(b"E1: msg"));
+        assert!(starts_with_error_code(b"E12: msg"));
+        assert!(starts_with_error_code(b"E492: msg"));
+        assert!(!starts_with_error_code(b"E: msg"));
+        assert!(!starts_with_error_code(b"E1234: msg"));
+        assert!(!starts_with_error_code(b"E12x: msg"));
+        assert!(!starts_with_error_code(b"X12: msg"));
+    }
+
+    #[test]
+    fn format_exception_string_handles_plain_command_and_quoted_file() {
+        assert_eq!(
+            format_exception_string_bytes(b"E492: Not an editor command", None),
+            b"Vim:E492: Not an editor command"
+        );
+        assert_eq!(
+            format_exception_string_bytes(b"E484: Can't open file", Some(b"source")),
+            b"Vim(source):E484: Can't open file"
+        );
+        assert_eq!(
+            format_exception_string_bytes(b"\"a\" E12: bad", Some(b"edit")),
+            b"Vim(edit):E12: bad (a)"
+        );
+        assert_eq!(
+            format_exception_string_bytes(b"\"foo.txt\" E123: bad", None),
+            b"Vim:E123: bad (fo"
+        );
+        assert_eq!(
+            format_exception_string_bytes(b"\"\" E12: empty", None),
+            b"Vim:E12: empty ()"
+        );
+        assert_eq!(
+            format_exception_string_bytes(b"\"foo\" bar \"baz\" E12: multi", None),
+            b"Vim:E12: multi (fo"
+        );
+    }
+
+    #[test]
+    fn report_kind_follows_how_an_exception_ended() {
+        assert_eq!(ReportKind::from_finished(true), ReportKind::Finished);
+        assert_eq!(ReportKind::from_finished(false), ReportKind::Discarded);
     }
 }

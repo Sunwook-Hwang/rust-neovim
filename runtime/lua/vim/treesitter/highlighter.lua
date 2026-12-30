@@ -4,8 +4,8 @@ local Range = require('vim.treesitter._range')
 local cmp_lt = Range.cmp_pos.lt
 
 local ns = api.nvim_create_namespace('nvim.treesitter.highlighter')
-local orig_set_extmark = api.nvim_buf_set_extmark
 local rvim = vim.rvim
+local original = rvim and rvim.original or {}
 local rvim_compile_plan = rvim and rvim.ts_compile_highlight_plan
 local rvim_highlight_range = rvim and rvim.ts_highlight_range
 local rvim_cursor_close = rvim and rvim.ts_cursor_close
@@ -333,13 +333,6 @@ end
 function TSHighlighter:on_changedtree(changes)
   for _, ch in ipairs(changes) do
     api.nvim__redraw({ buf = self.bufnr, range = { ch[1], ch[4] + 1 }, flush = false })
-    if rvim_hl_cache_invalidate then
-      if ch[4] >= 2 ^ 31 then
-        rvim_hl_cache_invalidate(self.bufnr, -1, -1)
-      else
-        rvim_hl_cache_invalidate(self.bufnr, ch[1], ch[4])
-      end
-    end
     -- Only invalidate the _conceal_checked range if _conceal_line is set and
     -- ch[4] is not UINT32_MAX (empty range on first changedtree).
     if ch[4] == 2 ^ 32 - 1 then
@@ -577,7 +570,7 @@ local function on_range_impl(
   local use_rust = rvim_highlight_range ~= nil
     and not on_conceal
     and not self._conceal_line
-    and api.nvim_buf_set_extmark == orig_set_extmark
+    and api.nvim_buf_set_extmark == original['vim.api.nvim_buf_set_extmark']
     and not query._builtin_overridden
   local base_priority = vim.hl.priorities.treesitter
 
@@ -590,7 +583,7 @@ local function on_range_impl(
       local plan = q.iter_captures == query._orig_iter_captures
         and state.highlighter_query:_get_rust_plan()
       if plan then
-        local ok, nr, nc, cur, root_skipped = rvim_highlight_range(
+        local ok, nr, nc, cur, root_skipped, region = rvim_highlight_range(
           buf,
           ns,
           state.tstree,
@@ -605,10 +598,12 @@ local function on_range_impl(
           range_end_col,
           subtree_counter,
           on_spell,
-          base_priority
+          base_priority,
+          state.rust_region
         )
         if ok then
           state.rust_cursor = cur
+          state.rust_region = region or state.rust_region
           if not root_skipped then
             state.next_row = nr
             state.next_col = nc

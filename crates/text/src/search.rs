@@ -1,5 +1,5 @@
 //! Search statistics control; pattern matching and ownership stay with Neovim.
-use std::ffi::{c_int, c_void};
+use std::ffi::c_int;
 
 #[repr(C)]
 #[derive(Default, Debug, PartialEq)]
@@ -11,7 +11,7 @@ pub struct SearchCount {
     pub done: bool,
 }
 
-fn count_matches(
+pub fn count_matches(
     state: &mut SearchCount,
     maxcount: c_int,
     mut next: impl FnMut() -> Option<(bool, bool)>,
@@ -41,36 +41,6 @@ fn count_matches(
     }
     if interrupted() {
         state.current = -1;
-    }
-}
-
-/// Count matches using the host's matching, clock and input callbacks.
-///
-/// # Safety
-/// `state` must be uniquely writable. All callbacks must be valid for `context`
-/// throughout the call and must not unwind or retain the output pointers.
-pub unsafe extern "C" fn reovim_search_count(
-    state: *mut SearchCount,
-    maxcount: c_int,
-    context: *mut c_void,
-    next: unsafe extern "C" fn(*mut c_void, *mut bool, *mut bool) -> bool,
-    expired: unsafe extern "C" fn(*mut c_void) -> bool,
-    poll: unsafe extern "C" fn(*mut c_void),
-    interrupted: unsafe extern "C" fn(*mut c_void) -> bool,
-) {
-    // SAFETY: the host owns the context and guarantees all callback contracts.
-    unsafe {
-        count_matches(
-            &mut *state,
-            maxcount,
-            || {
-                let (mut before, mut contains) = (false, false);
-                next(context, &mut before, &mut contains).then_some((before, contains))
-            },
-            || expired(context),
-            || poll(context),
-            || interrupted(context),
-        );
     }
 }
 

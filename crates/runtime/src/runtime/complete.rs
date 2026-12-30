@@ -1,14 +1,8 @@
 //! Completion of runtime, colorscheme, compiler, filetype and optional package names.
-use super::search::native_paths;
 use super::source::{NO_RTP, OPT, START};
-use crate::options::retired::REOVIM_OPTION_HOST;
-use crate::{
-    allocation::{xfree, xstrdup},
-    completion::reovim_globpath,
-    garray::{GArray, ga_grow, ga_remove_duplicate_strings},
-};
-use core::{ffi::CStr, ptr};
-use std::ffi::CString;
+use crate::completion::reovim_globpath;
+use core::{ffi::CStr, ops::Range};
+use reovim_base::found_names::FoundNames;
 use std::path::{Path, PathBuf};
 
 #[inline]
@@ -18,12 +12,7 @@ fn is_safe_option_path_byte(b: u8) -> bool {
         || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b'@' | b':' | b' ')
 }
 
-fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
-    if raw.is_null() {
-        return Some(Vec::new());
-    }
-    // SAFETY: Caller passes a NUL-terminated global option string (`p_rtp` or `p_pp`).
-    let bytes = unsafe { CStr::from_ptr(raw.cast()).to_bytes() };
+fn split_option_paths(bytes: &[u8]) -> Option<Vec<PathBuf>> {
     let mut out = Vec::new();
     for part in bytes.split(|&b| b == b',') {
         if part.is_empty() {
@@ -38,7 +27,7 @@ fn split_option_paths(raw: *const u8) -> Option<Vec<PathBuf>> {
     Some(out)
 }
 
-fn scan_rt_dir_into(dir: &Path, ignore_case: bool, stems: &mut Vec<CString>) {
+fn scan_rt_dir_into(dir: &Path, ignore_case: bool, stems: &mut FoundNames) {
     let Some(rd) = crate::paths::read_searchable_dir(dir) else {
         return;
     };
@@ -67,9 +56,7 @@ fn scan_rt_dir_into(dir: &Path, ignore_case: bool, stems: &mut Vec<CString>) {
         {
             continue;
         }
-        if let Ok(c) = CString::new(&bytes[..bytes.len() - 4]) {
-            stems.push(c);
-        }
+        stems.push(&bytes[..bytes.len() - 4]);
     }
 }
 
@@ -78,7 +65,7 @@ fn scan_pack_subdir(
     subdir: &str,
     rt_dir: &str,
     ignore_case: bool,
-    stems: &mut Vec<CString>,
+    stems: &mut FoundNames,
 ) {
     let Some(rd) = crate::paths::read_searchable_dir(&base.join(subdir)) else {
         return;
@@ -95,47 +82,32 @@ fn scan_pack_subdir(
 /// (e.g. `getcompletion("", "color")`, `getcompletion("", "filetype")`).
 /// Returns `None` if `'wildignore'` is non-empty or any `rtp`/`pp` entry uses glob
 /// metacharacters so callers fall back to `reovim_globpath`.
-unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> Option<GArray> {
-    // SAFETY: Main-thread read of global `p_wig` (`'wildignore'`).
-    let wig = unsafe { *(&raw const crate::startup::globals_retired::p_wig).cast::<*const u8>() };
-    // SAFETY: `wig` is either null or a NUL-terminated C string.
-    if !wig.is_null() && unsafe { *wig } != 0 {
+fn fast_empty_rt_dir_matches(flags: i32, names: &[&CStr]) -> Option<FoundNames> {
+    if !super::retired::wildignore_is_empty() {
         return None;
     }
-    // SAFETY: Main-thread read of global `p_fic` (`'fileignorecase'`).
     // Note: upstream `globpath()` honors `'fileignorecase'`, not `'wildignorecase'`.
-    let ignore_case =
-        unsafe { *(&raw const crate::startup::globals_retired::p_fic).cast::<i32>() } != 0;
-    let mut dir_names = Vec::new();
-    // SAFETY: `names` is a NULL-terminated array of NUL-terminated C strings.
-    unsafe {
-        while !(*names).is_null() {
-            let dir = CStr::from_ptr((*names).cast()).to_str().ok()?;
-            if dir.is_empty() {
-                return None;
-            }
-            dir_names.push(dir);
-            names = names.add(1);
+    let ignore_case = super::retired::ignore_case_file();
+    let mut dir_names = Vec::with_capacity(names.len());
+    for &name in names {
+        let dir = name.to_str().ok()?;
+        if dir.is_empty() {
+            return None;
         }
+        dir_names.push(dir);
     }
     let rtp_entries = if flags & NO_RTP == 0 {
-        // SAFETY: Main-thread read of global `p_rtp`.
-        split_option_paths(unsafe {
-            *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>()
-        })?
+        super::retired::with_rtp(|s| split_option_paths(s.to_bytes()))?
     } else {
         Vec::new()
     };
     let pp_entries = if flags & (START | OPT) != 0 {
-        // SAFETY: Main-thread read of global `p_pp`.
-        split_option_paths(unsafe {
-            *(&raw const crate::startup::globals_retired::p_pp).cast::<*const u8>()
-        })?
+        super::retired::with_pp(|s| split_option_paths(s.to_bytes()))?
     } else {
         Vec::new()
     };
 
-    let mut stems = Vec::with_capacity(96);
+    let mut stems = FoundNames::with_room(96);
     for &rt_dir in &dir_names {
         for base in &rtp_entries {
             scan_rt_dir_into(&base.join(rt_dir), ignore_case, &mut stems);
@@ -164,222 +136,148 @@ unsafe fn fast_empty_rt_dir_matches(flags: i32, mut names: *const *const u8) -> 
         }
     }
 
-    let mut output = new_matches();
-    if !stems.is_empty() {
-        // SAFETY: `output` is a valid `GArray` of `*mut u8` owned by the caller.
-        unsafe {
-            ga_grow(&mut output, stems.len() as i32);
-            for (i, stem) in stems.iter().enumerate() {
-                *output.data.cast::<*mut u8>().add(i) = xstrdup(stem.as_ptr().cast());
-            }
-            output.len = stems.len() as i32;
-            ga_remove_duplicate_strings(&mut output);
-        }
-    }
-    Some(output)
+    stems.sort_unique_files();
+    Some(stems)
 }
-fn new_matches() -> GArray {
-    GArray {
-        len: 0,
-        maxlen: 0,
-        itemsize: size_of::<*mut u8>() as i32,
-        growsize: 10,
-        data: ptr::null_mut(),
-    }
-}
-unsafe fn collect(
-    output: &mut GArray,
-    path: *mut u8,
-    prefix: &[u8],
-    base: &[u8],
-    suffix: &[u8],
+/// Adds the files that `prefix`, `base` and `suffix` together match in each directory of `path`.
+fn collect(
+    found: &mut FoundNames,
+    path: &CStr,
+    [prefix, base, suffix]: [&[u8]; 3],
     dirs: bool,
     flags: i32,
 ) {
-    unsafe {
-        let mut pat = [prefix, base, suffix, b"\0"].concat();
-        reovim_globpath(
-            path,
-            pat.as_mut_ptr(),
-            output,
-            flags,
-            dirs,
-            &raw const REOVIM_OPTION_HOST.0,
+    let file = [prefix, base, suffix].concat();
+    reovim_globpath(path.to_bytes(), &file, found, flags, dirs);
+}
+fn trimmed_match_range(raw: &[u8], sep_count: usize, keep_ext: bool) -> Range<usize> {
+    let mut len = raw.len();
+    if len > 4
+        && !keep_ext
+        && [b".vim", b".lua"]
+            .iter()
+            .any(|ext| raw[len - 4..].eq_ignore_ascii_case(*ext))
+    {
+        len -= 4;
+    }
+    let name = &raw[..len];
+    let skip = sep_count + usize::from(name.ends_with(b"/"));
+    // The original walks back to the start, then advances one byte.
+    let start = (1..len)
+        .rev()
+        .filter(|&at| crate::paths::native::is_separator(name[at]))
+        .nth(skip)
+        .unwrap_or(0)
+        + 1;
+    start..len
+}
+
+fn runtime_matches(pattern: &[u8], flags: i32, keep_ext: bool, names: &[&CStr]) -> FoundNames {
+    if pattern.is_empty()
+        && !keep_ext
+        && let Some(fast) = fast_empty_rt_dir_matches(flags, names)
+    {
+        return fast;
+    }
+    let mut found = FoundNames::with_room(32);
+    for &name in names {
+        let dir = name.to_bytes();
+        let mut base = dir.to_vec();
+        if !dir.is_empty() {
+            base.push(b'/');
+        }
+        base.extend_from_slice(pattern);
+        for &dirs in if dir.is_empty() {
+            &[false, true][..]
+        } else {
+            &[false][..]
+        } {
+            let suffix = if dirs { &b"*"[..] } else { &b"*.{vim,lua}"[..] };
+            let glob_flags = if dirs { 0x10 } else { 0 };
+            if flags & NO_RTP == 0 {
+                super::retired::with_rtp(|rtp| {
+                    collect(&mut found, rtp, [b"", &base, suffix], dirs, glob_flags);
+                });
+            }
+            for (flag, prefix) in [
+                (START, &b"pack/*/start/*/"[..]),
+                (START, b"start/*/"),
+                (OPT, b"pack/*/opt/*/"),
+                (OPT, b"opt/*/"),
+            ] {
+                if flags & flag != 0 {
+                    super::retired::with_pp(|pp| {
+                        collect(&mut found, pp, [prefix, &base, suffix], dirs, glob_flags);
+                    });
+                }
+            }
+        }
+    }
+    let sep_count = pattern
+        .iter()
+        .filter(|&&b| crate::paths::native::is_separator(b))
+        .count();
+    found.shorten(|raw| trimmed_match_range(raw, sep_count, keep_ext));
+    found.sort_unique_files();
+    found
+}
+/// The scripts in the runtime directories `names` that start with `pattern`.
+pub(crate) fn expand_rt_dir(pattern: &CStr, flags: i32, names: &[&CStr]) -> Option<FoundNames> {
+    let found = runtime_matches(pattern.to_bytes(), flags, false, names);
+    (!found.is_empty()).then_some(found)
+}
+/// What the argument `pattern` of `:runtime` completes to; `flags` tell what is before it.
+pub(super) fn expand_runtime_cmd(pattern: &CStr, flags: i32) -> Option<FoundNames> {
+    let prefix = pattern.to_bytes();
+    let mut found = runtime_matches(prefix, flags, true, &[c""]);
+    if flags == 0 {
+        for place in [&b"START"[..], b"OPT", b"PACK", b"ALL"] {
+            if place.starts_with(prefix) {
+                found.push(place);
+            }
+        }
+    }
+    (!found.is_empty()).then_some(found)
+}
+/// The optional packages that start with `pattern`.
+pub(crate) fn expand_packadd_dir(pattern: &CStr) -> Option<FoundNames> {
+    let mut found = FoundNames::with_room(32);
+    for folder in [b"pack/*/opt/".as_slice(), b"opt/"] {
+        super::retired::with_pp(|pp| {
+            collect(&mut found, pp, [folder, pattern.to_bytes(), b"*"], true, 0);
+        });
+    }
+    found.shorten(|raw| {
+        reovim_base::paths::tail_start_offset(raw, reovim_base::paths::HOST_PATH_FLAGS, |byte| {
+            byte.is_ascii_alphabetic()
+        })..raw.len()
+    });
+    found.sort_unique_files();
+    (!found.is_empty()).then_some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_option_paths_filters_empty_and_rejects_globs() {
+        assert_eq!(
+            split_option_paths(b"/a,,/b/c,"),
+            Some(vec![PathBuf::from("/a"), PathBuf::from("/b/c")])
         );
+        assert_eq!(split_option_paths(b""), Some(Vec::new()));
+        assert_eq!(split_option_paths(b"/a/*,/b"), None);
     }
-}
-unsafe fn finish(output: GArray, count: *mut i32, files: *mut *mut *mut u8) -> i32 {
-    unsafe {
-        *count = output.len;
-        *files = output.data.cast();
-        i32::from(output.len > 0)
-    }
-}
-unsafe fn runtime_matches(
-    pattern: &[u8],
-    flags: i32,
-    keep_ext: bool,
-    mut names: *const *const u8,
-) -> GArray {
-    if pattern.is_empty() && !keep_ext {
-        // SAFETY: `names` is a NULL-terminated array of C strings on the main thread.
-        if let Some(fast) = unsafe { fast_empty_rt_dir_matches(flags, names) } {
-            return fast;
-        }
-    }
-    let mut output = new_matches();
-    unsafe {
-        while !(*names).is_null() {
-            let dir = CStr::from_ptr((*names).cast()).to_bytes();
-            let mut base = dir.to_vec();
-            if !dir.is_empty() {
-                base.push(b'/');
-            }
-            base.extend_from_slice(pattern);
-            for &dirs in if dir.is_empty() {
-                &[false, true][..]
-            } else {
-                &[false][..]
-            } {
-                let suffix = if dirs { &b"*"[..] } else { &b"*.{vim,lua}"[..] };
-                let glob_flags = if dirs { 0x10 } else { 0 };
-                if flags & NO_RTP == 0 {
-                    collect(
-                        &mut output,
-                        *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>(),
-                        b"",
-                        &base,
-                        suffix,
-                        dirs,
-                        glob_flags,
-                    );
-                }
-                for (flag, prefix) in [
-                    (START, &b"pack/*/start/*/"[..]),
-                    (START, b"start/*/"),
-                    (OPT, b"pack/*/opt/*/"),
-                    (OPT, b"opt/*/"),
-                ] {
-                    if flags & flag != 0 {
-                        collect(
-                            &mut output,
-                            *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>(),
-                            prefix,
-                            &base,
-                            suffix,
-                            dirs,
-                            glob_flags,
-                        );
-                    }
-                }
-            }
-            names = names.add(1);
-        }
-        let paths = native_paths();
-        let sep_count = pattern.iter().filter(|&&b| paths.is_separator(b)).count();
-        let mut write = 0usize;
-        for i in 0..output.len as usize {
-            let p = *output.data.cast::<*mut u8>().add(i);
-            let raw = CStr::from_ptr(p.cast()).to_bytes();
-            let mut len = raw.len();
-            if len > 4
-                && !keep_ext
-                && [b".vim", b".lua"]
-                    .iter()
-                    .any(|ext| raw[len - 4..].eq_ignore_ascii_case(*ext))
-            {
-                len -= 4;
-            }
-            let name = &raw[..len];
-            let skip = sep_count + usize::from(name.ends_with(b"/"));
-            // The original walks back to the start, then advances one byte.
-            let start = (1..len)
-                .rev()
-                .filter(|&at| paths.is_separator(name[at]))
-                .nth(skip)
-                .unwrap_or(0)
-                + 1;
-            if start <= len {
-                ptr::copy(p.add(start), p, len - start);
-                *p.add(len - start) = 0;
-            }
-            *output.data.cast::<*mut u8>().add(write) = p;
-            write += 1;
-        }
-        output.len = write as i32;
-        if output.len != 0 {
-            ga_remove_duplicate_strings(&mut output);
-        }
-    }
-    output
-}
-pub(super) unsafe extern "C" fn reovim_expand_rt_dir(
-    pat: *const u8,
-    flags: i32,
-    count: *mut i32,
-    files: *mut *mut *mut u8,
-    names: *const *const u8,
-) -> i32 {
-    unsafe {
-        let output = runtime_matches(CStr::from_ptr(pat.cast()).to_bytes(), flags, false, names);
-        finish(output, count, files)
-    }
-}
-pub(super) unsafe extern "C" fn reovim_expand_runtime_cmd(
-    pat: *const u8,
-    flags: i32,
-    count: *mut i32,
-    files: *mut *mut *mut u8,
-) -> i32 {
-    unsafe {
-        let prefix = CStr::from_ptr(pat.cast()).to_bytes();
-        let mut output = runtime_matches(
-            prefix,
-            flags,
-            true,
-            [c"".as_ptr().cast(), ptr::null()].as_ptr(),
+
+    #[test]
+    fn trimmed_match_range_strips_prefix_and_optional_ext() {
+        let raw = b"/usr/share/nvim/runtime/colors/desert.vim";
+        assert_eq!(&raw[trimmed_match_range(raw, 0, false)], b"desert");
+        assert_eq!(
+            &raw[trimmed_match_range(raw, 1, true)],
+            b"colors/desert.vim"
         );
-        if flags == 0 {
-            for value in [c"START", c"OPT", c"PACK", c"ALL"] {
-                if value.to_bytes().starts_with(prefix) {
-                    ga_grow(&mut output, 1);
-                    *output.data.cast::<*mut u8>().add(output.len as usize) =
-                        xstrdup(value.as_ptr().cast());
-                    output.len += 1;
-                }
-            }
-        }
-        finish(output, count, files)
-    }
-}
-pub(super) unsafe extern "C" fn reovim_expand_packadd_dir(
-    pat: *const u8,
-    count: *mut i32,
-    files: *mut *mut *mut u8,
-) -> i32 {
-    unsafe {
-        let mut output = new_matches();
-        let prefix = CStr::from_ptr(pat.cast()).to_bytes();
-        for folder in [b"pack/*/opt/".as_slice(), b"opt/"] {
-            collect(
-                &mut output,
-                *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>(),
-                folder,
-                prefix,
-                b"*",
-                true,
-                0,
-            );
-        }
-        for i in 0..output.len as usize {
-            let name = *output.data.cast::<*mut u8>().add(i);
-            let tail = native_paths().tail(name);
-            let n = CStr::from_ptr(tail.cast()).to_bytes_with_nul().len();
-            ptr::copy(tail, name, n);
-        }
-        if output.len != 0 {
-            ga_remove_duplicate_strings(&mut output);
-        }
-        finish(output, count, files)
+        assert!(trimmed_match_range(b"", 0, false).is_empty());
     }
 }

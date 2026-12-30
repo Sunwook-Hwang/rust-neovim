@@ -615,18 +615,12 @@ fn pure_rust_ex_cmds_parser_matches_baseline_generated_header_when_present() {
             if let Some(v) = line.strip_prefix(".cmd_name = ") {
                 name = v.trim_end_matches(',').trim_matches('"').to_owned();
             } else if let Some(v) = line.strip_prefix(".cmd_func = ") {
-                let f = v
+                func = v
                     .trim_end_matches(',')
                     .trim_start_matches("(ex_func_T)&")
                     .trim_start_matches('&')
-                    .trim();
-                func = match f {
-                    "ex_spellrepall" => "reovim_spell_repall_direct",
-                    "ex_spellinfo" => "reovim_spell_info_direct",
-                    "ex_spelldump" => "reovim_spell_ex_dump_direct",
-                    other => other,
-                }
-                .to_owned();
+                    .trim()
+                    .to_owned();
             } else if let Some(v) = line.strip_prefix(".cmd_preview_func = ") {
                 let p = v.trim_end_matches(',').trim();
                 if p != "NULL" {
@@ -720,7 +714,8 @@ fn pure_rust_ex_cmds_parser_matches_baseline_generated_header_when_present() {
 fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
     use build_codegen::options::{
         Conditionals, OptionNames, TargetPlatform, generate_options_table_from_lua,
-        render_options_rs, rust_cstr,
+        global_variable, plain_default, render_options_rs, render_value_tables, rust_cstr,
+        text_default,
     };
 
     let root = repo_root();
@@ -728,7 +723,8 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
     let lua_path = native.join("options.lua");
     let gen_path = root.join("build/baseline/src/nvim/auto/options.generated.h");
     let enum_path = root.join("build/baseline/src/nvim/auto/options_enum.generated.h");
-    if !lua_path.exists() || !gen_path.exists() || !enum_path.exists() {
+    let vars_path = root.join("build/baseline/src/nvim/auto/option_vars.generated.h");
+    if !lua_path.exists() || !gen_path.exists() || !enum_path.exists() || !vars_path.exists() {
         return;
     }
 
@@ -751,6 +747,7 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
     let mut entries: Vec<BTreeMap<String, String>> = Vec::new();
     let (mut variables, mut functions) = (BTreeSet::new(), BTreeMap::new());
     let mut scope = None;
+    let mut full_name = String::new();
     for line in text[start..].lines().skip(1).map(str::trim) {
         if line.starts_with('#') {
             assert!(conditionals.directive(line, |n| plat.eval(n)));
@@ -792,25 +789,27 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
             .and_then(|l| l.split_once('='))
             .unwrap();
         let rust = match field {
-            "fullname" | "shortname" => rust_cstr(&names.string(value).0),
-            "type" | "flags" | "scope_flags" | "values_len" => names.number(value).to_string(),
-            "immutable" => value.to_owned(),
-            "values" | "flags_var" | "var" if value == "NULL" => "ptr::null_mut()".into(),
-            "values" => {
-                variables.insert(value.to_owned());
-                format!("(&raw mut {value}).cast()")
+            "fullname" => {
+                full_name = String::from_utf8(names.string(value).0).unwrap();
+                rust_cstr(full_name.as_bytes())
             }
-            "flags_var" | "var" => {
+            "shortname" => format!("Some({})", rust_cstr(&names.string(value).0)),
+            // The type is the type of the default.
+            "type" => continue,
+            // `values` is a `&[&CStr]`: its length is the slice's.
+            "values_len" => continue,
+            "values" if value == "NULL" => continue,
+            "flags" | "scope_flags" => names.number(value).to_string(),
+            "immutable" => value.to_owned(),
+            "flags_var" if value == "NULL" => "None".into(),
+            "var" if value == "NULL" => "OptionVariable::None".into(),
+            "var" if value.starts_with("&options[") => "OptionVariable::Default".into(),
+            "var" => global_variable(&full_name),
+            "values" => value.to_ascii_uppercase(),
+            "flags_var" => {
                 let place = value.strip_prefix('&').unwrap();
-                if let Some(index) = place
-                    .strip_prefix("options[")
-                    .and_then(|p| p.strip_suffix("].def_val.data"))
-                {
-                    format!("unsafe {{ (&raw mut OPTIONS[{index}].def_val.data).cast() }}")
-                } else {
-                    variables.insert(place.to_owned());
-                    format!("(&raw mut {place}).cast()")
-                }
+                variables.insert(place.to_owned());
+                format!("(&raw mut {place}).cast()")
             }
             "opt_did_set_cb" | "opt_expand_cb" if value == "NULL" => "None".into(),
             "opt_did_set_cb" | "opt_expand_cb" => {
@@ -823,17 +822,12 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
                     .trim_start_matches('{')
                     .trim_end_matches('}')
                     .trim();
-                let (kind, data) = value.split_once(',').unwrap();
-                let kind = names.number(kind.trim().strip_prefix(".type = ").unwrap());
+                let (_, data) = value.split_once(',').unwrap();
                 let data = data.trim();
                 if let Some(text) = data.strip_prefix(".data.string = { .data = ") {
                     let (bytes, rest) = names.string(text);
                     assert!(rest.starts_with(", .size = sizeof("));
-                    format!(
-                        "OptionValue {{ kind: {kind}, data: OptionData {{ string: OptionString {{ data: {}, size: {} }} }} }}",
-                        rust_cstr(&bytes),
-                        bytes.len()
-                    )
+                    text_default(&bytes)
                 } else {
                     let (member, number) = data.split_once(" = ").unwrap();
                     let number = match number.trim() {
@@ -842,16 +836,46 @@ fn pure_rust_options_table_matches_baseline_generated_header_when_present() {
                         number => names.number(number),
                     };
                     let member = member.strip_prefix(".data.").unwrap();
-                    format!(
-                        "OptionValue {{ kind: {kind}, data: OptionData {{ {member}: {number} }} }}"
-                    )
+                    plain_default(member, number)
                 }
             }
             other => panic!("unexpected field {other}"),
         };
         entry.insert(field.to_owned(), rust);
     }
-    let from_baseline = render_options_rs(entries, &variables, &functions);
+    let mut from_baseline = render_options_rs(entries, &variables, &functions);
+
+    // `opt_*_values[]` from option_vars.generated.h, in declaration order.
+    let vars_text = fs::read_to_string(&vars_path).unwrap();
+    let mut tables: Vec<(String, Vec<Vec<u8>>)> = Vec::new();
+    let mut rest = vars_text.as_str();
+    while let Some(at) = rest.find("EXTERN const char *(opt_") {
+        let decl = &rest[at + "EXTERN const char *(".len()..];
+        let name = &decl[..decl.find('[').unwrap()];
+        let end = decl.find("});").unwrap();
+        let body = &decl[decl.find("= {").unwrap() + 3..end];
+        let values = body
+            .lines()
+            .map(|l| l.trim().trim_end_matches(','))
+            .filter(|l| !l.is_empty() && *l != "NULL")
+            .map(|l| {
+                l.strip_prefix('"')
+                    .unwrap()
+                    .strip_suffix('"')
+                    .unwrap()
+                    .as_bytes()
+                    .to_vec()
+            })
+            .collect();
+        tables.push((name.to_ascii_uppercase(), values));
+        rest = &decl[end..];
+    }
+    assert!(
+        !tables.is_empty(),
+        "no opt_*_values[] in {}",
+        vars_path.display()
+    );
+    from_baseline.push_str(&render_value_tables(&tables));
 
     assert_eq!(
         from_rust, from_baseline,
@@ -1002,7 +1026,8 @@ ArrayOf(String) nvim_sample_fn(uint64_t channel_id, Buffer buf, Dict(sample) *op
 #[test]
 fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
     use build_codegen::api_dispatch::{
-        load_api_dispatch_from_spec, render_api_dispatch_wrappers_rs, render_lua_api_bindings_rs,
+        load_api_dispatch_from_spec, render_api_dispatch_wrappers_rs_with_resolver,
+        render_lua_api_bindings_rs_with_resolver,
     };
 
     let root = repo_root();
@@ -1141,15 +1166,20 @@ fn pure_rust_api_dispatch_matches_baseline_generated_headers_when_present() {
     );
 
     // Ensure renderers succeed and produce non-empty Rust source.
-    assert!(!render_api_dispatch_wrappers_rs(&model).is_empty());
-    assert!(!render_lua_api_bindings_rs(&model).is_empty());
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let resolver = build_codegen::symbol_resolver::DirectSymbolIndex::scan_with_extra(
+        &crates.join("core/src"),
+        &[crates.join("ui/src/lib.rs").as_path()],
+    );
+    assert!(!render_api_dispatch_wrappers_rs_with_resolver(&model, &resolver).is_empty());
+    assert!(!render_lua_api_bindings_rs_with_resolver(&model, &resolver).is_empty());
 }
 
 #[test]
 fn pure_rust_eval_funcs_matches_baseline_generated_header_when_present() {
     use build_codegen::api_dispatch::load_api_dispatch_from_spec;
     use build_codegen::eval_funcs::{
-        EvalFuncData, EvalFuncEntry, build_eval_funcs_table, render_eval_funcs_rs,
+        EvalFuncData, EvalFuncEntry, build_eval_funcs_table, render_builtin_definitions_rs,
     };
 
     let root = repo_root();
@@ -1225,7 +1255,7 @@ fn pure_rust_eval_funcs_matches_baseline_generated_header_when_present() {
         from_rust.entries, baseline_entries,
         "eval_funcs entries diverged from gen_eval.lua"
     );
-    assert!(!render_eval_funcs_rs(&from_rust).is_empty());
+    assert!(!render_builtin_definitions_rs(&from_rust).is_empty());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1352,42 +1382,34 @@ fn decode_mpack(bytes: &[u8], pos: &mut usize) -> MpackVal {
 }
 
 #[test]
-fn pure_rust_api_metadata_matches_baseline_generated_header_when_present() {
+fn pure_rust_api_metadata_matches_pinned_neovim() {
     use build_codegen::api_dispatch::load_api_dispatch_from_spec;
     use build_codegen::api_metadata::generate_api_metadata_from_spec;
 
     let root = repo_root();
     let spec_root = root.join("spec");
-    let api_dir = spec_root.join("api");
-    let gen_path = root.join("build/baseline/src/nvim/auto/api/private/api_metadata.generated.h");
-    if !api_dir.exists() || !gen_path.exists() {
-        return;
-    }
-
-    let model = load_api_dispatch_from_spec(&api_dir);
+    let model = load_api_dispatch_from_spec(&spec_root.join("api"));
     let (rust_bytes, _) = generate_api_metadata_from_spec(&spec_root, &model.exported_functions);
 
-    let text = fs::read_to_string(&gen_path).unwrap();
-    let start = text.find("packed_api_metadata[] = {").unwrap();
-    let body = &text[start..];
-    let body = &body[body.find('{').unwrap() + 1..body.find('}').unwrap()];
-    let baseline_bytes: Vec<u8> = body
-        .split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|s| s.parse::<u8>().unwrap())
-        .collect();
+    // `nvim --api-info` writes the packed_api_metadata[] of gen_api_metadata.lua unchanged.
+    // This is the output of the pinned release; tests/nvim_version_parity.py checks that.
+    let pinned_bytes = fs::read(root.join("tests/fixtures/nvim_api_info.mpack")).unwrap();
 
     let mut p1 = 0;
     let rust_decoded = decode_mpack(&rust_bytes, &mut p1);
     assert_eq!(p1, rust_bytes.len());
 
     let mut p2 = 0;
-    let baseline_decoded = decode_mpack(&baseline_bytes, &mut p2);
-    assert_eq!(p2, baseline_bytes.len());
+    let pinned_decoded = decode_mpack(&pinned_bytes, &mut p2);
+    assert_eq!(p2, pinned_bytes.len());
 
     assert_eq!(
-        rust_decoded, baseline_decoded,
+        rust_decoded, pinned_decoded,
         "pure-Rust api_metadata msgpack diverged from gen_api_metadata.lua"
+    );
+    // Equal bytes: the order of the keys is seen through string(api_info()).
+    assert!(
+        rust_bytes == pinned_bytes,
+        "the keys of the api metadata are in another order than in nvim"
     );
 }

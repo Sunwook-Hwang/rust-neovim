@@ -1,228 +1,185 @@
 //! Insert an optional package in runtimepath and splice its entries into a live search cache.
 use super::{
-    cache::{Item, SearchPath},
     pack::reovim_pack_has_entries,
-    search::{native_paths, path_limit, runtime_option},
+    search::{path_limit, runtime_option},
 };
-use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::{
-    allocation::{reovim_try_malloc, xfree, xrealloc, xstrdup},
-    filesystem::reovim_os_isdir,
-    options::{
-        OptionData, OptionString, OptionValue, reovim_copy_option_part,
-        reovim_set_option_value_give_err,
-    },
+    filesystem::os_isdir,
+    options::{GivenValue, set_value_or_report},
 };
-use core::{ffi::CStr, ptr};
-unsafe fn free(p: *mut u8) {
-    unsafe {
-        xfree(p.cast());
-    }
-}
-unsafe fn roots(fname: *mut u8) -> *mut u8 {
-    unsafe {
-        let paths = native_paths();
-        let mut cursor = paths.past_head(fname);
-        let mut separators = [cursor; 4];
-        while *cursor != 0 {
-            if paths.is_separator_no_colon(*cursor) {
-                separators.rotate_left(1);
-                separators[3] = cursor;
-            }
-            cursor = cursor.add(paths.character_len(cursor));
+use core::ffi::CStr;
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
+use std::ffi::CString;
+fn pack_root_prefix_len(path: &[u8]) -> usize {
+    let head =
+        reovim_base::paths::past_head_offset(path, reovim_base::paths::HOST_PATH_FLAGS, |b| {
+            b.is_ascii_alphabetic()
+        });
+    let mut separators = [head; 4];
+    for (idx, &byte) in path.iter().enumerate().skip(head) {
+        if crate::paths::native::is_separator_no_colon(byte) {
+            separators.rotate_left(1);
+            separators[3] = idx;
         }
-        let end = separators[0].add(1);
-        let saved = *end;
-        *end = 0;
-        let dir = paths.fix_name(fname);
-        *end = saved;
-        dir
     }
+    (separators[0] + 1).min(path.len())
+}
+
+/// The full name of the directory that holds the package `fname`.
+fn roots(fname: &CStr) -> CString {
+    let keep = pack_root_prefix_len(fname.to_bytes());
+    let prefix = CString::new(&fname.to_bytes()[..keep]).expect("a part of a name has no NUL");
+    crate::paths::native::fix_name_text(&prefix)
 }
 // Match the first occurrence of "after" using package-insertion separator rules.
 fn after_component(buf: &[u8]) -> bool {
     let Some(index) = buf.windows(5).position(|s| s == b"after") else {
         return false;
     };
-    let paths = native_paths();
     index > 0
-        && paths.is_separator(buf[index - 1])
+        && crate::paths::native::is_separator(buf[index - 1])
         && match buf.get(index + 5) {
             None | Some(b',') => true,
-            Some(&b) => paths.is_separator(b),
+            Some(&b) => crate::paths::native::is_separator(b),
         }
 }
-unsafe fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
-    unsafe {
-        let paths = native_paths();
-        let mut scratch = vec![0; path_limit()];
-        let start = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
-        let mut cursor = start;
+fn positions(root: &CStr) -> Option<(usize, Option<usize>)> {
+    let mut scratch = vec![0; path_limit()];
+    super::retired::with_rtp(|rtp_cstr| {
+        let rtp = rtp_cstr.to_bytes();
+        let mut offset = 0usize;
         let mut insertion = None;
-        while *cursor != 0 {
-            let current = cursor.offset_from(start) as usize;
-            let n = reovim_copy_option_part(
-                &mut cursor,
-                scratch.as_mut_ptr(),
-                scratch.len(),
-                c",".as_ptr().cast_mut().cast(),
-                &raw const REOVIM_OPTION_HOST.0,
-            );
+        while offset < rtp.len() {
+            let current = offset;
+            let (n, consumed) = copy_option_part_bytes(&rtp[offset..], b",", &mut scratch);
+            let skip = skip_to_option_part_offset(&rtp[offset + consumed..]);
+            offset += consumed + skip;
             if after_component(&scratch[..n]) {
                 return Some((insertion.unwrap_or(current), Some(current)));
             }
             if insertion.is_none() {
-                paths.add_pathsep(scratch.as_mut_ptr());
-                let full = paths.fix_name(scratch.as_ptr());
-                if full.is_null() {
-                    return None;
+                crate::paths::native::add_pathsep(&mut scratch);
+                let entry = CStr::from_bytes_until_nul(&scratch).unwrap_or_default();
+                let full = crate::paths::native::fix_name_text(entry);
+                if crate::paths::native::fnamencmp(&full, root, root.count_bytes()) == 0 {
+                    insertion = Some(offset);
                 }
-                if paths.fnamencmp(full, root.as_ptr().cast(), root.count_bytes()) == 0 {
-                    insertion = Some(cursor.offset_from(start) as usize);
-                }
-                free(full);
             }
         }
-        Some((
-            insertion.unwrap_or(cursor.offset_from(start) as usize),
-            None,
-        ))
-    }
+        Some((insertion.unwrap_or(offset), None))
+    })
 }
-unsafe fn insert_item(
-    cache: &mut SearchPath,
-    before: usize,
-    name: *const u8,
-    after: bool,
-    pos: usize,
-) {
-    unsafe {
-        if cache.size == cache.capacity {
-            cache.capacity = (cache.capacity * 2).max(8);
-            cache.items = xrealloc(cache.items.cast(), cache.capacity * size_of::<Item>()).cast();
-        }
-        let slot = cache.items.add(before);
-        ptr::copy(slot, slot.add(1), cache.size - before);
-        slot.write(Item {
-            path: xstrdup(name),
-            after,
-            pack_inserted: true,
-            has_lua: -1,
-            position: pos,
-        });
-        cache.size += 1;
+/// Splices `file` (and optional `afterdir`) into `old` `'runtimepath'` bytes at `keep` / `after_insert`.
+/// Returns `(nul_terminated_new_rtp, first_pos, after_pos)`.
+fn build_rtp_with_pack_dir(
+    old: &[u8],
+    file: &[u8],
+    afterdir: Option<&[u8]>,
+    keep: usize,
+    after_insert: Option<usize>,
+) -> (Vec<u8>, usize, usize) {
+    let addlen = file.len() + 1;
+    let afterlen = afterdir.map_or(0, |ad| ad.len() + 1);
+    let mut out = Vec::with_capacity(old.len() + addlen + afterlen + 1);
+    out.extend_from_slice(&old[..keep]);
+    let mut first = keep;
+    if keep == old.len() {
+        out.push(b',');
+        first = out.len();
     }
-}
-unsafe fn splice(
-    file: *const u8,
-    after_dir: *const u8,
-    first: usize,
-    after_pos: usize,
-    addlen: usize,
-    afterlen: usize,
-) {
-    unsafe {
-        let cache = &mut *super::retired::cache_host().main;
-        let mut end = cache.size;
-        if afterlen > 0 {
-            while end > 0 && (*cache.items.add(end - 1)).position >= after_pos {
-                end -= 1;
-                (*cache.items.add(end)).position += addlen + afterlen;
-            }
-            insert_item(cache, end, after_dir, true, after_pos + addlen);
-        }
-        while end > 0 && (*cache.items.add(end - 1)).position >= first {
-            end -= 1;
-            (*cache.items.add(end)).position += addlen;
-        }
-        insert_item(cache, end, file, false, first);
+    out.extend_from_slice(file);
+    if keep != old.len() {
+        out.push(b',');
     }
+    let mut after_pos = 0;
+    if let (Some(a), Some(ad)) = (after_insert, afterdir) {
+        out.extend_from_slice(&old[keep..a]);
+        out.extend_from_slice(ad);
+        out.push(b',');
+        out.extend_from_slice(&old[a..]);
+        after_pos = a;
+    } else {
+        out.extend_from_slice(&old[keep..]);
+        if let Some(ad) = afterdir {
+            out.push(b',');
+            after_pos = out.len();
+            out.extend_from_slice(ad);
+        }
+    }
+    out.push(0);
+    (out, first, after_pos)
 }
-pub(super) unsafe extern "C" fn reovim_add_pack_dir_to_rtp(fname: *mut u8, is_pack: bool) -> i32 {
-    unsafe {
-        let root = roots(fname);
-        if root.is_null() {
-            return 0;
-        }
-        let insertion = positions(CStr::from_ptr(root.cast()));
-        free(root);
-        let Some((keep, after_insert)) = insertion else {
-            return 0;
-        };
-        let afterdir = native_paths().concat_fnames(fname, c"after".as_ptr().cast());
-        let has_after = if is_pack {
-            reovim_pack_has_entries(afterdir)
-        } else {
-            reovim_os_isdir(afterdir)
-        };
-        let old = CStr::from_ptr(
-            (*(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>()).cast(),
-        )
-        .to_bytes();
-        let file = CStr::from_ptr(fname.cast()).to_bytes();
-        let ad = CStr::from_ptr(afterdir.cast()).to_bytes();
-        let addlen = file.len() + 1;
-        let afterlen = if has_after { ad.len() + 1 } else { 0 };
-        let new_len = old.len() + addlen + afterlen;
-        let new = reovim_try_malloc(new_len + 1, crate::allocation::host()).cast::<u8>();
-        if new.is_null() {
-            free(afterdir);
-            return 0;
-        }
-        let mut index = 0;
-        let mut emit = |bytes: &[u8]| {
-            ptr::copy_nonoverlapping(bytes.as_ptr(), new.add(index), bytes.len());
-            index += bytes.len();
-            index
-        };
-        emit(&old[..keep]);
-        let mut first = keep;
-        if keep == old.len() {
-            first = emit(b",");
-        }
-        emit(file);
-        if keep != old.len() {
-            emit(b",");
-        }
-        let mut after_pos = 0;
-        if let Some(a) = after_insert.filter(|_| has_after) {
-            emit(&old[keep..a]);
-            emit(ad);
-            emit(b",");
-            emit(&old[a..]);
-            after_pos = a;
-        } else {
-            emit(&old[keep..]);
-            if has_after {
-                after_pos = emit(b",");
-                emit(ad);
-            }
-        }
-        *new.add(new_len) = 0;
-        let state = super::retired::cache_host();
-        let valid = *state.valid;
-        let value = OptionValue {
-            kind: 2,
-            data: OptionData {
-                string: OptionString {
-                    data: new,
-                    size: new_len,
-                },
-            },
-        };
-        reovim_set_option_value_give_err(
-            runtime_option(),
-            value,
-            0,
-            &raw const REOVIM_OPTION_HOST.0,
+
+pub(super) fn reovim_add_pack_dir_to_rtp(fname: &CStr, is_pack: bool) -> i32 {
+    let Some((keep, after_insert)) = positions(&roots(fname)) else {
+        return 0;
+    };
+    let afterdir = crate::paths::native::join(fname, c"after");
+    let has_after = if is_pack {
+        reovim_pack_has_entries(&afterdir)
+    } else {
+        os_isdir(&afterdir)
+    };
+    let old_rtp = super::retired::rtp_cstring();
+    let file = fname.to_bytes();
+    let ad = afterdir.to_bytes();
+    let addlen = file.len() + 1;
+    let afterlen = if has_after { ad.len() + 1 } else { 0 };
+    let (new_rtp, first, after_pos) = build_rtp_with_pack_dir(
+        old_rtp.as_bytes(),
+        file,
+        has_after.then_some(ad),
+        keep,
+        after_insert,
+    );
+    let new_rtp = CStr::from_bytes_with_nul(&new_rtp).expect("one NUL ends the new value");
+    let valid = super::cache::is_valid();
+    set_value_or_report(runtime_option(), GivenValue::Text(new_rtp), 0);
+    if valid && !is_pack {
+        super::cache::splice_pack_dir(file, ad, first, after_pos, addlen, afterlen);
+    }
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_rtp_with_pack_dir_inserts_before_after_and_at_end() {
+        let (out, first, after_pos) = build_rtp_with_pack_dir(
+            b"/a,/b,/a/after",
+            b"/p/foo",
+            Some(b"/p/foo/after"),
+            3,
+            Some(6),
         );
-        if valid && !is_pack && (*state.reference).is_null() {
-            *state.valid = true;
-            *state.thread_valid = false;
-            splice(fname, afterdir, first, after_pos, addlen, afterlen);
-        }
-        free(new);
-        free(afterdir);
-        1
+        assert_eq!(&out[..out.len() - 1], b"/a,/p/foo,/b,/p/foo/after,/a/after");
+        assert_eq!(out.last(), Some(&0));
+        assert_eq!(first, 3);
+        assert_eq!(after_pos, 6);
+
+        let (out2, first2, after_pos2) =
+            build_rtp_with_pack_dir(b"/a,/b", b"/p/bar", Some(b"/p/bar/after"), 5, None);
+        assert_eq!(&out2[..out2.len() - 1], b"/a,/b,/p/bar,/p/bar/after");
+        assert_eq!(first2, 6);
+        assert_eq!(after_pos2, 13);
+
+        let (out3, first3, after_pos3) =
+            build_rtp_with_pack_dir(b"/a,/b", b"/p/baz", None, 0, None);
+        assert_eq!(&out3[..out3.len() - 1], b"/p/baz,/a,/b");
+        assert_eq!(first3, 0);
+        assert_eq!(after_pos3, 0);
+    }
+
+    #[test]
+    fn pack_root_prefix_len_keeps_up_to_fourth_separator_from_end() {
+        let path = b"/home/user/.local/share/nvim/site/pack/dist/start/foo";
+        assert_eq!(
+            &path[..pack_root_prefix_len(path)],
+            b"/home/user/.local/share/nvim/site/"
+        );
+        assert_eq!(&b"a/b"[..pack_root_prefix_len(b"a/b")], b"a");
+        assert_eq!(pack_root_prefix_len(b""), 0);
     }
 }

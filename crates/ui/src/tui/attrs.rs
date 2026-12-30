@@ -1,93 +1,73 @@
 //! Convert cell highlighting to terminal attributes, colors and OSC 8 hyperlinks.
-use super::{
-    Tui, out,
-    output::{self, reovim_tui_terminfo_out as ti, reovim_tui_terminfo_print_num as num},
-    read, write,
-};
+use super::{Tui, render::events::DEFAULT_HL_ATTRS};
 use crate::{
-    allocation::xstrdup, format::output::Builder, garray::array_host, highlight::HlAttrs,
-    maps::reovim_mh_put, storage::updates::Vector, terminfo::Param,
+    highlight::HlAttrs,
+    terminfo::{Param, entries::Cap},
 };
+use core::cell::RefCell;
+use std::collections::HashMap;
 
-#[repr(C)]
-pub(super) struct Attrs {
-    pub(super) attrs: usize,
-    pub(super) rgb: usize,
-    pub(super) clear_attrs: usize,
-    pub(super) default_attr: usize,
-    pub(super) enter_altfont_mode: usize,
-    pub(super) url: usize,
-    pub(super) urlbuf: usize,
-    pub(super) bce: usize,
-    pub(super) can_clear_attr: usize,
-    pub(super) set_underline_style: i32,
-    pub(super) set_attributes: i32,
-    pub(super) exit_attribute_mode: i32,
-    pub(super) enter_bold_mode: i32,
-    pub(super) enter_underline_mode: i32,
-    pub(super) enter_standout_mode: i32,
-    pub(super) enter_reverse_mode: i32,
-    pub(super) enter_dim_mode: i32,
-    pub(super) enter_blink_mode: i32,
-    pub(super) enter_italics_mode: i32,
-    pub(super) enter_strikethrough_mode: i32,
-    pub(super) enter_secure_mode: i32,
-    pub(super) set_rgb_foreground: i32,
-    pub(super) set_rgb_background: i32,
-    pub(super) set_a_foreground: i32,
-    pub(super) set_a_background: i32,
+/// Safe Rust OSC 8 URL intern table, replacing the C `maps::Set` + `xstrdup`/`xfree` table.
+#[derive(Default)]
+struct UrlTable {
+    entries: Vec<Vec<u8>>,
+    index: HashMap<Vec<u8>, i32>,
 }
-pub(crate) unsafe extern "C" fn reovim_tui_add_url(url: *const u8) -> i32 {
-    unsafe {
-        if url.is_null() {
-            return -1;
+
+impl UrlTable {
+    fn intern(&mut self, url: &[u8]) -> i32 {
+        if let Some(&id) = self.index.get(url) {
+            return id;
         }
-        let set = super::retired::urls();
-        let mut status = 0;
-        let idx = reovim_mh_put(
-            set,
-            (&raw const url).cast(),
-            size_of::<*const u8>(),
-            2,
-            &mut status,
-            array_host(),
-        );
-        if status != 0 {
-            (*set)
-                .keys
-                .cast::<*mut u8>()
-                .add(idx as usize)
-                .write(xstrdup(url));
-        }
-        idx as i32
+        let id = self.entries.len() as i32;
+        let owned = url.to_owned();
+        self.entries.push(owned.clone());
+        self.index.insert(owned, id);
+        id
+    }
+
+    fn get(&self, id: i32) -> Option<&[u8]> {
+        usize::try_from(id)
+            .ok()
+            .and_then(|i| self.entries.get(i))
+            .map(Vec::as_slice)
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.index.clear();
     }
 }
-unsafe fn attrs(tui: Tui, id: i32) -> HlAttrs {
-    unsafe {
-        let v = &*tui
-            .byte_add(super::retired::attrs_host().attrs)
-            .cast::<Vector<HlAttrs>>();
-        if id < 0 || (id as usize) >= v.size {
-            return super::render::events::DEFAULT_HL_ATTRS;
-        }
-        *v.items.add(id as usize)
-    }
+
+thread_local! {
+    static URL_TABLE: RefCell<UrlTable> = RefCell::new(UrlTable::default());
 }
-pub(super) unsafe extern "C" fn reovim_tui_attrs_differ(
-    tui: Tui,
-    id: i32,
-    previous: i32,
-    rgb: bool,
-) -> bool {
-    if id == previous {
-        return false;
+
+pub(super) fn clear_urls() {
+    URL_TABLE.with(|t| t.borrow_mut().clear());
+}
+
+/// The attribute id for hyperlink `url`.
+pub(crate) fn add_url(url: &[u8]) -> i32 {
+    URL_TABLE.with(|t| t.borrow_mut().intern(url))
+}
+impl Tui {
+    fn hl_attrs(&self, id: i32) -> HlAttrs {
+        usize::try_from(id)
+            .ok()
+            .and_then(|id| self.attrs.get(id).copied())
+            .unwrap_or(DEFAULT_HL_ATTRS)
     }
-    if id < 0 || previous < 0 {
-        return true;
-    }
-    unsafe {
-        let a = attrs(tui, id);
-        let b = attrs(tui, previous);
+
+    pub(super) fn attrs_differ(&self, id: i32, previous: i32, rgb: bool) -> bool {
+        if id == previous {
+            return false;
+        }
+        if id < 0 || previous < 0 {
+            return true;
+        }
+        let a = self.hl_attrs(id);
+        let b = self.hl_attrs(previous);
         a.url != b.url
             || if rgb {
                 a.rgb_fg_color != b.rgb_fg_color
@@ -101,18 +81,21 @@ pub(super) unsafe extern "C" fn reovim_tui_attrs_differ(
                     || a.cterm_ae_attr & 0x38 != 0 && a.rgb_sp_color != b.rgb_sp_color
             }
     }
-}
-pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
-    unsafe {
-        let h = super::retired::attrs_host();
-        let m = super::retired::modes();
-        let rgb = read::<bool>(tui, h.rgb);
-        let prev = read(tui, m.attr);
-        write(tui, m.attr, id);
-        if !reovim_tui_attrs_differ(tui, id, prev, rgb) {
+
+    /// Something else than `update_attrs` set attributes: the next cell printed resets them.
+    pub(super) fn forget_attrs(&mut self) {
+        self.print_attr_id = -1;
+        self.default_attr = false;
+    }
+
+    pub(super) fn update_attrs(&mut self, id: i32) {
+        let rgb = self.rgb;
+        let prev = self.print_attr_id;
+        self.print_attr_id = id;
+        if !self.attrs_differ(id, prev, rgb) {
             return;
         }
-        let a = attrs(tui, id);
+        let a = self.hl_attrs(id);
         let bits = if rgb { a.rgb_ae_attr } else { a.cterm_ae_attr };
         let bold = bits & 2 != 0;
         let italic = bits & 4 != 0;
@@ -125,7 +108,7 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
         let conceal = bits & 0x10000 != 0;
         let over = bits & 0x20000 != 0;
         let ul = bits & 0x38;
-        let extended = !(*output::cap(tui, h.set_underline_style)).is_null();
+        let extended = self.ti.has(Cap::SetUnderlineStyle);
         let underline = if extended { ul == 0x08 } else { ul != 0 };
         let style = if extended {
             match ul {
@@ -139,7 +122,7 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
             0
         };
         let any_ul = underline || style != 0;
-        if !(*output::cap(tui, h.set_attributes)).is_null() {
+        if self.ti.has(Cap::SetAttributes) {
             if bold || dim || blink || reverse || underline || standout {
                 let mut params = [Param::default(); 9];
                 for (v, val) in params
@@ -148,58 +131,55 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
                 {
                     *v = Param::number(val.into());
                 }
-                output::reovim_tui_terminfo_print(tui, h.set_attributes, &mut params);
-            } else if !read::<bool>(tui, h.default_attr) {
-                ti(tui, h.exit_attribute_mode);
+                self.terminfo_print(Cap::SetAttributes, &mut params);
+            } else if !self.default_attr {
+                self.terminfo_out(Cap::ExitAttributeMode);
             }
         } else {
-            if !read::<bool>(tui, h.default_attr) {
-                ti(tui, h.exit_attribute_mode);
+            if !self.default_attr {
+                self.terminfo_out(Cap::ExitAttributeMode);
             }
             for (enabled, cap) in [
-                (bold, h.enter_bold_mode),
-                (underline, h.enter_underline_mode),
-                (standout, h.enter_standout_mode),
-                (reverse, h.enter_reverse_mode),
-                (dim, h.enter_dim_mode),
-                (blink, h.enter_blink_mode),
+                (bold, Cap::EnterBoldMode),
+                (underline, Cap::EnterUnderlineMode),
+                (standout, Cap::EnterStandoutMode),
+                (reverse, Cap::EnterReverseMode),
+                (dim, Cap::EnterDimMode),
+                (blink, Cap::EnterBlinkMode),
             ] {
                 if enabled {
-                    ti(tui, cap);
+                    self.terminfo_out(cap);
                 }
             }
         }
         if italic {
-            ti(tui, h.enter_italics_mode);
+            self.terminfo_out(Cap::EnterItalicsMode);
         }
         if alt {
-            output::reovim_tui_out_len(tui, read(tui, h.enter_altfont_mode));
+            self.out(self.enter_altfont_mode);
         }
         if strike {
-            ti(tui, h.enter_strikethrough_mode);
+            self.terminfo_out(Cap::EnterStrikethroughMode);
         }
         if conceal {
-            ti(tui, h.enter_secure_mode);
+            self.terminfo_out(Cap::EnterSecureMode);
         }
         if over {
-            out(tui, b"\x1b[53m");
+            self.out(b"\x1b[53m");
         }
         if style != 0 {
-            num(tui, h.set_underline_style, style, 0, 0);
+            self.terminfo_print_num(Cap::SetUnderlineStyle, style, 0, 0);
         }
-        if any_ul && read::<bool>(tui, m.underline) && a.rgb_sp_color != -1 {
+        if any_ul && self.can_set_underline_color && a.rgb_sp_color != -1 {
             let c = a.rgb_sp_color;
-            super::output::out_fmt(
-                tui,
-                format_args!(
-                    "\x1b[58:2::{}:{}:{}m",
-                    (c >> 16) & 255,
-                    (c >> 8) & 255,
-                    c & 255
-                ),
-            );
+            self.out_fmt(format_args!(
+                "\x1b[58:2::{}:{}:{}m",
+                (c >> 16) & 255,
+                (c >> 8) & 255,
+                c & 255
+            ));
         }
-        let clear = read::<HlAttrs>(tui, h.clear_attrs);
+        let clear = self.clear_attrs;
         let mut colors = [-1, -1];
         for (color, (direct, indexed, default, default_idx, cap_direct, cap_idx, mask)) in
             colors.iter_mut().zip([
@@ -208,8 +188,8 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
                     a.cterm_fg_color,
                     clear.rgb_fg_color,
                     clear.cterm_fg_color,
-                    h.set_rgb_foreground,
-                    h.set_a_foreground,
+                    Cap::SetRgbForeground,
+                    Cap::SetAForeground,
                     0x1000,
                 ),
                 (
@@ -217,8 +197,8 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
                     a.cterm_bg_color,
                     clear.rgb_bg_color,
                     clear.cterm_bg_color,
-                    h.set_rgb_background,
-                    h.set_a_background,
+                    Cap::SetRgbBackground,
+                    Cap::SetABackground,
                     0x800,
                 ),
             ])
@@ -226,8 +206,7 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
             if rgb && bits & mask == 0 {
                 *color = if direct == -1 { default } else { direct };
                 if *color != -1 {
-                    num(
-                        tui,
+                    self.terminfo_print_num(
                         cap_direct,
                         (*color >> 16) & 255,
                         (*color >> 8) & 255,
@@ -237,43 +216,58 @@ pub(super) unsafe extern "C" fn reovim_tui_update_attrs(tui: Tui, id: i32) {
             } else {
                 *color = i32::from(if indexed == 0 { default_idx } else { indexed }) - 1;
                 if *color != -1 {
-                    num(tui, cap_idx, *color, 0, 0);
+                    self.terminfo_print_num(cap_idx, *color, 0, 0);
                 }
             }
         }
-        if read::<i32>(tui, h.url) != a.url {
+        if self.url != a.url {
             if a.url >= 0 {
-                let url = *(*super::retired::urls())
-                    .keys
-                    .cast::<*const u8>()
-                    .add(a.url as usize);
-                let buf = tui.byte_add(h.urlbuf).cast::<Builder>();
-                (*buf).size = 0;
-                let url_s = crate::logging::cstr_lossy(url);
-                crate::format::output::kv_push_fmt(
-                    buf.cast(),
-                    format_args!(
-                        "\x1b]8;id={};{url_s}\x1b\\",
-                        0xe1ea0000u32.wrapping_add(a.url as u32)
-                    ),
-                );
-                output::reovim_tui_out(tui, (*buf).items, (*buf).size);
+                let mut buf = core::mem::take(&mut self.urlbuf);
+                buf.clear();
+                URL_TABLE.with(|t| {
+                    if let Some(url) = t.borrow().get(a.url) {
+                        let id = 0xe1ea0000u32.wrapping_add(a.url as u32);
+                        buf.extend_from_slice(format!("\x1b]8;id={id};").as_bytes());
+                        buf.extend_from_slice(url);
+                        buf.extend_from_slice(b"\x1b\\");
+                    }
+                });
+                self.out(&buf);
+                self.urlbuf = buf;
             } else {
-                out(tui, b"\x1b]8;;\x1b\\");
+                self.out(b"\x1b]8;;\x1b\\");
             }
-            write(tui, h.url, a.url);
+            self.url = a.url;
         }
         let clearable =
             !(reverse || standout || dim || blink || conceal || over || any_ul || strike);
-        write(
-            tui,
-            h.default_attr,
-            colors == [-1, -1] && !bold && !italic && clearable,
-        );
-        write(
-            tui,
-            h.can_clear_attr,
-            clearable && (read::<bool>(tui, h.bce) || colors[1] == -1),
-        );
+        self.default_attr = colors == [-1, -1] && !bold && !italic && clearable;
+        self.can_clear_attr = clearable && (self.bce || colors[1] == -1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::UrlTable;
+
+    #[test]
+    fn url_table_interns_deduplicates_looks_up_and_clears() {
+        let mut table = UrlTable::default();
+        assert_eq!(table.get(-1), None);
+        assert_eq!(table.get(0), None);
+
+        let a = table.intern(b"https://example.com");
+        let b = table.intern(b"https://neovim.io");
+        let a2 = table.intern(b"https://example.com");
+        assert_eq!(a, 0);
+        assert_eq!(b, 1);
+        assert_eq!(a2, 0);
+        assert_eq!(table.get(a), Some(&b"https://example.com"[..]));
+        assert_eq!(table.get(b), Some(&b"https://neovim.io"[..]));
+        assert_eq!(table.get(2), None);
+
+        table.clear();
+        assert_eq!(table.get(0), None);
+        assert_eq!(table.intern(b"https://neovim.io"), 0);
     }
 }

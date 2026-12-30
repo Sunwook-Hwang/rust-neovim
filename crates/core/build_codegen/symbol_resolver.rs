@@ -37,6 +37,8 @@ impl FnSymbol {
 pub struct DirectSymbolIndex {
     pub fns: BTreeMap<String, FnSymbol>,
     pub mut_statics: BTreeMap<String, (String, String)>,
+    pub const_statics: BTreeMap<String, (String, String)>,
+    pub sync_cell_statics: BTreeMap<String, (String, String)>,
 }
 
 impl DirectSymbolIndex {
@@ -130,8 +132,22 @@ impl DirectSymbolIndex {
         Some(sym)
     }
 
-    pub fn resolve_mut_static(&self, name: &str) -> Option<String> {
-        let (mod_path, rust_name) = self.mut_statics.get(name)?;
+    pub fn has_any_statics(&self) -> bool {
+        !self.mut_statics.is_empty()
+            || !self.const_statics.is_empty()
+            || !self.sync_cell_statics.is_empty()
+    }
+
+    pub fn is_sync_cell_static(&self, name: &str) -> bool {
+        self.sync_cell_statics.contains_key(name)
+    }
+
+    pub fn resolve_static(&self, name: &str) -> Option<String> {
+        let (mod_path, rust_name) = self
+            .mut_statics
+            .get(name)
+            .or_else(|| self.sync_cell_statics.get(name))
+            .or_else(|| self.const_statics.get(name))?;
         if rust_name == name {
             Some(format!("use {mod_path}::{rust_name};"))
         } else {
@@ -277,8 +293,26 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                         .entry(exported)
                         .or_insert_with(|| (mod_path.to_owned(), sym.to_owned()));
                 }
-            } else if trimmed.starts_with("pub unsafe extern \"")
-                || trimmed.starts_with("pub(crate) unsafe extern \"")
+            } else if let Some((sym, is_sync_cell)) =
+                try_parse_pub_const_static(trimmed, lines.get(i + 1).copied())
+            {
+                let (has_cfg, exp_name) = scan_preceding_attrs(&lines, i);
+                if !has_cfg {
+                    let exported = exp_name.unwrap_or_else(|| sym.to_owned());
+                    let target = if is_sync_cell {
+                        &mut index.sync_cell_statics
+                    } else {
+                        &mut index.const_statics
+                    };
+                    target
+                        .entry(exported)
+                        .or_insert_with(|| (mod_path.to_owned(), sym.to_owned()));
+                }
+            } else if strip_extern_fn(trimmed).is_some()
+                || trimmed.starts_with("pub fn did_set_")
+                || (is_api_mod
+                    && (trimmed.starts_with("pub fn nvim_")
+                        || trimmed.starts_with("pub unsafe fn nvim_")))
             {
                 let (has_cfg, exp_name) = scan_preceding_attrs(&lines, i);
                 if !has_cfg {
@@ -312,13 +346,20 @@ fn index_file(text: &str, mod_path: &str, index: &mut DirectSymbolIndex) {
                 && let Some((exported, rust_name, abi)) =
                     try_parse_api_macro_call(trimmed, &macro_abis)
             {
+                let params = macro_entry_params(&lines[i..]).unwrap_or_default();
                 index.fns.entry(exported).or_insert(FnSymbol {
                     mod_path: mod_path.to_owned(),
                     rust_name,
                     abi,
-                    params: Vec::new(),
+                    params,
                     ret: String::new(),
                 });
+            } else if let Some((exported, fn_sym)) = try_parse_option_cb_reexport(trimmed, mod_path)
+            {
+                let (has_cfg, _) = scan_preceding_attrs(&lines, i);
+                if !has_cfg {
+                    index.fns.entry(exported).or_insert(fn_sym);
+                }
             }
         }
         let code_part = line.split("//").next().unwrap_or("");
@@ -361,6 +402,7 @@ fn scan_api_macro_abis(text: &str) -> BTreeMap<String, String> {
                     | "api_entry"
                     | "buffer_entry"
                     | "entry_export"
+                    | "entry_script"
                     | "api_entry_export"
                     | "buffer_entry_export"
             ) {
@@ -452,6 +494,50 @@ fn scan_preceding_attrs(lines: &[&str], idx: usize) -> (bool, Option<String>) {
     (has_cfg, exp_name)
 }
 
+fn try_parse_option_cb_reexport(trimmed: &str, mod_path: &str) -> Option<(String, FnSymbol)> {
+    let rest = trimmed
+        .strip_prefix("pub(crate) use ")
+        .or_else(|| trimmed.strip_prefix("pub use "))?;
+    let body = rest.strip_suffix(';')?.trim();
+    let (_, alias) = body.rsplit_once(" as ")?;
+    let alias = alias.trim();
+    if !alias
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return None;
+    }
+    let (abi, params, ret) = if alias.starts_with("did_set_") {
+        (
+            "Rust",
+            vec!["&mut OptionSet<'_>".to_owned()],
+            "Option<OptionError>".to_owned(),
+        )
+    } else if alias.starts_with("expand_set_") {
+        (
+            "C",
+            vec![
+                "*mut c_void".to_owned(),
+                "*mut i32".to_owned(),
+                "*mut *mut *mut u8".to_owned(),
+            ],
+            "i32".to_owned(),
+        )
+    } else {
+        return None;
+    };
+    Some((
+        alias.to_owned(),
+        FnSymbol {
+            mod_path: mod_path.to_owned(),
+            rust_name: alias.to_owned(),
+            abi: abi.to_owned(),
+            params,
+            ret,
+        },
+    ))
+}
+
 fn try_parse_pub_mut_static(trimmed: &str) -> Option<&str> {
     let rest = trimmed
         .strip_prefix("pub static mut ")
@@ -465,14 +551,72 @@ fn try_parse_pub_mut_static(trimmed: &str) -> Option<&str> {
     }
 }
 
+fn try_parse_pub_const_static<'a>(
+    trimmed: &'a str,
+    next_line: Option<&str>,
+) -> Option<(&'a str, bool)> {
+    let rest = trimmed
+        .strip_prefix("pub static ")
+        .or_else(|| trimmed.strip_prefix("pub(crate) static "))?;
+    if rest.starts_with("mut ") {
+        return None;
+    }
+    let colon = rest.find(':')?;
+    let name = rest[..colon].trim();
+    if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+        return None;
+    }
+    let ty = rest[colon + 1..].trim_start();
+    let ty_head = if ty.is_empty() {
+        next_line.map_or("", str::trim_start)
+    } else {
+        ty
+    };
+    let is_sync_cell = ty_head.starts_with("SyncCell<")
+        || ty_head
+            .split('=')
+            .next()
+            .is_some_and(|lhs| lhs.contains("::SyncCell<"));
+    Some((name, is_sync_cell))
+}
+
+/// The text after `extern "` of a visible function, `unsafe` or safe: a safe callback has the
+/// same type in the generated tables.
+/// The parameter types of the entry that starts at `lines`: `entry!("name", name, (a: T, b: U) -> R, body)`.
+fn macro_entry_params(lines: &[&str]) -> Option<Vec<String>> {
+    let text = lines.iter().take(40).copied().collect::<Vec<_>>().join(" ");
+    let args = &text[text.find("!(")? + 2..];
+    let list = &args[args.find('(')? + 1..];
+    let mut depth = 1i32;
+    let end = list.find(|c: char| {
+        depth += i32::from(c == '(') - i32::from(c == ')');
+        depth == 0
+    })?;
+    parse_param_types(&list[..end])
+}
+
+fn strip_extern_fn(trimmed: &str) -> Option<&str> {
+    let rest = trimmed
+        .strip_prefix("pub(crate) ")
+        .or_else(|| trimmed.strip_prefix("pub "))?;
+    rest.strip_prefix("unsafe ")
+        .unwrap_or(rest)
+        .strip_prefix("extern \"")
+}
+
 fn parse_fn_header(header: &str, mod_path: &str) -> Option<FnSymbol> {
-    let rest = header
-        .trim()
-        .strip_prefix("pub(crate) unsafe extern \"")
-        .or_else(|| header.trim().strip_prefix("pub unsafe extern \""))?;
-    let q_end = rest.find('"')?;
-    let abi = rest[..q_end].to_owned();
-    let after_abi = rest[q_end + 1..].trim_start().strip_prefix("fn ")?;
+    let trimmed = header.trim();
+    let (abi, after_abi) = if let Some(rest) = strip_extern_fn(trimmed) {
+        let q_end = rest.find('"')?;
+        let abi = rest[..q_end].to_owned();
+        let after_abi = rest[q_end + 1..].trim_start().strip_prefix("fn ")?;
+        (abi, after_abi)
+    } else {
+        let after_abi = trimmed
+            .strip_prefix("pub unsafe fn ")
+            .or_else(|| trimmed.strip_prefix("pub fn "))?;
+        ("Rust".to_owned(), after_abi)
+    };
     let lparen = after_abi.find('(')?;
     let rust_name = after_abi[..lparen].trim().to_owned();
     if rust_name.is_empty()

@@ -30,7 +30,7 @@ pub struct NvimVersion {
     pub api_level: i64,
     pub api_compatible: i64,
     pub api_prerelease: bool,
-    pub build: Option<String>,
+    pub build: String,
 }
 
 pub fn parse_ui_events(ui_events_src: &str) -> Vec<ExportedUiEvent> {
@@ -113,7 +113,11 @@ pub fn parse_version_from_cmake(cmake_src: &str) -> NvimVersion {
     let minor: i64 = get_var("NVIM_VERSION_MINOR").parse().expect("minor");
     let patch: i64 = get_var("NVIM_VERSION_PATCH").parse().expect("patch");
     let prerelease_str = get_var("NVIM_VERSION_PRERELEASE");
-    let prerelease = !prerelease_str.trim_matches('"').is_empty();
+    let prerelease_suffix = prerelease_str
+        .split('"')
+        .nth(1)
+        .expect("quoted NVIM_VERSION_PRERELEASE");
+    let prerelease = !prerelease_suffix.is_empty();
     let api_level: i64 = get_var("NVIM_API_LEVEL").parse().expect("api_level");
     let api_compatible: i64 = get_var("NVIM_API_LEVEL_COMPAT")
         .parse()
@@ -128,8 +132,18 @@ pub fn parse_version_from_cmake(cmake_src: &str) -> NvimVersion {
         api_level,
         api_compatible,
         api_prerelease,
-        build: None,
+        build: format!("v{major}.{minor}.{patch}{prerelease_suffix}"),
     }
+}
+
+/// Reads the emulated Neovim version from `spec/version.txt`, its only definition: the API
+/// metadata, `:version`, `has('nvim-X.Y.Z')` and the ShaDa header are all generated from it.
+pub fn read_nvim_version(spec_root: &Path) -> (NvimVersion, PathBuf) {
+    let path = spec_root.join("version.txt");
+    let version = parse_version_from_cmake(
+        &fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display())),
+    );
+    (version, path)
 }
 
 pub fn generate_api_metadata_from_spec(
@@ -138,7 +152,6 @@ pub fn generate_api_metadata_from_spec(
 ) -> (Vec<u8>, Vec<PathBuf>) {
     let ui_events_path = spec_root.join("api/ui_events.in.h");
     let ui_h_path = spec_root.join("api/ui.h");
-    let version_path = spec_root.join("version.txt");
 
     let ui_events = parse_ui_events(
         &fs::read_to_string(&ui_events_path)
@@ -148,10 +161,7 @@ pub fn generate_api_metadata_from_spec(
         &fs::read_to_string(&ui_h_path)
             .unwrap_or_else(|e| panic!("read {}: {e}", ui_h_path.display())),
     );
-    let version = parse_version_from_cmake(
-        &fs::read_to_string(&version_path)
-            .unwrap_or_else(|e| panic!("read {}: {e}", version_path.display())),
-    );
+    let (version, version_path) = read_nvim_version(spec_root);
 
     let bytes = encode_api_metadata(&version, exported_functions, &ui_events, &ui_options);
     (bytes, vec![ui_events_path, ui_h_path, version_path])
@@ -184,23 +194,22 @@ pub fn encode_api_metadata(
     enc.str("api_prerelease");
     enc.bool(version.api_prerelease);
     enc.str("build");
-    match &version.build {
-        Some(s) => enc.str(s),
-        None => enc.nil(),
-    }
+    enc.str(&version.build);
 
+    // The keys of a function and of a UI event have the order of nvim's `--api-info`: it is the
+    // order in which api_info() fills its dicts, so string() and keys() show it.
     // 2. functions
     enc.str("functions");
     enc.array_len(functions.len());
     for f in functions {
         let fields = if f.deprecated_since.is_some() { 6 } else { 5 };
         enc.map_len(fields);
-        enc.str("name");
-        enc.str(&f.name);
-        enc.str("method");
-        enc.bool(f.method);
         enc.str("since");
         enc.int(f.since);
+        enc.str("name");
+        enc.str(&f.name);
+        enc.str("return_type");
+        enc.str(&f.return_type);
         if let Some(dep) = f.deprecated_since {
             enc.str("deprecated_since");
             enc.int(dep);
@@ -212,8 +221,8 @@ pub fn encode_api_metadata(
             enc.str(ty);
             enc.str(pname);
         }
-        enc.str("return_type");
-        enc.str(&f.return_type);
+        enc.str("method");
+        enc.bool(f.method);
     }
 
     // 3. ui_events
@@ -222,8 +231,6 @@ pub fn encode_api_metadata(
     for ev in ui_events {
         let fields = if ev.deprecated_since.is_some() { 4 } else { 3 };
         enc.map_len(fields);
-        enc.str("name");
-        enc.str(&ev.name);
         enc.str("parameters");
         enc.array_len(ev.parameters.len());
         for (ty, pname) in &ev.parameters {
@@ -233,6 +240,8 @@ pub fn encode_api_metadata(
         }
         enc.str("since");
         enc.int(ev.since);
+        enc.str("name");
+        enc.str(&ev.name);
         if let Some(dep) = ev.deprecated_since {
             enc.str("deprecated_since");
             enc.int(dep);
@@ -289,10 +298,6 @@ impl MsgpackEncoder {
         Self {
             buf: Vec::with_capacity(32 * 1024),
         }
-    }
-
-    fn nil(&mut self) {
-        self.buf.push(0xc0);
     }
 
     fn bool(&mut self, v: bool) {

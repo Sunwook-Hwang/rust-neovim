@@ -1,65 +1,231 @@
 //! The static C callbacks `normal.c` defined for `reovim_normal_mode_host`, ported
 //! one to one. Each keeps the C body; macros (`LANGMAP_ADJUST`, `win_hl_attr`,
 //! `TIME_MSG`, `MODIFIABLE`, `LINEEMPTY`, the temporary API arrays) are expanded
-//! inline. Struct offsets the bodies need are listed by `reovim_normal_native_layout`
-//! and checked against `offsetof` by `tests/normal_retired_normal_verify.py`.
+//! inline.
 #![allow(non_upper_case_globals)]
-use super::super::{NormalHost, Pos};
+use super::super::Pos;
+use reovim_base::buffer_marks::BufferMark;
+use reovim_base::line_source::LineSource;
+use reovim_base::typed_refs::synblock;
+use reovim_state::key_lines::{CommandKeys, ExPrompt};
 // The C declarations live in the parent module.
 use super::*;
-use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
-use core::ffi::{c_char, c_void};
+use crate::value::expression::evaluator::vars;
+use core::ffi::{CStr, c_char, c_void};
+use core::mem::{align_of, offset_of, size_of};
 use core::ptr;
 
-/// `curwin` and `curbuf` (globals.h), read at every use like the C globals.
-unsafe fn curwin() -> *mut c_void {
-    unsafe { *(&raw const globals::curwin).cast() }
+/// `kOptVeFlagNone | kOptVeFlagNoneU` from `reovim-options`.
+const VE_FLAG_NONE_MASK: u32 = 48;
+
+/// Pure Safe Rust resolution of effective `'virtualedit'` flags from window-local and global masks.
+const fn resolve_ve_flags(win_flags: u32, global_flags: u32) -> u32 {
+    let raw = if win_flags != 0 {
+        win_flags
+    } else {
+        global_flags
+    };
+    raw & !VE_FLAG_NONE_MASK
 }
-unsafe fn curbuf() -> *mut c_void {
-    unsafe { *(&raw const globals::curbuf).cast() }
+
+/// Pure Safe Rust ASCII langmap lookup for `LANGMAP_ADJUST` when `0 <= reg < 256`.
+fn adjust_langmap_ascii(reg: i32, mapchar: impl Fn(u8) -> u8) -> i32 {
+    if (0..256).contains(&reg) {
+        i32::from(mapchar(reg as u8))
+    } else {
+        reg
+    }
 }
 
-// Layout of the C structs the bodies touch (macOS/Linux LP64), verified by the test.
-const W_S: usize = 16;
-const W_NEXT: usize = 112;
-const W_NS_HL_ATTR: usize = 40;
-const W_VALID: usize = 540;
-const W_VIRTCOL: usize = 596;
-const W_REDR_TYPE: usize = 684;
-const W_OLD_CURSOR_LNUM: usize = 168;
-const W_OLD_VISUAL_LNUM: usize = 180;
-const SYN_SLOW: usize = 593;
-const B_CHANGELISTLEN: usize = 5584;
-const B_P_MA: usize = 10584;
-const B_TERMINAL: usize = 12480;
-const B_LAST_CHANGEDTICK_I: usize = 256;
-const B_CHANGEDTICK: usize = 224;
-const SEARCHIT_ARG_SIZE: usize = 24;
-const SEARCHIT_ARG_WRAPPED: usize = 20;
+/// Pure Safe Rust normalization for Visual-Select register names (`"` maps to unnamed `0`).
+const fn normalize_select_register(reg: i32, valid: bool) -> i32 {
+    let reg = if reg == b'"' as i32 { 0 } else { reg };
+    if valid { reg } else { 0 }
+}
 
-/// Offsets used above, in this order, for the verification test.
-#[unsafe(no_mangle)]
-pub static reovim_normal_native_layout: [usize; 16] = [
-    W_S,
-    W_NEXT,
-    W_NS_HL_ATTR,
-    W_VALID,
-    W_VIRTCOL,
-    W_REDR_TYPE,
-    W_OLD_CURSOR_LNUM,
-    W_OLD_VISUAL_LNUM,
-    SYN_SLOW,
-    B_CHANGELISTLEN,
-    B_P_MA,
-    B_TERMINAL,
-    B_LAST_CHANGEDTICK_I,
-    B_CHANGEDTICK,
-    SEARCHIT_ARG_SIZE,
-    SEARCHIT_ARG_WRAPPED,
-];
+/// Pure Safe Rust error selector for `g;` / `g,` changelist boundary errors.
+const fn changelist_error_message(change_count: i32, count1: i32) -> &'static CStr {
+    if change_count == 0 {
+        c"E664: Changelist is empty"
+    } else if count1 < 0 {
+        c"E662: At start of changelist"
+    } else {
+        c"E663: At end of changelist"
+    }
+}
 
-// Scalar constants of the C bodies, verified by the test through
-// `reovim_normal_native_constants`.
+/// Pure Safe Rust predicate for `LANGMAP_ADJUST` gating.
+const fn langmap_should_adjust(
+    reg: i32,
+    langmap_nonempty: bool,
+    p_lrm: bool,
+    vgetc_busy: bool,
+    typebuf_maplen_zero: bool,
+    key_typed_flag: bool,
+    key_stuffed: bool,
+) -> bool {
+    langmap_nonempty
+        && (p_lrm
+            || if vgetc_busy {
+                typebuf_maplen_zero
+            } else {
+                key_typed_flag
+            })
+        && !key_stuffed
+        && reg >= 0
+}
+
+/// Pure Safe Rust grapheme cluster byte length for `utfc_ptr2len` over a non-NUL byte slice.
+pub(crate) fn grapheme_cluster_len(bytes: &[u8], arabic: bool) -> i32 {
+    crate::grapheme::cluster_len(bytes, arabic) as i32
+}
+
+/// Pure Safe Rust ordering of two cursor positions for `getvcols` bounds calculation.
+fn order_pos_pair<'a>(pos1: &'a mut Pos, pos2: &'a mut Pos) -> (&'a mut Pos, &'a mut Pos) {
+    let before = (pos1.line, pos1.col, pos1.extra) < (pos2.line, pos2.col, pos2.extra);
+    if before { (pos1, pos2) } else { (pos2, pos1) }
+}
+
+/// Pure Safe Rust left/right virtual-column range computation for `vcols`.
+const fn compute_vcols_bounds(
+    from1: i32,
+    to1: i32,
+    from2: i32,
+    to2: i32,
+    sel_exclusive: bool,
+) -> (i32, i32) {
+    let left = if from1 < from2 { from1 } else { from2 };
+    let right = if to2 > to1 {
+        if sel_exclusive && from2 > to1 {
+            from2 - 1
+        } else {
+            to2
+        }
+    } else {
+        to1
+    };
+    (left, right)
+}
+
+/// Pure Safe Rust message selector for the Ctrl-C exit hint.
+const fn exit_hint_message(any_changed: bool) -> &'static CStr {
+    if any_changed {
+        c"Type  :qa!  and press <Enter> to abandon all changes and exit Nvim"
+    } else {
+        c"Type  :qa  and press <Enter> to exit Nvim"
+    }
+}
+
+/// Classification of a Vim mark name into global, buffer-local, or invalid scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MarkScope {
+    Global,
+    Local,
+    Invalid,
+}
+
+/// Pure Safe Rust classification of a mark character (`'A'..='Z'` / `'0'..='9'` global,
+/// remaining ASCII `1..b'~'` local, anything else invalid).
+const fn classify_mark_scope(name: i32) -> MarkScope {
+    if (b'A' as i32 <= name && name <= b'Z' as i32) || (b'0' as i32 <= name && name <= b'9' as i32)
+    {
+        MarkScope::Global
+    } else if name > 0 && name < b'~' as i32 {
+        MarkScope::Local
+    } else {
+        MarkScope::Invalid
+    }
+}
+
+/// Pure Safe Rust predicate for whether `'hlsearch'` is actively highlighting.
+const fn hlsearch_active(hlsearch: bool, no_hlsearch: bool) -> bool {
+    hlsearch && !no_hlsearch
+}
+
+/// Pure Safe Rust predicate for whether a buffer permits insertion.
+const fn can_insert_in_buffer(modifiable: bool, is_terminal: bool) -> bool {
+    modifiable || is_terminal
+}
+
+/// Pure Safe Rust `(top, bot)` undo-save bounds for a single cursor line.
+const fn cursor_save_bounds(line: i32) -> (i32, i32) {
+    let top = if line > 0 { line - 1 } else { 0 };
+    (top, line + 1)
+}
+
+/// Pure Safe Rust predicate for whether visual start/cursor line tracking needs invalidation.
+const fn should_invalidate_visual_lnums(redraw_type: i32) -> bool {
+    redraw_type < UPD_INVERTED
+}
+
+fn emsg_cstr(msg: &CStr) {
+    crate::message::emsg_cstr(msg);
+}
+
+pub(in crate::value::normal_mode) fn with_curwin<R>(
+    f: impl FnOnce(reovim_state::typed_refs::LiveWindow<'_>) -> R,
+) -> R {
+    let live = crate::value::window::host::curwin_live().expect("curwin is live");
+    f(live)
+}
+
+pub(in crate::value::normal_mode) fn with_curwin_mut<R>(
+    f: impl FnOnce(&mut reovim_state::typed_refs::LiveWindowMut<'_>) -> R,
+) -> R {
+    let mut live = crate::value::window::host::curwin_live_mut().expect("curwin is live");
+    f(&mut live)
+}
+
+pub(in crate::value::normal_mode) fn with_curbuf<R>(
+    f: impl FnOnce(reovim_state::typed_refs::LiveBuffer<'_>) -> R,
+) -> R {
+    let live = crate::value::window::host::curbuf_live().expect("curbuf is live");
+    f(live)
+}
+
+pub(in crate::value::normal_mode) fn with_curbuf_mut<R>(
+    f: impl FnOnce(&mut reovim_state::typed_refs::LiveBufferMut<'_>) -> R,
+) -> R {
+    let mut live = crate::value::window::host::curbuf_live_mut().expect("curbuf is live");
+    f(&mut live)
+}
+
+use reovim_base::window_cursor::cursor;
+
+pub(in crate::value::normal_mode) fn visual_pos() -> Pos {
+    reovim_base::editor_globals::VISUAL.get()
+}
+
+pub(in crate::value::normal_mode) fn set_cursor() {
+    crate::upcalls_l6_screen::reovim_upcall_l6s_setcursor();
+}
+
+pub(in crate::value::normal_mode) fn show_message(msg: &CStr, hl_id: i32) -> bool {
+    crate::message::msg_cstr(msg, hl_id)
+}
+
+pub(in crate::value::normal_mode) fn fold_range(lnum: i32) -> (i32, i32) {
+    reovim_features::fold::finish::closed_fold(lnum).unwrap_or((lnum, lnum))
+}
+
+pub(in crate::value::normal_mode) fn redraw_curbuf(kind: i32) {
+    let Some(buf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let buf_ptr = buf.as_ptr();
+    let mut win_opt = crate::value::window::host::firstwin_live_mut();
+    while let Some(w) = win_opt {
+        if w.read(reovim_state::typed_refs::win::BUFFER) == buf_ptr {
+            crate::cursor::win_redraw(w.as_ref(), kind);
+        }
+        win_opt = w.into_next();
+    }
+}
+
+pub(in crate::value::normal_mode) fn showmode_option() -> bool {
+    reovim_base::option_values::SHOWMODE.get()
+}
+
 const GETF_SETMARK_ALT: i32 = 3;
 const DT_POP: i32 = 2;
 const BL_WHITE_FIX: i32 = 5;
@@ -71,730 +237,714 @@ const HLF_LC: i32 = 9;
 const HLF_L: i32 = 8;
 const SEARCH_OPT_ECHO_MSG: i32 = 30;
 const OPT_JOP_FLAG_VIEW: u32 = 2;
-const K_MARK_ALL: i32 = 1;
 const VE_FLAG_ONEMORE: u32 = 8;
 const VE_FLAG_ALL: u32 = 4;
 const VE_FLAG_BLOCK: u32 = 5;
-const VV_OP: i32 = 55;
 const FO_OPEN_COMS: i32 = b'o' as i32;
 const OPENLINE_DO_COM: i32 = 2;
 const VALID_CROW: i32 = 16;
-const CPO_CHANGEW: i32 = b'_' as i32;
 const BO_FLAG_ESC: u32 = 128;
-const SHM_SEARCHCOUNT: i32 = b'S' as i32;
 const MODE_TERMINAL: i32 = 128;
 const DOCMD_KEEPLINE: i32 = 32;
-const OBJECT_INTEGER: i32 = 2;
-const OBJECT_STRING: i32 = 4;
-const OBJECT_ARRAY: i32 = 5;
 const FDO_FLAG_BLOCK: u32 = 2;
 
-/// Constants used above, in this order, for the verification test.
-#[unsafe(no_mangle)]
-pub static reovim_normal_native_constants: [i64; 28] = [
-    GETF_SETMARK_ALT as i64,
-    DT_POP as i64,
-    BL_WHITE_FIX as i64,
-    UPD_CLEAR as i64,
-    UPD_SOME_VALID as i64,
-    UPD_INVERTED as i64,
-    UPD_VALID as i64,
-    HLF_LC as i64,
-    HLF_L as i64,
-    SEARCH_OPT_ECHO_MSG as i64,
-    OPT_JOP_FLAG_VIEW as i64,
-    K_MARK_ALL as i64,
-    VE_FLAG_ONEMORE as i64,
-    VE_FLAG_ALL as i64,
-    VE_FLAG_BLOCK as i64,
-    VV_OP as i64,
-    FO_OPEN_COMS as i64,
-    OPENLINE_DO_COM as i64,
-    VALID_CROW as i64,
-    CPO_CHANGEW as i64,
-    BO_FLAG_ESC as i64,
-    SHM_SEARCHCOUNT as i64,
-    MODE_TERMINAL as i64,
-    DOCMD_KEEPLINE as i64,
-    OBJECT_INTEGER as i64,
-    OBJECT_STRING as i64,
-    OBJECT_ARRAY as i64,
-    FDO_FLAG_BLOCK as i64,
-];
-
-const NUL: u8 = 0;
-const E_CHANGELIST_IS_EMPTY: &[u8] = b"E664: Changelist is empty\0";
 pub(super) const E_CMDLINE_WINDOW_ALREADY_OPEN: &[u8] =
     b"E1292: Command-line window is already open\0";
 
-unsafe fn at<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
+/// `HLF_COUNT` from `highlight_defs.h`.
+const HLF_COUNT: usize = 76;
 
-fn text(s: &[u8]) -> *const c_char {
-    s.as_ptr().cast()
-}
-
-/// The normal-mode host table these callbacks belong to.
-fn host() -> &'static NormalHost {
-    &super::reovim_normal_mode_host
+/// Pure Safe Rust bounds-checked highlight attribute lookup.
+fn lookup_hl_attr(table: &[i32], hlf: i32) -> i32 {
+    usize::try_from(hlf)
+        .ok()
+        .and_then(|idx| table.get(idx).copied())
+        .unwrap_or(0)
 }
 
 // `win_hl_attr()` from highlight.h.
-unsafe fn win_hl_attr(wp: *mut c_void, hlf: i32) -> i32 {
-    unsafe {
-        let ns = *at::<*const i32>(wp, W_NS_HL_ATTR);
-        let table = if !ns.is_null() && *(&raw const globals::ns_hl_fast).cast::<i32>() < 0 {
-            ns
-        } else {
-            *(&raw const globals::hl_attr_active).cast::<*const i32>()
-        };
-        *table.add(hlf as usize)
+fn win_hl_attr(win: reovim_state::typed_refs::LiveWindow<'_>, hlf: i32) -> i32 {
+    win.group_attribute(hlf)
+}
+
+fn curwin_ve_flags() -> u32 {
+    let win_flags = with_curwin(|w| w.read(reovim_state::typed_refs::win::VIRTUAL_FLAGS));
+    resolve_ve_flags(win_flags, reovim_base::editor_globals::VE_FLAGS.get())
+}
+
+fn curbuf_is_prompt() -> bool {
+    with_curbuf(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt))
+}
+
+fn scroll_pages(dir: i32, count: i32, half: bool) {
+    let _ = crate::cursor::viewport::scroll::pagescroll(dir, count, half);
+}
+
+fn redraw_curwin(kind: i32) {
+    if let Some(win) = crate::value::window::host::curwin_live() {
+        crate::cursor::win_redraw(win, kind);
     }
 }
 
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn simplify(
-    key: i32,
-    modifiers: *mut i32,
-) -> i32 {
-    unsafe { simplify_key(key, modifiers) }
+pub(in crate::value::normal_mode) fn help() {
+    crate::command::help::open_help(b"", None, false);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn help() {
-    unsafe { ex_help(ptr::null_mut()) }
+pub(in crate::value::normal_mode) fn prompt_not_editable() -> bool {
+    prompt_not_editable_in(crate::cursor::curbuf())
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn prompt_not_editable() -> bool {
-    unsafe { bt_prompt(curbuf()) && !prompt_curpos_editable() }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn page_scroll(dir: i32, count: i32) {
-    unsafe {
-        pagescroll(dir, count, false);
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exec_recorded() -> bool {
-    unsafe { do_execreg(*(&raw const globals::reg_recorded).cast::<i32>(), 0, 0, 0) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_mode() {
-    unsafe {
-        showmode();
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn file_info(fullname: i32) {
-    unsafe { fileinfo(fullname, 0, true) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn clear_syntax_and_redraw() {
-    unsafe {
-        syn_stack_free_all((*at::<*mut c_void>(curwin(), W_S)).cast());
-        // FOR_ALL_WINDOWS_IN_TAB(wp, curtab) starts at firstwin for the current tab.
-        let mut wp = *(&raw const globals::firstwin).cast::<*mut c_void>();
-        while !wp.is_null() {
-            *at::<bool>(*at::<*mut c_void>(wp, W_S), SYN_SLOW) = false;
-            wp = *at::<*mut c_void>(wp, W_NEXT);
-        }
-        redraw_later(curwin(), UPD_CLEAR);
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn edit_alternate(n: i32) {
-    unsafe {
-        buflist_getfile(n, 0, GETF_SETMARK_ALT, 0);
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tag_pop(count: i32) {
-    unsafe { do_tag(c"".as_ptr().cast_mut().cast(), DT_POP, count, 0, true) }
-}
-pub(crate) unsafe extern "C-unwind" fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
-    unsafe { cursor_up(n, upd_topline) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn beginline_white_fix() {
-    unsafe { beginline(BL_WHITE_FIX) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn set_mark(c: i32) -> bool {
-    unsafe { setmark(c) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn find_par(
-    pincl: *mut bool,
-    dir: i32,
-    count: i32,
+/// [`prompt_not_editable`] for the current buffer, which the caller has.
+pub(in crate::value::normal_mode) fn prompt_not_editable_in(
+    buffer: reovim_base::typed_refs::LiveBuffer<'_>,
 ) -> bool {
-    unsafe { findpar(pincl, dir, count, 0, false) }
+    buffer.has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
+        && !crate::input::edit::reovim_prompt_curpos_editable()
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fdo_block_typed() -> bool {
-    unsafe {
-        (*(&raw const globals::fdo_flags).cast::<u32>() & FDO_FLAG_BLOCK) != 0
-            && *(&raw const globals::KeyTyped).cast::<bool>()
-    }
+pub(in crate::value::normal_mode) fn page_scroll(dir: i32, count: i32) {
+    scroll_pages(dir, count, false);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn mark_move(
-    fm: *mut c_void,
-    flags: i32,
-) -> i32 {
-    unsafe { mark_move_to(fm.cast(), flags) }
+pub(in crate::value::normal_mode) fn exec_recorded() -> bool {
+    do_execreg(reovim_base::editor_globals::reg_recorded(), 0, 0, 0) != 0
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fdo_has(flag: i32) -> bool {
-    unsafe { (*(&raw const globals::fdo_flags).cast::<u32>() & flag as u32) != 0 }
+pub(in crate::value::normal_mode) fn show_mode() -> i32 {
+    showmode()
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn key_typed() -> bool {
-    unsafe { *(&raw const globals::KeyTyped).cast::<bool>() }
+pub(in crate::value::normal_mode) fn file_info(fullname: i32) {
+    crate::value::window::reovim_fileinfo(fullname, 0, true);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn buf_quickfix() -> bool {
-    unsafe { bt_quickfix(curbuf()) }
+pub(in crate::value::normal_mode) fn clear_syntax_and_redraw() {
+    crate::upcalls_l6_ui::reovim_upcall_l6u_syn_match_again();
+    redraw_curwin(UPD_CLEAR);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn view_result() {
-    unsafe { qf_view_result(false) }
+pub(in crate::value::normal_mode) fn edit_alternate(n: i32) {
+    let _ = crate::value::window::reovim_buflist_getfile(n, 0, GETF_SETMARK_ALT, 0);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn buf_prompt() -> bool {
-    unsafe { bt_prompt(curbuf()) }
+pub(in crate::value::normal_mode) fn tag_pop(count: i32) {
+    reovim_features::upcall_exports::reovim_upcall_feat_tag_do_tag(c"", DT_POP, count, 0, true);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn curpos_editable() -> bool {
-    unsafe { prompt_curpos_editable() }
+pub(crate) fn cursor_up_cb(n: i32, upd_topline: bool) -> bool {
+    crate::input::edit::motion::reovim_cursor_up(n, upd_topline)
 }
-pub(crate) unsafe extern "C-unwind" fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
-    unsafe { cursor_down(n, upd_topline) != 0 }
+pub(in crate::value::normal_mode) fn beginline_white_fix() {
+    crate::input::edit::motion::reovim_beginline(BL_WHITE_FIX);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn get_cmdline(
+pub(in crate::value::normal_mode) fn set_mark(c: i32) -> bool {
+    setmark(c) != 0
+}
+pub(in crate::value::normal_mode) fn find_par(pincl: &mut bool, dir: i32, count: i32) -> bool {
+    crate::value::textobject::find_paragraph(pincl, dir, count, 0, false)
+}
+pub(in crate::value::normal_mode) fn fdo_block_typed() -> bool {
+    fdo_has(FDO_FLAG_BLOCK as i32) && key_typed()
+}
+pub(in crate::value::normal_mode) fn fdo_has(flag: i32) -> bool {
+    (reovim_base::editor_globals::FDO_FLAGS.get() & flag as u32) != 0
+}
+pub(in crate::value::normal_mode) fn key_typed() -> bool {
+    reovim_base::editor_globals::key_typed()
+}
+pub(in crate::value::normal_mode) fn buf_quickfix() -> bool {
+    with_curbuf(|b| b.has_type(reovim_base::typed_refs::BufferTypeKind::Quickfix))
+}
+pub(in crate::value::normal_mode) fn view_result() {
+    reovim_features::quickfix::navigation::reovim_qf_view(false);
+}
+pub(in crate::value::normal_mode) fn buf_prompt() -> bool {
+    curbuf_is_prompt()
+}
+pub(crate) fn cursor_down_cb(n: i32, upd_topline: bool) -> bool {
+    crate::input::edit::motion::reovim_cursor_down(n, upd_topline)
+}
+pub(in crate::value::normal_mode) fn get_cmdline(
     firstc: i32,
     count: i32,
-) -> *mut c_char {
-    unsafe { getcmdline(firstc, count, 0, true).cast() }
+) -> Option<reovim_base::allocation::HeapText> {
+    reovim_features::completion::command_line_enter(firstc, count, 0, true)
+        .map(|text| reovim_base::allocation::HeapText::copy_of(text.bytes()))
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn search(
-    oap: *mut c_void,
+pub(in crate::value::normal_mode) fn search(
+    oap: Option<&mut crate::input::buffer::OperatorArguments>,
     dir: i32,
-    pat: *mut c_char,
-    patlen: usize,
+    pat: &core::ffi::CStr,
     count: i32,
     opt: i32,
-    wrapped: *mut i32,
+    wrapped: Option<&mut i32>,
 ) -> i32 {
-    unsafe {
-        let mut sia = [0u64; SEARCHIT_ARG_SIZE / 8];
-        let sia = sia.as_mut_ptr().cast::<c_void>();
-        let i = do_search(
-            oap,
-            dir,
-            dir,
-            pat.cast(),
-            patlen,
-            count,
-            opt | SEARCH_OPT_ECHO_MSG,
-            sia.cast(),
-        );
-        if !wrapped.is_null() {
-            *wrapped = *at::<i32>(sia, SEARCHIT_ARG_WRAPPED);
-        }
-        i
+    let mut args = crate::search::patterns::SearchArgs::default();
+    let opt = opt | SEARCH_OPT_ECHO_MSG;
+    let i = crate::search::patterns::do_search(oap, dir, dir, pat, count, opt, Some(&mut args));
+    if let Some(w) = wrapped {
+        *w = args.wrapped;
+    }
+    i
+}
+pub(in crate::value::normal_mode) fn redraw_for_hlsearch() {
+    if !hlsearch_active(
+        reovim_base::option_values::HLSEARCH.get(),
+        reovim_base::editor_globals::no_hlsearch(),
+    ) {
+        return;
+    }
+    let (hl_lc, hl_l) = with_curwin(|w| (win_hl_attr(w, HLF_LC), win_hl_attr(w, HLF_L)));
+    if hl_lc != hl_l {
+        redraw_curwin(UPD_SOME_VALID);
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redraw_for_hlsearch() {
-    unsafe {
-        if *(&raw const globals::p_hls).cast::<i32>() != 0
-            && !*(&raw const globals::no_hlsearch).cast::<bool>()
-            && win_hl_attr(curwin(), HLF_LC) != win_hl_attr(curwin(), HLF_L)
-        {
-            redraw_later(curwin(), UPD_SOME_VALID);
-        }
-    }
+pub(in crate::value::normal_mode) fn check_cursor_cb() {
+    with_curwin_mut(|w| crate::cursor::check_cursor(w.as_ref()));
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_cursor_cb() {
-    unsafe { check_cursor(curwin()) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn search_char(
-    cap: *mut c_void,
+pub(in crate::value::normal_mode) fn search_char(
+    cap: &mut crate::cursor::mouse::control::Command,
     t_cmd: bool,
 ) -> bool {
-    unsafe { searchc(cap, t_cmd) != 0 }
+    crate::search::patterns::search_char(cap, t_cmd)
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn find_match(
-    oap: *mut c_void,
-) -> *mut Pos {
-    unsafe { findmatch(oap, 0) }
+pub(in crate::value::normal_mode) fn find_match(
+    oap: &mut crate::input::buffer::OperatorArguments,
+) -> Option<Pos> {
+    crate::search::patterns::find_match_limit(Some(oap), 0, 0, 0)
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn find_sent(
-    dir: i32,
-    count: i32,
-) -> bool {
-    unsafe { findsent(dir, count) != 0 }
+pub(in crate::value::normal_mode) fn find_sent(dir: i32, count: i32) -> bool {
+    findsent(dir, count) != 0
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn modifiable() -> bool {
-    unsafe { *at::<i32>(curbuf(), B_P_MA) != 0 }
+pub(in crate::value::normal_mode) fn modifiable() -> bool {
+    with_curbuf(|b| b.modifiable() != 0)
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn emsg_modifiable() {
-    unsafe {
-        crate::message::emsg((&raw const globals::e_modifiable).cast());
+pub(in crate::value::normal_mode) fn emsg_modifiable() {
+    let msg = reovim_base::errors::E_MODIFIABLE;
+    emsg_cstr(msg);
+}
+pub(in crate::value::normal_mode) fn coladvance_viscol() {
+    col_advance(crate::cursor::reovim_getviscol());
+}
+pub(in crate::value::normal_mode) fn literal() -> i32 {
+    crate::input::edit::reovim_get_literal(false)
+}
+pub(in crate::value::normal_mode) fn jop_view() -> bool {
+    (reovim_base::editor_globals::JOP_FLAGS.get() & OPT_JOP_FLAG_VIEW) != 0
+}
+/// Where a normal-mode mark motion takes its mark from.
+pub(in crate::value::normal_mode) enum MarkSource {
+    /// `'x` and `` `x ``: the mark's name.
+    Named(i32),
+    /// `g;` and `g,`: steps through the change list.
+    ChangeList(i32),
+    /// `CTRL-O` and `CTRL-I`: steps through the jump list.
+    JumpList(i32),
+}
+pub(in crate::value::normal_mode) fn find_mark(
+    source: MarkSource,
+) -> Option<crate::value::marks::Mark> {
+    use crate::value::marks;
+    match source {
+        MarkSource::Named(name) => match classify_mark_scope(name) {
+            MarkScope::Global => {
+                with_curbuf(|b| marks::reovim_mark_get(b.raw(), None, marks::MARK_GET_ALL, name))
+            }
+            MarkScope::Local => with_curbuf_mut(|b| {
+                with_curwin_mut(|w| marks::reovim_mark_get_local(b.raw(), w.raw(), name))
+            }),
+            MarkScope::Invalid => None,
+        },
+        MarkSource::ChangeList(count) => {
+            with_curbuf(|b| with_curwin_mut(|w| marks::change_mark(b, w, count)))
+        }
+        MarkSource::JumpList(count) => {
+            with_curwin_mut(|w| marks::reovim_get_jumplist(w.raw(), count))
+        }
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_viscol() {
-    unsafe {
-        coladvance(curwin(), getviscol());
-    }
+pub(in crate::value::normal_mode) fn changelist_error(count1: i32) {
+    let change_count = with_curbuf(|b| b.change_count());
+    emsg_cstr(changelist_error_message(change_count, count1));
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn literal() -> i32 {
-    unsafe { get_literal(false) }
+pub(in crate::value::normal_mode) fn suspend() {
+    do_cmdline_cmd(c"st");
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jop_view() -> bool {
-    unsafe { (*(&raw const globals::jop_flags).cast::<u32>() & OPT_JOP_FLAG_VIEW) != 0 }
+pub(in crate::value::normal_mode) fn redo(count: i32, old_redo: bool) -> bool {
+    start_redo(count, old_redo)
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn get_mark(name: i32) -> *mut c_void {
-    unsafe { mark_get(curbuf(), curwin(), ptr::null_mut(), K_MARK_ALL, name).cast() }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn changelist(
-    count: i32,
-) -> *mut c_void {
-    unsafe { get_changelist(curbuf(), curwin(), count).cast() }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn jumplist(count: i32) -> *mut c_void {
-    unsafe { get_jumplist(curwin(), count).cast() }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn changelist_error(count1: i32) {
-    unsafe {
-        if *at::<i32>(curbuf(), B_CHANGELISTLEN) == 0 {
-            crate::message::emsg(text(E_CHANGELIST_IS_EMPTY).cast());
-        } else if count1 < 0 {
-            crate::message::emsg(c"E662: At start of changelist".as_ptr().cast());
+pub(in crate::value::normal_mode) fn read_select_register() {
+    let _no_mapping = reovim_base::live_state::MappingOff::enter();
+    let mut reg = crate::input::buffer::reovim_plain_vgetc();
+    let langmap_nonempty = reovim_base::option_values::LANGMAP.first_byte() != 0;
+    let vgetc_busy = reovim_base::editor_globals::vgetc_busy() != 0;
+    let typebuf_maplen_zero = vgetc_busy && crate::input::buffer::reovim_typebuf_maplen() == 0;
+    if langmap_should_adjust(
+        reg,
+        langmap_nonempty,
+        reovim_base::option_values::LANGREMAP.get(),
+        vgetc_busy,
+        typebuf_maplen_zero,
+        key_typed(),
+        reovim_base::editor_globals::key_stuffed(),
+    ) {
+        reg = if reg < 256 {
+            adjust_langmap_ascii(reg, reovim_base::editor_globals::langmap_mapchar)
         } else {
-            crate::message::emsg(c"E663: At end of changelist".as_ptr().cast());
-        }
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn suspend() {
-    unsafe {
-        do_cmdline_cmd(c"st".as_ptr().cast());
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redo(
-    count: i32,
-    old_redo: bool,
-) -> bool {
-    unsafe { start_redo(count, old_redo) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn read_select_register() {
-    unsafe {
-        *(&raw mut globals::no_mapping).cast::<i32>() += 1;
-        let mut reg = plain_vgetc();
-        // LANGMAP_ADJUST(reg, true)
-        if **(&raw const globals::p_langmap).cast::<*const u8>() != NUL
-            && (*(&raw const globals::p_lrm).cast::<i32>() != 0
-                || if *(&raw const globals::vgetc_busy).cast::<i32>() != 0 {
-                    typebuf_maplen() == 0
-                } else {
-                    *(&raw const globals::KeyTyped).cast::<bool>()
-                })
-            && *(&raw const globals::KeyStuffed).cast::<i32>() == 0
-            && reg >= 0
-        {
-            reg = if reg < 256 {
-                i32::from(
-                    (*(&raw const globals::langmap_mapchar).cast::<[u8; 256]>())[reg as usize],
-                )
-            } else {
-                langmap_adjust_mb(reg)
-            };
-        }
-        *(&raw mut globals::no_mapping).cast::<i32>() -= 1;
-        if reg == i32::from(b'"') {
-            // the unnamed register is 0
-            reg = 0;
-        }
-        *(&raw mut globals::VIsual_select_reg).cast::<i32>() =
-            if valid_yank_reg(reg, true) { reg } else { 0 };
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn tildeop() -> bool {
-    unsafe { *(&raw const globals::p_to).cast::<i32>() != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn is_change(op: i32) -> bool {
-    unsafe { op_is_change(op) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn set_op_string(
-    s: *const c_char,
-    len: isize,
-) {
-    unsafe { set_vim_var_string(VV_OP, s.cast(), len) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn col_advance(col: i32) {
-    unsafe {
-        coladvance(curwin(), col);
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn back_word(
-    count: i32,
-    bigword: bool,
-) -> bool {
-    unsafe { bck_word(count, bigword, false) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_onemore() -> bool {
-    unsafe { (crate::cursor::retired::get_ve_flags(curwin()) & VE_FLAG_ONEMORE) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn one_left() -> bool {
-    unsafe { oneleft() != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn one_right() -> bool {
-    unsafe { oneright() != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn whichwrap_has(c: i32) -> bool {
-    unsafe {
-        !vim_strchr(
-            (*(&raw const globals::p_ww).cast::<*const c_char>()).cast(),
-            c,
-        )
-        .is_null()
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn line_empty(lnum: i32) -> bool {
-    unsafe { *ml_get(lnum) == 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn char_len(p: *const c_char) -> i32 {
-    unsafe { utfc_ptr2len(p.cast()) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn halfpage(dir: i32, count: i32) {
-    unsafe {
-        pagescroll(dir, count, true);
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn join(
-    count: usize,
-    insert_space: bool,
-) {
-    unsafe {
-        do_join(count, insert_space, true, true, true);
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn prompt_before_start() -> bool {
-    unsafe {
-        let _h = host();
-        bt_prompt(curbuf())
-            && (*at::<Pos>(curwin(), 136_usize)).line < (*at::<Pos>(curbuf(), 11224_usize)).line
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exec_register(regname: i32) -> bool {
-    unsafe { do_execreg(regname, 0, 0, 0) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn emsg_cmdwin_open() {
-    unsafe {
-        crate::message::emsg(text(E_CMDLINE_WINDOW_ALREADY_OPEN).cast());
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn record(c: i32) -> bool {
-    unsafe { do_record(c) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn handle_k_event() {
-    unsafe {
-        state_handle_k_event();
-        *(&raw mut globals::finish_op).cast::<bool>() = false;
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_all() -> bool {
-    unsafe { crate::cursor::retired::get_ve_flags(curwin()) == VE_FLAG_ALL }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_changedtick_i() {
-    unsafe { *at::<i64>(curbuf(), B_LAST_CHANGEDTICK_I) = *at::<i64>(curbuf(), B_CHANGEDTICK) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn move_to_fold_edge(first: bool) {
-    unsafe {
-        let lnum = &raw mut (*at::<Pos>(curwin(), 136_usize)).line;
-        if first {
-            hasFolding(curwin(), *lnum, lnum, ptr::null_mut());
-        } else {
-            hasFolding(curwin(), *lnum, ptr::null_mut(), lnum);
-        }
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save(top: i32, bot: i32) -> bool {
-    unsafe { u_save(top, bot) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn open(dir: i32) -> bool {
-    unsafe {
-        let flags = if has_format_option(FO_OPEN_COMS) {
-            OPENLINE_DO_COM
-        } else {
-            0
+            langmap_adjust_mb(reg)
         };
-        open_line(dir, flags, 0, ptr::null_mut())
+    }
+    drop(_no_mapping);
+    let reg = normalize_select_register(reg, true);
+    let valid = valid_yank_reg(reg, true);
+    reovim_base::editor_globals::set_visual_select_reg(normalize_select_register(reg, valid));
+}
+pub(in crate::value::normal_mode) fn tildeop() -> bool {
+    reovim_base::option_values::TILDEOP.get()
+}
+pub(in crate::value::normal_mode) fn is_change(op: i32) -> bool {
+    op_is_change(op)
+}
+pub(in crate::value::normal_mode) fn set_op_string(s: Option<&[u8]>) {
+    vars::set_string_variable(vars::StringVariable::Operator, s);
+}
+pub(in crate::value::normal_mode) fn col_advance(col: i32) {
+    with_curwin_mut(|w| {
+        let _ = crate::cursor::reovim_coladvance(w.as_ref(), col);
+    });
+}
+pub(in crate::value::normal_mode) fn back_word(count: i32, bigword: bool) -> bool {
+    bck_word(count, bigword, false) != 0
+}
+pub(in crate::value::normal_mode) fn ve_onemore() -> bool {
+    (curwin_ve_flags() & VE_FLAG_ONEMORE) != 0
+}
+pub(in crate::value::normal_mode) fn one_left() -> bool {
+    crate::input::edit::motion::reovim_oneleft()
+}
+pub(in crate::value::normal_mode) fn one_right() -> bool {
+    crate::input::edit::motion::reovim_oneright()
+}
+pub(in crate::value::normal_mode) fn whichwrap_has(c: i32) -> bool {
+    u8::try_from(c).is_ok_and(|c| reovim_base::option_values::WHICHWRAP.has_flag(c))
+}
+pub(in crate::value::normal_mode) fn line_empty(lnum: i32) -> bool {
+    with_curbuf(|b| crate::cursor::with_buf_line(b, lnum, <[u8]>::is_empty))
+}
+pub(in crate::value::normal_mode) fn halfpage(dir: i32, count: i32) {
+    scroll_pages(dir, count, true);
+}
+pub(in crate::value::normal_mode) fn join(count: usize, insert_space: bool) {
+    do_join(count, insert_space, true, true, true);
+}
+pub(in crate::value::normal_mode) fn prompt_before_start() -> bool {
+    if !curbuf_is_prompt() {
+        return false;
+    }
+    let cursor_line = cursor().line;
+    let prompt_line = with_curbuf(|b| b.mark_position(BufferMark::PROMPT).line);
+    cursor_line < prompt_line
+}
+pub(in crate::value::normal_mode) fn exec_register(regname: i32) -> bool {
+    do_execreg(regname, 0, 0, 0) != 0
+}
+pub(in crate::value::normal_mode) fn emsg_cmdwin_open() {
+    emsg_cstr(CStr::from_bytes_with_nul(E_CMDLINE_WINDOW_ALREADY_OPEN).unwrap_or(c""));
+}
+pub(in crate::value::normal_mode) fn record(c: i32) -> bool {
+    do_record(c) != 0
+}
+pub(in crate::value::normal_mode) fn handle_k_event() {
+    crate::input::state::reovim_state_handle_k_event();
+    reovim_base::editor_globals::set_finish_op(false);
+}
+pub(in crate::value::normal_mode) fn ve_all() -> bool {
+    curwin_ve_flags() == VE_FLAG_ALL
+}
+pub(in crate::value::normal_mode) fn save_changedtick_i() {
+    with_curbuf_mut(|b| {
+        let tick = b.as_ref().changedtick();
+        b.write(reovim_state::typed_refs::buf::LAST_INSERT_TICK, tick);
+    });
+}
+pub(in crate::value::normal_mode) fn move_to_fold_edge(first: bool) {
+    let lnum = cursor().line;
+    let (fold_first, fold_last) = fold_range(lnum);
+    let target = if first { fold_first } else { fold_last };
+    with_curwin_mut(|w| {
+        let mut pos = w.read(reovim_state::typed_refs::win::CURSOR);
+        pos.line = target;
+        w.write(reovim_state::typed_refs::win::CURSOR, pos);
+    });
+}
+pub(in crate::value::normal_mode) fn save(top: i32, bot: i32) -> bool {
+    u_save(top, bot) != 0
+}
+pub(in crate::value::normal_mode) fn open(dir: i32) -> bool {
+    let flags = if has_format_option(FO_OPEN_COMS) {
+        OPENLINE_DO_COM
+    } else {
+        0
+    };
+    crate::storage::change::open::open_line(dir, flags, 0, None)
+}
+pub(in crate::value::normal_mode) fn invalidate_cursorline_row() {
+    let standout =
+        crate::value::window::host::curwin_live().is_some_and(|win| win_cursorline_standout(win));
+    if standout {
+        // force redraw of cursorline
+        with_curwin_mut(|w| {
+            let valid = w.read(reovim_state::typed_refs::win::VALID) & !VALID_CROW;
+            w.write(reovim_state::typed_refs::win::VALID, valid);
+        });
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn invalidate_cursorline_row() {
-    unsafe {
-        if win_cursorline_standout(curwin()) {
-            // force redraw of cursorline
-            *at::<i32>(curwin(), W_VALID) &= !VALID_CROW;
-        }
-    }
+pub(in crate::value::normal_mode) fn check_lnum() {
+    with_curwin_mut(|w| crate::cursor::check_cursor_lnum(w.as_ref()));
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_lnum() {
-    unsafe { check_cursor_lnum(curwin()) }
+pub(in crate::value::normal_mode) fn cpo_changew() -> bool {
+    reovim_base::option_values::CPOPTIONS.has_flag(crate::value::operators::cpo::CHANGEW)
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn cpo_changew() -> bool {
-    unsafe {
-        !vim_strchr(
-            (*(&raw const globals::p_cpo).cast::<*const c_char>()).cast(),
-            CPO_CHANGEW,
-        )
-        .is_null()
-    }
+pub(in crate::value::normal_mode) fn word_end(count: i32, bigword: bool, stop: bool) -> bool {
+    end_word(count, bigword, stop, false) != 0
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn word_end(
-    count: i32,
-    bigword: bool,
-    stop: bool,
-) -> bool {
-    unsafe { end_word(count, bigword, stop, false) != 0 }
+pub(in crate::value::normal_mode) fn word_forward(count: i32, bigword: bool, eol: bool) -> bool {
+    fwd_word(count, bigword, eol) != 0
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn word_forward(
-    count: i32,
-    bigword: bool,
-    eol: bool,
-) -> bool {
-    unsafe { fwd_word(count, bigword, eol) != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn vcols(
-    pos1: *mut Pos,
-    pos2: *mut Pos,
-    left: *mut i32,
-    right: *mut i32,
+pub(in crate::value::normal_mode) fn vcols(
+    pos1: &mut Pos,
+    pos2: &mut Pos,
+    left: &mut i32,
+    right: &mut i32,
 ) {
-    unsafe { getvcols(curwin(), pos1, pos2, left, right) }
+    let (first, second) = order_pos_pair(pos1, pos2);
+    let (mut from1, mut from2, mut to1, mut to2) = (0, 0, 0, 0);
+    with_curwin_mut(|w| {
+        crate::cursor::plines::vvcol(w.as_ref(), first, Some(&mut from1), None, Some(&mut to1));
+        crate::cursor::plines::vvcol(w.as_ref(), second, Some(&mut from2), None, Some(&mut to2));
+    });
+    let sel_exclusive = reovim_base::option_values::SELECTION.first_byte() == b'e';
+    (*left, *right) = compute_vcols_bounds(from1, to1, from2, to2, sel_exclusive);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_cursor() -> bool {
-    unsafe { u_save_cursor() != 0 }
+pub(in crate::value::normal_mode) fn save_cursor() -> bool {
+    let (top, bot) = cursor_save_bounds(cursor().line);
+    save(top, bot)
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn save_sub(lnum: i32) -> bool {
-    unsafe { u_savesub(lnum) != 0 }
+pub(in crate::value::normal_mode) fn save_sub(lnum: i32) -> bool {
+    u_savesub(lnum) != 0
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn clear_line() {
-    unsafe { u_clearline(curbuf()) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn lines_changed(
-    lnum: i32,
-    col: i32,
-    lnume: i32,
-) {
-    unsafe { changed_lines(curbuf(), lnum, col, lnume, 0, true) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn exit_hint() {
-    unsafe {
-        if anyBufIsChanged() {
-            crate::message::reovim_msg(
-                c"Type  :qa!  and press <Enter> to abandon all changes and exit Nvim"
-                    .as_ptr()
-                    .cast(),
-                0,
-                (&raw const crate::message::retired::reovim_message_core_host).cast(),
-            );
-        } else {
-            crate::message::reovim_msg(
-                c"Type  :qa  and press <Enter> to exit Nvim".as_ptr().cast(),
-                0,
-                (&raw const crate::message::retired::reovim_message_core_host).cast(),
-            );
-        }
+pub(in crate::value::normal_mode) fn clear_line() {
+    if let Some(mut buffer) = reovim_base::live_state::current_buffer_mut() {
+        crate::storage::undo::clear_line(&mut buffer);
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ex_normal_typebuf_empty() -> bool {
-    unsafe {
-        *(&raw const globals::ex_normal_busy).cast::<i32>() != 0
-            && *(&raw const globals::typebuf_was_empty).cast::<bool>()
+pub(in crate::value::normal_mode) fn lines_changed(lnum: i32, col: i32, lnume: i32) {
+    if crate::value::window::host::curbuf_live().is_some() {
+        crate::value::operators::retired::reovim_ops_changed_lines_col(lnum, col, lnume);
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn check_col() {
-    unsafe { check_cursor_col(curwin()) }
+pub(in crate::value::normal_mode) fn exit_hint() {
+    let any_changed = crate::value::window::host::buffers_live_iter()
+        .any(crate::value::window::host::is_buffer_changed);
+    show_message(exit_hint_message(any_changed), 0);
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn beep_esc() {
-    unsafe { vim_beep(BO_FLAG_ESC) }
+pub(in crate::value::normal_mode) fn ex_normal_typebuf_empty() -> bool {
+    reovim_base::editor_globals::ex_normal_busy() != 0
+        && reovim_base::editor_globals::typebuf_was_empty() != 0
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn can_insert() -> bool {
-    unsafe {
-        *at::<i32>(curbuf(), B_P_MA) != 0 || !(*at::<*mut c_void>(curbuf(), B_TERMINAL)).is_null()
-    }
+pub(in crate::value::normal_mode) fn check_col() {
+    with_curwin_mut(|w| crate::cursor::check_cursor_col(w.as_ref()));
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ve_block() -> bool {
-    unsafe { (crate::cursor::retired::get_ve_flags(curwin()) & VE_FLAG_BLOCK) != 0 }
+pub(in crate::value::normal_mode) fn beep_esc() {
+    vim_beep(BO_FLAG_ESC)
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn coladvance_virtcol() {
-    unsafe {
-        validate_virtcol(curwin());
-        coladvance(curwin(), *at::<i32>(curwin(), W_VIRTCOL));
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn visual_start_redraw() {
-    unsafe {
-        if *(&raw const globals::p_smd).cast::<i32>() != 0
-            && *(&raw const globals::msg_silent).cast::<i32>() == 0
-        {
-            *(&raw mut globals::redraw_cmdline).cast::<bool>() = true; // show visual mode later
-        }
-        // Only need to redraw this line, unless still need to redraw an old
-        // Visual area (when 'lazyredraw' is set).
-        if *at::<i32>(curwin(), W_REDR_TYPE) < UPD_INVERTED {
-            let lnum = (*at::<Pos>(curwin(), 136_usize)).line;
-            *at::<i32>(curwin(), W_OLD_CURSOR_LNUM) = lnum;
-            *at::<i32>(curwin(), W_OLD_VISUAL_LNUM) = lnum;
-        }
-        redraw_curbuf_later(UPD_VALID);
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn topline() {
-    unsafe { update_topline(curwin()) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn end_visual_save() {
-    unsafe {
-        let _h = host();
-        setmouse();
-        // Don't leave the cursor past the end of the line
-        *(&raw mut globals::mouse_dragging).cast::<i32>() = 0;
-        // Save the current VIsual area for '< and '> marks, and "gv"
-        *at::<i32>(curbuf(), 1448_usize) = *(&raw const globals::VIsual_mode).cast::<i32>();
-        *at::<Pos>(curbuf(), 1424_usize) = *(&raw const globals::VIsual).cast::<Pos>();
-        *at::<Pos>(curbuf(), 1436_usize) = *at::<Pos>(curwin(), 136_usize);
-        *at::<i32>(curbuf(), 1452_usize) = *at::<i32>(curwin(), 148_usize);
-        *at::<i32>(curbuf(), 1456_usize) = *(&raw const globals::VIsual_mode).cast::<i32>();
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn start_visual(c: i32) {
-    unsafe { super::n_start_visual_mode(c) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn stuff_is_empty() -> bool {
-    unsafe { stuff_empty() }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn typed() -> bool {
-    unsafe { typebuf_typed() != 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn selectmode_has(c: i32) -> bool {
-    unsafe {
-        !vim_strchr(
-            (*(&raw const globals::p_slm).cast::<*const c_char>()).cast(),
-            c,
+pub(in crate::value::normal_mode) fn can_insert() -> bool {
+    with_curbuf(|b| {
+        can_insert_in_buffer(
+            b.modifiable() != 0,
+            b.read(reovim_state::typed_refs::buf::TERMINAL).is_some(),
         )
-        .is_null()
+    })
+}
+pub(in crate::value::normal_mode) fn ve_block() -> bool {
+    (curwin_ve_flags() & VE_FLAG_BLOCK) != 0
+}
+pub(in crate::value::normal_mode) fn coladvance_virtcol() {
+    let virtcol = with_curwin_mut(|w| {
+        crate::cursor::viewport::validate_vcol(w.as_ref());
+        w.read(reovim_state::typed_refs::win::VIRTUAL_COLUMN)
+    });
+    col_advance(virtcol);
+}
+pub(in crate::value::normal_mode) fn visual_start_redraw() {
+    if showmode_option() && reovim_base::editor_globals::msg_silent() == 0 {
+        reovim_base::editor_globals::set_redraw_cmdline(true); // show visual mode later
     }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn adjust_pos(pos: *mut Pos) {
-    unsafe { crate::value::marks::retired::entry_mark_mb_adjustpos(curbuf(), pos) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn virtual_is_active() -> bool {
-    unsafe { crate::foundations::state_retired::entry_virtual_active(curwin()) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn char_cells_minus_one(
-    pos: *mut Pos,
-) -> i32 {
-    unsafe {
-        let (mut cs, mut ce) = (0, 0);
-        getvcol(curwin(), pos, &raw mut cs, ptr::null_mut(), &raw mut ce);
-        ce - cs
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn line_len(lnum: i32) -> i32 {
-    unsafe { ml_get_len(lnum) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redo_number(n: i32) {
-    unsafe { AppendNumberToRedobuff(n) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn redraw_inverted() {
-    unsafe { redraw_curbuf_later(UPD_INVERTED) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn showcmd_message(command: *const u8) {
-    unsafe {
-        let zero = ApiObject {
-            kind: OBJECT_INTEGER,
-            data: ApiData { integer: 0 },
-        };
-        let mut chunk = [zero; 3];
-        let mut content = [zero; 1];
-        let mut size = 0;
-        if *command != NUL {
-            let len = core::ffi::CStr::from_ptr(command.cast()).count_bytes();
-            chunk[1] = ApiObject {
-                kind: OBJECT_STRING,
-                data: ApiData {
-                    string: ApiString {
-                        data: command.cast_mut(),
-                        size: len,
-                    },
-                },
-            };
-            let chunk = ApiArray {
-                size: 3,
-                capacity: 3,
-                items: chunk.as_mut_ptr(),
-            };
-            content[0] = ApiObject {
-                kind: OBJECT_ARRAY,
-                data: ApiData { array: chunk },
-            };
-            size = 1;
+    // Only need to redraw this line, unless still need to redraw an old
+    // Visual area (when 'lazyredraw' is set).
+    with_curwin_mut(|w| {
+        if should_invalidate_visual_lnums(w.read(reovim_state::typed_refs::win::REDRAW_TYPE)) {
+            let lnum = w.read(reovim_state::typed_refs::win::CURSOR).line;
+            w.write(reovim_state::typed_refs::win::OLD_CURSOR_LNUM, lnum);
+            w.write(reovim_state::typed_refs::win::OLD_VISUAL_LNUM, lnum);
         }
-        let content_array = ApiArray {
-            size,
-            capacity: 1,
-            items: content.as_mut_ptr(),
-        };
-        ui_call_msg_showcmd(content_array);
+    });
+    redraw_curbuf(UPD_VALID);
+}
+pub(in crate::value::normal_mode) fn topline() {
+    if let Some(win) = crate::value::window::host::curwin_live() {
+        crate::cursor::viewport::scroll::update_topline(win);
     }
 }
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ident_missing(string: bool) {
-    unsafe {
-        if string {
-            crate::message::emsg(c"E348: No string under cursor".as_ptr().cast());
-        } else {
-            crate::message::emsg((&raw const globals::e_noident).cast());
+pub(in crate::value::normal_mode) fn end_visual_save() {
+    use reovim_state::typed_refs::{BufferTag, Field, buf, win};
+    crate::cursor::mouse::reovim_setmouse();
+    // Don't leave the cursor past the end of the line.
+    reovim_base::editor_globals::set_mouse_dragging(0);
+    // Save the current VIsual area for '< and '> marks, and "gv".
+    let visual = visual_pos();
+    let (cursor, curswant) = with_curwin(|w| (w.read(win::CURSOR), w.read(win::CURSWANT)));
+    let mode = reovim_base::editor_globals::visual_mode();
+    with_curbuf_mut(|b| {
+        b.write(buf::VISUAL_MODE, mode);
+        b.write(buf::VISUAL_START, visual);
+        b.write(buf::VISUAL_END, cursor);
+        b.write(buf::VISUAL_CURSWANT, curswant);
+        b.write(buf::VISUAL_MODE_EVAL, mode);
+    });
+}
+pub(in crate::value::normal_mode) use super::super::reovim_n_start_visual_mode as start_visual;
+pub(in crate::value::normal_mode) use crate::input::buffer::retired::stuff_empty as stuff_is_empty;
+pub(in crate::value::normal_mode) fn typed() -> bool {
+    typebuf_typed() != 0
+}
+pub(in crate::value::normal_mode) fn selectmode_has(c: i32) -> bool {
+    reovim_base::option_values::SELECTMODE.has_flag(c as u8)
+}
+pub(in crate::value::normal_mode) fn adjust_pos(pos: &mut Pos) {
+    with_curbuf_mut(|b| crate::value::marks::adjust_mb_pos(b.as_ref(), pos));
+}
+pub(in crate::value::normal_mode) fn virtual_is_active() -> bool {
+    with_curwin_mut(|w| crate::input::state::reovim_virtual_active(w.as_ref()))
+}
+pub(in crate::value::normal_mode) fn char_cells_minus_one(pos: &mut Pos) -> i32 {
+    let (mut cs, mut ce) = (0, 0);
+    with_curwin_mut(|w| {
+        crate::cursor::plines::vcol(w.as_ref(), pos, Some(&mut cs), None, Some(&mut ce));
+    });
+    ce - cs
+}
+pub(in crate::value::normal_mode) use crate::input::buffer::retired::AppendNumberToRedobuff as redo_number;
+pub(in crate::value::normal_mode) use crate::storage::memline::native::ml_get_len as line_len;
+pub(in crate::value::normal_mode) fn redraw_inverted() {
+    redraw_curbuf(UPD_INVERTED);
+}
+pub(in crate::value::normal_mode) fn showcmd_message(command: &CStr) {
+    ui_call_msg_showcmd(command);
+}
+pub(in crate::value::normal_mode) fn ident_missing(string: bool) {
+    let msg = if string {
+        c"E348: No string under cursor"
+    } else {
+        reovim_base::errors::E_NOIDENT
+    };
+    emsg_cstr(msg);
+}
+pub(in crate::value::normal_mode) fn ex_input(key: bool, keep: bool) -> bool {
+    let source: &dyn LineSource = if key { &CommandKeys } else { &ExPrompt };
+    let flags = if keep { DOCMD_KEEPLINE } else { 0 };
+    crate::command::commandline::run_lines(None, Some(source), flags) != 0
+}
+pub(in crate::value::normal_mode) fn comment_leader(line: &core::ffi::CStr) -> bool {
+    crate::storage::change::leader::current_leader_length(line.to_bytes(), false, true) > 0
+}
+pub(in crate::value::normal_mode) fn show_search_count() -> bool {
+    crate::message::reovim_messaging()
+        && reovim_base::editor_globals::msg_silent() == 0
+        && !reovim_base::option_values::SHORTMESS.has_flag(b'S')
+}
+pub(in crate::value::normal_mode) fn keyword_terminal_map() {
+    crate::input::mapping::add_map(b"<esc>", b"<Cmd>bdelete!<CR>", MODE_TERMINAL, true);
+}
+pub(in crate::value::normal_mode) fn update_diffs() {
+    // SAFETY: Single-threaded editor runtime; editor globals and current buffer/window are live.
+    reovim_display::diff::retired::update_diffs(false);
+}
+pub(in crate::value::normal_mode) fn finish_startup_timing() {
+    if reovim_base::editor_globals::startup_is_timed() {
+        // TIME_MSG("first screen update"); its own NULL check is already satisfied.
+        crate::profile::startup::show_message(c"first screen update", None);
+        time_finish();
+    }
+}
+pub(in crate::value::normal_mode) fn ascii_info() {
+    reovim_do_ascii();
+}
+pub(in crate::value::normal_mode) fn undo_timeline(step: i32) {
+    crate::storage::undo::time::undo_time(step, false, false, false);
+}
+pub(in crate::value::normal_mode) fn fold_erase_error() {
+    emsg_cstr(c"E352: Cannot erase folds with current 'foldmethod'");
+}
+
+#[cfg(test)]
+mod callbacks_safe_tests {
+    use super::{
+        MarkScope, Pos, UPD_INVERTED, UPD_VALID, adjust_langmap_ascii, can_insert_in_buffer,
+        changelist_error_message, classify_mark_scope, compute_vcols_bounds, cursor_save_bounds,
+        exit_hint_message, grapheme_cluster_len, hlsearch_active, langmap_should_adjust,
+        lookup_hl_attr, normalize_select_register, order_pos_pair, resolve_ve_flags,
+        should_invalidate_visual_lnums,
+    };
+
+    #[test]
+    fn callbacks_safe_helpers() {
+        let mut map = [0u8; 256];
+        for (i, slot) in map.iter_mut().enumerate() {
+            *slot = i as u8;
         }
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ex_input(
-    key: bool,
-    keep: bool,
-) -> bool {
-    unsafe {
-        let getline: LineGetter = if key { getcmdkeycmd } else { getexline };
-        let flags = if keep { DOCMD_KEEPLINE } else { 0 };
-        do_cmdline(ptr::null_mut(), Some(getline), ptr::null_mut(), flags) != 0
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn comment_leader(
-    line: *mut u8,
-) -> bool {
-    unsafe { get_leader_len(line.cast(), ptr::null_mut(), false, true) > 0 }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn show_search_count() -> bool {
-    unsafe {
-        crate::message::reovim_messaging(
-            (&raw const crate::message::retired::reovim_message_core_host).cast(),
-        ) && *(&raw const globals::msg_silent).cast::<i32>() == 0
-            && !crate::options::reovim_shortmess(SHM_SEARCHCOUNT, crate::host_tables::option())
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn keyword_terminal_map() {
-    unsafe {
-        add_map(
-            c"<esc>".as_ptr().cast_mut().cast(),
-            c"<Cmd>bdelete!<CR>".as_ptr().cast_mut().cast(),
-            MODE_TERMINAL,
+        map[b'a' as usize] = b'z';
+        let lookup = |c: u8| map[usize::from(c)];
+        assert_eq!(adjust_langmap_ascii(b'a' as i32, lookup), b'z' as i32);
+        assert_eq!(adjust_langmap_ascii(b'b' as i32, lookup), b'b' as i32);
+        assert_eq!(adjust_langmap_ascii(300, lookup), 300);
+        assert_eq!(adjust_langmap_ascii(-1, lookup), -1);
+
+        assert!(langmap_should_adjust(
+            b'a' as i32,
             true,
-        )
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn update_diffs() {
-    unsafe { ex_diffupdate(ptr::null_mut()) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn finish_startup_timing() {
-    unsafe {
-        if !(*(&raw const globals::time_fd).cast::<*mut c_void>()).is_null() {
-            // TIME_MSG("first screen update"); its own NULL check is already satisfied.
-            time_msg(c"first screen update".as_ptr().cast(), ptr::null());
-            time_finish();
-        }
-    }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn ascii_info() {
-    unsafe { do_ascii(ptr::null_mut()) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn undo_timeline(step: i32) {
-    unsafe { undo_time(step, false, false, false) }
-}
-pub(in crate::value::normal_mode) unsafe extern "C-unwind" fn fold_erase_error() {
-    unsafe {
-        crate::message::emsg(
-            c"E352: Cannot erase folds with current 'foldmethod'"
-                .as_ptr()
-                .cast(),
+            true,
+            false,
+            false,
+            false,
+            false
+        ));
+        assert!(langmap_should_adjust(
+            b'a' as i32,
+            true,
+            false,
+            true,
+            true,
+            false,
+            false
+        ));
+        assert!(!langmap_should_adjust(
+            b'a' as i32,
+            true,
+            false,
+            true,
+            false,
+            true,
+            false
+        ));
+        assert!(langmap_should_adjust(
+            b'a' as i32,
+            true,
+            false,
+            false,
+            false,
+            true,
+            false
+        ));
+        assert!(!langmap_should_adjust(
+            -1, true, true, false, false, true, false
+        ));
+        assert!(!langmap_should_adjust(
+            b'a' as i32,
+            true,
+            true,
+            false,
+            false,
+            true,
+            true
+        ));
+        assert!(!langmap_should_adjust(
+            b'a' as i32,
+            false,
+            true,
+            false,
+            false,
+            true,
+            false
+        ));
+
+        assert_eq!(normalize_select_register(b'"' as i32, true), 0);
+        assert_eq!(normalize_select_register(b'a' as i32, true), b'a' as i32);
+        assert_eq!(normalize_select_register(b'a' as i32, false), 0);
+
+        assert_eq!(changelist_error_message(0, 1), c"E664: Changelist is empty");
+        assert_eq!(
+            changelist_error_message(3, -1),
+            c"E662: At start of changelist"
         );
+        assert_eq!(
+            changelist_error_message(3, 1),
+            c"E663: At end of changelist"
+        );
+
+        assert_eq!(
+            exit_hint_message(true),
+            c"Type  :qa!  and press <Enter> to abandon all changes and exit Nvim"
+        );
+        assert_eq!(
+            exit_hint_message(false),
+            c"Type  :qa  and press <Enter> to exit Nvim"
+        );
+
+        assert_eq!(grapheme_cluster_len(b"", false), 0);
+        assert_eq!(grapheme_cluster_len(b"a", false), 1);
+        assert_eq!(grapheme_cluster_len(b"ab", false), 1);
+        assert_eq!(grapheme_cluster_len("\u{00e9}x".as_bytes(), false), 2);
+        assert_eq!(grapheme_cluster_len("a\u{0301}b".as_bytes(), false), 3);
+        assert_eq!(grapheme_cluster_len("\u{0644}\u{0627}".as_bytes(), true), 4);
+        assert_eq!(
+            grapheme_cluster_len("\u{0644}\u{0627}".as_bytes(), false),
+            2
+        );
+
+        let mut p1 = Pos {
+            line: 5,
+            col: 3,
+            extra: 0,
+        };
+        let mut p2 = Pos {
+            line: 5,
+            col: 1,
+            extra: 2,
+        };
+        let (first, second) = order_pos_pair(&mut p1, &mut p2);
+        assert_eq!((first.line, first.col), (5, 1));
+        assert_eq!((second.line, second.col), (5, 3));
+        assert_eq!(compute_vcols_bounds(4, 5, 10, 11, false), (4, 11));
+        assert_eq!(compute_vcols_bounds(4, 5, 10, 11, true), (4, 9));
+        assert_eq!(compute_vcols_bounds(4, 8, 6, 7, true), (4, 8));
+
+        assert_eq!(resolve_ve_flags(0, 0), 0);
+        assert_eq!(resolve_ve_flags(0, 48 | 4), 4);
+        assert_eq!(resolve_ve_flags(48 | 8, 4), 8);
+        assert_eq!(resolve_ve_flags(16, 8), 0);
+
+        let attrs = [10, 20, 30];
+        assert_eq!(lookup_hl_attr(&attrs, 0), 10);
+        assert_eq!(lookup_hl_attr(&attrs, 2), 30);
+        assert_eq!(lookup_hl_attr(&attrs, -1), 0);
+        assert_eq!(lookup_hl_attr(&attrs, 3), 0);
+        assert_eq!(lookup_hl_attr(&[], 0), 0);
+
+        assert_eq!(classify_mark_scope(b'A' as i32), MarkScope::Global);
+        assert_eq!(classify_mark_scope(b'Z' as i32), MarkScope::Global);
+        assert_eq!(classify_mark_scope(b'0' as i32), MarkScope::Global);
+        assert_eq!(classify_mark_scope(b'9' as i32), MarkScope::Global);
+        assert_eq!(classify_mark_scope(b'a' as i32), MarkScope::Local);
+        assert_eq!(classify_mark_scope(b'\'' as i32), MarkScope::Local);
+        assert_eq!(classify_mark_scope(0), MarkScope::Invalid);
+        assert_eq!(classify_mark_scope(-1), MarkScope::Invalid);
+        assert_eq!(classify_mark_scope(b'~' as i32), MarkScope::Invalid);
+        assert_eq!(classify_mark_scope(127), MarkScope::Invalid);
+
+        assert!(hlsearch_active(true, false));
+        assert!(!hlsearch_active(false, false));
+        assert!(!hlsearch_active(true, true));
+
+        assert!(can_insert_in_buffer(true, false));
+        assert!(can_insert_in_buffer(false, true));
+        assert!(!can_insert_in_buffer(false, false));
+
+        assert!(should_invalidate_visual_lnums(UPD_VALID));
+        assert!(!should_invalidate_visual_lnums(UPD_INVERTED));
+
+        assert_eq!(cursor_save_bounds(0), (0, 1));
+        assert_eq!(cursor_save_bounds(1), (0, 2));
+        assert_eq!(cursor_save_bounds(10), (9, 11));
     }
 }

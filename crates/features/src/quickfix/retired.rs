@@ -2,611 +2,434 @@
 //! and static C callback shims.
 #![allow(non_upper_case_globals, non_snake_case)]
 
-use super::{
-    Delete, Host, Stack, command, control, display, help, intake, jump, lifecycle, make,
-    navigation, open, parser::Format, vimgrep, window_state,
-};
-use crate::upcalls_l5_edit::reovim_upcall_l5e_op_get_region_bytecount as operators_get_region_bytecount;
-use crate::{
-    filesystem::reovim_os_fileinfo_link,
-    garray::GArray,
-    message::reovim_internal_error,
-    options::OptionHost,
-    startup::globals_retired,
-    storage::{
-        buffer,
-        buffer_retired::reovim_storage_buffer_host as storage_buffer_host_raw,
-        memline::{self, native::REOVIM_MEMLINE_HOST},
-    },
-    upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
-    value::abi_types::Exarg,
-    value::{
-        Callback, Dict, List as Values, Value,
-        abi_types::EvalFuncData,
-        typval_retired::reovim_dictionary_number_buffer as dict_num_buf,
-        window::{WindowHost, eval_retired::REOVIM_WINDOW_HOST},
-    },
-};
-use core::{
-    ffi::c_void,
-    mem::{MaybeUninit, size_of},
-    ptr,
-};
-
-pub(super) use crate::autocmd::retired::{
-    reovim_autocmd_context_host, reovim_autocmd_dispatch_host,
-};
-pub(super) use crate::decoration_provider::reovim_message_core_host;
+use super::{Stack, command, parser::Format};
 pub(super) use crate::fileio::retired::c_shorten_buf_fname as shorten_buf_fname;
-pub(super) use crate::filesystem::descriptors::os_open_stdin_fd;
-pub(super) use crate::regex::reovim_regex_boundary_host;
-pub(super) use crate::search::patterns::retired::{reovim_search_host, reovim_search_state_host};
-pub(super) use crate::storage::undo::retired::entry_u_clearallandblockfree as u_clearallandblockfree;
+pub(super) use crate::message::internal_error;
+use crate::storage::undo::extmark::Extent;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_alist_exp as get_arglist_exp;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_v_internal_str as set_internal_string_var;
 pub(super) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as check_secure;
 pub(super) use crate::upcalls_l5_cursor::reovim_upcall_l5c_coladvance as coladvance;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_op_get_region_bytecount as operators_get_region_bytecount;
 pub(super) use crate::upcalls_l6_screen::{
     reovim_upcall_l6s_redraw_buf_later as redraw_buf_later,
     reovim_upcall_l6s_redraw_curbuf_later as redraw_curbuf_later,
 };
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-pub(super) use crate::value::typval_retired::{
-    entry_tv_get_string_chk as tv_get_string_chk, reovim_value_host,
-};
 pub(super) use crate::value::window::retired::check_lnums;
+use crate::{
+    filesystem::fileinfo_link,
+    regex::{Match, MultiMatch},
+    startup::globals_retired,
+    storage::buffer,
+    upcalls_l4_display::reovim_upcall_l4d_em_splice as extmark_splice,
+    value::{
+        Callback, Value, ValueView,
+        abi_types::{AutoCommandSave, EvalFuncData, Exarg},
+    },
+};
+use core::{
+    cell::{Cell, RefCell, UnsafeCell},
+    ffi::c_void,
+    mem::{ManuallyDrop, size_of},
+    ptr,
+    sync::atomic::{AtomicI32, AtomicU32},
+};
+use reovim_base::arena::TabpageId;
+use reovim_base::buffer_store::{self, BufferNumber};
+use reovim_base::options_consts::{OptionError, OptionSet};
+use reovim_state::typed_refs::{BufferTypeKind, Field, LiveBuffer, LiveWindow, WindowTag, win};
 
 #[inline]
-pub unsafe fn internal_error(where_: *const u8) {
-    unsafe { reovim_internal_error(where_, &raw const reovim_message_core_host) }
-}
-#[inline]
-pub(super) unsafe fn get_region_bytecount(
-    buf: *mut c_void,
+pub(super) fn get_region_bytecount(
+    buffer: LiveBuffer<'_>,
     start_row: i32,
     end_row: i32,
     start_col: i32,
     end_col: i32,
 ) -> isize {
-    unsafe { operators_get_region_bytecount(buf, start_row, end_row, start_col, end_col) as isize }
+    operators_get_region_bytecount(buffer, start_row, end_row, start_col, end_col) as isize
 }
 
+/// Safe read of the global `firstwin` pointer.
 #[inline]
-pub(super) fn storage_buffer_host() -> *const buffer::Host {
-    (&raw const storage_buffer_host_raw).cast()
-}
-#[inline]
-pub(super) fn option_host() -> &'static OptionHost {
-    &crate::options::retired::REOVIM_OPTION_HOST.0
-}
-#[inline]
-pub(super) fn memline_host() -> &'static memline::Host {
-    &REOVIM_MEMLINE_HOST.0
-}
-#[inline]
-pub(super) fn window_host() -> &'static WindowHost {
-    &REOVIM_WINDOW_HOST
+pub(super) fn first_win() -> *mut c_void {
+    crate::value::window::host::firstwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
-macro_rules! global_ptr {
-    ($fn_name:ident, $sym:ident, $ty:ty) => {
-        #[inline]
-        pub(super) fn $fn_name() -> *mut $ty {
-            (&raw mut globals_retired::$sym).cast()
-        }
-    };
-}
-global_ptr!(iobuff_ptr, IObuff, u8);
-global_ptr!(key_typed_ptr, KeyTyped, bool);
-global_ptr!(got_int_ptr, got_int, bool);
-global_ptr!(textlock_ptr, textlock, i32);
-global_ptr!(p_efm_ptr, p_efm, *mut u8);
-global_ptr!(p_qftf_ptr, p_qftf, *mut u8);
-global_ptr!(p_swb_ptr, p_swb, *mut u8);
-global_ptr!(swb_flags_ptr, swb_flags, u32);
-global_ptr!(p_hh_ptr, p_hh, i64);
-global_ptr!(fdo_flags_ptr, fdo_flags, u32);
-global_ptr!(must_redraw_ptr, must_redraw, i32);
-global_ptr!(p_ef_ptr, p_ef, *mut u8);
-global_ptr!(p_menc_ptr, p_menc, *mut u8);
-global_ptr!(p_shq_ptr, p_shq, *mut u8);
-global_ptr!(p_sp_ptr, p_sp, *mut u8);
-global_ptr!(p_mef_ptr, p_mef, *mut u8);
-global_ptr!(p_gp_ptr, p_gp, *mut u8);
-global_ptr!(p_gefm_ptr, p_gefm, *mut u8);
-global_ptr!(p_cpo_ptr, p_cpo, *mut u8);
-global_ptr!(p_mls_ptr, p_mls, i64);
-global_ptr!(p_ic_ptr, p_ic, i32);
-
+/// Safe read of the global `curwin` pointer.
 #[inline]
-pub(super) fn dict_number_buffer_ptr() -> *mut u8 {
-    (&raw mut dict_num_buf).cast()
+pub(super) fn current_win() -> *mut c_void {
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
 
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
-pub(super) use crate::ffi::libc_ext::{fclose, fdopen, ferror, fgets};
+/// `w->w_buffer` of a live window (null when the window has no buffer).
+#[inline]
+pub(super) fn win_buffer(w: LiveWindow<'_>) -> *mut c_void {
+    w.buffer().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
+}
 
-pub(super) unsafe fn eval_expr(arg: *mut u8, eap: *mut Exarg) -> *mut Value {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_expr(arg.cast(), eap.cast()).cast() }
+/// `FOR_ALL_TAB_WINDOWS`: every window of every tab page, in tab order.
+pub(super) fn all_tab_windows<'a>() -> impl Iterator<Item = LiveWindow<'a>> {
+    reovim_base::live_state::all_windows()
+}
+
+/// Whether a window displays a quickfix/location-list buffer (`bt_quickfix(w->w_buffer)`).
+#[inline]
+pub(super) fn shows_qf_buf(w: LiveWindow<'_>) -> bool {
+    w.buffer()
+        .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
 }
 
 pub const IOSIZE: usize = 1025;
-const OPT_VAL_STRING: i32 = 2;
 pub(super) const OPT_LOCAL: i32 = 2;
 use crate::options::ids::K_OPT_FILETYPE;
 const EVENT_BUFREADPOST: i32 = 13;
 const EVENT_BUFWINENTER: i32 = 16;
 const K_EXTMARK_NO_UNDO: i32 = 2;
-const _: () = assert!(size_of::<crate::options::OptionValue>() == 24);
 
 // File-scope state owned by the retired `quickfix.c`.
-pub(super) static mut ql_info_actual: MaybeUninit<Stack> = MaybeUninit::zeroed();
-pub(super) static mut ql_info: *mut Stack = ptr::null_mut();
-pub(super) static mut last_qf_id: u32 = 0;
-pub(super) static mut quickfix_busy: i32 = 0;
-pub(super) static mut qf_delq_head: *mut Delete = ptr::null_mut();
-pub(super) static mut fmt_start: *mut Format = ptr::null_mut();
-pub(super) static mut qf_last_bufname: *mut u8 = ptr::null_mut();
-pub(super) static mut qf_last_bufref: MaybeUninit<buffer::Reference> = MaybeUninit::zeroed();
-pub(super) static mut reovim_qf_format_cache: *mut Format = ptr::null_mut();
-pub(super) static mut reovim_qf_last_format: *mut u8 = ptr::null_mut();
-pub(super) static mut reovim_qf_buffer_error_seen: bool = false;
-pub(super) static mut qftf_cb: MaybeUninit<Callback> = MaybeUninit::zeroed();
-pub(super) static mut qfga: MaybeUninit<GArray> = MaybeUninit::zeroed();
-pub(super) static mut reovim_qf_render_initialized: bool = false;
-pub(super) static mut reovim_qf_render_recursive: bool = false;
-pub(super) static mut reovim_qf_render_short: [u8; 3] = [0; 3];
-pub(super) static mut reovim_qf_render_number: [u8; 20] = [0; 20];
-pub(super) static mut reovim_qf_command_recursive: i32 = 0;
-pub(super) static mut reovim_qf_command_title_buffer: [u8; IOSIZE] = [0; IOSIZE];
-pub(super) static mut qfFile_hl_id: i32 = 0;
-pub(super) static mut qfSep_hl_id: i32 = 0;
-pub(super) static mut qfLine_hl_id: i32 = 0;
-pub(super) static mut reovim_qf_make_start: i32 = -1;
-pub(super) static mut reovim_qf_make_offset: i32 = 0;
+pub(super) static last_qf_id: AtomicU32 = AtomicU32::new(0);
+
+/// Thread-local runtime state for the quickfix subsystem (replacing the retired C file-scope globals).
+struct QuickfixRuntimeState {
+    /// Not dropped when the thread ends: the values in it need parts of the editor that can be gone.
+    fmt_start_idx: Cell<Option<usize>>,
+    qf_last_buffer: RefCell<Option<LastBuffer>>,
+    qf_format_cache: RefCell<Option<(Vec<u8>, Vec<Format>)>>,
+    buffer_error_seen: Cell<bool>,
+    qf_render_buf: RefCell<Vec<u8>>,
+    render_recursive: Cell<bool>,
+    command_recursive: Cell<i32>,
+    qf_file_hl_id: Cell<i32>,
+    qf_sep_hl_id: Cell<i32>,
+    qf_line_hl_id: Cell<i32>,
+    make_start: Cell<i32>,
+    make_offset: Cell<i32>,
+}
+
+impl QuickfixRuntimeState {
+    const fn new() -> Self {
+        Self {
+            fmt_start_idx: Cell::new(None),
+            qf_last_buffer: RefCell::new(None),
+            qf_format_cache: RefCell::new(None),
+            buffer_error_seen: Cell::new(false),
+            qf_render_buf: RefCell::new(Vec::new()),
+            render_recursive: Cell::new(false),
+            command_recursive: Cell::new(0),
+            qf_file_hl_id: Cell::new(0),
+            qf_sep_hl_id: Cell::new(0),
+            qf_line_hl_id: Cell::new(0),
+            make_start: Cell::new(-1),
+            make_offset: Cell::new(0),
+        }
+    }
+}
+
+std::thread_local! {
+    static QF_STATE: QuickfixRuntimeState = const { QuickfixRuntimeState::new() };
+}
+
+#[inline]
+pub(super) fn take_fmt_start_idx() -> Option<usize> {
+    QF_STATE.with(|s| s.fmt_start_idx.take())
+}
+
+#[inline]
+pub(super) fn set_fmt_start_idx(idx: Option<usize>) {
+    QF_STATE.with(|s| s.fmt_start_idx.set(idx));
+}
+
+/// The buffer made for the last file name: the entries of one file mostly follow each other.
+struct LastBuffer {
+    name: Vec<u8>,
+    buffer: BufferNumber,
+    wiped: u32,
+}
+
+pub(super) fn clear_last_buffer() {
+    QF_STATE.with(|s| *s.qf_last_buffer.borrow_mut() = None);
+}
+
+pub(super) fn set_last_buffer(name: &[u8], buffer: BufferNumber) {
+    let last = LastBuffer {
+        name: name.to_vec(),
+        buffer,
+        wiped: buffer_store::wiped_count(),
+    };
+    QF_STATE.with(|s| *s.qf_last_buffer.borrow_mut() = Some(last));
+}
+
+/// The buffer `name` got when it was the last file name; `None` when one has to be made.
+///
+/// `Some(BufferNumber::NONE)` when an autocommand deleted it at once: like nvim, that answer stands
+/// until another buffer is wiped out.
+pub(super) fn last_buffer(name: &[u8]) -> Option<BufferNumber> {
+    QF_STATE.with(|s| {
+        let last = s.qf_last_buffer.borrow();
+        let last = last.as_ref().filter(|last| last.name == name)?;
+        let stands = if last.buffer == BufferNumber::NONE {
+            last.wiped == buffer_store::wiped_count()
+        } else {
+            last.buffer.is_live()
+        };
+        stands.then_some(last.buffer)
+    })
+}
+
+#[inline]
+pub(super) fn take_format_cache() -> Option<(Vec<u8>, Vec<Format>)> {
+    QF_STATE.with(|s| s.qf_format_cache.borrow_mut().take())
+}
+
+#[inline]
+pub(super) fn set_format_cache(cache: Option<(Vec<u8>, Vec<Format>)>) {
+    QF_STATE.with(|s| *s.qf_format_cache.borrow_mut() = cache);
+}
+
+#[inline]
+pub(super) fn buffer_error_seen() -> bool {
+    QF_STATE.with(|s| s.buffer_error_seen.get())
+}
+
+#[inline]
+pub(super) fn set_buffer_error_seen(seen: bool) {
+    QF_STATE.with(|s| s.buffer_error_seen.set(seen));
+}
+
+#[inline]
+pub(super) fn take_render_buf() -> Vec<u8> {
+    QF_STATE.with(|s| core::mem::take(&mut *s.qf_render_buf.borrow_mut()))
+}
+
+#[inline]
+pub(super) fn return_render_buf(buf: Vec<u8>) {
+    QF_STATE.with(|s| *s.qf_render_buf.borrow_mut() = buf);
+}
+
+/// Unwind-safe guard that prevents re-entrant `quickfixtextfunc` rendering.
+pub(super) struct QfRenderRecursiveGuard;
+
+impl QfRenderRecursiveGuard {
+    pub(super) fn try_enter() -> Option<Self> {
+        QF_STATE.with(|s| {
+            if s.render_recursive.get() {
+                None
+            } else {
+                s.render_recursive.set(true);
+                Some(Self)
+            }
+        })
+    }
+}
+
+impl Drop for QfRenderRecursiveGuard {
+    fn drop(&mut self) {
+        QF_STATE.with(|s| s.render_recursive.set(false));
+    }
+}
+
+#[inline]
+pub(super) fn command_recursive_depth() -> i32 {
+    QF_STATE.with(|s| s.command_recursive.get())
+}
+
+/// Unwind-safe guard that tracks nested quickfix command recursion depth.
+pub(super) struct QfCommandRecursiveGuard;
+
+impl QfCommandRecursiveGuard {
+    pub(super) fn enter() -> Self {
+        QF_STATE.with(|s| s.command_recursive.set(s.command_recursive.get() + 1));
+        Self
+    }
+}
+
+impl Drop for QfCommandRecursiveGuard {
+    fn drop(&mut self) {
+        QF_STATE.with(|s| s.command_recursive.set(s.command_recursive.get() - 1));
+    }
+}
+
+#[inline]
+pub(super) fn hl_file_id() -> i32 {
+    QF_STATE.with(|s| s.qf_file_hl_id.get())
+}
+
+#[inline]
+pub(super) fn hl_sep_id() -> i32 {
+    QF_STATE.with(|s| s.qf_sep_hl_id.get())
+}
+
+#[inline]
+pub(super) fn hl_line_id() -> i32 {
+    QF_STATE.with(|s| s.qf_line_hl_id.get())
+}
+
+#[inline]
+pub(super) fn set_highlights(file: i32, separator: i32, line: i32) {
+    QF_STATE.with(|s| {
+        s.qf_file_hl_id.set(file);
+        s.qf_sep_hl_id.set(separator);
+        s.qf_line_hl_id.set(line);
+    });
+}
+
+#[inline]
+pub(super) fn make_start() -> i32 {
+    QF_STATE.with(|s| s.make_start.get())
+}
+
+#[inline]
+pub(super) fn set_make_start(start: i32) {
+    QF_STATE.with(|s| s.make_start.set(start));
+}
+
+#[inline]
+pub(super) fn bump_make_offset() -> i32 {
+    QF_STATE.with(|s| {
+        let next = s.make_offset.get().wrapping_add(19);
+        s.make_offset.set(next);
+        next
+    })
+}
+
+#[inline]
+pub(super) fn make_offset() -> i32 {
+    QF_STATE.with(|s| s.make_offset.get())
+}
+
+#[inline]
+pub(super) const fn empty_callback() -> Callback {
+    Callback::None
+}
+
+#[inline]
+pub(super) const fn empty_value() -> Value {
+    Value::unknown()
+}
 
 // Static callback shims matching the retired `quickfix.c` helpers.
-pub(super) unsafe fn reovim_qf_input_errno() -> *mut i32 {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        __error()
-    }
-    #[cfg(target_os = "linux")]
-    unsafe {
-        __errno_location()
-    }
-    #[cfg(windows)]
-    unsafe {
-        _errno()
-    }
+
+pub(super) fn reovim_qf_buffer_filetype() {
+    let quickfix = crate::options::GivenValue::Text(c"qf");
+    crate::options::set_value_or_report(K_OPT_FILETYPE, quickfix, OPT_LOCAL);
 }
 
-pub(super) unsafe fn reovim_qf_buffer_filetype() {
-    unsafe {
-        crate::options::reovim_set_option_value_give_err(
-            K_OPT_FILETYPE,
-            crate::options::OptionValue {
-                kind: OPT_VAL_STRING,
-                data: crate::options::OptionData {
-                    string: crate::options::OptionString {
-                        data: c"qf".as_ptr().cast::<u8>().cast_mut(),
-                        size: 2,
-                    },
-                },
-            },
-            OPT_LOCAL,
-            option_host() as *const _,
-        )
+pub(super) fn reovim_qf_buffer_autocmd(event: i32) {
+    let event_id = if event != 0 {
+        EVENT_BUFWINENTER
+    } else {
+        EVENT_BUFREADPOST
+    };
+    crate::autocmd::fire(crate::autocmd::AutoEvent::current(event_id).named(Some(c"quickfix")));
+}
+
+/// Tells marks and listeners of a quickfix buffer about its new lines. Undo does not know them.
+pub(super) fn buffer_splice(buffer: BufferNumber, row: i32, col: i32, old: Extent, new: Extent) {
+    if let Some(mut buf) = buffer.get_mut() {
+        extmark_splice(&mut buf, row, col, old, new, K_EXTMARK_NO_UNDO);
     }
 }
 
-pub(super) unsafe fn reovim_qf_buffer_autocmd(event: i32, b: *mut c_void) {
-    unsafe {
-        crate::autocmd::apply_autocmds(
-            if event != 0 {
-                EVENT_BUFWINENTER
-            } else {
-                EVENT_BUFREADPOST
-            },
-            c"quickfix".as_ptr().cast(),
-            ptr::null(),
-            false,
-            b,
-        );
+pub(super) fn make_exists(name: &core::ffi::CStr) -> bool {
+    fileinfo_link(name).is_some()
+}
+
+// Exported C entry points and stateful startup shim of the retired `quickfix.c`.
+
+/// The callback of 'quickfixtextfunc'.
+#[unsafe(export_name = "reovim_upcall_opt_did_set_quickfixtextfunc")]
+pub fn did_set_quickfixtextfunc(_args: &mut OptionSet<'_>) -> Option<OptionError> {
+    command::reovim_qf_command_option()
+}
+
+/// `void qf_init_stack(void)` — initializes the global quickfix stack during editor startup.
+pub extern "C" fn qf_init_stack() {
+    let chistory = reovim_base::option_values::CHISTORY.get() as i32;
+    super::reovim_qf_init_stack(chistory);
+}
+
+#[cfg(test)]
+mod runtime_state_tests {
+    use super::*;
+    use crate::quickfix::render::ScratchBuf;
+
+    #[test]
+    fn quickfix_runtime_state_guards_and_scratch_buf_are_safe() {
+        set_fmt_start_idx(Some(4));
+        assert_eq!(take_fmt_start_idx(), Some(4));
+        assert_eq!(take_fmt_start_idx(), None);
+
+        set_buffer_error_seen(true);
+        assert!(buffer_error_seen());
+        set_buffer_error_seen(false);
+        assert!(!buffer_error_seen());
+
+        set_last_buffer(b"foo.rs", BufferNumber::NONE);
+        assert_eq!(last_buffer(b"foo.rs"), Some(BufferNumber::NONE));
+        assert_eq!(last_buffer(b"bar.rs"), None);
+        buffer_store::unlist_handle(i32::MAX);
+        assert_eq!(last_buffer(b"foo.rs"), None);
+        clear_last_buffer();
+
+        assert_eq!(command_recursive_depth(), 0);
+        {
+            let _g1 = QfCommandRecursiveGuard::enter();
+            assert_eq!(command_recursive_depth(), 1);
+            {
+                let _g2 = QfCommandRecursiveGuard::enter();
+                assert_eq!(command_recursive_depth(), 2);
+            }
+            assert_eq!(command_recursive_depth(), 1);
+        }
+        assert_eq!(command_recursive_depth(), 0);
+
+        {
+            let _rg = QfRenderRecursiveGuard::try_enter().expect("first render enter succeeds");
+            assert!(QfRenderRecursiveGuard::try_enter().is_none());
+        }
+        assert!(QfRenderRecursiveGuard::try_enter().is_some());
+
+        {
+            let mut s1 = ScratchBuf::take();
+            s1.extend_from_slice(b"hello");
+            let mut s2 = ScratchBuf::take();
+            s2.extend_from_slice(b"reentrant");
+            assert_eq!(&s1[..], b"hello");
+            assert_eq!(&s2[..], b"reentrant");
+        }
+        let s3 = ScratchBuf::take();
+        assert!(s3.is_empty());
     }
-}
 
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_qf_buffer_splice(
-    b: *mut c_void,
-    row: i32,
-    col: i32,
-    old_row: i32,
-    old_col: i32,
-    old_bytes: isize,
-    new_row: i32,
-    new_col: i32,
-    new_bytes: isize,
-) {
-    unsafe {
-        extmark_splice(
-            b,
-            row,
-            col,
-            old_row,
-            old_col,
-            old_bytes,
-            new_row,
-            new_col,
-            new_bytes,
-            K_EXTMARK_NO_UNDO,
-        )
+    #[test]
+    fn quickfix_null_boundaries_and_state_accessors_are_safe() {
+        assert!(first_win().is_null());
+        assert!(current_win().is_null());
+        assert_eq!(all_tab_windows().count(), 0);
+
+        assert!(take_format_cache().is_none());
+        set_format_cache(Some((
+            b"%f:%l:%m".to_vec(),
+            vec![Format {
+                program: None,
+                captures: [0; 14],
+                prefix: 0,
+                flags: 0,
+                continue_here: 0,
+            }],
+        )));
+        let cached = take_format_cache().expect("cached format must round-trip");
+        assert_eq!(cached.0, b"%f:%l:%m");
+        assert_eq!(cached.1.len(), 1);
+        assert!(take_format_cache().is_none());
+
+        assert_eq!(make_start(), -1);
+        set_make_start(42);
+        assert_eq!(make_start(), 42);
+        assert_eq!(make_offset(), 0);
+        assert_eq!(bump_make_offset(), 19);
+        assert_eq!(make_offset(), 19);
+        set_make_start(-1);
     }
-}
-
-pub(super) unsafe fn reovim_qf_make_exists(name: *const u8) -> bool {
-    let mut info = MaybeUninit::<crate::filesystem::Stat>::uninit();
-    unsafe { reovim_os_fileinfo_link(name, info.as_mut_ptr()) }
-}
-
-// SAFETY: `reovim_quickfix_host` is immutable and its pointers name process-lifetime objects.
-unsafe impl Sync for Host {}
-
-pub static reovim_quickfix_host: Host = Host(0);
-
-// All 40 non-static C entry points of the retired `quickfix.c`.
-
-/// `int cexpr_core(const exarg_T *eap, typval_T *tv)`
-///
-/// # Safety
-/// `eap` and `tv` obey the Neovim C contract.
-pub unsafe extern "C-unwind" fn cexpr_core(eap: *const Exarg, tv: *mut Value) -> i32 {
-    unsafe { intake::reovim_qf_intake_expr_core(eap, tv) }
-}
-
-/// `void copy_loclist_stack(win_T *from, win_T *to)`
-///
-/// # Safety
-/// `from` and `to` are live windows.
-pub unsafe extern "C" fn copy_loclist_stack(from: *mut c_void, to: *mut c_void) {
-    unsafe { control::reovim_qf_copy_stack(from, to) }
-}
-
-/// `const char *did_set_quickfixtextfunc(optset_T *args)`
-///
-/// # Safety
-/// `args` obeys the option callback contract.
-#[unsafe(export_name = "did_set_quickfixtextfunc")]
-pub unsafe extern "C" fn did_set_quickfixtextfunc(args: *mut c_void) -> *const u8 {
-    unsafe { command::reovim_qf_command_option(args) }
-}
-
-/// `void ex_cbelow(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cbelow(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_nearby(eap) }
-}
-
-/// `void ex_cbottom(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn ex_cbottom(eap: *mut Exarg) {
-    unsafe { command::reovim_qf_command_bottom(eap) }
-}
-
-/// `void ex_cbuffer(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cbuffer(eap: *mut Exarg) {
-    unsafe { intake::reovim_qf_intake_buffer(eap) }
-}
-
-/// `void ex_cc(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cc(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_select(eap) }
-}
-
-/// `void ex_cclose(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn ex_cclose(eap: *mut Exarg) {
-    unsafe { command::reovim_qf_command_close(eap) }
-}
-
-/// `void ex_cexpr(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cexpr(eap: *mut Exarg) {
-    unsafe { intake::reovim_qf_intake_expr(eap) }
-}
-
-/// `void ex_cfile(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cfile(eap: *mut Exarg) {
-    unsafe { intake::reovim_qf_intake_file(eap) }
-}
-
-/// `void ex_cnext(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_cnext(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_next(eap) }
-}
-
-/// `void ex_copen(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_copen(eap: *mut Exarg) {
-    unsafe { open::reovim_qf_open(eap) }
-}
-
-/// `void ex_cwindow(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn ex_cwindow(eap: *mut Exarg) {
-    unsafe { command::reovim_qf_command_window(eap) }
-}
-
-/// `void ex_helpgrep(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_helpgrep(eap: *mut Exarg) {
-    unsafe { help::reovim_qf_help(eap) }
-}
-
-/// `void ex_make(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_make(eap: *mut Exarg) {
-    unsafe { make::reovim_qf_make(eap) }
-}
-
-/// `void ex_vimgrep(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn ex_vimgrep(eap: *mut Exarg) {
-    unsafe { vimgrep::reovim_qf_vimgrep(eap) }
-}
-
-/// `void f_getloclist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// `argvars` and `rettv` obey the Vimscript builtin contract.
-#[unsafe(export_name = "f_getloclist")]
-pub unsafe extern "C" fn f_getloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    unsafe { command::reovim_qf_command_get_location(argvars, rettv) }
-}
-
-/// `void f_getqflist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// `argvars` and `rettv` obey the Vimscript builtin contract.
-#[unsafe(export_name = "f_getqflist")]
-pub unsafe extern "C" fn f_getqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    unsafe { command::reovim_qf_command_get_quick(argvars, rettv) }
-}
-
-/// `void f_setloclist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// `argvars` and `rettv` obey the Vimscript builtin contract.
-#[unsafe(export_name = "f_setloclist")]
-pub unsafe extern "C" fn f_setloclist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    unsafe { command::reovim_qf_command_set_location(argvars, rettv) }
-}
-
-/// `void f_setqflist(typval_T *argvars, typval_T *rettv, EvalFuncData fptr)`
-///
-/// # Safety
-/// `argvars` and `rettv` obey the Vimscript builtin contract.
-#[unsafe(export_name = "f_setqflist")]
-pub unsafe extern "C" fn f_setqflist(argvars: *mut Value, rettv: *mut Value, _fptr: EvalFuncData) {
-    unsafe { command::reovim_qf_command_set_quick(argvars, rettv) }
-}
-
-/// `int grep_internal(cmdidx_T cmdidx)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn grep_internal(cmdidx: i32) -> i32 {
-    unsafe { make::reovim_qf_make_internal(cmdidx) }
-}
-
-/// `void ll_resize_stack(win_T *wp, int n)`
-///
-/// # Safety
-/// `wp` is a live window.
-pub unsafe extern "C" fn ll_resize_stack(wp: *mut c_void, n: i32) {
-    unsafe { window_state::reovim_qf_resize_location(wp, n) }
-}
-
-/// `void qf_age(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn qf_age(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_age(eap) }
-}
-
-/// `linenr_T qf_current_entry(win_T *wp)`
-///
-/// # Safety
-/// `wp` is a live window or null.
-pub unsafe extern "C" fn qf_current_entry(wp: *mut c_void) -> i32 {
-    unsafe { window_state::reovim_qf_current(wp) }
-}
-
-/// `void qf_free_all(win_T *wp)`
-///
-/// # Safety
-/// `wp` is a live window or null.
-pub unsafe extern "C" fn qf_free_all(wp: *mut c_void) {
-    unsafe { super::reovim_qf_free_all(wp, &raw const reovim_quickfix_host) }
-}
-
-/// `size_t qf_get_cur_idx(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn qf_get_cur_idx(eap: *mut Exarg) -> usize {
-    unsafe { command::reovim_qf_command_index(eap) }
-}
-
-/// `int qf_get_cur_valid_idx(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn qf_get_cur_valid_idx(eap: *mut Exarg) -> i32 {
-    unsafe { command::reovim_qf_command_valid_index(eap) }
-}
-
-/// `size_t qf_get_size(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn qf_get_size(eap: *mut Exarg) -> usize {
-    unsafe { command::reovim_qf_command_size(eap) }
-}
-
-/// `size_t qf_get_valid_size(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C" fn qf_get_valid_size(eap: *mut Exarg) -> usize {
-    unsafe { command::reovim_qf_command_valid_size(eap) }
-}
-
-/// `void qf_history(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn qf_history(eap: *mut Exarg) {
-    unsafe { navigation::reovim_qf_history(eap) }
-}
-
-/// `int qf_init(win_T *wp, const char *efile, char *errorformat, int newlist, const char *qf_title, char *enc)`
-///
-/// # Safety
-/// Arguments obey the Neovim C contract.
-pub unsafe extern "C" fn qf_init(
-    wp: *mut c_void,
-    efile: *const u8,
-    errorformat: *mut u8,
-    newlist: i32,
-    qf_title: *const u8,
-    enc: *mut u8,
-) -> i32 {
-    unsafe { command::reovim_qf_command_initialize(wp, efile, errorformat, newlist, qf_title, enc) }
-}
-
-/// `void qf_init_stack(void)`
-///
-/// # Safety
-/// Runs once during editor startup.
-pub unsafe extern "C" fn qf_init_stack() {
-    unsafe {
-        super::reovim_qf_init_stack(
-            *(&raw const globals_retired::p_chi).cast::<i64>() as i32,
-            &raw const reovim_quickfix_host,
-        )
-    }
-}
-
-/// `void qf_jump(qf_info_T *qi, int dir, int errornr, int forceit)`
-///
-/// # Safety
-/// `qi` is a live quickfix stack or null.
-pub unsafe extern "C-unwind" fn qf_jump(qi: *mut Stack, dir: i32, errornr: i32, forceit: i32) {
-    unsafe { jump::reovim_qf_jump(qi, dir, errornr, forceit) }
-}
-
-/// `void qf_list(exarg_T *eap)`
-///
-/// # Safety
-/// `eap` is a live Ex command argument.
-pub unsafe extern "C-unwind" fn qf_list(eap: *mut Exarg) {
-    unsafe { display::reovim_qf_display_list(eap) }
-}
-
-/// `bool qf_mark_adjust(buf_T *buf, win_T *wp, linenr_T line1, linenr_T line2, linenr_T amount, linenr_T amount_after)`
-///
-/// # Safety
-/// `buf` and `wp` obey the Neovim mark-adjust contract.
-pub unsafe extern "C" fn qf_mark_adjust(
-    buf: *mut c_void,
-    wp: *mut c_void,
-    line1: i32,
-    line2: i32,
-    amount: i32,
-    amount_after: i32,
-) -> bool {
-    unsafe { window_state::reovim_qf_adjust(buf, wp, line1, line2, amount, amount_after) }
-}
-
-/// `void qf_resize_stack(int n)`
-///
-/// # Safety
-/// Runs on the editor thread after `qf_init_stack`.
-pub unsafe extern "C" fn qf_resize_stack(n: i32) {
-    unsafe { super::reovim_qf_resize_global(n, &raw const reovim_quickfix_host) }
-}
-
-/// `int qf_stack_get_bufnr(void)`
-///
-/// # Safety
-/// Runs on the editor thread after `qf_init_stack`.
-pub unsafe extern "C" fn qf_stack_get_bufnr() -> i32 {
-    unsafe { super::reovim_qf_stack_buffer(&raw const reovim_quickfix_host) }
-}
-
-/// `void qf_view_result(bool split)`
-///
-/// # Safety
-/// Runs on the editor thread.
-pub unsafe extern "C-unwind" fn qf_view_result(split: bool) {
-    unsafe { navigation::reovim_qf_view(split) }
-}
-
-/// `int set_errorlist(win_T *wp, list_T *list, int action, char *title, dict_T *what)`
-///
-/// # Safety
-/// Arguments obey the Neovim C contract.
-pub unsafe extern "C" fn set_errorlist(
-    wp: *mut c_void,
-    list: *mut Values,
-    action: i32,
-    title: *mut u8,
-    what: *mut Dict,
-) -> i32 {
-    unsafe { lifecycle::reovim_qf_set_errors(wp, list, action, title, what) }
-}
-
-/// `bool set_ref_in_quickfix(int copyID)`
-///
-/// # Safety
-/// Runs during Vimscript garbage collection.
-pub unsafe extern "C" fn set_ref_in_quickfix(copy_id: i32) -> bool {
-    unsafe { lifecycle::reovim_qf_mark(copy_id) }
 }

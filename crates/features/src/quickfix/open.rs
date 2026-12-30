@@ -1,377 +1,348 @@
 //! Quickfix window creation and file-window selection preserve live editor state.
-use super::{Stack, buffer, command, lifecycle, properties, retired, window_state};
+use super::{Stack, StackKind, buffer, command, properties, retired, stacks, window_state};
 use crate::{
-    options::{self, OptionData, OptionString, OptionValue},
-    storage::buffer::reovim_buffer_type,
+    ex_command::ExCommand,
+    options::{
+        self, GivenValue,
+        ids::{K_OPT_BUFHIDDEN, K_OPT_BUFTYPE, K_OPT_FOLDMETHOD, K_OPT_SWAPFILE},
+    },
     upcalls_l4_eval::reovim_upcall_l4e_do_ecmd as reovim_do_ecmd,
-    value::abi_types::Exarg,
-    value::{mbyte::Position, window},
+    value::window::{self, host},
 };
-use core::{ffi::c_void, ptr};
-const OPTION_IDS: [i32; 4] = [297, 29, 27, 109];
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::arena::{TabpageId, WindowId};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveWindow, win};
+
 const USE_LAST: u32 = 32;
-unsafe fn field<T>(p: *mut c_void, o: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(o).cast() }
+
+/// Pure Safe Rust split-flag builder for opening a new quickfix/location window.
+#[inline]
+pub(crate) const fn qf_split_flags(has_split_modifiers: bool, is_quickfix: bool) -> i32 {
+    let mut flags = if has_split_modifiers {
+        0
+    } else if is_quickfix {
+        0x10
+    } else {
+        0x40
+    };
+    flags |= 0x100;
+    if is_quickfix {
+        flags |= 0x400;
+    }
+    flags
 }
-pub(super) unsafe fn is_type(b: *mut c_void, t: i32) -> bool {
-    unsafe { reovim_buffer_type(b, t, retired::storage_buffer_host()) }
+
+/// Pure Safe Rust `do_ecmd` flag builder for quickfix buffer attachment.
+#[inline]
+pub(crate) const fn qf_ecmd_flags(has_existing_buf: bool) -> i32 {
+    0x01 + 0x40 + if has_existing_buf { 0x04 } else { 0 }
 }
-unsafe fn reset() {
-    unsafe {
-        let w = retired::window_host();
-        *field::<i32>(*w.current_win(), crate::value::window::WIN_SCROLLBIND) = 0;
-        *field::<i32>(*w.current_win(), crate::value::window::WIN_CURSORBIND) = 0;
+
+/// Pure Safe Rust check for whether a horizontal quickfix window should be resized.
+#[inline]
+pub(crate) const fn qf_should_resize_height(
+    target: i32,
+    height: i32,
+    hsep: i32,
+    status_height: i32,
+    tabline_height: i32,
+    cmdline_row: i32,
+) -> bool {
+    target != height && height + hsep + status_height + tabline_height < cmdline_row
+}
+
+fn reset() {
+    if let Some(mut curwin) = host::curwin_live_mut() {
+        curwin.write(win::SCROLLBIND, 0);
+        curwin.write(win::CURSORBIND, 0);
     }
 }
-unsafe fn find_help() -> *mut c_void {
-    unsafe {
-        let w = retired::window_host();
-        let mut p = *w.first_win();
-        while !p.is_null() {
-            if is_type(*field(p, crate::value::window::WIN_BUFFER), 0)
-                && !*field::<bool>(p, crate::value::window::WIN_HIDE)
-                && *field::<bool>(p, crate::value::window::WIN_FOCUSABLE)
-            {
-                return p;
-            }
-            p = *field(p, crate::value::window::WIN_NEXT);
-        }
-        ptr::null_mut()
-    }
+
+/// The first visible, focusable help window of the current tab page.
+pub(super) fn find_help_window<'a>() -> Option<LiveWindow<'a>> {
+    host::windows_live_iter().find(|w| shows_help(w) && !w.is_hidden() && w.is_focusable())
 }
-unsafe fn find_normal() -> *mut c_void {
-    unsafe {
-        let w = retired::window_host();
-        let mut p = *w.first_win();
-        while !p.is_null() {
-            if is_type(*field(p, crate::value::window::WIN_BUFFER), 1) {
-                return p;
-            }
-            p = *field(p, crate::value::window::WIN_NEXT);
-        }
-        ptr::null_mut()
-    }
+
+pub(super) fn shows_help(window: &LiveWindow<'_>) -> bool {
+    window
+        .buffer()
+        .is_some_and(|b| b.has_type(BufferTypeKind::Help))
 }
-unsafe fn goto_quickfix(s: *mut Stack, resize: bool, size: i32, vertical: bool) -> i32 {
-    unsafe {
-        let p = properties::reovim_qf_find_window(s);
-        if p.is_null() {
-            return 0;
-        }
-        let w = retired::window_host();
-        window::reovim_win_goto(p, w);
-        if resize {
-            if vertical {
-                if size != *field::<i32>(p, crate::value::window::WIN_WIDTH) {
-                    window::reovim_win_setwidth_win(size, *w.current_win(), w);
-                }
-            } else if size != *field::<i32>(p, crate::value::window::WIN_HEIGHT)
-                && *field::<i32>(p, crate::value::window::WIN_HEIGHT)
-                    + *field::<i32>(p, crate::value::window::WIN_HSEP)
-                    + *field::<i32>(p, crate::value::window::WIN_STATUS_HEIGHT)
-                    + window::reovim_tabline_height(w)
-                    < *w.cmdline_row()
-            {
-                window::reovim_win_setheight_win(size, *w.current_win(), w);
-            }
-        }
-        1
-    }
+
+/// Whether a window of the current tab page shows a normal buffer.
+pub(super) fn has_normal_window() -> bool {
+    host::windows_live_iter().any(|w| {
+        w.buffer()
+            .is_some_and(|b| b.has_type(BufferTypeKind::Normal))
+    })
 }
-unsafe fn goto_tab_file(number: i32) -> bool {
-    unsafe {
-        let w = retired::window_host();
-        let mut t = *w.first_tab();
-        while !t.is_null() {
-            let mut p = if t == *w.current_tab() {
-                *w.first_win()
-            } else {
-                *field(t, crate::value::window::TAB_FIRST)
-            };
-            while !p.is_null() {
-                if *field::<i32>(
-                    *field(p, crate::value::window::WIN_BUFFER),
-                    crate::value::window::BUF_NUMBER,
-                ) == number
-                {
-                    window::reovim_goto_tabpage_win(t, p, w);
-                    return true;
-                }
-                p = *field(p, crate::value::window::WIN_NEXT);
+
+fn goto_quickfix(s: &Stack, resize: bool, size: i32, vertical: bool) -> i32 {
+    let Some(win) = properties::find_window(s) else {
+        return 0;
+    };
+    let tabline_height = window::reovim_tabline_height();
+    window::frame::win_goto(Some(win));
+    if resize && host::curwin_live().is_some() {
+        if vertical {
+            if size != win.width() {
+                window::win_setwidth_win(size, host::curwin_live_mut());
             }
-            t = *field(t, crate::value::window::TAB_NEXT);
+        } else if qf_should_resize_height(
+            size,
+            win.height(),
+            win.hsep(),
+            win.status_height(),
+            tabline_height,
+            reovim_base::editor_globals::cmdline_row(),
+        ) {
+            window::win_setheight_win(size, host::curwin_live_mut());
         }
-        false
     }
+    1
 }
-unsafe fn goto_location_file(mut p: *mut c_void, number: i32, reference: *mut Stack) {
-    unsafe {
-        let w = retired::window_host();
-        if p.is_null() {
-            let mut candidate = *w.first_win();
-            while !candidate.is_null() {
-                if *field::<i32>(
-                    *field(candidate, crate::value::window::WIN_BUFFER),
-                    crate::value::window::BUF_NUMBER,
-                ) == number
-                {
-                    p = candidate;
-                    break;
-                }
-                candidate = *field(candidate, crate::value::window::WIN_NEXT);
-            }
-            if p.is_null() {
-                p = *w.current_win();
-                loop {
-                    if is_type(*field(p, crate::value::window::WIN_BUFFER), 1) {
-                        break;
-                    }
-                    let previous = *field::<*mut c_void>(p, crate::value::window::WIN_PREV);
-                    p = if previous.is_null() {
-                        *w.last_win()
-                    } else {
-                        previous
-                    };
-                    if p == *w.current_win() {
-                        break;
-                    }
-                }
-            }
-        }
-        window::reovim_win_goto(p, w);
-        if (*field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL)).is_null() && !reference.is_null()
+
+fn find_tab_window_for_buf<'a>(number: i32) -> Option<(TabpageId, LiveWindow<'a>)> {
+    for tp in TabpageId::all() {
+        if let Some(win) = tp
+            .windows()
+            .find(|w| w.buffer().is_some_and(|b| b.number() == number))
         {
-            lifecycle::reovim_qf_set_location(p, reference);
+            return Some((tp, win));
         }
     }
+    None
 }
-unsafe fn goto_quick_file(number: i32) {
-    unsafe {
-        let w = retired::window_host();
-        let mut p = *w.current_win();
-        let mut alternate: *mut c_void = ptr::null_mut();
-        loop {
-            if *field::<i32>(
-                *field(p, crate::value::window::WIN_BUFFER),
-                crate::value::window::BUF_NUMBER,
-            ) == number
-            {
-                break;
-            }
-            let previous = *field::<*mut c_void>(p, crate::value::window::WIN_PREV);
-            p = if previous.is_null() {
-                *w.last_win()
-            } else {
-                previous
-            };
-            if is_type(*field(p, crate::value::window::WIN_BUFFER), 2)
-                && (*field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL_REF)).is_null()
-            {
-                let previous = *w.prev_win();
-                if *retired::swb_flags_ptr() & USE_LAST != 0
-                    && window::reovim_tabpage_win_valid(*w.current_tab(), previous, w)
-                    && *field::<i32>(previous, crate::value::window::WIN_FIXBUF) == 0
-                {
-                    p = previous;
-                } else if !alternate.is_null() {
-                    p = alternate;
-                } else {
-                    let previous =
-                        *field::<*mut c_void>(*w.current_win(), crate::value::window::WIN_PREV);
-                    p = if !previous.is_null() {
-                        previous
-                    } else {
-                        *field(*w.current_win(), crate::value::window::WIN_NEXT)
-                    };
-                }
-                break;
-            }
-            if alternate.is_null()
-                && *field::<i32>(p, crate::value::window::WIN_PREVIEW) == 0
-                && *field::<i32>(p, crate::value::window::WIN_FIXBUF) == 0
-                && is_type(*field(p, crate::value::window::WIN_BUFFER), 1)
-            {
-                alternate = p;
-            }
-        }
-        window::reovim_win_goto(p, w);
-    }
-}
-unsafe fn open_file(reference: *mut Stack) -> i32 {
-    unsafe {
-        let w = retired::window_host();
-        let flags = 0x80 | if reference.is_null() { 0 } else { 0x100 };
-        if window::reovim_win_split(0, flags, w) == 0 {
-            return 0;
-        }
-        *retired::p_swb_ptr() = w.empty_option();
-        *retired::swb_flags_ptr() = 0;
-        reset();
-        if !reference.is_null() {
-            lifecycle::reovim_qf_set_location(*w.current_win(), reference);
-        }
-        1
-    }
-}
-unsafe fn option(slot: usize, text: Option<&'static [u8]>) {
-    unsafe {
-        let value = if let Some(s) = text {
-            OptionValue {
-                kind: 2,
-                data: OptionData {
-                    string: OptionString {
-                        data: s.as_ptr().cast_mut(),
-                        size: s.len() - 1,
-                    },
-                },
-            }
-        } else {
-            OptionValue {
-                kind: 0,
-                data: OptionData { boolean: 0 },
-            }
-        };
-        options::reovim_set_option_value_give_err(
-            OPTION_IDS[slot],
-            value,
-            retired::OPT_LOCAL,
-            retired::option_host() as *const _,
-        );
-    }
-}
-unsafe fn set_options() {
-    unsafe {
-        option(0, None);
-        option(1, Some(b"quickfix\0"));
-        option(2, Some(b"hide\0"));
-        reset();
-        *field::<i32>(
-            *retired::window_host().current_win(),
-            crate::value::window::WIN_DIFF,
-        ) = 0;
-        option(3, Some(b"manual\0"));
-    }
-}
-unsafe fn open_new(s: *mut Stack, height: i32) -> i32 {
-    unsafe {
-        let w = retired::window_host();
-        let mut old = *w.current_win();
-        let tab = *w.current_tab();
-        let b = window_state::reovim_qf_find_buffer(s);
-        let previous = *w.current_win();
-        let mut flags = 0;
-        if *w.split_modifiers() == 0 {
-            flags = if (*s).kind == 0 { 0x10 } else { 0x40 };
-        }
-        flags |= 0x100;
-        if (*s).kind == 0 {
-            flags |= 0x400;
-        }
-        if window::reovim_win_split(height, flags, w) == 0 {
-            return 0;
-        }
-        reset();
-        if (*s).kind == 1 {
-            *field::<*mut Stack>(*w.current_win(), crate::quickfix::OFF_WIN_LL_REF) = s;
-            (*s).refs += 1;
-        }
-        if old != *w.current_win() {
-            old = ptr::null_mut();
-        }
-        let number = if b.is_null() {
-            0
-        } else {
-            *field::<i32>(b, crate::value::window::BUF_NUMBER)
-        };
-        let flags = 0x01 + 0x40 + if b.is_null() { 0 } else { 0x04 };
-        if reovim_do_ecmd(
-            number,
-            ptr::null_mut(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            1,
-            flags,
-            old,
-        ) == 0
-        {
-            return 0;
-        }
-        if b.is_null() {
-            (*s).buffer = *field::<i32>(*w.current_buf(), crate::value::window::BUF_NUMBER);
-        }
-        if !is_type(*w.current_buf(), 2) {
-            set_options();
-        }
-        if *w.current_tab() == tab
-            && *field::<i32>(*w.current_win(), crate::value::window::WIN_WIDTH) == *w.columns()
-        {
-            window::reovim_win_setheight_win(height, *w.current_win(), w);
-        }
-        *field::<i32>(*w.current_win(), crate::value::window::WIN_FIXHEIGHT) = 1;
-        if window::reovim_tabpage_win_valid(*w.current_tab(), previous, w) {
-            *w.prev_win() = previous;
-        }
-        1
-    }
-}
-unsafe fn open(e: *mut Exarg) {
-    unsafe {
-        let s = command::reovim_qf_command_stack(e, true);
-        if s.is_null() {
-            return;
-        }
-        let owner = &raw const retired::reovim_quickfix_host;
-        super::reovim_qf_increment_busy(owner);
-        let height = if (*e).addr_count != 0 { (*e).line2 } else { 10 };
-        let w = retired::window_host();
-        crate::value::window::eval_retired::reset_VIsual_and_resel();
-        let mut status = 0;
-        if *w.tab_modifier() == 0 {
-            status = goto_quickfix(
-                s,
-                (*e).addr_count != 0,
-                height,
-                *w.split_modifiers() & 2 != 0,
-            );
-        }
-        if status == 0 && open_new(s, height) == 0 {
-            super::reovim_qf_decrement_busy(owner);
-            return;
-        }
-        let l = (*s).lists.add((*s).current as usize);
-        buffer::reovim_qf_buffer_title(l);
-        let line = (*l).index;
-        buffer::reovim_qf_buffer_fill(
-            l,
-            *w.current_buf(),
-            ptr::null_mut(),
-            *field(*w.current_win(), crate::value::window::WIN_HANDLE),
-        );
-        super::reovim_qf_decrement_busy(owner);
-        let p = field::<Position>(*w.current_win(), w.win_cursor());
-        (*p).line = line;
-        (*p).col = 0;
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(*w.current_win());
-    }
-}
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
+
 /// # Safety
 /// Native windows, buffers, options and Quickfix lists obey their live-state contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_qf_open_find_help,find_help,()->*mut c_void);
-export!(reovim_qf_open_find_normal,find_normal,()->*mut c_void);
-export!(reovim_qf_open_goto,goto_quickfix,(s:*mut Stack,resize:bool,size:i32,vertical:bool)->i32);
-export!(reovim_qf_open_tab_file,goto_tab_file,(number:i32)->bool);
-export!(reovim_qf_open_location_file,goto_location_file,(p:*mut c_void,number:i32,reference:*mut Stack)->());
-export!(reovim_qf_open_quick_file,goto_quick_file,(number:i32)->());
-export!(reovim_qf_open_file,open_file,(reference:*mut Stack)->i32);
-export!(reovim_qf_open_options,set_options,()->());
-export!(reovim_qf_open_new,open_new,(s:*mut Stack,height:i32)->i32);
-export!(reovim_qf_open,open,(e:*mut Exarg)->());
-/// # Safety
-/// Native supplies a live Ex command and the canonical Quickfix owner.
-pub unsafe extern "C-unwind" fn reovim_qf_open_native(e: *mut Exarg) {
-    unsafe { open(e) }
+pub fn reovim_qf_open_tab_file(number: i32) -> bool {
+    let Some((tp, win)) = find_tab_window_for_buf(number) else {
+        return false;
+    };
+    window::goto_tabpage_win(tp, win.raw());
+    true
+}
+
+fn find_location_target_win<'a>(number: i32) -> Option<LiveWindow<'a>> {
+    if let Some(win) =
+        host::windows_live_iter().find(|w| w.buffer().is_some_and(|b| b.number() == number))
+    {
+        return Some(win);
+    }
+    let start = host::curwin_live()?;
+    let mut cur = start;
+    loop {
+        if cur
+            .buffer()
+            .is_some_and(|b| b.has_type(BufferTypeKind::Normal))
+        {
+            return Some(cur);
+        }
+        cur = cur.prev().or_else(host::lastwin_live)?;
+        if cur.as_ptr() == start.as_ptr() {
+            return Some(cur);
+        }
+    }
+}
+
+/// Jumps to a window suitable for opening a location-list target buffer.
+pub(crate) fn reovim_qf_open_location_file(
+    p: Option<LiveWindow<'_>>,
+    number: i32,
+    reference: Option<&Stack>,
+) {
+    let target = p.or_else(|| find_location_target_win(number));
+    let target_id = target.and_then(LiveWindow::id);
+    window::frame::win_goto(target);
+    if let Some(stack) = reference
+        && let Some(mut w) = target_id.and_then(WindowId::live_mut)
+        && stacks::of_window(w.as_ref()) == 0
+    {
+        stacks::keep(&mut w, stacks::WIN_LLIST, stack);
+    }
+}
+
+fn find_quick_file_target<'a>(number: i32) -> Option<LiveWindow<'a>> {
+    let curwin = host::curwin_live()?;
+    let mut w = curwin;
+    let mut alternate: Option<LiveWindow<'a>> = None;
+    loop {
+        if w.buffer().is_some_and(|b| b.number() == number) {
+            return Some(w);
+        }
+        w = w.prev().or_else(host::lastwin_live)?;
+        if w.buffer()
+            .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
+            && stacks::shown_in(w) == 0
+        {
+            if host::switchbuf_flags_val() & USE_LAST != 0
+                && let Some(prev) = host::prevwin_live()
+                && host::windows_live_iter().any(|cand| cand.as_ptr() == prev.as_ptr())
+                && prev.read(win::FIXBUF) == 0
+            {
+                return Some(prev);
+            }
+            if let Some(alt) = alternate {
+                return Some(alt);
+            }
+            return curwin.prev().or_else(|| curwin.next());
+        }
+        if alternate.is_none()
+            && w.read(win::PREVIEW) == 0
+            && w.read(win::FIXBUF) == 0
+            && w.buffer()
+                .is_some_and(|b| b.has_type(BufferTypeKind::Normal))
+        {
+            alternate = Some(w);
+        }
+    }
+}
+
+pub fn reovim_qf_open_quick_file(number: i32) {
+    window::frame::win_goto(find_quick_file_target(number));
+}
+
+/// Opens a split window for jumping to a quickfix/location-list entry.
+/// Returns the emptied 'switchbuf', or `None` when no window could be opened.
+pub(crate) fn reovim_qf_open_file(
+    reference: Option<&Stack>,
+) -> Option<reovim_base::option_text::OverriddenOption> {
+    let flags = 0x80 | if reference.is_none() { 0 } else { 0x100 };
+    if window::reovim_win_split(0, flags) == 0 {
+        return None;
+    }
+    let blanked = reovim_base::option_values::SWITCHBUF.blank();
+    reovim_base::editor_globals::SWB_FLAGS.set(0);
+    reset();
+    if let Some(stack) = reference
+        && let Some(mut curwin) = host::curwin_live_mut()
+    {
+        stacks::keep(&mut curwin, stacks::WIN_LLIST, stack);
+    }
+    Some(blanked)
+}
+
+/// Sets an option of the current quickfix window or buffer; without a text it goes off.
+fn set_local_option(option: i32, text: Option<&CStr>) {
+    let value = text.map_or(GivenValue::Boolean(false), GivenValue::Text);
+    options::set_value_or_report(option, value, retired::OPT_LOCAL);
+}
+
+fn set_options() {
+    set_local_option(K_OPT_SWAPFILE, None);
+    set_local_option(K_OPT_BUFTYPE, Some(c"quickfix"));
+    set_local_option(K_OPT_BUFHIDDEN, Some(c"hide"));
+    reset();
+    if let Some(mut curwin) = host::curwin_live_mut() {
+        curwin.write(win::DIFF, 0);
+    }
+    set_local_option(K_OPT_FOLDMETHOD, Some(c"manual"));
+}
+
+fn open_new(s: &Stack, height: i32) -> i32 {
+    let old = host::curwin_live().and_then(LiveWindow::id);
+    let tab = reovim_base::live_state::current_tab();
+    let previous = old;
+    let shown = window_state::reovim_qf_find_buffer(s).map(BufferNumber::of);
+    let flags = qf_split_flags(
+        host::split_modifiers_val() != 0,
+        s.kind == StackKind::Global,
+    );
+    if window::reovim_win_split(height, flags) == 0 {
+        return 0;
+    }
+    reset();
+    if s.kind == StackKind::Location
+        && let Some(mut curwin) = host::curwin_live_mut()
+    {
+        stacks::keep(&mut curwin, win::LLIST_REF, s);
+    }
+    let ecmd_win = host::curwin_live().filter(|window| window.id() == old);
+    let number = shown
+        .and_then(BufferNumber::get)
+        .map_or(0, LiveBuffer::number);
+    let ecmd_flags = qf_ecmd_flags(shown.is_some());
+    if reovim_do_ecmd(number, None, 1, ecmd_flags, ecmd_win) == 0 {
+        return 0;
+    }
+    if shown.is_none()
+        && let Some(curbuf) = host::curbuf_live()
+    {
+        s.buffer.set(curbuf.number());
+    }
+    if !host::curbuf_live().is_some_and(|cur| cur.has_type(BufferTypeKind::Quickfix)) {
+        set_options();
+    }
+    if let Some(curwin) = host::curwin_live()
+        && reovim_base::live_state::current_tab() == tab.and_then(TabpageId::in_place)
+        && curwin.width() == host::columns_val()
+    {
+        window::win_setheight_win(height, host::curwin_live_mut());
+    }
+    if let Some(mut curwin) = host::curwin_live_mut() {
+        curwin.write(win::FIXHEIGHT, 1);
+    }
+    if let Some(window) = host::windows_live_iter().find(|w| w.id() == previous) {
+        reovim_base::live_state::set_previous_window(window.id());
+    }
+    1
+}
+
+/// `:copen` and `:lopen`.
+pub fn reovim_qf_open(e: &mut ExCommand<'_>) {
+    let Some(s) = command::selected_stack(e.cmdidx, true) else {
+        return;
+    };
+    super::stacks::enter();
+    let has_addr = e.addr_count != 0;
+    let height = if has_addr { e.line2 } else { 10 };
+    crate::value::window::eval_retired::reset_VIsual_and_resel();
+    let mut status = 0;
+    if host::tab_modifier_val() == 0 {
+        status = goto_quickfix(&s, has_addr, height, host::split_modifiers_val() & 2 != 0);
+    }
+    if status == 0 && open_new(&s, height) == 0 {
+        super::stacks::leave();
+        return;
+    }
+    let list = s.current_place();
+    buffer::reovim_qf_buffer_title(list.as_ref());
+    let line = s.with_current(|l| l.index).unwrap_or(0);
+    let shown = BufferNumber::of_opt(host::curbuf_live());
+    let win_handle = host::curwin_live().map_or(0, LiveWindow::handle);
+    buffer::reovim_qf_buffer_fill(list.as_ref(), shown, None, win_handle);
+    super::stacks::leave();
+    if let Some(mut curwin) = host::curwin_live_mut() {
+        let mut pos = curwin.as_ref().read(win::CURSOR);
+        pos.line = line;
+        pos.col = 0;
+        curwin.write(win::CURSOR, pos);
+    }
+    if let Some(curwin) = host::curwin_live() {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(curwin);
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_update_topline(curwin);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{qf_ecmd_flags, qf_should_resize_height, qf_split_flags};
+
+    #[test]
+    fn qf_open_flag_and_resize_helpers_match_vim_rules() {
+        assert_eq!(qf_split_flags(false, true), 0x10 | 0x100 | 0x400);
+        assert_eq!(qf_split_flags(false, false), 0x40 | 0x100);
+        assert_eq!(qf_split_flags(true, true), 0x100 | 0x400);
+        assert_eq!(qf_split_flags(true, false), 0x100);
+        assert_eq!(qf_ecmd_flags(false), 0x41);
+        assert_eq!(qf_ecmd_flags(true), 0x45);
+        assert!(qf_should_resize_height(10, 5, 1, 1, 1, 20));
+        assert!(!qf_should_resize_height(5, 5, 1, 1, 1, 20));
+        assert!(!qf_should_resize_height(10, 17, 1, 1, 1, 20));
+    }
 }

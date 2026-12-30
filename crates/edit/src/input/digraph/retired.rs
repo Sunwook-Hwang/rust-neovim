@@ -4,16 +4,11 @@
 //! the original C initializer and every pointer names the same object or function
 //! (checked by `tests/misc2_retired_digraph_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::{Digraph, Header};
-pub(super) use crate::foundations::cmdhist_retired::reovim_input_host;
-pub(super) use crate::foundations::garray_retired::reovim_array_host;
-pub(crate) use crate::input::buffer::retired::reovim_input_buffer_host;
-pub(crate) use crate::input::mapping::retired::reovim_mapping_host;
+use super::Header;
 pub(super) use crate::runtime::retired::c_source_runtime as source_runtime;
+use crate::value::Value;
 pub(super) use crate::value::normal_mode::retired::entry_add_to_showcmd as add_to_showcmd;
-pub(super) use crate::value::typval_retired::reovim_value_host;
-use crate::{command::ranges::Exarg, garray::GArray, input::HistoryFunctionData, value::Value};
-use core::{ffi::c_void, ptr};
+use core::{cell::Cell, ffi::c_void, ptr};
 
 mod table;
 pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
@@ -21,51 +16,9 @@ pub(super) use table::{DEFAULT_COUNT, DIGRAPHDEFAULT};
 pub(super) use crate::grapheme::utf8proc_grapheme_break;
 
 #[inline]
-pub(super) fn p_dg_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::p_dg).cast()
-}
-#[inline]
-pub(super) fn no_mapping_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::no_mapping).cast()
-}
-#[inline]
-pub(super) fn allow_keys_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::allow_keys).cast()
-}
-#[inline]
-pub(super) fn cmdline_star_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::cmdline_star).cast()
-}
-#[inline]
-pub(super) fn msg_col_ptr() -> *const i32 {
-    (&raw const crate::startup::globals_retired::msg_col).cast()
-}
-#[inline]
 pub(super) fn e_number_exp_ptr() -> *const u8 {
-    (&raw const crate::startup::globals_retired::e_number_exp).cast()
+    reovim_base::errors::E_NUMBER_EXP.as_ptr().cast()
 }
-#[inline]
-pub(super) fn curbuf_ptr() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curbuf).cast()
-}
-#[inline]
-pub(super) fn p_enc_ptr() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::p_enc).cast()
-}
-#[inline]
-pub(super) fn p_cpo_ptr() -> *mut *mut u8 {
-    (&raw mut crate::startup::globals_retired::p_cpo).cast()
-}
-#[inline]
-pub(super) fn curwin_ptr() -> *mut *mut c_void {
-    (&raw mut crate::startup::globals_retired::curwin).cast()
-}
-#[inline]
-pub(super) fn emsg_skip_ptr() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::emsg_skip).cast()
-}
-// Only its address is taken (`source_getter_identity`).
-pub(super) use crate::runtime::retired::c_getsourceline as getsourceline;
 
 /// `K_BS` (`TERMCAP2KEY('k', 'b')`).
 pub(super) const K_BS: i32 = -25195;
@@ -74,22 +27,28 @@ pub(super) const HLF_CM: i32 = 11;
 pub(super) const HLF_8: i32 = 1;
 /// `offsetof(buf_T, …)` / `offsetof(win_T, w_buffer)` of the original initializer.
 pub(super) const B_KMAP_STATE: usize = 7856;
-pub(super) const B_KMAP_GA: usize = 7864;
 pub(super) const B_P_KEYMAP: usize = 10792;
-pub(super) const B_P_IMINSERT: usize = 7840;
+pub(crate) const B_P_IMINSERT: usize = 7840;
 pub(super) const W_BUFFER: usize = 8;
 
-/// `static garray_T user_digraphs = { 0, 0, (int)sizeof(digr_T), 10, NULL };`
-pub(super) static mut user_digraphs: GArray = GArray {
-    len: 0,
-    maxlen: 0,
-    itemsize: size_of::<Digraph>() as i32,
-    growsize: 10,
-    data: ptr::null_mut(),
-};
-pub(super) static mut reovim_digraph_backspaced: i32 = 0;
-pub(super) static mut reovim_digraph_last_character: i32 = 0;
-pub(super) static mut reovim_digraph_result: [u8; 3] = [0; 3];
+/// Encode a 2-byte digraph pair into a NUL-terminated 3-byte buffer.
+pub(super) const fn encode_digraph_result(first: u8, second: u8) -> [u8; 3] {
+    [first, second, 0]
+}
+
+// Thread-local scratch buffer for `get_digraph_for_char` (0 `SyncCell`s in `digraph/retired.rs`).
+thread_local! {
+    static DIGRAPH_RESULT: Cell<[u8; 3]> = const { Cell::new([0; 3]) };
+}
+
+/// Store a 2-byte digraph pair in the thread-local NUL-terminated scratch buffer
+/// and return its pointer for C callers.
+pub(super) fn store_digraph_result(first: u8, second: u8) -> *mut u8 {
+    DIGRAPH_RESULT.with(|cell| {
+        cell.set(encode_digraph_result(first, second));
+        cell.as_ptr().cast()
+    })
+}
 
 // `DG_START_*` of the retired file.
 const DG_START_LATIN: i32 = 0xa1;
@@ -119,21 +78,22 @@ const DG_START_KATAKANA: i32 = 0x30a1;
 const DG_START_BOPOMOFO: i32 = 0x3105;
 const DG_START_OTHER3: i32 = 0x3220;
 
-/// `header_table[]`; its texts are only read.
-#[repr(transparent)]
-pub(super) struct Headers([Header; 27]);
-// SAFETY: all pointers point to static byte literals.
-unsafe impl Sync for Headers {}
+/// `header_table[]`; safe typed entries replacing raw `*const u8` + `unsafe impl Sync`.
+#[derive(Clone, Copy)]
+pub(super) struct HeaderEntry {
+    pub(super) start: i32,
+    pub(super) text: Option<&'static core::ffi::CStr>,
+}
 
 macro_rules! headers {
     ($($start:ident $text:literal,)*) => {
-        Headers([
-            $(Header { start: $start, text: $text.as_ptr().cast() },)*
-            Header { start: 0x0010_ffff, text: ptr::null() },
-        ])
+        [
+            $(HeaderEntry { start: $start, text: Some($text) },)*
+            HeaderEntry { start: 0x0010_ffff, text: None },
+        ]
     };
 }
-pub(super) static header_table: Headers = headers! {
+pub(super) static HEADER_TABLE: [HeaderEntry; 27] = headers! {
     DG_START_LATIN c"Latin supplement",
     DG_START_GREEK c"Greek and Coptic",
     DG_START_CYRILLIC c"Cyrillic",
@@ -162,52 +122,79 @@ pub(super) static header_table: Headers = headers! {
     DG_START_OTHER3 c"Other",
 };
 
-pub(super) unsafe fn reovim_keymap_line(eap: *mut c_void) -> *mut u8 {
-    unsafe {
-        let eap = eap.cast::<Exarg>();
-        let getline: unsafe extern "C" fn(i32, *mut c_void, i32, bool) -> *mut u8 =
-            core::mem::transmute((*eap).ea_getline);
-        getline(0, (*eap).cookie, 0, true)
-    }
-}
-pub(super) unsafe fn reovim_digraph_translate(text: *const u8) -> *const u8 {
+pub(super) fn reovim_digraph_translate(text: &core::ffi::CStr) -> &core::ffi::CStr {
     text
 }
 // C entry points of the retired file; each calls the Rust kernel with the table above.
 macro_rules! entry {
-    ($($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
-        /// # Safety
-        /// Borrowed editor objects, options, and arguments satisfy the pinned C contract.
+    (safe $($name:ident => $kernel:ident($($arg:ident: $ty:ty),*) -> $ret:ty;)*) => {$(
         #[unsafe(no_mangle)]
-        pub unsafe extern "C" fn $name($($arg: $ty),*) -> $ret {
-            unsafe { super::$kernel($($arg),*) }
+        pub extern "C-unwind" fn $name($($arg: $ty),*) -> $ret {
+            super::$kernel($($arg),*)
         }
     )*};
 }
 entry! {
-    do_digraph => reovim_do_digraph(c: i32) -> i32;
+    safe
     get_digraph_for_char => reovim_get_digraph_for_char(val_arg: i32) -> *mut u8;
-    get_digraph => reovim_get_digraph(cmdline: bool) -> i32;
     digraph_get => reovim_digraph_get(char1: i32, char2: i32, meta_char: bool) -> i32;
+    do_digraph => reovim_do_digraph(c: i32) -> i32;
+    get_digraph => reovim_get_digraph(cmdline: bool) -> i32;
     check_digraph_chars_valid => reovim_check_digraph_chars_valid(char1: i32, char2: i32)
         -> bool;
-    putdigraph => reovim_putdigraph(str: *mut u8) -> ();
     listdigraphs => reovim_listdigraphs(use_headers: bool) -> ();
-    digraph_getlist_common => reovim_digraph_getlist_common(list_all: bool, rettv: *mut Value)
-        -> ();
-    f_digraph_get => reovim_f_digraph_get(argvars: *mut Value, rettv: *mut Value,
-        fptr: HistoryFunctionData) -> ();
-    f_digraph_getlist => reovim_f_digraph_getlist(argvars: *mut Value, rettv: *mut Value,
-        fptr: HistoryFunctionData) -> ();
-    f_digraph_set => reovim_f_digraph_set(argvars: *mut Value, rettv: *mut Value,
-        fptr: HistoryFunctionData) -> ();
-    f_digraph_setlist => reovim_f_digraph_setlist(argvars: *mut Value, rettv: *mut Value,
-        fptr: HistoryFunctionData) -> ();
-    keymap_init => reovim_keymap_init() -> *mut u8;
-    ex_loadkeymap => reovim_ex_loadkeymap(eap: *mut c_void) -> ();
-    keymap_ga_clear => reovim_keymap_ga_clear(kmap_ga: *mut GArray) -> ();
-    get_keymap_str => reovim_get_keymap_str(wp: *mut c_void, fmt: *mut u8, buf: *mut u8,
-        len: i32) -> i32;
 }
 
+/// The text of an error, or null.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn keymap_init() -> *mut u8 {
+    super::reovim_keymap_init().map_or(core::ptr::null_mut(), |error| {
+        error.as_ptr().cast_mut().cast()
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn digraph_getlist_common(list_all: bool, rettv: &mut Value) {
+    super::reovim_digraph_getlist_common(list_all, rettv);
+}
+
+/// # Safety
+/// `wp` is null or a live `win_T`, and `buf` has at least `len` writable bytes when `len > 0`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C-unwind" fn get_keymap_str(
+    wp: *mut c_void,
+    fmt: Option<reovim_base::cstr_arg::CStrArg<'_>>,
+    buf: *mut u8,
+    len: i32,
+) -> i32 {
+    if len <= 0 || buf.is_null() {
+        return 0;
+    }
+    let (Some(format), Some(window)) = (fmt, reovim_state::typed_refs::LiveWindow::from_raw(wp))
+    else {
+        return 0;
+    };
+    // SAFETY: Caller supplies `buf` with `len` writable bytes.
+    let output = unsafe { core::slice::from_raw_parts_mut(buf, len as usize) };
+    super::keymap_text(window, format.text(), output)
+}
+
+/// `keymap_ga_clear()`: the entries of 'keymap' have an owner, so no array of them is left to clear.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn keymap_ga_clear(_: *mut c_void) {}
+
 pub static reovim_digraph_host: u8 = 0;
+
+#[cfg(test)]
+mod tests {
+    use super::{encode_digraph_result, store_digraph_result};
+
+    #[test]
+    fn digraph_result_encodes_and_uses_stable_thread_local_slot() {
+        assert_eq!(encode_digraph_result(b'a', b'e'), [b'a', b'e', 0]);
+        let p1 = store_digraph_result(b'a', b'e');
+        let p2 = store_digraph_result(b'O', b'E');
+        assert!(!p1.is_null());
+        assert_eq!(p1, p2);
+    }
+}

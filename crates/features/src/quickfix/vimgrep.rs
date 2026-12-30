@@ -1,364 +1,433 @@
 //! Internal grep keeps file loading, matching, list invalidation and jump ownership connected.
 use super::{
-    List, Stack, buffer, command, dummy, flow, intake, jump, render, retired, window_state,
+    ListHandle, Stack, buffer, command, dummy, flow, intake, jump, render::skip_blanks, retired,
+    window_state,
 };
 use crate::{
     autocmd::{context, dispatch},
+    ex_command::ExCommand,
     fold,
-    garray::string_len,
-    message,
     regex::{self, MultiMatch},
     search::patterns::state,
     storage::memline,
-    text,
-    value::abi_types::Exarg,
     value::{abi_types::AutoCommandSave, window},
 };
-use core::{ffi::c_void, mem, ptr};
-const IDS: [i32; 8] = [510, 267, 511, 268, 172, 239, 173, 240];
-const FLAGS: [i32; 7] = [4, 1, 2, 32, 16, 1, 58];
-#[repr(C)]
-pub struct Arguments {
-    pub maximum: i32,
-    pub pattern: *mut u8,
-    pub flags: i32,
-    pub names: *mut *mut u8,
-    pub count: i32,
-    pub matched: MultiMatch,
-    pub title: *mut u8,
+use core::ffi::CStr;
+use reovim_base::{arena::WindowId, buffer_store::BufferNumber, found_names::FoundNames};
+use reovim_state::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, buf};
+use std::ffi::CString;
+
+const CMD_VIMGREP: i32 = 510;
+const CMD_LVIMGREP: i32 = 267;
+const CMD_VIMGREPADD: i32 = 511;
+const CMD_LVIMGREPADD: i32 = 268;
+const CMD_GREP: i32 = 172;
+const CMD_LGREP: i32 = 239;
+const CMD_GREPADD: i32 = 173;
+const CMD_LGREPADD: i32 = 240;
+
+const VGR_FUZZY: i32 = 4;
+const VGR_GLOBAL: i32 = 1;
+const VGR_NOJUMP: i32 = 2;
+const CMOD_HIDE: i32 = 32;
+const ML_ALL: i32 = 16;
+const RE_MAGIC: i32 = 1;
+const EVENT_FILETYPE: i32 = 58;
+
+/// Returns the QuickFixCmdPre/Post autocmd pattern name for a vimgrep/grep command index.
+#[inline]
+fn vimgrep_autocmd_name(cmdidx: i32) -> Option<&'static CStr> {
+    match cmdidx {
+        CMD_VIMGREP => Some(c"vimgrep"),
+        CMD_LVIMGREP => Some(c"lvimgrep"),
+        CMD_VIMGREPADD => Some(c"vimgrepadd"),
+        CMD_LVIMGREPADD => Some(c"lvimgrepadd"),
+        CMD_GREP => Some(c"grep"),
+        CMD_LGREP => Some(c"lgrep"),
+        CMD_GREPADD => Some(c"grepadd"),
+        CMD_LGREPADD => Some(c"lgrepadd"),
+        _ => None,
+    }
 }
-unsafe fn vgr_error(code: i32, value: *const u8) {
-    unsafe {
-        match code {
-            0 => {
-                crate::message::emsg(c"E35: No previous regular expression".as_ptr().cast());
+
+/// Returns true for `:vimgrepadd`, `:lvimgrepadd`, `:grepadd`, and `:lgrepadd`.
+#[inline]
+const fn is_add_command(cmdidx: i32) -> bool {
+    matches!(
+        cmdidx,
+        CMD_VIMGREPADD | CMD_LVIMGREPADD | CMD_GREPADD | CMD_LGREPADD
+    )
+}
+
+/// Formats `prefix + value + suffix` capped to 1024 bytes (`IOSIZE - 1`) as an owned `CString`.
+fn format_capped_cstr(prefix: &[u8], value: &[u8], suffix: &[u8]) -> CString {
+    const MAX_MSG_BYTES: usize = 1024;
+    let total = (prefix.len() + value.len() + suffix.len()).min(MAX_MSG_BYTES);
+    let mut out = Vec::with_capacity(total);
+    for part in [prefix, value, suffix] {
+        let remaining = MAX_MSG_BYTES.saturating_sub(out.len());
+        if remaining == 0 {
+            break;
+        }
+        let nul_end = part.iter().position(|&b| b == 0).unwrap_or(part.len());
+        out.extend_from_slice(&part[..nul_end.min(remaining)]);
+    }
+    CString::new(out).unwrap_or_default()
+}
+
+enum VimgrepError<'a> {
+    NoPreviousRegex,
+    InvalidPattern,
+    MissingFilename,
+    NoMatch,
+    LocationListChanged,
+    CannotOpenFile(&'a [u8]),
+    NoMatchPattern(&'a [u8]),
+}
+
+impl VimgrepError<'_> {
+    fn emit(self) {
+        match self {
+            Self::NoPreviousRegex => {
+                crate::message::emsg_cstr(c"E35: No previous regular expression");
             }
-            1 => {
-                crate::message::emsg(c"E682: Invalid search pattern or delimiter".as_ptr().cast());
+            Self::InvalidPattern => {
+                crate::message::emsg_cstr(c"E682: Invalid search pattern or delimiter");
             }
-            2 => {
-                crate::message::emsg(
-                    c"E683: File name missing or invalid pattern"
-                        .as_ptr()
-                        .cast(),
-                );
+            Self::MissingFilename => {
+                crate::message::emsg_cstr(c"E683: File name missing or invalid pattern");
             }
-            3 => {
-                crate::message::emsg(c"E479: No match".as_ptr().cast());
+            Self::NoMatch => {
+                crate::message::emsg_cstr(c"E479: No match");
             }
-            4 => {
-                crate::message::emsg(c"E926: Current location list was changed".as_ptr().cast());
+            Self::LocationListChanged => {
+                crate::message::emsg_cstr(c"E926: Current location list was changed");
             }
-            5 => {
-                crate::message::smsg_fmt(
-                    0,
-                    c"Cannot open file \"%s\"".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(value)],
-                );
+            Self::CannotOpenFile(value) => {
+                let msg = format_capped_cstr(b"Cannot open file \"", value, b"\"");
+                crate::message::msg_cstr(&msg, 0);
             }
-            _ => {
-                crate::message::semsg_fmt(
-                    c"E480: No match: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(value)],
-                );
+            Self::NoMatchPattern(value) => {
+                let msg = format_capped_cstr(b"E480: No match: ", value, b"");
+                crate::message::emsg_cstr(&msg);
             }
         }
     }
 }
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
+
+struct MatchSpan {
+    lnum: i32,
+    end_lnum: i32,
+    col: i32,
+    end_col: i32,
 }
-fn name(id: i32) -> *mut u8 {
-    let names = [
-        c"vimgrep",
-        c"lvimgrep",
-        c"vimgrepadd",
-        c"lvimgrepadd",
-        c"grep",
-        c"lgrep",
-        c"grepadd",
-        c"lgrepadd",
-    ];
-    IDS.iter()
-        .position(|&x| x == id)
-        .map_or(ptr::null_mut(), |i| names[i].as_ptr().cast_mut().cast())
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DummyDisposition {
+    Wipe,
+    Unload,
+    Keep,
 }
-unsafe fn initialize(m: *mut MultiMatch, s: *mut u8) {
-    unsafe {
-        (*m).prog = ptr::null_mut();
-        let mut pattern = s;
-        if pattern.is_null() || *pattern == 0 {
-            pattern = state::reovim_search_last_used_pattern(
-                &raw const retired::reovim_search_state_host,
-            );
-            if pattern.is_null() {
-                vgr_error(0, ptr::null());
-                return;
-            }
+
+fn dummy_disposition(
+    duplicate: bool,
+    hide_cmdmod: bool,
+    buf_hidden_first_byte: u8,
+    found: bool,
+    is_first: bool,
+    no_jump: bool,
+    has_swap_collision: bool,
+) -> DummyDisposition {
+    if duplicate {
+        return DummyDisposition::Wipe;
+    }
+    let hidden_allows_keep = hide_cmdmod && !matches!(buf_hidden_first_byte, b'u' | b'w' | b'd');
+    if hidden_allows_keep {
+        return DummyDisposition::Keep;
+    }
+    if !found {
+        DummyDisposition::Wipe
+    } else if !is_first || no_jump || has_swap_collision {
+        DummyDisposition::Unload
+    } else {
+        DummyDisposition::Keep
+    }
+}
+
+struct Arguments {
+    maximum: i32,
+    pattern: CString,
+    flags: i32,
+    names: FoundNames,
+    matched: MultiMatch,
+    title: Vec<u8>,
+}
+
+impl Arguments {
+    fn new() -> Self {
+        Self {
+            maximum: 0,
+            pattern: CString::default(),
+            flags: 0,
+            names: FoundNames::default(),
+            matched: MultiMatch::new(None, 0),
+            title: Vec::new(),
         }
-        (*m).prog =
-            regex::reovim_vim_regcomp(pattern, FLAGS[5], &raw const regex::reovim_regex_host);
-        (*m).ic = *retired::p_ic_ptr();
-        (*m).maxcol = 0;
+    }
+
+    #[inline]
+    fn title_cstr(&self) -> Option<&CStr> {
+        CStr::from_bytes_until_nul(&self.title).ok()
+    }
+
+    #[inline]
+    const fn no_jump(&self) -> bool {
+        self.flags & VGR_NOJUMP != 0
     }
 }
-unsafe fn display(name: *mut u8) {
-    unsafe {
-        let msg = &raw const retired::reovim_message_core_host;
-        message::reovim_msg_start(msg);
-        let p = message::reovim_msg_strtrunc(name, 1, msg);
-        message::reovim_msg_outtrans(if p.is_null() { name } else { p }, 0, false, msg);
-        if !p.is_null() {
-            crate::allocation::xfree(p.cast());
-        }
-        message::reovim_msg_clr_eos(msg);
-        *(*msg).did_out() = false;
-        *(*msg).nowait() = true;
-        *(*msg).column() = 0;
-        crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-    }
+
+/// Compiles `pattern`; an empty one is the last used one.
+fn initialize(m: &mut MultiMatch, pattern: &CStr) {
+    m.prog = None;
+    m.maxcol = 0;
+    let last;
+    let pattern = if pattern.is_empty() {
+        last = state::last_used_pattern();
+        let Some(last) = &last else {
+            VimgrepError::NoPreviousRegex.emit();
+            return;
+        };
+        last.as_cstr()
+    } else {
+        pattern
+    };
+    m.prog = regex::Program::compile(pattern, RE_MAGIC);
+    m.ic = i32::from(reovim_base::option_values::IGNORECASE.get());
 }
-unsafe fn load(name: *mut u8, start: *mut u8, now: *mut u8) -> *mut c_void {
-    unsafe {
-        let au = &raw const retired::reovim_autocmd_dispatch_host;
-        let saved =
-            dispatch::reovim_autocmd_disable_event(c",Filetype".as_ptr().cast_mut().cast(), au);
-        let modelines = *retired::p_mls_ptr();
-        *retired::p_mls_ptr() = 0;
-        let b = dummy::load(name, start, now);
-        *retired::p_mls_ptr() = modelines;
-        dispatch::reovim_autocmd_restore_event(saved, au);
-        b
-    }
+
+fn display(name: &core::ffi::CStr) {
+    crate::message::reovim_msg_start();
+    let short = crate::message::msg_strtrunc_cstr(name, true);
+    let shown = short
+        .as_deref()
+        .and_then(|s| core::ffi::CStr::from_bytes_until_nul(s).ok());
+    crate::message::msg_outtrans_bytes(shown.unwrap_or(name).to_bytes(), 0, false);
+    crate::message::reovim_msg_clr_eos();
+    reovim_base::editor_globals::set_msg_didout(false);
+    reovim_base::editor_globals::set_msg_nowait(true);
+    reovim_base::editor_globals::set_msg_col(0);
+    crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
 }
-unsafe fn valid(win: *mut c_void, s: *mut Stack, id: u32, title: *mut u8) -> bool {
-    unsafe {
-        if !window_state::reovim_qf_valid_id(win, id) {
-            if !win.is_null() {
-                vgr_error(4, ptr::null());
-                return false;
-            }
-            super::reovim_qf_new_list(s, title, &raw const retired::reovim_quickfix_host);
-            return true;
-        }
-        super::reovim_qf_restore(s, id) != 0
-    }
+
+/// Loads the file into a dummy buffer without FileType autocommands and modelines.
+fn load(name: &CStr, start: &CStr, now: &mut [u8]) -> Option<BufferNumber> {
+    let saved = dispatch::reovim_autocmd_disable_event(c",Filetype");
+    let modelines = reovim_base::option_values::MODELINES.get();
+    reovim_base::option_values::MODELINES.set(0);
+    let b = dummy::load(name, start, now);
+    reovim_base::option_values::MODELINES.set(modelines);
+    dispatch::reovim_autocmd_restore_event(&saved);
+    b
 }
+
+/// Whether the list `id` is still there; makes it the current one, or a new quickfix list when an
+/// autocommand has freed it.
+fn valid(window: Option<WindowId>, s: &Stack, id: u32, title: Option<&CStr>) -> bool {
+    if window_state::reovim_qf_valid_id(window, id) {
+        return s.restore(id);
+    }
+    if window.is_some() {
+        VimgrepError::LocationListChanged.emit();
+        return false;
+    }
+    s.new_list(title);
+    true
+}
+
+/// A copy of line `line`: the autocommands of a new buffer can change it.
+fn line_text(b: LiveBuffer<'_>, line: i32) -> CString {
+    memline::with_buf_line(b, line, |text| CString::new(text).unwrap_or_default())
+}
+
+fn record_match_entry(
+    list: &ListHandle,
+    name: &CStr,
+    buf_nr: i32,
+    text: CString,
+    span: MatchSpan,
+    maximum: &mut i32,
+    found: &mut bool,
+) {
+    let new = flow::NewEntry {
+        buffer: buf_nr,
+        name: Some(name),
+        text: text.into(),
+        line: span.lnum,
+        end_line: span.end_lnum,
+        column: span.col,
+        end_column: span.end_col,
+        valid: true,
+        ..flow::NewEntry::default()
+    };
+    flow::reovim_qf_add_entry(list, new);
+    *found = true;
+    *maximum -= 1;
+}
+
 #[allow(clippy::too_many_arguments)]
-unsafe fn matches(
-    list: *mut List,
-    name: *mut u8,
-    b: *mut c_void,
-    pattern: *mut u8,
-    m: *mut MultiMatch,
-    maximum: *mut i32,
-    duplicate: i32,
+fn match_line_regex(
+    list: &ListHandle,
+    name: &CStr,
+    b: LiveBuffer<'_>,
+    m: &mut MultiMatch,
+    line: i32,
+    maximum: &mut i32,
+    duplicate: bool,
+    flags: i32,
+    found: &mut bool,
+) {
+    let win = window::host::curwin_live();
+    let buf_nr = if duplicate { 0 } else { b.number() };
+    let mut col = 0i32;
+    while m
+        .find(
+            regex::Place {
+                win,
+                buf: b,
+                line,
+                col,
+            },
+            None,
+        )
+        .lines
+        > 0
+    {
+        let text = line_text(b, m.start[0].line.wrapping_add(line));
+        let start = m.start[0];
+        let end = m.end[0];
+        record_match_entry(
+            list,
+            name,
+            buf_nr,
+            text,
+            MatchSpan {
+                lnum: start.line.wrapping_add(line),
+                end_lnum: end.line.wrapping_add(line),
+                col: start.col.wrapping_add(1),
+                end_col: end.col.wrapping_add(1),
+            },
+            maximum,
+            found,
+        );
+        if *maximum == 0 {
+            break;
+        }
+        if flags & VGR_GLOBAL == 0 || m.end[0].line > 0 {
+            break;
+        }
+        let end_col = m.end[0].col;
+        col = end_col.wrapping_add(i32::from(col == end_col));
+        if col > memline::buf_line_len(b, line) {
+            break;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn matches(
+    list: &ListHandle,
+    name: &CStr,
+    b: &mut LiveBufferMut<'_>,
+    pattern: &CStr,
+    m: &mut MultiMatch,
+    maximum: &mut i32,
+    duplicate: bool,
     flags: i32,
 ) -> bool {
-    unsafe {
-        let w = retired::window_host();
-        let ml = retired::memline_host() as *const _;
-        let pat_len = string_len(pattern).min(1024);
-        let mut found = false;
-        let total_lines = *field::<i32>(b, crate::value::window::BUF_LINES);
-        if flags & FLAGS[0] == 0
+    let pat_bytes = pattern.to_bytes();
+    let pat_len = pat_bytes.len().min(1024);
+    let mut found = false;
+    let total_lines = b.as_ref().line_count();
+    let buf_nr = if duplicate { 0 } else { b.as_ref().number() };
+    {
+        if flags & VGR_FUZZY == 0
             && total_lines >= 1024
             && *maximum > 0
-            && !(*m).prog.is_null()
-            && regex::entry_re_multiline((*m).prog) == 0
+            && m.prog.is_some()
+            && !m.is_multiline()
+            && let Some(sp) =
+                crate::storage::parallel_search::parse_simple_pattern(pat_bytes, m.ic != 0)
         {
-            let pat_bytes = core::slice::from_raw_parts(pattern, string_len(pattern));
-            if let Some(sp) =
-                crate::storage::parallel_search::parse_simple_pattern(pat_bytes, (*m).ic != 0)
+            match crate::storage::parallel_search::scan_matching_lines(b, 1, total_lines, sp, None)
             {
-                match crate::storage::parallel_search::scan_matching_lines(
-                    b,
-                    1,
-                    total_lines,
-                    sp,
-                    ml,
-                    retired::got_int_ptr().cast_const(),
-                    Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
-                ) {
-                    crate::storage::parallel_search::ScanOutcome::Done(hits) => {
-                        for hit in hits {
-                            if *maximum <= 0 || *retired::got_int_ptr() {
-                                break;
-                            }
-                            let line = hit.lnum;
-                            let mut col = 0i32;
-                            while regex::reovim_vim_regexec_multi(
-                                m,
-                                *w.current_win(),
-                                b,
-                                line,
-                                col,
-                                ptr::null_mut(),
-                                ptr::null_mut(),
-                                &raw const regex::reovim_regex_host,
-                            ) > 0
-                            {
-                                let text = memline::reovim_ml_get_buf(
-                                    b,
-                                    (*m).start[0].line.wrapping_add(line),
-                                    ml,
-                                );
-                                let start = (*m).start[0];
-                                let end = (*m).end[0];
-                                if flow::reovim_qf_add_entry(
-                                    list,
-                                    ptr::null_mut(),
-                                    name,
-                                    ptr::null_mut(),
-                                    if duplicate != 0 {
-                                        0
-                                    } else {
-                                        *field(b, crate::value::window::BUF_NUMBER)
-                                    },
-                                    text,
-                                    start.line.wrapping_add(line),
-                                    end.line.wrapping_add(line),
-                                    start.col.wrapping_add(1),
-                                    end.col.wrapping_add(1),
-                                    0,
-                                    ptr::null_mut(),
-                                    0,
-                                    0,
-                                    ptr::null_mut(),
-                                    1,
-                                ) == 0
-                                {
-                                    *retired::got_int_ptr() = true;
-                                    break;
-                                }
-                                found = true;
-                                *maximum -= 1;
-                                if *maximum == 0 {
-                                    break;
-                                }
-                                if flags & FLAGS[1] == 0 || (*m).end[0].line > 0 {
-                                    break;
-                                }
-                                let end = (*m).end[0].col;
-                                col = end.wrapping_add(i32::from(col == end));
-                                if col > memline::reovim_ml_get_length(b, line, ml) {
-                                    break;
-                                }
-                            }
+                crate::storage::parallel_search::ScanOutcome::Done(hits) => {
+                    for hit in hits {
+                        if *maximum <= 0 || reovim_base::editor_globals::got_int() {
+                            break;
                         }
-                        return found;
+                        match_line_regex(
+                            list,
+                            name,
+                            b.as_ref(),
+                            m,
+                            hit.lnum,
+                            maximum,
+                            duplicate,
+                            flags,
+                            &mut found,
+                        );
                     }
-                    crate::storage::parallel_search::ScanOutcome::Interrupted => {
-                        return found;
-                    }
-                    crate::storage::parallel_search::ScanOutcome::Fallback => {}
+                    return found;
                 }
+                crate::storage::parallel_search::ScanOutcome::Interrupted => {
+                    return found;
+                }
+                crate::storage::parallel_search::ScanOutcome::Fallback => {}
             }
         }
         let mut line = 1i32;
         while line <= total_lines && *maximum > 0 {
-            let mut col = 0i32;
-            if flags & FLAGS[0] == 0 {
-                while regex::reovim_vim_regexec_multi(
+            if flags & VGR_FUZZY == 0 {
+                match_line_regex(
+                    list,
+                    name,
+                    b.as_ref(),
                     m,
-                    *w.current_win(),
-                    b,
                     line,
-                    col,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    &raw const regex::reovim_regex_host,
-                ) > 0
-                {
-                    let text =
-                        memline::reovim_ml_get_buf(b, (*m).start[0].line.wrapping_add(line), ml);
-                    let start = (*m).start[0];
-                    let end = (*m).end[0];
-                    if flow::reovim_qf_add_entry(
-                        list,
-                        ptr::null_mut(),
-                        name,
-                        ptr::null_mut(),
-                        if duplicate != 0 {
-                            0
-                        } else {
-                            *field(b, crate::value::window::BUF_NUMBER)
-                        },
-                        text,
-                        start.line.wrapping_add(line),
-                        end.line.wrapping_add(line),
-                        start.col.wrapping_add(1),
-                        end.col.wrapping_add(1),
-                        0,
-                        ptr::null_mut(),
-                        0,
-                        0,
-                        ptr::null_mut(),
-                        1,
-                    ) == 0
-                    {
-                        *retired::got_int_ptr() = true;
-                        break;
-                    }
-                    found = true;
-                    *maximum -= 1;
-                    if *maximum == 0 {
-                        break;
-                    }
-                    if flags & FLAGS[1] == 0 || (*m).end[0].line > 0 {
-                        break;
-                    }
-                    let end = (*m).end[0].col;
-                    col = end.wrapping_add(i32::from(col == end));
-                    if col > memline::reovim_ml_get_length(b, line, ml) {
-                        break;
-                    }
-                }
+                    maximum,
+                    duplicate,
+                    flags,
+                    &mut found,
+                );
             } else {
-                let text = memline::reovim_ml_get_buf(b, line, ml);
-                let len = memline::reovim_ml_get_length(b, line, ml);
-                let mut score = 0;
+                let mut col = 0i32;
+                let len = memline::buf_line_len(b.as_ref(), line);
                 let mut positions = [0u32; 1024];
-                while crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match(
-                    text.offset(col as isize),
-                    pattern,
-                    false,
-                    &mut score,
-                    positions.as_mut_ptr(),
-                    1024,
-                ) {
-                    if flow::reovim_qf_add_entry(
+                while memline::with_buf_line(b.as_ref(), line, |text| {
+                    crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_match_words(
+                        &text[col as usize..],
+                        pat_bytes,
+                        &mut positions,
+                    )
+                }) {
+                    record_match_entry(
                         list,
-                        ptr::null_mut(),
                         name,
-                        ptr::null_mut(),
-                        if duplicate != 0 {
-                            0
-                        } else {
-                            *field(b, crate::value::window::BUF_NUMBER)
+                        buf_nr,
+                        line_text(b.as_ref(), line),
+                        MatchSpan {
+                            lnum: line,
+                            end_lnum: 0,
+                            col: (positions[0] as i32).wrapping_add(col).wrapping_add(1),
+                            end_col: 0,
                         },
-                        text,
-                        line,
-                        0,
-                        (positions[0] as i32).wrapping_add(col).wrapping_add(1),
-                        0,
-                        0,
-                        ptr::null_mut(),
-                        0,
-                        0,
-                        ptr::null_mut(),
-                        1,
-                    ) == 0
-                    {
-                        *retired::got_int_ptr() = true;
+                        maximum,
+                        &mut found,
+                    );
+                    if *maximum == 0 || flags & VGR_GLOBAL == 0 {
                         break;
                     }
-                    found = true;
-                    *maximum -= 1;
-                    if *maximum == 0 || flags & FLAGS[1] == 0 {
-                        break;
-                    }
-                    col = (positions[pat_len - 1] as i32)
+                    col = (positions[pat_len.saturating_sub(1)] as i32)
                         .wrapping_add(col)
                         .wrapping_add(1);
                     if col > len {
@@ -367,282 +436,328 @@ unsafe fn matches(
                 }
             }
             crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-            if *retired::got_int_ptr() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
             line = line.wrapping_add(1);
         }
-        found
     }
+    found
 }
-unsafe fn jump_match(
-    s: *mut Stack,
+
+/// Jumps to the first match. When that is in the buffer that was loaded `first`, the window goes to
+/// the directory `dir` that its autocommands had gone to.
+fn jump_match(
+    s: &Stack,
     force: i32,
-    redraw: *mut bool,
-    first: *mut c_void,
-    dir: *mut u8,
+    redraw: &mut bool,
+    first: Option<BufferNumber>,
+    dir: Option<&CStr>,
 ) {
-    unsafe {
-        let w = retired::window_host();
-        let before = *w.current_buf();
-        jump::reovim_qf_jump(s, 0, 0, force);
-        if before != *w.current_buf() {
-            *redraw = false;
-        }
-        if *w.current_buf() == first && !dir.is_null() {
-            let mut e: Exarg = mem::zeroed();
-            e.arg = dir;
-            e.cmdidx = dummy::IDS[1];
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_cd(&raw mut e);
-        }
+    let before = BufferNumber::of_opt(window::host::curbuf_live());
+    jump::reovim_qf_jump(s, 0, 0, force);
+    let after = BufferNumber::of_opt(window::host::curbuf_live());
+    // If the autocommands of the jump changed the buffer, it has been redrawn.
+    if before != after {
+        *redraw = false;
+    }
+    if first == Some(after)
+        && let Some(dir) = dir
+    {
+        dummy::change_directory(dir, true);
     }
 }
-unsafe fn arguments(e: *mut Exarg, a: *mut Arguments) -> i32 {
-    unsafe {
-        ptr::write_bytes(a, 0, 1);
-        let _v = &retired::reovim_value_host;
-        let title = command::reovim_qf_command_title(*(*e).cmdlinep);
-        let n = string_len(title) + 1;
-        (*a).title = crate::allocation::xmalloc(n).cast();
-        ptr::copy_nonoverlapping(title, (*a).title, n);
-        (*a).maximum = if (*e).addr_count > 0 {
-            (*e).line2
+
+fn arguments(e: &ExCommand<'_>, a: &mut Arguments) -> bool {
+    a.maximum = if e.addr_count > 0 { e.line2 } else { i32::MAX };
+    a.title = command::title_of(e.line()).into_bytes_with_nul();
+    let text = e.arg_cstr();
+    let Some(found) = crate::upcalls_l4_eval::reovim_upcall_l4e_vimgrep_pattern(text, true) else {
+        VimgrepError::InvalidPattern.emit();
+        return false;
+    };
+    a.pattern = CString::new(&text.to_bytes()[found.start..found.end]).unwrap_or_default();
+    a.flags |= found.flags;
+    initialize(&mut a.matched, &a.pattern);
+    if a.matched.prog.is_none() {
+        return false;
+    }
+    let names = &text[found.next..];
+    let names = &names[names.count_bytes() - skip_blanks(names.to_bytes()).len()..];
+    if names.is_empty() {
+        VimgrepError::MissingFilename.emit();
+        return false;
+    }
+    a.names = retired::get_arglist_exp(names, true).unwrap_or_default();
+    if a.names.is_empty() {
+        VimgrepError::NoMatch.emit();
+        return false;
+    }
+    true
+}
+
+/// The first of the buffers that were loaded for a match, and the directory that its autocommands
+/// had gone to, when that is another one.
+#[derive(Default)]
+struct FirstMatch {
+    buffer: Option<BufferNumber>,
+    directory: Option<CString>,
+}
+
+/// Looks for the pattern in each file. False when the list is gone.
+fn files(
+    window: Option<WindowId>,
+    s: &Stack,
+    a: &mut Arguments,
+    redraw: &mut bool,
+    first: &mut FirstMatch,
+) -> bool {
+    let mut duplicate = false;
+    let mut start = vec![0u8; 4096];
+    let mut now = vec![0u8; 4096];
+    let mut seconds = 0i64;
+    let mut id = s.current_id();
+    dummy::current_directory(&mut start);
+    let start = CStr::from_bytes_until_nul(&start).unwrap_or_default();
+    for name in a.names.names() {
+        if reovim_base::editor_globals::got_int() || a.maximum <= 0 {
+            break;
+        }
+        let fname = super::try_shorten_fname(name);
+        let now_time = crate::os_time::reovim_os_time() as i64;
+        if now_time > seconds {
+            seconds = now_time;
+            display(fname);
+        }
+        let known = window::buflist_findname_exp(Some(name));
+        let using_dummy = known.is_none_or(|buf| !buf.is_loaded());
+        let b = if using_dummy {
+            duplicate = known.is_some();
+            *redraw = true;
+            load(fname, start, &mut now)
         } else {
-            i32::MAX
+            known.map(BufferNumber::of)
         };
-        let p = crate::upcalls_l4_eval::reovim_upcall_l4e_vimgrep_pattern(
-            (*e).arg,
-            &mut (*a).pattern,
-            &mut (*a).flags,
+        if !valid(window, s, id, a.title_cstr()) {
+            return false;
+        }
+        id = s.current_id();
+        let Some((b, mut buffer)) = b.and_then(|b| Some((b, b.get_mut()?))) else {
+            if !reovim_base::editor_globals::got_int() {
+                VimgrepError::CannotOpenFile(fname.to_bytes()).emit();
+            }
+            continue;
+        };
+        let Some(list) = s.current_place() else {
+            return false;
+        };
+        let found = matches(
+            &list,
+            fname,
+            &mut buffer,
+            &a.pattern,
+            &mut a.matched,
+            &mut a.maximum,
+            duplicate,
+            a.flags,
         );
-        if p.is_null() {
-            vgr_error(1, ptr::null());
-            return 0;
+        if !using_dummy {
+            continue;
         }
-        initialize(&mut (*a).matched, (*a).pattern);
-        if (*a).matched.prog.is_null() {
-            return 0;
+        if found && first.buffer.is_none() {
+            first.buffer = Some(b);
         }
-        let p = text::reovim_text_skipwhite(p);
-        if *p == 0 {
-            vgr_error(2, ptr::null());
-            return 0;
-        }
-        if retired::get_arglist_exp(p, &mut (*a).count, &mut (*a).names, true) == 0
-            || (*a).count == 0
-        {
-            vgr_error(3, ptr::null());
-            return 0;
-        }
-        1
-    }
-}
-unsafe fn files(
-    win: *mut c_void,
-    s: *mut Stack,
-    a: *mut Arguments,
-    redraw: *mut bool,
-    first: *mut *mut c_void,
-    target: *mut *mut u8,
-) -> i32 {
-    unsafe {
-        let w = retired::window_host();
-        let mut id = (*super::reovim_qf_current_list(s)).id;
-        let mut duplicate = false;
-        let start = crate::allocation::xmalloc(4096usize).cast();
-        let now = crate::allocation::xmalloc(4096usize).cast();
-        crate::filesystem::operations::reovim_os_dirname(start, 4096usize);
-        let mut seconds = 0i64;
-        let mut status = 1;
-        for i in 0..(*a).count {
-            if *retired::got_int_ptr() || (*a).maximum <= 0 {
-                break;
+        let is_first = first.buffer == Some(b);
+        let disposition = dummy_disposition(
+            duplicate,
+            reovim_base::cmdmod::flags() & CMOD_HIDE != 0,
+            buffer.as_ref().first_byte(buf::HIDDEN),
+            found,
+            is_first,
+            a.no_jump(),
+            dummy::swap(b),
+        );
+        match disposition {
+            DummyDisposition::Wipe => dummy::wipe(b, Some(start)),
+            DummyDisposition::Unload => {
+                dummy::unload(b, start);
+                dummy::keep(b);
             }
-            let fname = super::try_shorten_fname(*(*a).names.add(i as usize));
-            let now_time = crate::os_time::reovim_os_time() as i64;
-            if now_time > seconds {
-                seconds = now_time;
-                display(fname);
-            }
-            let mut b = window::reovim_buflist_findname_exp(*(*a).names.add(i as usize), w);
-            let using_dummy = b.is_null()
-                || (*field::<*mut c_void>(b, crate::value::window::BUFFER_MEMFILE)).is_null();
-            if using_dummy {
-                duplicate = !b.is_null();
-                *redraw = true;
-                b = load(fname, start, now);
-            }
-            if !valid(win, s, id, (*a).title) {
-                status = 0;
-                break;
-            }
-            id = (*super::reovim_qf_current_list(s)).id;
-            if b.is_null() {
-                if !*retired::got_int_ptr() {
-                    vgr_error(5, fname);
+            DummyDisposition::Keep => {
+                dummy::keep(b);
+                let now = CStr::from_bytes_until_nul(&now).unwrap_or_default();
+                if is_first && first.directory.is_none() && start != now {
+                    first.directory = Some(now.to_owned());
                 }
-            } else {
-                let found = matches(
-                    super::reovim_qf_current_list(s),
-                    fname,
-                    b,
-                    (*a).pattern,
-                    &mut (*a).matched,
-                    &mut (*a).maximum,
-                    i32::from(duplicate),
-                    (*a).flags,
-                );
-                if using_dummy {
-                    if found && (*first).is_null() {
-                        *first = b;
-                    }
-                    if duplicate {
-                        dummy::wipe(b, start);
-                        b = ptr::null_mut();
-                    } else {
-                        if *(&raw const crate::startup::globals_retired::cmdmod).cast::<i32>()
-                            & FLAGS[3]
-                            == 0
-                            || matches!(
-                                **field::<*mut u8>(b, crate::value::window::BUFFER_HIDDEN),
-                                b'u' | b'w' | b'd'
-                            )
-                        {
-                            if !found {
-                                dummy::wipe(b, start);
-                                b = ptr::null_mut();
-                            } else if b != *first || (*a).flags & FLAGS[2] != 0 || dummy::swap(b) {
-                                dummy::unload(b, start);
-                                *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &=
-                                    !dummy::FLAGS[0];
-                                b = ptr::null_mut();
-                            }
-                        }
-                    }
-                    if !b.is_null() {
-                        *field::<i32>(b, crate::value::window::BUFFER_FLAGS) &= !dummy::FLAGS[0];
-                        if b == *first && (*target).is_null() && !dummy::equal(start, now) {
-                            let n = string_len(now) + 1;
-                            *target = crate::allocation::xmalloc(n).cast();
-                            ptr::copy_nonoverlapping(now, *target, n);
-                        }
-                        let mut saved = mem::MaybeUninit::<AutoCommandSave>::uninit();
-                        let ctx = &raw const retired::reovim_autocmd_context_host;
-                        context::reovim_autocmd_prepare(saved.as_mut_ptr(), b, ctx);
-                        dispatch::reovim_autocmd_apply(
-                            FLAGS[6],
-                            *field(b, crate::value::window::BUFFER_FILETYPE),
-                            *field(b, render::BUFFER_NAME),
-                            true,
-                            b,
-                            &raw const retired::reovim_autocmd_dispatch_host,
+                detect_filetype(b);
+            }
+        }
+    }
+    true
+}
+
+/// Runs the FileType autocommands and the modelines that did not run while `b` was loaded.
+fn detect_filetype(b: BufferNumber) {
+    let Some(buffer) = b.get() else {
+        return;
+    };
+    let mut saved = AutoCommandSave::default();
+    context::reovim_autocmd_prepare(&mut saved, buffer);
+    let filetype = buffer.read_cstr(buf::FILETYPE).map(|name| name.to_owned());
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::new(EVENT_FILETYPE, b)
+            .named(filetype.as_deref())
+            .file(crate::autocmd::AutoText::BufferName)
+            .forced(),
+    );
+    window::reovim_do_modelines(ML_ALL);
+    context::reovim_autocmd_restore(&mut saved);
+}
+
+/// `:vimgrep`, `:vimgrepadd` and their `:l...` forms, and `:grep` with an internal 'grepprg'.
+pub fn reovim_qf_vimgrep(e: &mut ExCommand<'_>) {
+    if !window::reovim_check_can_set_curbuf_forceit(e.forceit) {
+        return;
+    }
+    let au_name = vimgrep_autocmd_name(e.cmdidx);
+    let event = |post: bool| {
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::current(intake::EVENTS[usize::from(post)])
+                .named(au_name)
+                .file(crate::autocmd::AutoText::BufferName)
+                .forced(),
+        )
+    };
+    if au_name.is_some()
+        && event(false)
+        && crate::upcalls_features::reovim_upcall_feat_ex_aborting()
+    {
+        return;
+    }
+    let (s, window) = command::allocated_stack(e.cmdidx);
+    let mut a = Arguments::new();
+    if arguments(e, &mut a) {
+        if !is_add_command(e.cmdidx) || s.is_empty() {
+            s.new_list(a.title_cstr());
+        }
+        super::stacks::enter();
+        let mut redraw = false;
+        let mut first = FirstMatch::default();
+        let status = files(window, &s, &mut a, &mut redraw, &mut first);
+        if !status {
+            super::stacks::leave();
+        } else {
+            s.with_current(|list| {
+                list.none_valid = false;
+                list.select_first();
+                list.bump_changed();
+            });
+            buffer::reovim_qf_buffer_update(&s, None);
+            let id = s.current_id();
+            if au_name.is_some() {
+                event(true);
+            }
+            let valid = window_state::reovim_qf_valid_id(window, id) && s.restore(id);
+            if valid {
+                if !s.has_no_entries() {
+                    if !a.no_jump() {
+                        jump_match(
+                            &s,
+                            e.forceit,
+                            &mut redraw,
+                            first.buffer,
+                            first.directory.as_deref(),
                         );
-                        window::reovim_do_modelines(FLAGS[4], w);
-                        context::reovim_autocmd_restore(saved.as_mut_ptr(), ctx);
                     }
+                } else {
+                    VimgrepError::NoMatchPattern(a.pattern.to_bytes()).emit();
                 }
             }
+            super::stacks::leave();
+            if valid
+                && redraw
+                && let Some(mut curwin) = window::host::curwin_live_mut()
+            {
+                fold::update_all(&mut curwin);
+            }
         }
-        crate::allocation::xfree(now.cast());
-        crate::allocation::xfree(start.cast());
-        status
     }
 }
-unsafe fn execute(e: *mut Exarg) {
-    unsafe {
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
-        if !window::reovim_check_can_set_curbuf_forceit((*e).forceit, w) {
-            return;
-        }
-        let name = name((*e).cmdidx);
-        let event = |post: bool| {
-            let b = *w.current_buf();
-            dispatch::reovim_autocmd_apply(
-                intake::EVENTS[usize::from(post)],
-                name,
-                *field(b, render::BUFFER_NAME),
-                true,
-                b,
-                &raw const retired::reovim_autocmd_dispatch_host,
-            )
-        };
-        if !name.is_null() && event(false) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() {
-            return;
-        }
-        let mut win = ptr::null_mut();
-        let s = command::reovim_qf_command_allocate(e, &mut win);
-        let mut target = ptr::null_mut();
-        let mut a: Arguments = mem::zeroed();
-        if arguments(e, &mut a) != 0 {
-            if ![IDS[2], IDS[3], IDS[6], IDS[7]].contains(&(*e).cmdidx)
-                || super::reovim_qf_stack_empty(s)
-            {
-                super::reovim_qf_new_list(s, a.title, owner);
-            }
-            super::reovim_qf_increment_busy(owner);
-            let mut redraw = false;
-            let mut first = ptr::null_mut();
-            let status = files(win, s, &mut a, &mut redraw, &mut first, &mut target);
-            crate::paths::retired::entry_free_wild(a.count, a.names);
-            if status == 0 {
-                super::reovim_qf_decrement_busy(owner);
-            } else {
-                let list = super::reovim_qf_current_list(s);
-                (*list).none_valid = false;
-                (*list).current = (*list).first;
-                (*list).index = 1;
-                super::reovim_qf_changed(list);
-                buffer::reovim_qf_buffer_update(s, ptr::null_mut());
-                let id = (*super::reovim_qf_current_list(s)).id;
-                if !name.is_null() {
-                    event(true);
-                }
-                let valid = window_state::reovim_qf_valid_id(win, id)
-                    && super::reovim_qf_restore(s, id) != 0;
-                if valid {
-                    if !super::reovim_qf_list_empty(super::reovim_qf_current_list(s)) {
-                        if a.flags & FLAGS[2] == 0 {
-                            jump_match(s, (*e).forceit, &mut redraw, first, target);
-                        }
-                    } else {
-                        vgr_error(6, a.pattern);
-                    }
-                }
-                super::reovim_qf_decrement_busy(owner);
-                if valid && redraw {
-                    fold::reovim_fold_update_all(
-                        *w.current_win(),
-                        &raw const crate::fold::retired::reovim_fold_mutation_host,
-                    );
-                }
-            }
-        }
-        crate::allocation::xfree(a.title.cast());
-        crate::allocation::xfree(target.cast());
-        regex::boundaries::reovim_regex_free_program(
-            a.matched.prog,
-            &raw const retired::reovim_regex_boundary_host,
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vimgrep_autocmd_name_and_add_flag_match_all_command_ids() {
+        assert_eq!(vimgrep_autocmd_name(CMD_VIMGREP), Some(c"vimgrep"));
+        assert_eq!(vimgrep_autocmd_name(CMD_LVIMGREP), Some(c"lvimgrep"));
+        assert_eq!(vimgrep_autocmd_name(CMD_VIMGREPADD), Some(c"vimgrepadd"));
+        assert_eq!(vimgrep_autocmd_name(CMD_LVIMGREPADD), Some(c"lvimgrepadd"));
+        assert_eq!(vimgrep_autocmd_name(CMD_GREP), Some(c"grep"));
+        assert_eq!(vimgrep_autocmd_name(CMD_LGREP), Some(c"lgrep"));
+        assert_eq!(vimgrep_autocmd_name(CMD_GREPADD), Some(c"grepadd"));
+        assert_eq!(vimgrep_autocmd_name(CMD_LGREPADD), Some(c"lgrepadd"));
+        assert_eq!(vimgrep_autocmd_name(9999), None);
+
+        assert!(!is_add_command(CMD_VIMGREP));
+        assert!(!is_add_command(CMD_LVIMGREP));
+        assert!(is_add_command(CMD_VIMGREPADD));
+        assert!(is_add_command(CMD_LVIMGREPADD));
+        assert!(!is_add_command(CMD_GREP));
+        assert!(!is_add_command(CMD_LGREP));
+        assert!(is_add_command(CMD_GREPADD));
+        assert!(is_add_command(CMD_LGREPADD));
+    }
+
+    #[test]
+    fn format_capped_cstr_formats_and_caps_at_1024_bytes() {
+        assert_eq!(
+            format_capped_cstr(b"E480: No match: ", b"foo", b"").as_bytes(),
+            b"E480: No match: foo"
+        );
+        assert_eq!(
+            format_capped_cstr(b"Cannot open file \"", b"a\0b", b"\"").as_bytes(),
+            b"Cannot open file \"a\""
+        );
+        let long = vec![b'x'; 2000];
+        let capped = format_capped_cstr(b"E480: No match: ", &long, b"");
+        assert_eq!(capped.as_bytes().len(), 1024);
+    }
+
+    #[test]
+    fn dummy_disposition_covers_duplicate_hide_found_first_nojump_and_swap() {
+        assert_eq!(
+            dummy_disposition(true, true, 0, true, true, false, false),
+            DummyDisposition::Wipe
+        );
+        assert_eq!(
+            dummy_disposition(false, true, 0, false, false, false, false),
+            DummyDisposition::Keep
+        );
+        assert_eq!(
+            dummy_disposition(false, true, b'u', false, false, false, false),
+            DummyDisposition::Wipe
+        );
+        assert_eq!(
+            dummy_disposition(false, false, 0, false, false, false, false),
+            DummyDisposition::Wipe
+        );
+        assert_eq!(
+            dummy_disposition(false, false, 0, true, false, false, false),
+            DummyDisposition::Unload
+        );
+        assert_eq!(
+            dummy_disposition(false, false, 0, true, true, true, false),
+            DummyDisposition::Unload
+        );
+        assert_eq!(
+            dummy_disposition(false, false, 0, true, true, false, true),
+            DummyDisposition::Unload
+        );
+        assert_eq!(
+            dummy_disposition(false, false, 0, true, true, false, false),
+            DummyDisposition::Keep
         );
     }
-}
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Native arguments and borrowed file/list state retain original vimgrep lifetime contracts.
- #[allow(clippy::too_many_arguments, unused_unsafe)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_vgr_name,name,(id:i32)->*mut u8);
-export!(reovim_qf_vgr_init,initialize,(m:*mut MultiMatch,s:*mut u8)->());
-export!(reovim_qf_vgr_display,display,(name:*mut u8)->());
-export!(reovim_qf_vgr_load,load,(name:*mut u8,start:*mut u8,now:*mut u8)->*mut c_void);
-export!(reovim_qf_vgr_valid,valid,(win:*mut c_void,s:*mut Stack,id:u32,title:*mut u8)->bool);
-export!(reovim_qf_vgr_matches,matches,(list:*mut List,name:*mut u8,b:*mut c_void,pattern:*mut u8,m:*mut MultiMatch,maximum:*mut i32,duplicate:i32,flags:i32)->bool);
-export!(reovim_qf_vgr_jump,jump_match,(s:*mut Stack,force:i32,redraw:*mut bool,first:*mut c_void,dir:*mut u8)->());
-export!(reovim_qf_vgr_arguments,arguments,(e:*mut Exarg,a:*mut Arguments)->i32);
-export!(reovim_qf_vgr_files,files,(win:*mut c_void,s:*mut Stack,a:*mut Arguments,redraw:*mut bool,first:*mut *mut c_void,target:*mut *mut u8)->i32);
-export!(reovim_qf_vimgrep,execute,(e:*mut Exarg)->());
-/// # Safety
-/// Native Ex caller supplies the live command and canonical host.
-pub unsafe extern "C-unwind" fn reovim_qf_vimgrep_native(e: *mut Exarg) {
-    unsafe { execute(e) }
 }

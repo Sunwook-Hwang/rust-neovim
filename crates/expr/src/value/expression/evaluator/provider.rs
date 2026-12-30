@@ -1,122 +1,228 @@
 //! Provider dispatch preserves caller scope across reentrant Vimscript calls.
 use super::*;
-pub use crate::value::expr_types::StackEntry;
-#[repr(C)]
-#[derive(Clone, Copy)]
+use crate::value::execution_stack::{self, Frame};
+use crate::value::expression::safe_tv;
+use crate::value::shared::OwnedList;
+use crate::value::{ScalarSnapshot, ValueView};
+use core::cell::RefCell;
+use core::ffi::CStr;
+use reovim_base::editor_globals::SharedCStr;
+use reovim_base::heap_text::HeapText;
+use reovim_features::safe_facade::TypvalRef;
+
+/// Context of the latest provider call, restored while an RPC request the
+/// provider makes runs Vimscript (`provider_caller_scope`).
+#[derive(Clone)]
 pub struct CallerScope {
     pub(super) script: parser::ScriptContext,
-    pub(super) entry: StackEntry,
-    pub(super) filename: *mut u8,
-    pub(super) pattern: *mut u8,
+    /// The entry of the execution stack that made the call.
+    pub(super) entry: Option<Frame>,
+    pub(super) filename: Option<SharedCStr>,
+    pub(super) pattern: Option<SharedCStr>,
     pub(super) full: bool,
     pub(super) buffer: i32,
-    pub(super) call: *mut c_void,
+    pub(super) call: Option<userfunc::CallRef>,
 }
+
+thread_local! {
+    pub(super) static CALLER_SCOPE: RefCell<CallerScope> = const {
+        RefCell::new(CallerScope {
+            script: empty_script_context(),
+            entry: None,
+            filename: None,
+            pattern: None,
+            full: false,
+            buffer: 0,
+            call: None,
+        })
+    };
+}
+
 pub type ProviderHost = u8;
-macro_rules! provider {
- ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Host fields, caller scope and values obey native provider main-thread contracts.
-  pub unsafe extern "C" fn $symbol(_host:*const ProviderHost,$($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
- };
+
+/// Pure Safe Rust check and prefix normalization for known Neovim provider features
+/// (e.g. `"python3_compiled"` -> `Some(b"python3")`).
+#[inline]
+pub(crate) fn normalize_provider_feature(bytes: &[u8]) -> Option<&[u8]> {
+    if !matches!(
+        bytes,
+        b"clipboard"
+            | b"python3"
+            | b"python3_compiled"
+            | b"python3_dynamic"
+            | b"perl"
+            | b"ruby"
+            | b"node"
+    ) {
+        return None;
+    }
+    let end = bytes.iter().position(|&b| b == b'_').unwrap_or(bytes.len());
+    Some(&bytes[..end])
 }
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
+
+/// What is wrong with the provider with this name.
+enum Trouble<'a> {
+    NoVariable(&'a [u8]),
+    /// The variable says that this function is there, which it is not.
+    NoFunction(&'a [u8], &'a [u8]),
+    NotFound(&'a CStr),
 }
-fn user_host() -> *const userfunc::UserFunctionHost {
-    (&raw const super::retired::hosts::reovim_user_function_host).cast()
+
+fn report(trouble: &Trouble<'_>) {
+    use crate::message::{FormatArg, semsg_fmt};
+    let text = |bytes: &[u8]| CString::new(bytes).unwrap_or_default();
+    match trouble {
+        Trouble::NoVariable(name) => {
+            let name = text(name);
+            semsg_fmt(
+                c"provider: %s: missing required variable g:loaded_%s_provider",
+                &[FormatArg::Str(&name), FormatArg::Str(&name)],
+            );
+        }
+        Trouble::NoFunction(name, function) => {
+            let (name, function) = (text(name), text(function));
+            semsg_fmt(
+                c"provider: %s: g:loaded_%s_provider=2 but %s is not defined",
+                &[
+                    FormatArg::Str(&name),
+                    FormatArg::Str(&name),
+                    FormatArg::Str(&function),
+                ],
+            );
+        }
+        Trouble::NotFound(name) => {
+            semsg_fmt(
+                c"E319: No \"%s\" provider found. Run \":checkhealth vim.provider\"",
+                &[FormatArg::Str(name)],
+            );
+        }
+    }
 }
-unsafe fn name(buffer: &mut [u8], prefix: &[u8], middle: *const u8, suffix: &[u8]) -> i32 {
-    unsafe {
-        let text = std::ffi::CStr::from_ptr(middle.cast()).to_bytes();
-        let mut count = 0;
-        for part in [prefix, text, suffix] {
-            for byte in part {
-                if count + 1 < buffer.len() {
-                    buffer[count] = *byte;
-                }
-                count += 1;
+
+/// `eval_has_provider()`: whether there is a provider for `feature`. With `throw_fast` it is an error
+/// to ask where no script may run.
+pub fn provider_has(feature: &[u8], throw_fast: bool) -> bool {
+    let Some(name) = normalize_provider_feature(feature) else {
+        return false;
+    };
+    if throw_fast && !super::retired::hosts::nlua_is_deferred_safe() {
+        crate::message::semsg_fmt(
+            reovim_base::errors::E_FAST_API_DISABLED,
+            &[crate::message::FormatArg::Str(c"Vimscript function")],
+        );
+        return false;
+    }
+    let variable = [b"g:loaded_", name, b"_provider"].concat();
+    let function = || [b"provider#", name, b"#Call"].concat();
+    let is_function = || crate::value::function::exists(&function());
+    let mut state = Value::unknown();
+    if !parser::read_variable(&variable, &mut state, false) {
+        let script = [b"provider#", name, b"#bogus"].concat();
+        crate::runtime::retired::c_script_autoload(&script, false);
+        if !parser::read_variable(&variable, &mut state, false) {
+            if is_function() && reovim_base::option_values::LOADPLUGINS.get() {
+                report(&Trouble::NoVariable(name));
             }
+            return false;
         }
-        buffer[count.min(buffer.len() - 1)] = 0;
-        count as i32
     }
+    if TypvalRef::from_ref(&state).as_number() != Some(2) {
+        return false;
+    }
+    if !is_function() {
+        report(&Trouble::NoFunction(name, &function()));
+        return false;
+    }
+    true
 }
-provider!(eval_has_provider,reovim_provider_has,(feature:*const u8,throw_fast:bool)->bool,{
- unsafe{
-  let ev = crate::host_tables::evaluator();
-  let bytes=std::ffi::CStr::from_ptr(feature.cast()).to_bytes();
-  if !matches!(bytes,b"clipboard"|b"python3"|b"python3_compiled"|b"python3_dynamic"|b"perl"|b"ruby"|b"node"){return false;}
-  if throw_fast && !super::retired::hosts::nlua_is_deferred_safe(){super::retired::hosts::reovim_provider_diagnostic(0,ptr::null(),ptr::null());return false;}
-  let mut normalized=[0u8;32];name(&mut normalized,b"",feature,b"");if let Some(i)=normalized.iter().position(|b|*b==b'_'){normalized[i]=0;}
-  let mut buffer=[0u8;256];let mut tv=core::mem::MaybeUninit::<Value>::uninit();let mut len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
-  if reovim_eval_variable(ev,buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
-   let native=false;
-   if !native{len=name(&mut buffer,b"provider#",normalized.as_ptr(),b"#bogus");crate::runtime::retired::c_script_autoload(buffer.as_ptr(),len as usize,false);}
-   len=name(&mut buffer,b"g:loaded_",normalized.as_ptr(),b"_provider");
-   if reovim_eval_variable(ev,buffer.as_ptr(),len,tv.as_mut_ptr(),ptr::null_mut(),false,true)==0{
-    name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if !userfunc::reovim_user_find_func(user_host(),buffer.as_ptr()).is_null() && super::retired::hosts::p_lpl()!=0{super::retired::hosts::reovim_provider_diagnostic(1,normalized.as_ptr(),ptr::null());}return false;
-   }
-  }
-  let mut ok=(*tv.as_ptr()).kind==NUMBER && (*tv.as_ptr()).data.number==2;
-  if ok{name(&mut buffer,b"provider#",normalized.as_ptr(),b"#Call");if userfunc::reovim_user_find_func(user_host(),buffer.as_ptr()).is_null(){super::retired::hosts::reovim_provider_diagnostic(2,normalized.as_ptr(),buffer.as_ptr());ok=false;}}
-  ok
- }
-});
 
-provider!(eval_call_provider,reovim_provider_call,(key:*mut u8,method:*mut u8,arguments:*mut List,discard:bool)->Value,{
- unsafe{
-  use super::retired::hosts;
-  if !eval_has_provider(key,false){hosts::reovim_provider_diagnostic(3,key,ptr::null());return Value{kind:NUMBER,lock:0,data:Payload{number:0}};}
-  let ev = crate::host_tables::evaluator();
-  let scope = (&raw mut hosts::provider_caller_scope).cast::<CallerScope>();
-  let script = (&raw const hosts::current_sctx).cast::<parser::ScriptContext>();
-  let stack = (&raw const hosts::exestack).cast::<GArray>();
-  let mut buffer=[0u8;256];let len=name(&mut buffer,b"provider#",key,b"#Call");let saved=*scope;
-  *scope=CallerScope{script:*script,entry:*(*stack).data.cast::<StackEntry>().add(((*stack).len-1) as usize),filename:*hosts::autocmd_fname_ptr(),pattern:*hosts::autocmd_match_ptr(),full:*hosts::autocmd_fname_full_ptr(),buffer:*hosts::autocmd_bufnr_ptr(),call:userfunc::reovim_user_get_current_funccal(user_host()).cast()};
-  let mut entry=core::mem::MaybeUninit::<userfunc::SavedCall>::uninit();userfunc::reovim_user_save_funccal(user_host(),entry.as_mut_ptr());*hosts::provider_call_nesting_ptr()+=1;
-  let mut args=[Value{kind:STRING,lock:0,data:Payload{string:method}},Value{kind:LIST,lock:0,data:Payload{list:arguments}},Value{kind:UNKNOWN,lock:0,data:Payload{number:0}}];let mut ret=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
-  if !arguments.is_null(){(*arguments).refs+=1;}
-  let line=(*ev).cursor_line();let mut execution=FuncExec{firstline:line,lastline:line,..FuncExec::evaluated()};
-  userfunc::reovim_user_call_func(user_host(),buffer.as_ptr(),len,&mut ret,2,args.as_mut_ptr(),&mut execution);
-  crate::value::reovim_tv_list_unref(values(),arguments);userfunc::reovim_user_restore_funccal(user_host());*scope=saved;*hosts::provider_call_nesting_ptr()-=1;assert!(*hosts::provider_call_nesting_ptr()>=0);
-  if discard{crate::value::typval_retired::entry_tv_clear(&mut ret);}ret
- }
-});
-provider!(script_host_eval,reovim_provider_eval,(key:*mut u8,args:*mut Value,ret:*mut Value)->(),{
- unsafe{
-  if (*crate::host_tables::evaluator()).secure(){return;}
-if (*args).kind!=STRING{(crate::value::typval_retired::reovim_value_message)(crate::value::typval_retired::reovim_value_translate(c"E474: Invalid argument".as_ptr().cast()));return;}
-  let list=crate::value::reovim_tv_list_alloc(values(),1);crate::value::reovim_tv_list_append_string(values(),list,(*args).data.string,-1);
-  *ret=eval_call_provider(key,c"eval".as_ptr().cast_mut().cast(),list,false);
- }
-});
-provider!(f_py3eval,reovim_f_py3eval,(args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(c"python3".as_ptr().cast_mut().cast(),args,ret)}});
-provider!(f_perleval,reovim_f_perleval,(args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(c"perl".as_ptr().cast_mut().cast(),args,ret)}});
-provider!(f_rubyeval,reovim_f_rubyeval,(args:*mut Value,ret:*mut Value)->(),{unsafe{script_host_eval(c"ruby".as_ptr().cast_mut().cast(),args,ret)}});
-
-pub mod direct {
-    use super::{List, Value, reovim_provider_call, reovim_provider_has};
-
-    pub unsafe fn eval_call_provider(
-        key: *mut u8,
-        method: *mut u8,
-        arguments: *mut List,
-        discard: bool,
-    ) -> Value {
-        unsafe {
-            reovim_provider_call(
-                crate::host_tables::provider(),
-                key,
-                method,
-                arguments,
-                discard,
-            )
-        }
+/// `eval_call_provider()`: calls `method` of the provider `key` with `arguments`. The value is 0 when
+/// there is no such provider, and unknown with `discard`.
+pub fn provider_call(
+    key: &CStr,
+    method: Option<&CStr>,
+    arguments: Option<&OwnedList>,
+    discard: bool,
+) -> Value {
+    if !provider_has(key.to_bytes(), false) {
+        report(&Trouble::NotFound(key));
+        return Value::from_scalar(ScalarSnapshot::Number(0), 0);
     }
+    let function = [b"provider#", key.to_bytes(), b"#Call"].concat();
+    let mut args = [
+        method.map(HeapText::from).into(),
+        arguments.map_or(Value::empty(LIST), |list| list.clone().into()),
+        Value::unknown(),
+    ];
+    let line = crate::value::expression::evaluator::eval_host::cursor_line();
+    let mut execution = FuncExec::at_line(line);
+    let saved = CALLER_SCOPE.replace(CallerScope {
+        script: reovim_base::editor_globals::CURRENT_SCRIPT.get(),
+        entry: execution_stack::top(),
+        filename: reovim_base::editor_globals::AUTOCMD_FNAME.get(),
+        pattern: reovim_base::editor_globals::AUTOCMD_MATCH.get(),
+        full: reovim_base::editor_globals::autocmd_fname_full() != 0,
+        buffer: reovim_base::editor_globals::autocmd_bufnr(),
+        call: userfunc::current_call(),
+    });
+    let mut ret = Value::unknown();
+    userfunc::reovim_user_save_funccal();
+    reovim_base::editor_globals::set_provider_call_nesting(
+        reovim_base::editor_globals::provider_call_nesting() + 1,
+    );
+    userfunc::call_func(&function, &mut args, 2, &mut ret, &mut execution);
+    userfunc::reovim_user_restore_funccal();
+    CALLER_SCOPE.set(saved);
+    reovim_base::editor_globals::set_provider_call_nesting(
+        reovim_base::editor_globals::provider_call_nesting() - 1,
+    );
+    assert!(reovim_base::editor_globals::provider_call_nesting() >= 0);
+    if discard {
+        safe_tv::clear_val(&mut ret);
+    }
+    ret
+}
 
-    pub unsafe fn eval_has_provider(feature: *const u8, throw_fast: bool) -> bool {
-        unsafe { reovim_provider_has(crate::host_tables::provider(), feature, throw_fast) }
+pub(crate) fn script_host_eval(key: &CStr, arg0: &Value, ret: &mut Value) {
+    if safe_tv::is_secure() {
+        return;
+    }
+    let Some(bytes) = TypvalRef::from_ref(arg0).as_str_bytes() else {
+        safe_tv::emit_error(c"E474: Invalid argument");
+        return;
+    };
+    let list = OwnedList::new();
+    list.append_bytes(bytes);
+    *ret = provider_call(key, Some(c"eval"), Some(&list), false);
+}
+
+pub fn reovim_f_py3eval(args: &mut [Value], ret: &mut Value) {
+    script_host_eval(c"python3", &args[0], ret);
+}
+
+pub fn reovim_f_perleval(args: &mut [Value], ret: &mut Value) {
+    script_host_eval(c"perl", &args[0], ret);
+}
+
+pub fn reovim_f_rubyeval(args: &mut [Value], ret: &mut Value) {
+    script_host_eval(c"ruby", &args[0], ret);
+}
+
+#[cfg(test)]
+mod provider_name_tests {
+    use super::normalize_provider_feature;
+
+    #[test]
+    fn normalize_provider_feature_filters_and_strips_suffix() {
+        assert_eq!(
+            normalize_provider_feature(b"python3_compiled"),
+            Some(&b"python3"[..])
+        );
+        assert_eq!(
+            normalize_provider_feature(b"python3_dynamic"),
+            Some(&b"python3"[..])
+        );
+        assert_eq!(normalize_provider_feature(b"node"), Some(&b"node"[..]));
+        assert_eq!(normalize_provider_feature(b"unknown"), None);
     }
 }

@@ -1,8 +1,12 @@
-//! Pure Rust `libuv` error code mapping (`uv_err_name`, `uv_strerror`, `uv_translate_sys_error`).
+//! Pure Rust `libuv` error code mapping (`err_name`, `strerror`, `uv_translate_sys_error`).
 //!
 //! Matches `libuv 1.52.1` (pinned by Neovim 0.12.6)'s `UV_ERRNO_MAP` on macOS and Linux.
 
 use core::ffi::CStr;
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+use std::ffi::CString;
+use std::sync::{Mutex, PoisonError};
 
 #[cfg(target_os = "macos")]
 mod sys {
@@ -340,35 +344,37 @@ fn lookup(err: i32) -> Option<(&'static CStr, &'static CStr)> {
         .map(|&(_, name, msg)| (name, msg))
 }
 
-fn format_unknown_into(cell: &core::cell::RefCell<[u8; 64]>, err: i32) -> *const u8 {
-    use std::io::Write;
-    let mut buf = cell.borrow_mut();
-    buf.fill(0);
-    let mut cur = &mut buf[..63];
-    let _ = write!(cur, "Unknown system error {err}");
-    buf.as_ptr()
+/// What libuv says about a code that it does not know, as its name and as its message.
+/// libuv allocates the text and never frees it; here each code has one text for the life of the process.
+fn unknown_text(err: i32) -> &'static CStr {
+    static TEXTS: Mutex<BTreeMap<i32, &'static CStr>> = Mutex::new(BTreeMap::new());
+    TEXTS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .entry(err)
+        .or_insert_with(|| {
+            let text = CString::new(format!("Unknown system error {err}")).unwrap_or_default();
+            Box::leak(text.into_boxed_c_str())
+        })
 }
 
-pub fn uv_err_name(err: i32) -> *const u8 {
-    std::thread_local! {
-        static ERR_NAME_BUF: core::cell::RefCell<[u8; 64]> =
-            const { core::cell::RefCell::new([0u8; 64]) };
-    }
+/// The name and the message of `err`; an unknown code gets the text libuv makes for both.
+pub fn error_text(err: i32) -> (Cow<'static, str>, Cow<'static, str>) {
     match lookup(err) {
-        Some((name, _)) => name.as_ptr().cast(),
-        None => ERR_NAME_BUF.with(|cell| format_unknown_into(cell, err)),
+        Some((name, msg)) => (name.to_string_lossy(), msg.to_string_lossy()),
+        None => {
+            let text = format!("Unknown system error {err}");
+            (Cow::Owned(text.clone()), Cow::Owned(text))
+        }
     }
 }
 
-pub fn uv_strerror(err: i32) -> *const u8 {
-    std::thread_local! {
-        static STRERROR_BUF: core::cell::RefCell<[u8; 64]> =
-            const { core::cell::RefCell::new([0u8; 64]) };
-    }
-    match lookup(err) {
-        Some((_, msg)) => msg.as_ptr().cast(),
-        None => STRERROR_BUF.with(|cell| format_unknown_into(cell, err)),
-    }
+pub fn err_name(err: i32) -> &'static CStr {
+    lookup(err).map_or_else(|| unknown_text(err), |(name, _)| name)
+}
+
+pub fn strerror(err: i32) -> &'static CStr {
+    lookup(err).map_or_else(|| unknown_text(err), |(_, message)| message)
 }
 
 pub fn uv_translate_sys_error(sys_errno: i32) -> i32 {
@@ -385,29 +391,18 @@ mod tests {
 
     #[test]
     fn common_error_names_and_messages_match_libuv() {
-        // SAFETY: `uv_err_name` and `uv_strerror` return NUL-terminated pointers.
-        unsafe {
-            assert_eq!(CStr::from_ptr(uv_err_name(-2).cast()), c"ENOENT");
-            assert_eq!(
-                CStr::from_ptr(uv_strerror(-2).cast()),
-                c"no such file or directory"
-            );
-            assert_eq!(CStr::from_ptr(uv_err_name(-4095).cast()), c"EOF");
-            assert_eq!(CStr::from_ptr(uv_strerror(-4095).cast()), c"end of file");
-            assert_eq!(CStr::from_ptr(uv_err_name(-3008).cast()), c"EAI_NONAME");
-            assert_eq!(uv_translate_sys_error(2), -2);
-            assert_eq!(uv_translate_sys_error(0), 0);
-            assert_eq!(uv_translate_sys_error(-2), -2);
-            let unk_name = uv_err_name(-9999);
-            let unk_msg = uv_strerror(-8888);
-            assert_eq!(
-                CStr::from_ptr(unk_name.cast()),
-                c"Unknown system error -9999"
-            );
-            assert_eq!(
-                CStr::from_ptr(unk_msg.cast()),
-                c"Unknown system error -8888"
-            );
-        }
+        assert_eq!(lookup(-2), Some((c"ENOENT", c"no such file or directory")));
+        assert_eq!(lookup(-4095), Some((c"EOF", c"end of file")));
+        assert_eq!(lookup(-3008).map(|(n, _)| n), Some(c"EAI_NONAME"));
+        assert_eq!(lookup(-9999), None);
+        assert_eq!(uv_translate_sys_error(2), -2);
+        assert_eq!(uv_translate_sys_error(0), 0);
+        assert_eq!(uv_translate_sys_error(-2), -2);
+        assert_eq!(strerror(-9999), c"Unknown system error -9999");
+        assert_eq!(err_name(-8888), c"Unknown system error -8888");
+        assert_eq!(strerror(-9999).as_ptr(), err_name(-9999).as_ptr());
+        assert_eq!(error_text(-4095), ("EOF".into(), "end of file".into()));
+        let unknown = "Unknown system error -9999";
+        assert_eq!(error_text(-9999), (unknown.into(), unknown.into()));
     }
 }

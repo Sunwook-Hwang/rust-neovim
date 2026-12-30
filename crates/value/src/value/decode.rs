@@ -1,126 +1,60 @@
 //! Decoder value construction shares Native list/dictionary and byte ownership.
 use super::*;
+use crate::value::ValueView;
+use crate::value::shared::{OwnedDict, OwnedList};
+use reovim_base::heap_text::HeapText;
 /// `kMPInteger`, `kMPMap` and `kMPExt` of `MessagePackType`.
 pub(crate) const MP_INTEGER: i32 = 2;
 pub(crate) const MP_MAP: i32 = 6;
 pub(crate) const MP_EXT: i32 = 7;
 
-pub type DecodeHost = u8;
-
 #[inline]
-pub unsafe fn value_host() -> &'static ValueHost {
-    unsafe { &*crate::host_tables::value() }
+pub fn msgpack_type_kind(list: &List) -> Option<usize> {
+    crate::value::abi_types::msgpack_type_kind(list)
 }
 
-#[inline]
-pub unsafe fn msgpack_type_list(kind: usize) -> *const List {
-    unsafe { json::retired::eval_msgpack_type_lists[kind] }
-}
-
-/// # Safety
-/// Output, input value and msgpack type data follow Native decoder ownership.
-pub unsafe extern "C" fn reovim_decode_special(
-    _host: *const DecodeHost,
-    output: *mut Value,
+pub(crate) fn decode_special_list_with(
+    out: &mut Value,
     kind: i32,
-    value: Value,
+    len: isize,
+    fill: impl FnOnce(&List),
 ) {
-    unsafe {
-        let v = value_host();
-        let dict = reovim_tv_dict_alloc(v);
-        let type_item = reovim_tv_dict_item_alloc_len(v, c"_TYPE".as_ptr().cast(), 5);
-        let list = json::retired::eval_msgpack_type_lists[kind as usize];
-        (*type_item).value = Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload {
-                list: list.cast_mut(),
-            },
-        };
-        (*(list.cast_mut())).refs += 1;
-        reovim_tv_dict_add(v, dict, type_item);
-        let value_item = reovim_tv_dict_item_alloc_len(v, c"_VAL".as_ptr().cast(), 4);
-        (*value_item).value = value;
-        reovim_tv_dict_add(v, dict, value_item);
-        (*dict).refs += 1;
-        *output = Value {
-            kind: DICT,
-            lock: 0,
-            data: Payload { dict },
-        };
+    let dict = OwnedDict::new();
+    if let Some(type_list) = usize::try_from(kind)
+        .ok()
+        .and_then(crate::value::abi_types::share_msgpack_type_list)
+    {
+        dict.insert(b"_TYPE", type_list.into());
     }
+    let mut list = OwnedList::with_capacity(len);
+    fill(&mut list);
+    dict.add_list(b"_VAL", list);
+    *out = dict.into();
 }
-/// # Safety
-/// Native decoder output is uninitialized and length obeys list allocation limits.
-pub unsafe extern "C" fn reovim_decode_map(
-    host: *const DecodeHost,
-    output: *mut Value,
-    length: isize,
-) -> *mut List {
-    unsafe {
-        let list = reovim_tv_list_alloc(value_host(), length);
-        (*list).refs += 1;
-        reovim_decode_special(
-            host,
-            output,
-            MP_MAP,
-            Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list },
-            },
-        );
-        list
+
+pub(crate) fn wrap_special_map(list: OwnedList) -> Value {
+    let dict = OwnedDict::new();
+    if let Some(type_list) = crate::value::abi_types::share_msgpack_type_list(MP_MAP as usize) {
+        dict.insert(b"_TYPE", type_list.into());
     }
+    dict.insert(b"_VAL", list.into());
+    dict.into()
 }
-/// # Safety
-/// Source is readable for length bytes; ownership is transferred when allocated.
-pub unsafe extern "C" fn reovim_decode_string(
-    _host: *const DecodeHost,
-    text: *const u8,
-    length: usize,
-    force_blob: bool,
-    allocated: bool,
-) -> Value {
-    unsafe {
-        let v = value_host();
-        let blob = force_blob
-            || (!text.is_null() && core::slice::from_raw_parts(text, length).contains(&0));
-        if blob {
-            let mut result = Value {
-                kind: 0,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
-            let b = reovim_tv_blob_alloc_ret(v, &mut result);
-            if allocated {
-                (*b).array.data = text.cast_mut();
-                (*b).array.len = length as i32;
-                (*b).array.maxlen = length as i32;
-            } else {
-                garray::reovim_ga_concat_len(
-                    v.array(),
-                    ptr::addr_of_mut!((*b).array),
-                    text,
-                    length,
-                );
-            }
-            result
-        } else {
-            let data = if text.is_null() || allocated {
-                text.cast_mut()
-            } else {
-                let p = crate::allocation::xmalloc(length + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(text, p, length);
-                *p.add(length) = 0;
-                p
-            };
-            Value {
-                kind: STRING,
-                lock: 0,
-                data: Payload { string: data },
-            }
-        }
+
+pub fn decode_map(out: &mut Value, length: isize) {
+    *out = wrap_special_map(OwnedList::with_capacity(length));
+}
+/// A string value, or a blob when `bytes` holds a NUL or `force_blob` is set.
+pub fn decode_bytes(bytes: Option<&[u8]>, force_blob: bool) -> Value {
+    let blob = || {
+        let mut blob = Value::unknown();
+        blob.set_blob_bytes(bytes.unwrap_or_default().to_vec());
+        blob
+    };
+    match bytes {
+        _ if force_blob => blob(),
+        Some(bytes) => HeapText::without_nul(bytes).map_or_else(blob, |text| Some(text).into()),
+        None => None.into(),
     }
 }
 
@@ -130,19 +64,21 @@ pub mod json;
 #[path = "decode/msgpack.rs"]
 pub mod msgpack;
 
-pub unsafe fn decode_string(
-    text: *const u8,
-    length: usize,
-    force_blob: bool,
-    allocated: bool,
-) -> Value {
-    unsafe {
-        reovim_decode_string(
-            crate::host_tables::decode(),
-            text,
-            length,
-            force_blob,
-            allocated,
-        )
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bytes_with_a_nul_are_a_blob() {
+        fn kind(bytes: Option<&[u8]>, force_blob: bool) -> i32 {
+            decode_bytes(bytes, force_blob).kind()
+        }
+        assert_eq!(kind(None, true), BLOB);
+        assert_eq!(kind(None, false), STRING);
+        assert_eq!(kind(Some(b"plain utf8"), false), STRING);
+        assert_eq!(kind(Some(b"has\0nul"), false), BLOB);
+        assert_eq!(kind(Some(&[[b'x'; 99], [0; 99]].concat()), false), BLOB);
+        assert_eq!(kind(Some(b""), true), BLOB);
+        assert_eq!(kind(Some(b""), false), STRING);
     }
 }

@@ -1,110 +1,98 @@
 //! Menu listing retains Native message services and interruption order.
-use super::ownership::Menu;
+use super::ownership::{Level, Menu, with_root_menus};
 use super::retired;
-use super::tree::reovim_find_menu;
-use core::ptr;
-/// # Safety
-/// Live menu graph and Native message services obey show_menus_recursive's
-/// locking, single-thread and callback lifetime contracts.
-pub(crate) unsafe fn reovim_show_menus_recursive(mut menu: *mut Menu, modes: i32, mut depth: i32) {
-    unsafe {
-        if !menu.is_null() && (*menu).modes & modes == 0 {
+use super::tree::find_menu;
+
+fn show_menus_below(menu: Option<&Menu>, modes: i32, depth: i32) {
+    if let Some(menu) = menu {
+        if menu.modes.get() & modes == 0 {
             return;
         }
-        if !menu.is_null() {
+        retired::msg_putchar(i32::from(b'\n'));
+        if reovim_base::editor_globals::got_int() {
+            return;
+        }
+        for _ in 0..depth {
+            crate::message::msg_puts_bytes(b"  ");
+        }
+        if menu.priority != 0 {
+            retired::msg_outnum(menu.priority);
+            crate::message::msg_puts_bytes(b" ");
+        }
+        crate::message::msg_outtrans_bytes(menu.name_bytes(), retired::HLF_D, false);
+    }
+    if let Some(menu) = menu
+        && !menu.has_children()
+    {
+        let mut next = 0;
+        while next < 8 {
+            let remaining = (menu.modes.get() & modes) as u32 & 255 & (u32::MAX << next);
+            if remaining == 0 {
+                break;
+            }
+            let bit = remaining.trailing_zeros() as usize;
+            next = bit + 1;
             retired::msg_putchar(i32::from(b'\n'));
-            if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
+            if reovim_base::editor_globals::got_int() {
                 return;
             }
-            for _ in 0..depth {
-                retired::msg_puts(c"  ".as_ptr().cast());
+            for _ in 0..depth + 2 {
+                crate::message::msg_puts_bytes(b"  ");
             }
-            if (*menu).priority != 0 {
-                retired::msg_outnum((*menu).priority);
-                retired::msg_puts(c" ".as_ptr().cast());
-            }
-            retired::reovim_menu_native_display_name((*menu).name);
-        }
-        if !menu.is_null() && (*menu).children.is_null() {
-            let mut next = 0;
-            while next < 8 {
-                let remaining = ((*menu).modes & modes) as u32 & 255 & (u32::MAX << next);
-                if remaining == 0 {
-                    break;
-                }
-                let bit = remaining.trailing_zeros() as usize;
-                next = bit + 1;
-                retired::msg_putchar(i32::from(b'\n'));
-                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
-                    return;
-                }
-                for _ in 0..depth + 2 {
-                    retired::msg_puts(c"  ".as_ptr().cast());
-                }
-                retired::msg_puts(
-                    *(&raw const retired::menu_mode_chars)
-                        .cast::<*const u8>()
-                        .add(bit),
-                );
-                retired::msg_putchar(i32::from(if (*menu).noremap[bit] == -1 {
-                    b'*'
-                } else if (*menu).noremap[bit] == -2 {
-                    b'&'
+            crate::message::msg_puts_bytes(super::MENU_MODE_NAMES[bit].to_bytes());
+            let mapping = menu.mapping(bit);
+            let mapping = mapping.as_ref();
+            let noremap = mapping.map_or(0, |mapping| mapping.noremap);
+            let silent = mapping.is_some_and(|mapping| mapping.silent);
+            retired::msg_putchar(i32::from(if noremap == -1 {
+                b'*'
+            } else if noremap == -2 {
+                b'&'
+            } else {
+                b' '
+            }));
+            retired::msg_putchar(i32::from(if silent { b's' } else { b' ' }));
+            retired::msg_putchar(i32::from(
+                if menu.modes.get() & menu.enabled.get() & (1 << bit) == 0 {
+                    b'-'
                 } else {
                     b' '
-                }));
-                retired::msg_putchar(i32::from(if (*menu).silent[bit] { b's' } else { b' ' }));
-                retired::msg_putchar(i32::from(
-                    if (*menu).modes & (*menu).enabled & (1 << bit) == 0 {
-                        b'-'
-                    } else {
-                        b' '
-                    },
-                ));
-                retired::msg_puts(c" ".as_ptr().cast());
-                if *(*menu).strings[bit] == 0 {
-                    retired::reovim_menu_native_display_nop();
-                } else {
-                    retired::reovim_menu_native_display_mapping((*menu).strings[bit]);
-                }
-            }
-        } else {
-            if menu.is_null() {
-                menu = *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>();
-                depth -= 1;
+                },
+            ));
+            crate::message::msg_puts_bytes(b" ");
+            let rhs = mapping.map_or(&[][..], |mapping| &mapping.keys);
+            if rhs.is_empty() {
+                crate::message::msg_puts_hl_bytes(b"<Nop>", retired::HLF_8, false);
             } else {
-                menu = (*menu).children;
+                crate::message::msg_outtrans_special_bytes(rhs, false, 0);
             }
-            while !menu.is_null()
-                && !*(&raw const crate::startup::globals_retired::got_int).cast::<bool>()
-            {
-                if !super::reovim_menu_is_hidden((*menu).displayed) {
-                    reovim_show_menus_recursive(menu, modes, depth + 1);
-                }
-                menu = (*menu).next;
+        }
+    } else {
+        let (children, depth) = match menu {
+            Some(menu) => (menu.children.menus(), depth),
+            None => (with_root_menus(Level::menus), depth - 1),
+        };
+        for child in children {
+            if reovim_base::editor_globals::got_int() {
+                break;
+            }
+            if !super::menu_is_hidden_bytes(child.displayed().to_bytes()) {
+                show_menus_below(Some(&child), modes, depth + 1);
             }
         }
     }
 }
-/// # Safety
-/// Path and Native tree/message services follow show_menus's original contract.
-pub(crate) unsafe fn reovim_show_menus(path: *mut u8, modes: i32) -> i32 {
-    unsafe {
-        let mut menu = ptr::null_mut();
-        if *path != 0 {
-            menu = reovim_find_menu(
-                *(&raw const crate::startup::globals_retired::root_menu).cast::<*mut Menu>(),
-                path,
-                modes,
-            );
-            if menu.is_null() {
-                return 0;
-            }
-        }
-        retired::menus_locked += 1;
-        retired::reovim_menu_native_display_title();
-        reovim_show_menus_recursive(menu, modes, 0);
-        retired::menus_locked -= 1;
-        1
-    }
+
+pub(crate) fn show_menus(path: &[u8], modes: i32) {
+    let menu = if path.is_empty() {
+        None
+    } else {
+        let Some(menu) = find_menu(path, modes) else {
+            return;
+        };
+        Some(menu)
+    };
+    let _lock = super::tree::MenuLockGuard::enter();
+    crate::message::msg_puts_title_bytes(b"\n--- Menus ---");
+    show_menus_below(menu.as_deref(), modes, 0);
 }

@@ -3,26 +3,15 @@
 
 use crate::ffi::luajit::State;
 use core::ptr;
-use core::sync::atomic::{AtomicU64, Ordering as CounterOrdering};
-
-/// All of the former `RuntimeHost` fields are constants or direct references now;
-/// the type is kept as a marker for the `reovim_lua_*` entry points.
-pub type RuntimeHost = u8;
-
-/// Static marker passed to `reovim_lua_*` entry points.
-#[unsafe(no_mangle)]
-pub static reovim_lua_runtime_host: RuntimeHost = 0;
-
-/// `offsetof(expand_T, xp_luaref)`.
-pub const XP_LUAREF: usize = 40;
+use core::sync::atomic::{AtomicI32, AtomicPtr, AtomicU64, Ordering as CounterOrdering};
 
 /// Main LuaJIT state pointer (null until LuaJIT initializes).
 #[allow(non_upper_case_globals)]
-pub static mut global_lstate: *mut State = ptr::null_mut();
+pub static global_lstate: AtomicPtr<State> = AtomicPtr::new(ptr::null_mut());
 
 /// Non-zero while executing inside a Lua fast-event callback.
 #[allow(non_upper_case_globals)]
-pub static mut in_fast_callback: i32 = 0;
+pub static in_fast_callback: AtomicI32 = AtomicI32::new(0);
 
 pub static ON_KEY_LUA_ROUNDTRIPS: AtomicU64 = AtomicU64::new(0);
 

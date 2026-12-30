@@ -1,192 +1,96 @@
 //! Compare buffer lines and trim common edges from a diff block.
-use super::{Block, Buffers, DiffTabs, active_slots, reovim_diff_check_sanity};
-pub(super) use crate::value::mbyte::retired::reovim_mbyte_host;
-use crate::{
-    allocation::{xfree, xstrdup},
-    grapheme::reovim_cluster_len,
-    options::field,
-    storage::memline::{native::REOVIM_MEMLINE_HOST, reovim_ml_get_buf},
-    text::reovim_text_skipwhite,
-    text_unicode::{reovim_text_fold, reovim_text_utf_compare},
-    utf8::reovim_utf_ptr2char,
+use super::{BlockSpan, Buffers, active_slots, listed_buffers, reovim_diff_check_sanity};
+use crate::{storage::memline::with_buf_line, text_unicode::utf_casecmp};
+use core::ffi::CStr;
+use reovim_base::diff_text::{
+    ALL_SPACE, END_SPACE, IGNORE_BLANK, IGNORE_CASE, SPACE_CHANGE, compare_c_bytes,
+    diff_cmp_with_spaces, equal_cluster_bytes, is_blank_line,
 };
-use core::{ffi::c_void, slice};
+use reovim_base::typed_refs::BufferRef;
 
-const IGNORE_BLANK: i32 = 2;
-const IGNORE_CASE: i32 = 4;
-const SPACE_CHANGE: i32 = 8;
-const ALL_SPACE: i32 = 16;
-const END_SPACE: i32 = 32;
-// Checked against utf8proc.h by the native adapter.
-const CASEFOLD: i32 = 1 << 10;
-
-use crate::ffi::libc_ext::strcmp;
-use crate::ffi::libc_ext::tolower;
-use crate::grapheme::utf8proc_grapheme_break_stateful;
-use crate::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
-
-pub(crate) unsafe fn cluster(p: *const u8) -> i32 {
-    unsafe {
-        if (*p).is_ascii() && (*p == 0 || (*p.add(1)).is_ascii()) {
-            return i32::from(*p != 0);
-        }
-        reovim_cluster_len(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            crate::value::mbyte::MbyteHost::arabic_shaping(),
-        )
+/// Byte length of the equal leading grapheme cluster of `a` and `b`, if they start with one.
+fn diff_cmp_bytes(a_bytes: &[u8], b_bytes: &[u8], flags: i32, arabic: bool) -> i32 {
+    if flags & IGNORE_BLANK != 0 && (is_blank_line(a_bytes) || is_blank_line(b_bytes)) {
+        return 0;
     }
-}
-
-pub(crate) unsafe fn fold(code: i32) -> i32 {
-    unsafe { reovim_text_fold(code, CASEFOLD, utf8proc_decompose_char) }
-}
-
-pub(super) unsafe extern "C" fn reovim_diff_equal_char(
-    a: *const u8,
-    b: *const u8,
-    len: *mut i32,
-    flags: i32,
-) -> bool {
-    unsafe {
-        let n = cluster(a);
-        if n != cluster(b) {
-            return false;
+    if flags & (SPACE_CHANGE | ALL_SPACE | END_SPACE) == 0 {
+        if flags & IGNORE_CASE == 0 {
+            return compare_c_bytes(a_bytes, b_bytes);
         }
-        let icase = flags & IGNORE_CASE != 0;
-        let equal = if n > 1 {
-            slice::from_raw_parts(a, n as usize) == slice::from_raw_parts(b, n as usize)
-                || (icase && fold(reovim_utf_ptr2char(a)) == fold(reovim_utf_ptr2char(b)))
-        } else {
-            *a == *b || (icase && tolower(i32::from(*a)) == tolower(i32::from(*b)))
-        };
-        if equal {
-            *len = n.max(1);
-        }
-        equal
+        return utf_casecmp(a_bytes, b_bytes);
     }
+    diff_cmp_with_spaces(a_bytes, b_bytes, flags, |sa, sb, icase| {
+        equal_cluster_bytes(sa, sb, icase, arabic)
+    })
 }
 
-unsafe extern "C" fn reovim_diff_cmp(mut a: *const u8, mut b: *const u8, flags: i32) -> i32 {
-    unsafe {
-        if flags & IGNORE_BLANK != 0
-            && (*reovim_text_skipwhite(a) == 0 || *reovim_text_skipwhite(b) == 0)
-        {
-            return 0;
-        }
-        if flags & (SPACE_CHANGE | ALL_SPACE | END_SPACE) == 0 {
-            if flags & IGNORE_CASE == 0 {
-                return strcmp(a, b);
-            }
-            return reovim_text_utf_compare(
-                a,
-                b,
-                i32::MAX as usize,
-                i32::MAX as usize,
-                CASEFOLD,
-                utf8proc_decompose_char,
-            );
-        }
-        while *a != 0 && *b != 0 {
-            let left = matches!(*a, b' ' | b'\t');
-            let right = matches!(*b, b' ' | b'\t');
-            if (flags & SPACE_CHANGE != 0 && left && right)
-                || (flags & ALL_SPACE != 0 && (left || right))
-            {
-                a = reovim_text_skipwhite(a);
-                b = reovim_text_skipwhite(b);
-            } else {
-                let mut n = 0;
-                if !reovim_diff_equal_char(a, b, &mut n, flags) {
-                    break;
-                }
-                a = a.add(n as usize);
-                b = b.add(n as usize);
-            }
-        }
-        i32::from(*reovim_text_skipwhite(a) != 0 || *reovim_text_skipwhite(b) != 0)
-    }
-}
-
-pub(super) unsafe fn copy_line(buffer: *mut c_void, line: i32) -> *mut u8 {
-    unsafe {
-        xstrdup(reovim_ml_get_buf(
-            buffer,
-            line,
-            &raw const REOVIM_MEMLINE_HOST.0,
-        ))
-    }
-}
-unsafe fn matches_line(text: *const u8, buffer: *mut c_void, line: i32, flags: i32) -> bool {
-    unsafe {
-        reovim_diff_cmp(
-            text,
-            reovim_ml_get_buf(buffer, line, &raw const REOVIM_MEMLINE_HOST.0),
-            flags,
-        ) == 0
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_diff_equal_entry(
-    block: &Block,
+/// Returns `true` when the lines of buffers `a` and `b` are equal under 'diffopt'.
+pub(super) fn reovim_diff_equal_entry(
+    block: &BlockSpan,
+    buffers: &Buffers,
     a: usize,
     b: usize,
-    tabs: &DiffTabs,
 ) -> bool {
-    unsafe {
-        let windows = tabs.windows();
-        let buffers = &*field::<Buffers>(*windows.current_tab(), tabs.buffers);
-        if block.count[a] != block.count[b]
-            || !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES)
-        {
-            return false;
-        }
-        (0..block.count[a]).all(|off| {
-            let line = copy_line(buffers[a], block.line[a] + off);
-            let eq = matches_line(line, buffers[b], block.line[b] + off, *tabs.flags);
-            xfree(line.cast());
-            eq
-        })
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let live = listed_buffers(buffers);
+    let (Some(buf_a), Some(buf_b)) = (live[a], live[b]) else {
+        return false;
+    };
+    if block.count[a] != block.count[b] || !reovim_diff_check_sanity(block, &live) {
+        return false;
     }
+    let flags = reovim_base::diff_state::diff_flags();
+    let mut scratch = Vec::new();
+    (0..block.count[a]).all(|off| {
+        scratch.clear();
+        with_buf_line(buf_a, block.line[a] + off, |line| {
+            scratch.extend_from_slice(line)
+        });
+        with_buf_line(buf_b, block.line[b] + off, |line| {
+            diff_cmp_bytes(&scratch, line, flags, arabic) == 0
+        })
+    })
 }
 
-pub(super) unsafe extern "C" fn reovim_diff_check_unchanged(
-    tab: *mut c_void,
-    block: &mut Block,
-    tabs: &DiffTabs,
-) {
-    unsafe {
-        let buffers = &*field::<Buffers>(tab, tabs.buffers);
-        let Some(first) = active_slots(buffers).next() else {
-            return;
-        };
-        if !reovim_diff_check_sanity(block, buffers, crate::value::window::BUF_LINES) {
-            return;
-        }
-        for at_end in [false, true] {
-            while block.count[first] > 0 {
-                let off = |slot: usize| if at_end { block.count[slot] - 1 } else { 0 };
-                let text = copy_line(buffers[first], block.line[first] + off(first));
-                let same = active_slots(buffers).skip(1).all(|slot| {
-                    block.count[slot] > 0
-                        && matches_line(
-                            text,
-                            buffers[slot],
-                            block.line[slot] + off(slot),
-                            *tabs.flags,
-                        )
-                });
-                xfree(text.cast());
-                if !same {
-                    break;
-                }
-                for slot in active_slots(buffers) {
-                    block.count[slot] -= 1;
-                    if !at_end {
-                        block.line[slot] += 1;
-                    }
+/// Drops the equal lines at both ends of `block`.
+pub(super) fn reovim_diff_check_unchanged(buffers: &Buffers, block: &mut BlockSpan) {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let live = listed_buffers(buffers);
+    let mut others = live
+        .iter()
+        .enumerate()
+        .filter_map(|(i, buf)| Some((i, (*buf)?)));
+    let Some((first, first_buf)) = others.next() else {
+        return;
+    };
+    if !reovim_diff_check_sanity(block, &live) {
+        return;
+    }
+    let flags = reovim_base::diff_state::diff_flags();
+    let mut scratch = Vec::new();
+    for at_end in [false, true] {
+        while block.count[first] > 0 {
+            let line = |slot: usize| {
+                let off = if at_end { block.count[slot] - 1 } else { 0 };
+                block.line[slot] + off
+            };
+            scratch.clear();
+            with_buf_line(first_buf, line(first), |line| {
+                scratch.extend_from_slice(line)
+            });
+            let same = others.clone().all(|(slot, buf)| {
+                block.count[slot] > 0
+                    && with_buf_line(buf, line(slot), |line| {
+                        diff_cmp_bytes(&scratch, line, flags, arabic) == 0
+                    })
+            });
+            if !same {
+                break;
+            }
+            for slot in active_slots(buffers) {
+                block.count[slot] -= 1;
+                if !at_end {
+                    block.line[slot] += 1;
                 }
             }
         }

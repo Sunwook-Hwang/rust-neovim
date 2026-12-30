@@ -1,41 +1,82 @@
 //! File, buffer and expression intake preserves autocommand and list lifetimes.
-use super::{List, Stack, command, control, jump, properties, render, retired, window_state};
-use crate::ffi::libc_ext::atoi;
-use crate::ffi::libc_ext::snprintf;
+use super::{
+    List, Stack, command, control, input::Source, jump, properties, retired, window_state,
+};
 use crate::{
     autocmd::dispatch,
-    options::{self, OptionData, OptionString, OptionValue},
+    ex_command::ExCommand,
+    options::{self, GivenValue},
     storage::memline::Lines,
-    text,
-    value::abi_types::Exarg,
     value::{self, Value, window},
 };
-use core::{ffi::c_void, ptr};
+use core::ptr;
+use reovim_base::{buffer_store::BufferNumber, option_values::OptionTextRef};
+use reovim_state::typed_refs::{BufferRef, buf, win};
+use std::ffi::CString;
 const IDS: [i32; 18] = [
     65, 68, 51, 233, 236, 218, 55, 69, 49, 221, 237, 217, 64, 70, 50, 232, 238, 216,
 ];
 pub(super) const EVENTS: [i32; 2] = [90, 89];
-pub(super) const BUFFER_ENCODING: usize = 10560;
-const ERRORFILE_OPTION: i32 = 86;
-unsafe fn intake_error(code: i32) {
-    let msg = match code {
-        0 => c"E474: Invalid argument",
-        1 => c"E681: Buffer is not loaded",
-        2 => c"E16: Invalid range",
-        3 => c"E777: String or List expected",
-        _ => return,
-    };
-    unsafe {
-        crate::message::emsg(msg.as_ptr().cast());
+const ERRORFILE_OPTION: i32 = crate::options::ids::K_OPT_ERRORFILE;
+
+fn intake_error_message(code: i32) -> Option<&'static core::ffi::CStr> {
+    match code {
+        0 => Some(c"E474: Invalid argument"),
+        1 => Some(c"E681: Buffer is not loaded"),
+        2 => Some(c"E16: Invalid range"),
+        3 => Some(c"E777: String or List expected"),
+        _ => None,
     }
 }
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
+
+#[derive(Debug, PartialEq, Eq)]
+enum BufferArgTarget {
+    Current,
+    Number(i32),
+    Invalid,
 }
-unsafe fn current(s: *mut Stack) -> *mut List {
-    unsafe { (*s).lists.add((*s).current as usize) }
+
+fn parse_buffer_arg(arg: &[u8]) -> BufferArgTarget {
+    if arg.is_empty() {
+        return BufferArgTarget::Current;
+    }
+    let digits_end = arg.iter().take_while(|b| b.is_ascii_digit()).count();
+    if !arg[digits_end..].iter().all(|&b| matches!(b, b' ' | b'\t')) {
+        return BufferArgTarget::Invalid;
+    }
+    BufferArgTarget::Number(reovim_base::text::atoi(&arg[..digits_end]))
 }
-fn name(cmd: i32, group: usize) -> *mut u8 {
+
+fn validate_line_range(
+    addr_count: i32,
+    line1: i32,
+    line2: i32,
+    total_lines: i32,
+) -> Option<(i32, i32)> {
+    let (l1, l2) = if addr_count == 0 {
+        (1, total_lines)
+    } else {
+        (line1, line2)
+    };
+    if l1 < 1 || l1 > total_lines || l2 < 1 || l2 > total_lines {
+        None
+    } else {
+        Some((l1, l2))
+    }
+}
+
+fn is_valid_expr_value(kind: i32, has_string: bool) -> bool {
+    (kind == 2 && has_string) || kind == 4
+}
+
+fn intake_error(code: i32) {
+    let Some(msg) = intake_error_message(code) else {
+        return;
+    };
+    crate::message::emsg_cstr(msg);
+}
+use crate::options::field;
+fn name(cmd: i32, group: usize) -> Option<&'static core::ffi::CStr> {
     const NAMES: [[&core::ffi::CStr; 6]; 3] = [
         [
             c"cfile",
@@ -65,35 +106,21 @@ fn name(cmd: i32, group: usize) -> *mut u8 {
     IDS[group * 6..group * 6 + 6]
         .iter()
         .position(|&i| i == cmd)
-        .map_or(ptr::null_mut(), |i| {
-            NAMES[group][i].as_ptr().cast_mut().cast()
-        })
+        .map(|i| NAMES[group][i])
 }
-unsafe fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
-    unsafe {
-        let n = name(cmd, group);
-        if n.is_null() {
-            return false;
-        }
-        let b = *retired::window_host().current_buf();
-        dispatch::reovim_autocmd_apply(
-            EVENTS[usize::from(post)],
-            n,
-            if file {
-                *field(b, render::BUFFER_NAME)
-            } else {
-                ptr::null_mut()
-            },
-            file,
-            b,
-            &raw const retired::reovim_autocmd_dispatch_host,
-        )
-    }
+fn apply(cmd: i32, group: usize, post: bool, file: bool) -> bool {
+    let Some(name) = name(cmd, group) else {
+        return false;
+    };
+    let event = crate::autocmd::AutoEvent::current(EVENTS[usize::from(post)]).named(Some(name));
+    crate::autocmd::fire(if file {
+        event.file(crate::autocmd::AutoText::BufferName).forced()
+    } else {
+        event
+    })
 }
-unsafe fn pre(cmd: i32, group: usize, file: bool) -> bool {
-    unsafe {
-        !(apply(cmd, group, false, file) && crate::upcalls_l4_eval::reovim_upcall_l4e_aborting())
-    }
+fn pre(cmd: i32, group: usize, file: bool) -> bool {
+    !(apply(cmd, group, false, file) && crate::upcalls_features::reovim_upcall_feat_ex_aborting())
 }
 fn new_list(cmd: i32, group: usize) -> bool {
     cmd != IDS[group * 6 + 2] && cmd != IDS[group * 6 + 5]
@@ -101,245 +128,226 @@ fn new_list(cmd: i32, group: usize) -> bool {
 fn jumps(cmd: i32, group: usize) -> bool {
     cmd == IDS[group * 6] || cmd == IDS[group * 6 + 3]
 }
-unsafe fn file(e: *mut Exarg) {
-    unsafe {
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
-        assert!(!s.is_null());
-        if !pre((*e).cmdidx, 0, false) {
-            return;
+/// 'makeencoding' in the current buffer.
+pub(super) fn make_encoding() -> OptionTextRef {
+    reovim_base::live_state::current_buffer()
+        .and_then(|buffer| buffer.read_cstr(buf::MAKEENCODING))
+        .filter(|local| !local.is_empty())
+        .unwrap_or_else(|| reovim_base::option_values::MAKEENCODING.read())
+}
+/// `:cfile`, `:cgetfile`, `:caddfile` and their `:l...` forms.
+pub fn reovim_qf_intake_file(e: &mut ExCommand<'_>) {
+    if !pre(e.cmdidx, 0, false) {
+        return;
+    }
+    if !e.arg().is_empty() {
+        options::set_direct(ERRORFILE_OPTION, GivenValue::Text(e.arg_cstr()), 0, 0);
+    }
+    let encoding = make_encoding();
+    let win = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(e.cmdidx)
+        .then(crate::value::window::host::curwin_id)
+        .flatten();
+    super::stacks::enter();
+    let result = command::reovim_qf_command_initialize(
+        win,
+        &reovim_base::option_values::ERRORFILE.read(),
+        None,
+        new_list(e.cmdidx, 0),
+        &command::title_of(e.line()),
+        &encoding,
+    );
+    let Some(s) = command::filled_stack(win) else {
+        super::stacks::leave();
+        return;
+    };
+    if result >= 0 {
+        s.with_current(|l| l.bump_changed());
+    }
+    let id = s.current_id();
+    apply(e.cmdidx, 0, true, false);
+    if result > 0 && jumps(e.cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
+        jump::reovim_qf_jump_first(&s, id, e.forceit);
+    }
+    super::stacks::leave();
+}
+fn buffer_args(e: &mut ExCommand<'_>) -> Option<BufferNumber> {
+    let number = match parse_buffer_arg(e.arg()) {
+        BufferArgTarget::Current => BufferNumber::of_opt(reovim_base::live_state::current_buffer()),
+        // The number 0 is the alternate file.
+        BufferArgTarget::Number(0) => BufferNumber::from(
+            crate::value::window::host::curwin_live()
+                .map_or(0, |window| window.read(win::ALT_FNUM)),
+        ),
+        BufferArgTarget::Number(number) => BufferNumber::from(number),
+        BufferArgTarget::Invalid => BufferNumber::from(0),
+    };
+    let Some(buffer) = number.get() else {
+        intake_error(0);
+        return None;
+    };
+    if !buffer.is_loaded() {
+        intake_error(1);
+        return None;
+    }
+    let count = buffer.line_count();
+    let Some((l1, l2)) = validate_line_range(e.addr_count, e.line1, e.line2, count) else {
+        if e.addr_count == 0 {
+            e.set_line1(1);
+            e.set_line2(count);
         }
-        if *(*e).arg != 0 {
-            options::reovim_set_option_direct(
-                ERRORFILE_OPTION,
-                OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: OptionString {
-                            data: (*e).arg,
-                            size: crate::garray::string_len((*e).arg),
-                        },
-                    },
-                },
-                0,
-                0,
-                retired::option_host() as *const _,
-            );
+        intake_error(2);
+        return None;
+    };
+    e.set_line1(l1);
+    e.set_line2(l2);
+    Some(number)
+}
+/// `:cbuffer`, `:cgetbuffer`, `:caddbuffer` and their `:l...` forms.
+pub fn reovim_qf_intake_buffer(e: &mut ExCommand<'_>) {
+    if !pre(e.cmdidx, 1, true) {
+        return;
+    }
+    let (s, win) = command::allocated_stack(e.cmdidx);
+    let Some(buffer) = buffer_args(e) else {
+        return;
+    };
+    let mut title = command::title_of(e.line());
+    let short = buffer
+        .get()
+        .and_then(|buffer| buffer.read_cstr(buf::SFNAME));
+    if let Some(short) = short {
+        title = buffer_title(title.to_bytes(), short.to_bytes());
+    }
+    super::stacks::enter();
+    let from = control::Intake {
+        source: Source::Lines {
+            buffer,
+            first: e.line1,
+            last: e.line2,
+        },
+        format: None,
+        title: Some(&title),
+        encoding: None,
+    };
+    let new = new_list(e.cmdidx, 1);
+    let mut result = control::reovim_qf_initialize(&s, s.current.get(), new, &from);
+    if s.is_empty() {
+        super::stacks::leave();
+        return;
+    }
+    if result >= 0 {
+        s.with_current(|l| l.bump_changed());
+    }
+    let id = s.current_id();
+    let current = || BufferNumber::of_opt(reovim_base::live_state::current_buffer());
+    let previous = current();
+    if name(e.cmdidx, 1).is_some() {
+        apply(e.cmdidx, 1, true, true);
+        if current() != previous {
+            result = 0;
         }
-        let local = *field::<*mut u8>(*w.current_buf(), BUFFER_ENCODING);
-        let encoding = if *local != 0 {
-            local
-        } else {
-            *retired::p_menc_ptr()
-        };
-        let win = if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            *w.current_win()
-        } else {
-            ptr::null_mut()
-        };
-        super::reovim_qf_increment_busy(owner);
-        let result = command::reovim_qf_command_initialize(
-            win,
-            *retired::p_ef_ptr(),
-            *retired::p_efm_ptr(),
-            i32::from(new_list((*e).cmdidx, 0)),
-            command::reovim_qf_command_title(*(*e).cmdlinep),
-            encoding,
+    }
+    if result > 0 && jumps(e.cmdidx, 1) && window_state::reovim_qf_valid_id(win, id) {
+        jump::reovim_qf_jump_first(&s, id, e.forceit);
+    }
+    super::stacks::leave();
+}
+fn expr_core(e: &ExCommand<'_>, tv: &mut Value) -> i32 {
+    let (s, win) = command::allocated_stack(e.cmdidx);
+    if !is_valid_expr_value(tv.kind(), tv.as_text().is_some()) {
+        intake_error(3);
+        return 0;
+    }
+    super::stacks::enter();
+    let from = control::Intake {
+        source: Source::Value(tv),
+        format: None,
+        title: Some(&command::title_of(e.line())),
+        encoding: None,
+    };
+    let new = new_list(e.cmdidx, 2);
+    let result = control::reovim_qf_initialize(&s, s.current.get(), new, &from);
+    if s.is_empty() {
+        super::stacks::leave();
+        return 0;
+    }
+    if result >= 0 {
+        s.with_current(|l| l.bump_changed());
+    }
+    let id = s.current_id();
+    apply(e.cmdidx, 2, true, true);
+    if result > 0 && jumps(e.cmdidx, 2) && window_state::reovim_qf_valid_id(win, id) {
+        jump::reovim_qf_jump_first(&s, id, e.forceit);
+    }
+    super::stacks::leave();
+    1
+}
+/// `:cexpr`, `:cgetexpr`, `:caddexpr` and their `:l...` forms.
+pub fn reovim_qf_intake_expr(e: &mut ExCommand<'_>) {
+    if !pre(e.cmdidx, 2, true) {
+        return;
+    }
+    if let Some(mut value) = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_argument(e) {
+        expr_core(e, &mut value);
+        value.clear();
+    }
+}
+
+/// `title (short_name)`, at most `IOSIZE` with its NUL.
+fn buffer_title(title: &[u8], short_name: &[u8]) -> CString {
+    let mut text = [title, b" (", short_name, b")"].concat();
+    text.truncate(retired::IOSIZE - 1);
+    CString::new(text).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_buffer_arg_handles_empty_numeric_trailing_space_and_invalid() {
+        assert_eq!(parse_buffer_arg(b""), BufferArgTarget::Current);
+        assert_eq!(parse_buffer_arg(b"42"), BufferArgTarget::Number(42));
+        assert_eq!(parse_buffer_arg(b"7  \t"), BufferArgTarget::Number(7));
+        assert_eq!(parse_buffer_arg(b"   "), BufferArgTarget::Number(0));
+        assert_eq!(parse_buffer_arg(b"12abc"), BufferArgTarget::Invalid);
+        assert_eq!(parse_buffer_arg(b"-5"), BufferArgTarget::Invalid);
+    }
+
+    #[test]
+    fn validate_line_range_defaults_when_no_addr_and_rejects_out_of_bounds() {
+        assert_eq!(validate_line_range(0, 0, 0, 10), Some((1, 10)));
+        assert_eq!(validate_line_range(0, 0, 0, 0), None);
+        assert_eq!(validate_line_range(2, 2, 8, 10), Some((2, 8)));
+        assert_eq!(validate_line_range(2, 0, 8, 10), None);
+        assert_eq!(validate_line_range(2, 2, 11, 10), None);
+    }
+
+    #[test]
+    fn is_valid_expr_value_accepts_non_null_string_or_list() {
+        assert!(is_valid_expr_value(2, true));
+        assert!(!is_valid_expr_value(2, false));
+        assert!(is_valid_expr_value(4, false));
+        assert!(!is_valid_expr_value(1, true));
+    }
+
+    #[test]
+    fn intake_error_message_maps_known_codes() {
+        assert_eq!(intake_error_message(0), Some(c"E474: Invalid argument"));
+        assert_eq!(intake_error_message(1), Some(c"E681: Buffer is not loaded"));
+        assert_eq!(intake_error_message(2), Some(c"E16: Invalid range"));
+        assert_eq!(
+            intake_error_message(3),
+            Some(c"E777: String or List expected")
         );
-        if !win.is_null() {
-            s = *field(
-                win,
-                if properties::ll_window(win) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                },
-            );
-            if s.is_null() {
-                super::reovim_qf_decrement_busy(owner);
-                return;
-            }
-        }
-        if result >= 0 {
-            super::reovim_qf_changed(current(s));
-        }
-        let id = (*current(s)).id;
-        apply((*e).cmdidx, 0, true, false);
-        if result > 0 && jumps((*e).cmdidx, 0) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, (*e).forceit);
-        }
-        super::reovim_qf_decrement_busy(owner);
+        assert_eq!(intake_error_message(99), None);
+    }
+
+    #[test]
+    fn buffer_title_keeps_raw_bytes_and_fits_iosize() {
+        let title = super::buffer_title(b":cbuffer", b"a\xff.txt");
+        assert_eq!(title.as_bytes(), b":cbuffer (a\xff.txt)");
+        let long = super::buffer_title(b":cb", &[b'x'; 2 * super::retired::IOSIZE]);
+        assert_eq!(long.as_bytes_with_nul().len(), super::retired::IOSIZE);
     }
 }
-unsafe fn buffer_args(
-    e: *mut Exarg,
-    out: *mut *mut c_void,
-    first: *mut i32,
-    last: *mut i32,
-) -> i32 {
-    unsafe {
-        let w = retired::window_host();
-        let mut b = ptr::null_mut();
-        if *(*e).arg == 0 {
-            b = *w.current_buf();
-        } else if *text::reovim_text_skipwhite(text::reovim_text_skipdigits((*e).arg)) == 0 {
-            b = window::reovim_buflist_findnr(atoi((*e).arg), w);
-        }
-        if b.is_null() {
-            intake_error(0);
-            return 0;
-        }
-        let lines = &*field::<Lines>(b, crate::storage::memline::LINES_OFFSET);
-        if lines.file.is_null() {
-            intake_error(1);
-            return 0;
-        }
-        if (*e).addr_count == 0 {
-            (*e).line1 = 1;
-            (*e).line2 = lines.count;
-        }
-        if (*e).line1 < 1 || (*e).line1 > lines.count || (*e).line2 < 1 || (*e).line2 > lines.count
-        {
-            intake_error(2);
-            return 0;
-        }
-        *first = (*e).line1;
-        *last = (*e).line2;
-        *out = b;
-        1
-    }
-}
-unsafe fn buffer(e: *mut Exarg) {
-    unsafe {
-        if !pre((*e).cmdidx, 1, true) {
-            return;
-        }
-        let w = retired::window_host();
-        let owner = &retired::reovim_quickfix_host;
-        let mut win = ptr::null_mut();
-        let s = command::reovim_qf_command_allocate(e, &mut win);
-        let mut b = ptr::null_mut();
-        let (mut first, mut last) = (0, 0);
-        if buffer_args(e, &mut b, &mut first, &mut last) == 0 {
-            return;
-        }
-        let mut title = command::reovim_qf_command_title(*(*e).cmdlinep);
-        let short = *field::<*mut u8>(b, render::BUFFER_SHORT_NAME);
-        if !short.is_null() {
-            let io = retired::iobuff_ptr();
-            snprintf(
-                io,
-                retired::IOSIZE,
-                c"%s (%s)".as_ptr().cast(),
-                title,
-                short,
-            );
-            title = io;
-        }
-        super::reovim_qf_increment_busy(owner);
-        let mut result = control::reovim_qf_initialize(
-            s,
-            (*s).current,
-            ptr::null(),
-            b,
-            ptr::null_mut(),
-            *retired::p_efm_ptr(),
-            new_list((*e).cmdidx, 1),
-            (*e).line1,
-            (*e).line2,
-            title,
-            ptr::null_mut(),
-        );
-        if (*s).count <= 0 {
-            super::reovim_qf_decrement_busy(owner);
-            return;
-        }
-        if result >= 0 {
-            super::reovim_qf_changed(current(s));
-        }
-        let id = (*current(s)).id;
-        let previous = *w.current_buf();
-        if !name((*e).cmdidx, 1).is_null() {
-            apply((*e).cmdidx, 1, true, true);
-            if *w.current_buf() != previous {
-                result = 0;
-            }
-        }
-        if result > 0 && jumps((*e).cmdidx, 1) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, (*e).forceit);
-        }
-        super::reovim_qf_decrement_busy(owner);
-    }
-}
-unsafe fn expr_pre(cmd: i32) -> i32 {
-    unsafe { i32::from(pre(cmd, 2, true)) }
-}
-unsafe fn expr_core(e: *const Exarg, tv: *mut Value) -> i32 {
-    unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let mut win = ptr::null_mut();
-        let s = command::reovim_qf_command_allocate(e, &mut win);
-        if !(((*tv).kind == 2 && !(*tv).data.string.is_null()) || (*tv).kind == 4) {
-            intake_error(3);
-            return 0;
-        }
-        super::reovim_qf_increment_busy(owner);
-        let result = control::reovim_qf_initialize(
-            s,
-            (*s).current,
-            ptr::null(),
-            ptr::null_mut(),
-            tv,
-            *retired::p_efm_ptr(),
-            new_list((*e).cmdidx, 2),
-            0,
-            0,
-            command::reovim_qf_command_title(*(*e).cmdlinep),
-            ptr::null_mut(),
-        );
-        if (*s).count <= 0 {
-            super::reovim_qf_decrement_busy(owner);
-            return 0;
-        }
-        if result >= 0 {
-            super::reovim_qf_changed(current(s));
-        }
-        let id = (*current(s)).id;
-        apply((*e).cmdidx, 2, true, true);
-        if result > 0 && jumps((*e).cmdidx, 2) && window_state::reovim_qf_valid_id(win, id) {
-            jump::reovim_qf_jump_first(s, id, (*e).forceit);
-        }
-        super::reovim_qf_decrement_busy(owner);
-        1
-    }
-}
-unsafe fn expr(e: *mut Exarg) {
-    unsafe {
-        if expr_pre((*e).cmdidx) == 0 {
-            return;
-        }
-        let tv = retired::eval_expr((*e).arg, e);
-        if tv.is_null() {
-            return;
-        }
-        expr_core(e, tv);
-        value::reovim_tv_free(&raw const retired::reovim_value_host, tv);
-    }
-}
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// Native Ex arguments, buffer/list lifetime and autocommand/evaluator state follow their original contracts.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-/// # Safety
-/// Returns a static NUL-terminated command name or null.
-pub unsafe extern "C" fn reovim_qf_intake_name(cmd: i32, group: usize) -> *mut u8 {
-    name(cmd, group)
-}
-export!(reovim_qf_intake_file,file,(e:*mut Exarg)->());
-export!(reovim_qf_intake_buffer_args,buffer_args,(e:*mut Exarg,out:*mut *mut c_void,first:*mut i32,last:*mut i32)->i32);
-export!(reovim_qf_intake_buffer,buffer,(e:*mut Exarg)->());
-export!(reovim_qf_intake_expr_pre,expr_pre,(cmd:i32)->i32);
-export!(reovim_qf_intake_expr_core,expr_core,(e:*const Exarg,tv:*mut Value)->i32);
-export!(reovim_qf_intake_expr,expr,(e:*mut Exarg)->());

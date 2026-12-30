@@ -1,266 +1,223 @@
 //! Tagfunc arguments and returned dictionaries share canonical Rust value owners.
-use crate::{
-    garray::GArray,
-    value::{self, Callback, Value, mbyte::Position},
-};
-use core::{mem::MaybeUninit, ptr};
-const BUFFER_OPTION: usize = 10328;
-pub(super) const BUFFER_CALLBACK: usize = 10336;
-pub(super) const WINDOW_STACK: usize = 9016;
-const STACK_SIZE: usize = 64;
-const STACK_USER: usize = 56;
-pub(super) const WINDOW_LENGTH: usize = 10300;
-pub(super) const WINDOW_INDEX: usize = 10296;
+use super::{matches::Collector, search::Search};
+use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
+use crate::value::{self, Callback, Value, ValueView, mbyte::Position};
+use core::ptr;
+use reovim_base::typed_refs::{buf, win};
+use reovim_base::{buffer_store::BufferNumber, typed_refs::Field};
+use std::ffi::CString;
+
+const fn empty_value() -> Value {
+    Value::unknown()
+}
 pub(super) const WINDOW_CURSOR: usize = 136;
-unsafe fn invalid() {
-    unsafe {
-        let message = &raw const super::retired::reovim_message_core_host;
-        crate::message::reovim_emsg(
-            c"E987: Invalid return value from tagfunc".as_ptr().cast(),
-            message,
-        );
-    }
+fn invalid() {
+    crate::message::emsg_cstr(c"E987: Invalid return value from tagfunc");
 }
-#[inline]
-unsafe fn key_type(key: *const u8) -> u8 {
-    unsafe {
-        match *key {
-            b'n' if *key.add(1) == b'a'
-                && *key.add(2) == b'm'
-                && *key.add(3) == b'e'
-                && *key.add(4) == 0 =>
-            {
-                1
-            }
-            b'f' if *key.add(1) == b'i'
-                && *key.add(2) == b'l'
-                && *key.add(3) == b'e'
-                && *key.add(4) == b'n'
-                && *key.add(5) == b'a'
-                && *key.add(6) == b'm'
-                && *key.add(7) == b'e'
-                && *key.add(8) == 0 =>
-            {
-                2
-            }
-            b'c' if *key.add(1) == b'm' && *key.add(2) == b'd' && *key.add(3) == 0 => 3,
-            b'k' if *key.add(1) == b'i'
-                && *key.add(2) == b'n'
-                && *key.add(3) == b'd'
-                && *key.add(4) == 0 =>
-            {
-                4
-            }
-            _ => 0,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TagFieldKey {
+    Name,
+    Filename,
+    Cmd,
+    Kind,
+    Extra,
+}
+
+impl TagFieldKey {
+    #[inline]
+    fn from_bytes(key: &[u8]) -> Self {
+        match key {
+            b"name" => Self::Name,
+            b"filename" => Self::Filename,
+            b"cmd" => Self::Cmd,
+            b"kind" => Self::Kind,
+            _ => Self::Extra,
+        }
+    }
+
+    #[inline]
+    fn slot(self) -> Option<usize> {
+        match self {
+            Self::Name => Some(0),
+            Self::Filename => Some(1),
+            Self::Cmd => Some(2),
+            Self::Kind => Some(3),
+            Self::Extra => None,
         }
     }
 }
-#[inline]
-unsafe fn copy_string(out: *mut u8, source: *const u8) -> *mut u8 {
-    unsafe {
-        let n = crate::text::length(source);
-        ptr::copy_nonoverlapping(source, out, n + 1);
-        out.add(n)
+/// The line of a tags file that says what a tagfunc returned.
+fn build_tag_line(
+    name: &[u8],
+    filename: &[u8],
+    cmd: &[u8],
+    kind: Option<&[u8]>,
+    extras: &[(&[u8], &[u8])],
+) -> Vec<u8> {
+    let has_extra = kind.is_some() || !extras.is_empty();
+    let mut buf = Vec::with_capacity(
+        name.len() + 1 + filename.len() + 1 + cmd.len() + if has_extra { 2 } else { 0 },
+    );
+    buf.extend_from_slice(name);
+    buf.push(b'\t');
+    buf.extend_from_slice(filename);
+    buf.push(b'\t');
+    buf.extend_from_slice(cmd);
+    if has_extra {
+        buf.extend_from_slice(b";\"");
+        if let Some(k) = kind {
+            buf.push(b'\t');
+            buf.extend_from_slice(k);
+        }
+        for &(key, val) in extras {
+            buf.push(b'\t');
+            buf.extend_from_slice(key);
+            buf.push(b':');
+            buf.extend_from_slice(val);
+        }
     }
+    buf
 }
-/// # Safety
-/// Callback arguments/return values obey Native reference counts and owned-record lifetimes.
-pub(crate) unsafe fn reovim_tag_function(
-    pat: *mut u8,
-    ga: *mut GArray,
-    count: *mut i32,
-    flags: i32,
-    filename: *mut u8,
-) -> i32 {
-    unsafe {
-        let vh = &raw const super::retired::reovim_value_host;
-        let v = &super::retired::reovim_value_host;
-        let win = (*super::retired::curwin_ptr()).cast::<u8>();
-        let len = *win.add(WINDOW_LENGTH).cast::<i32>();
-        let mut tag = ptr::null_mut();
-        if len > 0 {
-            let index = *win.add(WINDOW_INDEX).cast::<i32>();
-            tag = win
-                .add(WINDOW_STACK)
-                .add((if index == len { index - 1 } else { index }) as usize * STACK_SIZE);
-        }
-        let buffer = (*super::retired::curbuf_ptr()).cast::<u8>();
-        if **buffer.add(BUFFER_OPTION).cast::<*mut u8>() == 0
-            || (*buffer.add(BUFFER_CALLBACK).cast::<Callback>()).kind == 0
-        {
-            return 0;
-        }
-        let mut args = MaybeUninit::<[Value; 4]>::uninit();
-        let argv = args.as_mut_ptr().cast::<Value>();
-        let mut flags_string = [0u8; 4];
-        (*argv).kind = 2;
-        (*argv).data.string = pat;
-        (*argv.add(1)).kind = 2;
-        let dict = value::reovim_tv_dict_alloc_lock(vh, 2);
-        if flags & 64 == 0 && !tag.is_null() {
-            let data = *tag.add(STACK_USER).cast::<*mut u8>();
-            if !data.is_null() {
-                value::reovim_tv_dict_add_str_len(
-                    vh,
-                    dict,
-                    c"user_data".as_ptr().cast(),
-                    9,
-                    data,
-                    -1,
-                );
-            }
-        }
-        if !filename.is_null() {
-            value::reovim_tv_dict_add_str_len(
-                vh,
-                dict,
-                c"buf_ffname".as_ptr().cast(),
-                10,
-                filename,
-                -1,
-            );
-        }
-        (*dict).refs += 1;
-        (*argv.add(2)).kind = 5;
-        (*argv.add(2)).data.dict = dict;
-        (*argv.add(3)).kind = 0;
-        let mut n = 0;
-        if *super::retired::g_tag_at_cursor_ptr() {
-            flags_string[n] = b'c';
-            n += 1;
-        }
-        if flags & 64 != 0 {
-            flags_string[n] = b'i';
-            n += 1;
-        }
-        if flags & 4 != 0 {
-            flags_string[n] = b'r';
-        }
-        (*argv.add(1)).data.string = flags_string.as_mut_ptr();
-        let saved = *(*super::retired::curwin_ptr())
-            .cast::<u8>()
-            .add(WINDOW_CURSOR)
-            .cast::<Position>();
-        let mut returned = MaybeUninit::<Value>::uninit();
-        let ret = returned.as_mut_ptr();
-        let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-            (*super::retired::curbuf_ptr())
-                .cast::<u8>()
-                .add(BUFFER_CALLBACK)
-                .cast(),
-            3,
-            argv,
-            ret,
-        );
-        *(*super::retired::curwin_ptr())
-            .cast::<u8>()
-            .add(WINDOW_CURSOR)
-            .cast::<Position>() = saved;
-        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*super::retired::curwin_ptr());
-        (*dict).refs -= 1;
-        if !called {
-            return 0;
-        }
-        if (*ret).kind == 8 && (*ret).data.small == 0 {
-            value::clear_value(v, ret);
-            return 2;
-        }
-        if (*ret).kind != 4 || (*ret).data.list.is_null() {
-            value::clear_value(v, ret);
+/// The user data of the tag that `:tag` would go to, or of the last one behind it.
+fn stack_user_data() -> Option<CString> {
+    super::current_window()?.with_tags(|tags| {
+        let index = tags.index().min(tags.len().checked_sub(1)?);
+        tags.get(index)?.0.user_data.clone()
+    })
+}
+
+pub(super) fn reovim_tag_function(found: &mut Collector, search: &Search<'_>) -> i32 {
+    let flags = search.flags;
+    let Some(buffer) = crate::value::window::host::curbuf_live() else {
+        return 0;
+    };
+    // With a reference of its own: the function can set the option.
+    let held = option_callbacks::callback(
+        CallbackOwner::Buffer(BufferNumber::of(buffer)),
+        CallbackUse::Tag,
+    );
+    if buffer.first_byte(buf::TAGFUNC) == 0 || held.is_none() {
+        return 0;
+    }
+    let mut flags_string = [0u8; 4];
+    let dict = value::shared::OwnedDict::new();
+    dict.lock.set(2);
+    if flags & 64 == 0
+        && let Some(data) = stack_user_data()
+    {
+        dict.add_text(b"user_data", Some(&data));
+    }
+    if let Some(filename) = search.filename {
+        dict.add_text(b"buf_ffname", Some(filename));
+    }
+    let mut n = 0;
+    if reovim_base::editor_globals::g_tag_at_cursor() != 0 {
+        flags_string[n] = b'c';
+        n += 1;
+    }
+    if flags & 64 != 0 {
+        flags_string[n] = b'i';
+        n += 1;
+    }
+    if flags & 4 != 0 {
+        flags_string[n] = b'r';
+    }
+    let mut args = [
+        search.pattern.into(),
+        crate::value::Value::string(Some(&flags_string)),
+        dict.into(),
+        empty_value(),
+    ];
+    let saved = crate::value::window::host::curwin_live().map(|window| window.read(win::CURSOR));
+    let mut returned = empty_value();
+    let called =
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(&held, &mut args, &mut returned);
+    drop(held);
+    if let Some((mut window, saved)) = crate::value::window::host::curwin_live_mut().zip(saved) {
+        window.write(win::CURSOR, saved);
+    }
+    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(crate::value::window::host::curwin());
+    drop(args);
+    if !called {
+        return 0;
+    }
+    if matches!(returned.view(), ValueView::Special(0)) {
+        returned.clear();
+        return 2;
+    }
+    if returned.as_list().is_none() {
+        returned.clear();
+        invalid();
+        return 0;
+    }
+    let names_only = flags & 2 != 0;
+    for tv in returned.list_values().iter() {
+        if tv.kind() != 5 {
             invalid();
-            return 0;
+            break;
         }
-        let names_only = flags & 2 != 0;
-        let mut item = (*(*ret).data.list).first;
-        let mut total = 0;
-        let result = 1;
-        while !item.is_null() {
-            let tv = ptr::addr_of_mut!((*item).value);
-            if (*tv).kind != 5 {
-                invalid();
-                break;
+        let mut fields: [Option<&[u8]>; 4] = [None; 4];
+        let mut extras: Vec<(&[u8], &[u8])> = Vec::new();
+        let items = tv.as_dict().map(|dict| dict.read()).unwrap_or_default();
+        for (item, _) in items.items() {
+            let text = Some(&item.value).filter(|value| value.kind() == 2);
+            let Some(text) = text.and_then(Value::as_text) else {
+                continue;
+            };
+            let val_bytes = text.to_bytes();
+            let key_bytes = item.name().to_bytes();
+            let kind = TagFieldKey::from_bytes(key_bytes);
+            if let Some(slot) = kind.slot() {
+                fields[slot] = Some(val_bytes);
+            } else if !names_only {
+                extras.push((key_bytes, val_bytes));
             }
-            let d = (*tv).data.dict;
-            let mut size = 2;
-            let mut fields = [ptr::null_mut::<u8>(); 4];
-            let mut extra = false;
-            value::each_dict(v, d, |_, di| {
-                let tv = ptr::addr_of_mut!((*di).value);
-                if (*tv).kind != 2 || (*tv).data.string.is_null() {
-                    return true;
-                }
-                let string = (*tv).data.string;
-                let key = value::dict_key(di);
-                if !names_only {
-                    size += crate::text::length(string) + 1;
-                }
-                let kind = key_type(key);
-                if kind != 0 {
-                    fields[(kind - 1) as usize] = string;
-                }
-                if !names_only && (kind == 0 || kind == 4) {
-                    extra = true;
-                }
-                if !names_only && kind == 0 {
-                    size += crate::text::length(key) + 1;
-                }
-                true
-            });
-            if fields[..3].iter().any(|p| p.is_null()) {
-                invalid();
-                break;
-            }
-            if extra {
-                size += 2;
-            }
-            let record;
-            if names_only {
-                let size = crate::text::length(fields[0]) + 1;
-                record = crate::allocation::xmalloc(size).cast::<u8>();
-                ptr::copy_nonoverlapping(fields[0], record, size);
-            } else {
-                record = crate::allocation::xmalloc(size + 2).cast::<u8>();
-                *record = 3;
-                *record.add(1) = 2;
-                let mut out = copy_string(record.add(2), fields[0]);
-                *out = b'\t';
-                out = copy_string(out.add(1), fields[1]);
-                *out = b'\t';
-                out = copy_string(out.add(1), fields[2]);
-                if extra {
-                    *out = b';';
-                    *out.add(1) = b'"';
-                    *out.add(2) = 0;
-                    out = out.add(2);
-                    if !fields[3].is_null() {
-                        *out = b'\t';
-                        out = copy_string(out.add(1), fields[3]);
-                    }
-                    value::each_dict(v, d, |_, di| {
-                        let tv = ptr::addr_of_mut!((*di).value);
-                        if (*tv).kind != 2 || (*tv).data.string.is_null() {
-                            return true;
-                        }
-                        let key = value::dict_key(di);
-                        if key_type(key) != 0 {
-                            return true;
-                        }
-                        *out = b'\t';
-                        out = copy_string(out.add(1), key);
-                        *out = b':';
-                        out = copy_string(out.add(1), (*tv).data.string);
-                        true
-                    });
-                }
-            }
-            crate::garray::reovim_ga_grow(v.array(), ga, 1);
-            *(*ga).data.cast::<*mut u8>().add((*ga).len as usize) = record;
-            (*ga).len += 1;
-            total += 1;
-            item = (*item).next;
         }
-        value::clear_value(v, ret);
-        *count = total;
-        result
+        let (Some(name), Some(fname), Some(cmd)) = (fields[0], fields[1], fields[2]) else {
+            invalid();
+            break;
+        };
+        if names_only {
+            found.push_name(name);
+        } else {
+            // The bucket of a match in another file with the same case.
+            let line = build_tag_line(name, fname, cmd, fields[3], &extras);
+            found.push_line(2, b"", &line);
+        }
+    }
+    returned.clear();
+    1
+}
+
+#[cfg(test)]
+mod tag_field_key_tests {
+    use super::{TagFieldKey, build_tag_line};
+
+    #[test]
+    fn classifies_known_and_extra_tag_keys() {
+        assert_eq!(TagFieldKey::from_bytes(b"name"), TagFieldKey::Name);
+        assert_eq!(TagFieldKey::Name.slot(), Some(0));
+        assert_eq!(TagFieldKey::from_bytes(b"filename"), TagFieldKey::Filename);
+        assert_eq!(TagFieldKey::Filename.slot(), Some(1));
+        assert_eq!(TagFieldKey::from_bytes(b"cmd"), TagFieldKey::Cmd);
+        assert_eq!(TagFieldKey::Cmd.slot(), Some(2));
+        assert_eq!(TagFieldKey::from_bytes(b"kind"), TagFieldKey::Kind);
+        assert_eq!(TagFieldKey::Kind.slot(), Some(3));
+        assert_eq!(TagFieldKey::from_bytes(b"name2"), TagFieldKey::Extra);
+        assert_eq!(TagFieldKey::from_bytes(b"line"), TagFieldKey::Extra);
+        assert_eq!(TagFieldKey::from_bytes(b""), TagFieldKey::Extra);
+        assert_eq!(TagFieldKey::Extra.slot(), None);
+    }
+
+    #[test]
+    fn build_tag_line_formats_basic_and_extra_fields() {
+        assert_eq!(
+            build_tag_line(b"foo", b"a.c", b"/^foo/", None, &[]),
+            b"foo\ta.c\t/^foo/"
+        );
+        assert_eq!(
+            build_tag_line(b"foo", b"a.c", b"42", Some(b"f"), &[(b"line", b"42")]),
+            b"foo\ta.c\t42;\"\tf\tline:42"
+        );
     }
 }

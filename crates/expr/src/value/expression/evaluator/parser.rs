@@ -1,2821 +1,2046 @@
 //! Recursive expression dispatch and literal/subscript parsing stay in Rust.
+use super::lvalue::{LValue, Target};
+use super::option_value::OptionRef;
+use super::scope::{ScopeDict, scope_of};
+use super::userfunc::{FuncCallError, empty_value};
+use super::vars::LetMode;
 use super::*;
-pub use crate::value::abi_types::SavedEvent;
-pub use crate::value::expr_types::{
-    ConversionArguments, ConversionDict, ConversionList, ConversionPartial, ConversionPayload,
-    ConversionValue,
-};
-#[repr(C)]
-pub struct SavedCall {
-    top: *mut c_void,
-    next: *mut SavedCall,
-}
+use crate::builtin_definitions::{DEFINITIONS, find};
+use crate::decoration::ApiString;
+use crate::script::api_own::{ApiOwned, OwnedObject};
+use crate::value::shared::{CallValues, OwnedDict, OwnedList, OwnedPartial, release_arguments};
+use reovim_base::option_text::StringOption;
+use reovim_state::typed_refs::{LiveWindow, win};
 pub type ParserHost = u8;
 const RECURSION_LIMIT: i32 = if cfg!(target_env = "msvc") { 300 } else { 1000 };
 const INVALID_OPTION: i32 = -1;
-unsafe fn dict_key_error(_e: &EvaluatorFrame<'_>, len: isize, key: *const u8) {
-    unsafe {
-        if len > 0 {
-            crate::message::semsg_fmt(
-                crate::value::typval_retired::reovim_value_translate(
-                    c"E716: Key not present in Dictionary: \"%.*s\""
-                        .as_ptr()
-                        .cast(),
-                ),
-                &[
-                    crate::message::FormatArg::Unsigned(len as u64),
-                    crate::message::FormatArg::Str(key),
-                ],
-            );
-        } else {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E716: Key not present in Dictionary: \"%s\""
-                    .as_ptr()
-                    .cast(),
-                key,
-            );
-        }
+
+/// RAII guard for the `eval7` nesting depth: the depth to go back to.
+pub(super) struct ParserRecurseGuard(i32);
+
+impl ParserRecurseGuard {
+    #[inline]
+    fn enter() -> Option<Self> {
+        (Self::fits(1) && !reovim_base::main_stack::is_exhausted()).then(|| Self::add(1))
+    }
+
+    /// Whether `levels` more operands may nest before E1169.
+    #[inline]
+    pub(super) fn fits(levels: i32) -> bool {
+        super::retired::hosts::parser_recurse_get() + levels <= RECURSION_LIMIT
+    }
+
+    /// Counts `levels` nested operands that `eval7` did not evaluate itself.
+    #[inline]
+    pub(super) fn add(levels: i32) -> Self {
+        let cur = super::retired::hosts::parser_recurse_get();
+        super::retired::hosts::parser_recurse_set(cur + levels);
+        Self(cur)
     }
 }
-macro_rules! parser {
-    ($name:ident, ($e:ident $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments, unused_variables)]
-        pub(super) unsafe fn $name($e: &EvaluatorFrame<'_>, $($arg: $ty),*) -> $ret $body
-    };
+
+impl Drop for ParserRecurseGuard {
+    #[inline]
+    fn drop(&mut self) {
+        super::retired::hosts::parser_recurse_set(self.0);
+    }
 }
+
+/// Runs `f` with the current `funccal` saved on this stack frame and guaranteed restored on return.
 #[inline]
-unsafe fn is_lua_partial(e: &EvaluatorFrame<'_>, value: *const Value) -> bool {
-    // SAFETY: the partial identity is read only after its tagged union member is active.
-    unsafe { (*value).kind == PARTIAL && e.is_lua_partial((*value).data.pointer.cast()) }
+fn with_saved_funccal<R>(f: impl FnOnce() -> R) -> R {
+    struct RestoreFunccal;
+    impl Drop for RestoreFunccal {
+        #[inline]
+        fn drop(&mut self) {
+            userfunc::reovim_user_restore_funccal();
+        }
+    }
+    userfunc::reovim_user_save_funccal();
+    let _restore = RestoreFunccal;
+    f()
 }
-parser!(eval7, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
-    unsafe {
-        let evaluate = evaluating(context);
-        (*ret).kind = UNKNOWN;
-        let start = (*arg).cast_const();
-        while matches!(**arg, b'!' | b'-' | b'+') {
-            *arg = whitespace((*arg).add(1));
+
+/// While it lives an option's expression runs: the text stays as it is, and what was asked for holds.
+struct EvalLockGuard {
+    sandbox: bool,
+    emsg_off: bool,
+    _script: Option<reovim_base::editor_globals::ScriptScope>,
+    _lock: reovim_base::live_state::TextLock,
+}
+
+impl EvalLockGuard {
+    #[inline]
+    fn enter(sandbox: bool, emsg_off: bool, script: Option<ScriptContext>) -> Self {
+        if emsg_off {
+            reovim_base::editor_globals::add_emsg_off(1);
         }
-        let mut end = (*arg).cast_const();
-        if super::retired::hosts::reovim_parser_recurse == RECURSION_LIMIT {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E1169: Expression too recursive: %s".as_ptr().cast(), *arg);
-            return 0;
+        if sandbox {
+            reovim_base::editor_globals::adjust_sandbox(1);
         }
-        super::retired::hosts::reovim_parser_recurse += 1;
-        let mut result = match **arg {
-            b'0'..=b'9' => {
-                let mut r = eval_number(e, arg, ret, evaluate, want_string);
-                if r == 1 && evaluate && end > start {
-                    r = eval7_leader(e, ret, true, start, &mut end);
-                }
-                r
-            }
-            b'"' => eval_string(e, arg, ret, evaluate, false),
-            b'\'' => eval_lit_string(e, arg, ret, evaluate, false),
-            b'[' => eval_list(e, arg, ret, context),
-            b'#' => eval_lit_dict(e, arg, ret, context),
-            b'{' => {
-                let r = userfunc::reovim_user_get_lambda_tv(gc::user_host(), arg, ret, context);
-                if r == 2 {
-                    eval_dict(e, arg, ret, context, false)
-                } else {
-                    r
-                }
-            }
-            b'&' => eval_option(e, arg.cast(), ret, evaluate),
-            b'$' => {
-                if matches!(*(*arg).add(1), b'"' | b'\'') {
-                    eval_interp_string(e, arg, ret, evaluate)
-                } else {
-                    eval_env_var(e, arg, ret, i32::from(evaluate))
-                }
-            }
-            b'@' => {
-                *arg = (*arg).add(1);
-                if evaluate {
-                    (*ret).kind = STRING;
-                    (*ret).data.string = crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(i32::from(**arg as i8), 2).cast();
-                }
-                if **arg != 0 {
-                    *arg = (*arg).add(1);
-                }
-                1
-            }
-            b'(' => {
-                *arg = whitespace((*arg).add(1));
-                let mut r = eval1(e, arg, ret, context);
-                if **arg == b')' {
-                    *arg = (*arg).add(1);
-                } else if r == 1 {
-                    (crate::value::typval_retired::reovim_value_message)(c"E110: Missing ')'".as_ptr().cast());
-                    clear_value(e.values(), ret);
-                    r = 0;
-                }
-                r
-            }
-            _ => 2,
+        Self {
+            sandbox,
+            emsg_off,
+            _script: script.map(|script| reovim_base::editor_globals::CURRENT_SCRIPT.enter(script)),
+            _lock: reovim_base::live_state::TextLock::enter(),
+        }
+    }
+}
+
+impl Drop for EvalLockGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.emsg_off {
+            reovim_base::editor_globals::add_emsg_off(-1);
+        }
+        if self.sandbox {
+            reovim_base::editor_globals::adjust_sandbox(-1);
+        }
+    }
+}
+
+/// Pure Safe Rust decoder for single-letter Vimscript double-quoted string escapes.
+#[inline]
+pub fn decode_simple_escape(ch: u8) -> Option<u8> {
+    match ch {
+        b'b' => Some(8),
+        b'e' => Some(27),
+        b'f' => Some(12),
+        b'n' => Some(10),
+        b'r' => Some(13),
+        b't' => Some(9),
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust hex escape parser for `\x`/`\X` (2), `\u` (4), and `\U` (8) digits.
+/// Returns `Some((value, digits_consumed))` if at least one hex digit is present.
+#[inline]
+pub fn parse_hex_escape(bytes: &[u8], max_digits: usize) -> Option<(u32, usize)> {
+    let mut val = 0u32;
+    let mut used = 0usize;
+    for &b in bytes.iter().take(max_digits) {
+        let digit = match b {
+            b'0'..=b'9' => u32::from(b - b'0'),
+            b'a'..=b'f' => u32::from(b - b'a' + 10),
+            b'A'..=b'F' => u32::from(b - b'A' + 10),
+            _ => break,
         };
-        if result == 2 {
-            let mut name = *arg;
-            let mut alias = ptr::null_mut();
-            let len = get_name_len(e, arg.cast(), &mut alias, evaluate, true);
-            if !alias.is_null() {
-                name = alias;
+        val = val.wrapping_shl(4).wrapping_add(digit);
+        used += 1;
+    }
+    (used > 0).then_some((val, used))
+}
+
+/// Pure Safe Rust octal escape parser (`\0`..`\7`, up to 3 digits).
+/// `bytes` must start at the first octal digit.
+#[inline]
+pub fn parse_octal_escape(bytes: &[u8]) -> (u8, usize) {
+    let mut val = 0u8;
+    let mut used = 0usize;
+    for &b in bytes.iter().take(3) {
+        if !(b'0'..=b'7').contains(&b) {
+            break;
+        }
+        val = val.wrapping_shl(3).wrapping_add(b - b'0');
+        used += 1;
+    }
+    (val, used)
+}
+
+/// Pure Safe Rust byte-slice index resolver for Vimscript `str[n1]` and `str[n1:n2]`.
+#[inline]
+pub fn resolve_byte_slice_range(
+    len: usize,
+    range: bool,
+    mut n1: i64,
+    mut n2: i64,
+) -> Option<core::ops::Range<usize>> {
+    let len_i64 = len as i64;
+    if range {
+        if n1 < 0 {
+            n1 = (len_i64 + n1).max(0);
+        }
+        if n2 < 0 {
+            n2 += len_i64;
+        } else if n2 >= len_i64 {
+            n2 = len_i64 - 1;
+        }
+        if n1 >= len_i64 || n2 < 0 || n1 > n2 {
+            None
+        } else {
+            Some(n1 as usize..(n2 as usize + 1))
+        }
+    } else if n1 < 0 || n1 >= len_i64 {
+        None
+    } else {
+        Some(n1 as usize..(n1 as usize + 1))
+    }
+}
+
+/// Pure Safe Rust check for arithmetic `:let` operators disallowed on strings/env/registers.
+#[inline]
+pub fn is_invalid_string_let_op(op: u8) -> bool {
+    matches!(op, b'+' | b'-' | b'*' | b'/' | b'%')
+}
+
+/// Pure Safe Rust NUL-terminated concatenation of two byte slices.
+#[inline]
+pub fn concat_cstr_bytes(prefix: &[u8], suffix: &[u8]) -> Vec<u8> {
+    let mut owned = Vec::with_capacity(prefix.len() + suffix.len() + 1);
+    owned.extend_from_slice(prefix);
+    owned.extend_from_slice(suffix);
+    owned.push(0);
+    owned
+}
+
+/// Pure Safe Rust register name resolution for `:let @x` (`@@` maps to `"`).
+#[inline]
+pub fn resolve_register_code(ch: u8) -> i32 {
+    if ch == b'@' {
+        i32::from(b'"')
+    } else {
+        i32::from(ch as i8)
+    }
+}
+
+/// Pure Safe Rust normalization for `v:register` (0 or space maps to `"`).
+#[inline]
+pub fn normalize_reg_var_byte(register: i32) -> u8 {
+    if register == 0 || register == i32::from(b' ') {
+        b'"'
+    } else {
+        register as u8
+    }
+}
+
+/// Pure Safe Rust scanner skipping unary `!`, `-`, `+` prefix operators and trailing
+/// horizontal ASCII whitespace (`' '` / `'\t'`) in an expression slice.
+#[inline]
+fn skip_unary_leader_prefix(bytes: &[u8]) -> usize {
+    let mut pos = 0usize;
+    while matches!(bytes.get(pos), Some(b'!' | b'-' | b'+')) {
+        pos += 1 + skip_ascii_horiz_ws(&bytes[pos + 1..]);
+    }
+    pos
+}
+
+/// One operand with its leading `!`/`-`/`+` and trailing subscripts, calls and method calls.
+pub(super) fn eval7(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    want_string: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    *ret = empty_value();
+    let start = *cursor;
+    cursor.advance(skip_unary_leader_prefix(cursor.bytes()));
+    let mut leaders = cursor.since(start);
+    let Some(_recurse) = ParserRecurseGuard::enter() else {
+        safe_tv::emit_string_error(c"E1169: Expression too recursive: %s", cursor.rest());
+        return false;
+    };
+    let literal = match cursor.peek() {
+        b'0'..=b'9' => Some(
+            eval_number(cursor, ret, evaluate, want_string)
+                && (!evaluate || leaders.is_empty() || eval7_leader(ret, true, &mut leaders)),
+        ),
+        b'"' => Some(eval_string(cursor, ret, evaluate)),
+        b'\'' => Some(eval_lit_string(cursor, ret, evaluate)),
+        b'[' => Some(eval_list(e, cursor, ret, context.as_deref_mut())),
+        b'#' if cursor.peek_at(1) == b'{' => {
+            cursor.advance(1);
+            eval_dict(e, cursor, ret, context.as_deref_mut(), true)
+        }
+        b'{' => userfunc::get_lambda_tv(cursor, ret, evaluate)
+            .or_else(|| eval_dict(e, cursor, ret, context.as_deref_mut(), false)),
+        b'&' => Some(eval_option(cursor, Some(&mut *ret), evaluate)),
+        b'$' if matches!(cursor.peek_at(1), b'"' | b'\'') => {
+            eval_interp_string(e, cursor, ret, evaluate);
+            Some(true)
+        }
+        b'$' => Some(eval_env_var(cursor, ret, evaluate)),
+        b'@' => {
+            cursor.advance(1);
+            if evaluate {
+                ValueMut::from_value(ret).set_owned_string(register_contents(cursor.peek()));
             }
-            result = if len <= 0 {
-                0
+            cursor.advance(1);
+            Some(true)
+        }
+        b'(' => {
+            cursor.advance_white(1);
+            let parsed = eval1(e, cursor, ret, context.as_deref_mut());
+            let closed = cursor.peek() == b')';
+            if closed {
+                cursor.advance(1);
+            } else if parsed {
+                safe_tv::emit_error(c"E110: Missing ')'");
+                safe_tv::clear_val(ret);
+            }
+            Some(parsed && closed)
+        }
+        _ => None,
+    };
+    let parsed =
+        literal.unwrap_or_else(|| eval_name(e, cursor, ret, context.as_deref_mut(), evaluate));
+    cursor.skip_white();
+    parsed
+        && handle_subscript(e, cursor, ret, context, true)
+        && (!evaluate || leaders.is_empty() || eval7_leader(ret, false, &mut leaders))
+}
+/// The contents of a register as an owned string, null when it is empty.
+fn register_contents(name: u8) -> Option<reovim_base::heap_text::HeapText> {
+    match crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(i32::from(name as i8), 2) {
+        crate::upcalls_l5_input::RegisterContents::Text(text) => text,
+        crate::upcalls_l5_input::RegisterContents::List(_) => None,
+    }
+}
+/// The `v:lua` value, whose only use is a call of `v:lua.name()`.
+fn lua_callable() -> Value {
+    super::vars::lua_partial().map_or_else(empty_value, Value::from)
+}
+pub(super) fn is_lua_callable(value: &Value) -> bool {
+    value.as_partial().is_some_and(super::vars::is_lua_partial)
+}
+/// A variable, or a call of a function by name.
+fn eval_name(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+    evaluate: bool,
+) -> bool {
+    let Ok(name) = read_name(e, cursor, evaluate, true) else {
+        return false;
+    };
+    let (text, len) = (name.text(), name.len());
+    if cursor.peek_after_white() == b'(' {
+        cursor.skip_white();
+        return eval_func(e, cursor, context, (text, len), ret, None);
+    }
+    if evaluate {
+        let Some(value) = read_or_report(name.bytes()) else {
+            return false;
+        };
+        *ret = value;
+        return true;
+    }
+    note_local_use(text, len);
+    if text.to_bytes().starts_with(b"v:lua.") {
+        *ret = lua_callable();
+    }
+    true
+}
+/// A copy of the value of the variable `name`, or `None` after the message that there is none. The script
+/// that a name with a `#` belongs to is sourced.
+#[inline]
+pub(super) fn read_or_report(name: &[u8]) -> Option<Value> {
+    let value = scope::variable_value(name, true);
+    if value.is_none() {
+        crate::value::refusal::report(c"E121: Undefined variable: %.*s", name);
+    }
+    value.map(Value::known)
+}
+/// Copies the value of the variable `name` to `ret`; false when there is none.
+pub(super) fn read_variable(name: &[u8], ret: &mut Value, autoload: bool) -> bool {
+    let value = scope::variable_value(name, autoload);
+    value.map(|value| *ret = value.known()).is_some()
+}
+/// Tells the lambda being parsed, if any, that its body names this variable or function.
+fn note_local_use(text: LineText<'_>, len: usize) {
+    vars::note_local_use(text, len);
+}
+/// Calls the function `name` with the arguments at the cursor; `base` is a method's receiver.
+fn eval_func(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    context: Option<&mut EvalArg>,
+    (text, len): (LineText<'_>, usize),
+    ret: &mut Value,
+    base: Option<&mut Value>,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    if !evaluate {
+        note_local_use(text, len);
+    }
+    let bytes = &text.to_bytes_with_nul()[..len];
+    let called = deref_func_name(bytes, !evaluate);
+    // A copy: the arguments can free the variable that holds the name.
+    let name = called
+        .name
+        .unwrap_or_else(|| CString::new(bytes).unwrap_or_default());
+    let mut call = FuncExec {
+        evaluate,
+        partial: called.partial,
+        base,
+        found_var: called.found,
+        ..FuncExec::at_line(eval_host::cursor_line())
+    };
+    let name = name.to_bytes();
+    let called = get_func_tv(e, (name, name.len()), ret, cursor, context, &mut call);
+    if !evaluate && ret.kind() == UNKNOWN && cursor.peek() == b'(' {
+        // What follows is parsed as another call. The value owns its name, so there is none.
+        ret.put(crate::value::Value::empty(crate::value::FUNC));
+    }
+    if evaluate && safe_tv::is_aborting() {
+        if called {
+            safe_tv::clear_val(ret);
+        }
+        return false;
+    }
+    called
+}
+/// `->{lambda}(args)`.
+fn eval_lambda(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    cursor.advance(2);
+    let mut base = core::mem::replace(ret, empty_value());
+    let called = if userfunc::get_lambda_tv(cursor, ret, evaluate) != Some(true) {
+        false
+    } else if cursor.peek() == b'(' {
+        let site = CallSite {
+            selfdict: None,
+            base: Some(&mut base),
+            lua_name: None,
+        };
+        call_func_rettv(e, cursor, context, ret, site)
+    } else {
+        if verbose {
+            if cursor.peek_after_white() == b'(' {
+                safe_tv::emit_error(c"E274: No white space allowed before parenthesis");
             } else {
-                let flags = if context.is_null() {
-                    0
-                } else {
-                    (*context).flags
-                };
-                if *whitespace(*arg) == b'(' {
-                    *arg = whitespace(*arg);
-                    eval_func(e, arg, context, name, len, ret, flags, ptr::null_mut())
-                } else if evaluate {
-                    eval_variable(e, name, len, ret, ptr::null_mut(), true, false)
-                } else {
-                    vars::reovim_vars_check(name, len as usize, lifecycle::var_runtime_host());
-                    if (*ret).kind == UNKNOWN {
-                        let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-                        let mut partial = ptr::null_mut();
-                        if bytes.starts_with(b"v:lua.") {
-                            partial = e.lua_partial();
-                        }
-                        if !partial.is_null() {
-                            (*ret).kind = PARTIAL;
-                            (*ret).data.pointer = partial.cast();
-                            (*partial).refs += 1;
-                        }
-                    }
-                    1
-                }
-            };
-            crate::allocation::xfree(alias.cast());
-        }
-        *arg = whitespace(*arg);
-        if result == 1 {
-            result = handle_subscript(e, arg.cast(), ret, context, true);
-        }
-        if result == 1 && evaluate && end > start {
-            result = eval7_leader(e, ret, false, start, &mut end);
-        }
-        super::retired::hosts::reovim_parser_recurse -= 1;
-        result
-    }
-});
-parser!(eval_func, (e, arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, len: i32, ret: *mut Value, flags: i32, base: *mut Value) -> i32, {
-    unsafe {
-        let evaluate = flags & 1 != 0;
-        if !evaluate {
-            vars::reovim_vars_check(name, len as usize, lifecycle::var_runtime_host());
-        }
-        let mut len = len;
-        let mut partial = ptr::null_mut();
-        let mut found = false;
-        let name = deref_func_name(e, name, &mut len, &mut partial, !evaluate, &mut found);
-        let owned = duplicate(e.values(), name, len as usize);
-        let line = e.cursor_line();
-        let mut call = FuncExec {
-            firstline: line,
-            lastline: line,
-            evaluate,
-            partial,
-            basetv: base,
-            found_var: found,
-            ..FuncExec::evaluated()
-        };
-        let mut result = get_func_tv(e, owned, len, ret, arg, context, &mut call);
-        crate::allocation::xfree(owned.cast());
-        if (*ret).kind == UNKNOWN && !evaluate && **arg == b'(' {
-            (*ret).data.string = e.values().empty().cast_mut();
-            (*ret).kind = FUNC;
-        }
-        if evaluate && crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
-            if result == 1 {
-                clear_value(e.values(), ret);
+                safe_tv::emit_string_error(c"E107: Missing parentheses: %s", c"lambda");
             }
-            result = 0;
         }
-        result
+        safe_tv::clear_val(ret);
+        false
+    };
+    if evaluate {
+        safe_tv::clear_val(&mut base);
     }
-});
-parser!(eval_lambda, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
-    unsafe {
-        let evaluate = evaluating(context);
-        *arg = (*arg).add(2);
-        let mut base = ptr::read(ret);
-        (*ret).kind = UNKNOWN;
-        let mut result = userfunc::reovim_user_get_lambda_tv(gc::user_host(), arg, ret, context);
-        if result != 1 {
-            return 0;
-        } else if **arg != b'(' {
-            if verbose {
-                if *whitespace(*arg) == b'(' {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        c"E274: No white space allowed before parenthesis"
-                            .as_ptr()
-                            .cast(),
-                    );
-                } else {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E107: Missing parentheses: %s".as_ptr().cast(),
-                        c"lambda".as_ptr().cast(),
-                    );
-                }
-            }
-            clear_value(e.values(), ret);
-            result = 0;
-        } else {
-            result = call_func_rettv(
-                e,
-                arg,
-                context,
-                ret,
-                evaluate,
-                ptr::null_mut(),
-                &mut base,
-                ptr::null(),
-            );
-        }
-        if evaluate {
-            clear_value(e.values(), &mut base);
-        }
-        result
+    called
+}
+/// Pure Safe Rust cluster length over a slice `bytes` (clamped to `1..=bytes.len()`, `0` if empty).
+#[inline]
+fn cluster_len_slice_bytes(bytes: &[u8], arabic: bool) -> usize {
+    reovim_base::grapheme::cluster_len(bytes, arabic).max(usize::from(!bytes.is_empty()))
+}
+
+/// Pure Safe Rust horizontal ASCII whitespace (`' '` or `'\t'`) prefix length.
+#[inline]
+fn skip_ascii_horiz_ws(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len())
+}
+
+fn has_non_ws_tail(bytes: &[u8]) -> bool {
+    skip_ascii_horiz_ws(bytes) < bytes.len()
+}
+
+/// Pure Safe Rust decoder for backslash escapes inside double-quoted Vimscript strings
+/// (`\b`, `\e`, `\f`, `\n`, `\r`, `\t`, `\xHH`, `\XHH`, `\uHHHH`, `\UHHHHHHHH`, and octal `\0`..`\7`).
+/// `rest` starts immediately after `\`. Returns `Some(consumed)` when handled without `\<special>`
+/// or literal cluster fallback (`Some(0)` preserves the original behavior when no hex digits follow).
+fn decode_string_backslash_escape(rest: &[u8], out: &mut Vec<u8>) -> Option<usize> {
+    let Some(&esc) = rest.first() else {
+        return Some(0);
+    };
+    if let Some(decoded) = decode_simple_escape(esc) {
+        out.push(decoded);
+        return Some(1);
     }
-});
-parser!(eval_lit_dict, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    unsafe {
-        if *(*arg).add(1) == b'{' {
-            *arg = (*arg).add(1);
-            eval_dict(e, arg, ret, context, true)
-        } else {
+    if matches!(esc, b'X' | b'x' | b'u' | b'U') {
+        let is_hex = matches!(esc, b'x' | b'X');
+        let max_digits = if is_hex {
             2
-        }
-    }
-});
-parser!(eval_string, (e, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, interpolate: bool) -> i32, {
-    unsafe {
-        let source = *arg;
-        let source_end = source.add(garray::string_len(source));
-        let off = usize::from(!interpolate);
-        let mut extra = u32::from(interpolate);
-        let mut p = source.add(off);
-        while *p != 0 && *p != b'"' {
-            if *p == b'\\' && *p.add(1) != 0 {
-                p = p.add(1);
-                if *p == b'<' {
-                    let mut modifiers = 0;
-                    let flags = 5 | if *p.add(1) != b'*' { 8 } else { 0 };
-                    extra = extra.wrapping_add(5);
-                    let mut cursor = p.cast_const();
-                    if crate::keycodes::reovim_find_special_key(
-                        &mut cursor,
-                        source_end.offset_from(p) as usize,
-                        &mut modifiers,
-                        flags,
-                        ptr::null_mut(),
-                        (*lifecycle::message_host()).keys(),
-                    ) != 0
-                    {
-                        p = cursor.cast_mut().sub(1);
-                    }
-                }
-            } else if interpolate && matches!(*p, b'{' | b'}') {
-                if *p == b'{' && *p.add(1) != b'{' {
-                    break;
-                }
-                let prior = *p;
-                p = p.add(1);
-                if prior == b'}' && *p != b'}' {
-                    (crate::value::typval_retired::reovim_value_string_error)(e.stray_curly(), source);
-                    return 0;
-                }
-                extra = extra.wrapping_sub(1);
-            }
-            p = p.add(cluster(&e.expression, p));
-        }
-        if *p != b'"' && !(interpolate && *p == b'{') {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E114: Missing quote: %s".as_ptr().cast(), source);
-            return 0;
-        }
-        if !evaluate {
-            *arg = p.add(off);
-            return 1;
-        }
-        (*ret).kind = STRING;
-        let capacity = (p.offset_from(source) as u32).wrapping_add(extra) as i32;
-        let out = crate::allocation::xmalloc(capacity as usize).cast::<u8>();
-        (*ret).data.string = out;
-        let mut d = out;
-        p = source.add(off);
-        while *p != 0 && *p != b'"' {
-            if *p == b'\\' {
-                p = p.add(1);
-                match *p {
-                    b'b' | b'e' | b'f' | b'n' | b'r' | b't' => {
-                        *d = match *p {
-                            b'b' => 8,
-                            b'e' => 27,
-                            b'f' => 12,
-                            b'n' => 10,
-                            b'r' => 13,
-                            _ => 9,
-                        };
-                        d = d.add(1);
-                        p = p.add(1);
-                    }
-                    b'X' | b'x' | b'u' | b'U' => {
-                        if (*p.add(1)).is_ascii_hexdigit() {
-                            let hex = matches!(*p, b'x' | b'X');
-                            let mut count = if hex {
-                                2
-                            } else if *p == b'u' {
-                                4
-                            } else {
-                                8
-                            };
-                            let mut n = 0i32;
-                            while count > 0 && (*p.add(1)).is_ascii_hexdigit() {
-                                p = p.add(1);
-                                n = n
-                                    .wrapping_shl(4)
-                                    .wrapping_add(crate::text::reovim_text_hex(i32::from(*p)));
-                                count -= 1;
-                            }
-                            p = p.add(1);
-                            if hex {
-                                *d = n as u8;
-                                d = d.add(1);
-                            } else {
-                                d = d.add(crate::unicode::reovim_utf_char2bytes(n, d) as usize);
-                            }
-                        }
-                    }
-                    b'0'..=b'7' => {
-                        let mut n = *p - b'0';
-                        p = p.add(1);
-                        for _ in 0..2 {
-                            if !(b'0'..=b'7').contains(&*p) {
-                                break;
-                            }
-                            n = n.wrapping_shl(3).wrapping_add(*p - b'0');
-                            p = p.add(1);
-                        }
-                        *d = n;
-                        d = d.add(1);
-                    }
-                    b'<' => {
-                        let flags = 5 | if *p.add(1) != b'*' { 8 } else { 0 };
-                        let mut cursor = p.cast_const();
-                        let n = crate::keycodes::reovim_trans_special(
-                            &mut cursor,
-                            source_end.offset_from(p) as usize,
-                            d,
-                            flags,
-                            false,
-                            ptr::null_mut(),
-                            (*lifecycle::message_host()).keys(),
-                        );
-                        p = cursor.cast_mut();
-                        if n != 0 {
-                            d = d.add(n as usize);
-                            if d >= out.add(capacity as usize) {
-                                crate::value::expression::evaluator::retired::hosts::internal_error(
-                                    c"eval_string() used more space than allocated"
-                                        .as_ptr()
-                                        .cast(),
-                                );
-                            }
-                        } else {
-                            let n = cluster(&e.expression, p);
-                            ptr::copy_nonoverlapping(p, d, n);
-                            p = p.add(n);
-                            d = d.add(n);
-                        }
-                    }
-                    _ => {
-                        let n = cluster(&e.expression, p);
-                        ptr::copy_nonoverlapping(p, d, n);
-                        p = p.add(n);
-                        d = d.add(n);
-                    }
-                }
-            } else {
-                if interpolate && matches!(*p, b'{' | b'}') {
-                    if *p == b'{' && *p.add(1) != b'{' {
-                        break;
-                    }
-                    p = p.add(1);
-                }
-                let n = cluster(&e.expression, p);
-                ptr::copy_nonoverlapping(p, d, n);
-                p = p.add(n);
-                d = d.add(n);
-            }
-        }
-        *d = 0;
-        if *p == b'"' && !interpolate {
-            p = p.add(1);
-        }
-        *arg = p;
-        1
-    }
-});
-parser!(find_option_var_end, (e, arg: *mut *const u8, index: *mut i32, flags: *mut i32) -> *const u8, {
-    unsafe {
-        let _ = e;
-        let mut p = (*arg).add(1);
-        *flags = 0;
-        if matches!(*p, b'g' | b'l') && *p.add(1) == b':' {
-            *flags = if *p == b'g' { 1 } else { 2 };
-            p = p.add(2);
-        }
-        let end = crate::options::reovim_find_option_end(p, index, lifecycle::option_host());
-        if !end.is_null() {
-            *arg = p;
-        }
-        end
-    }
-});
-parser!(eval_option, (e, arg: *mut *const u8, ret: *mut Value, evaluate: bool) -> i32, {
-    unsafe {
-        let working = **arg == b'+';
-        let mut index = 0;
-        let mut flags = 0;
-        let end = find_option_var_end(e, arg, &mut index, &mut flags).cast_mut();
-        if end.is_null() {
-            if !ret.is_null() {
-                (crate::value::typval_retired::reovim_value_string_error)(c"E112: Option name missing: %s".as_ptr().cast(), *arg);
-            }
-            return 0;
-        }
-        if !evaluate {
-            *arg = end;
-            return 1;
-        }
-        let saved = *end;
-        *end = 0;
-        let tty = crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(*arg);
-        let mut result = 1;
-        if index == INVALID_OPTION && !tty {
-            if !ret.is_null() {
-                (crate::value::typval_retired::reovim_value_string_error)(c"E113: Unknown option: %s".as_ptr().cast(), *arg);
-            }
-            result = 0;
-        } else if !ret.is_null() {
-            let value = if tty {
-                core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                    crate::options::reovim_get_tty_option(*arg, lifecycle::option_host()),
-                )
-            } else {
-                core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                    crate::options::reovim_get_option_value(index, flags, lifecycle::option_host()),
-                )
-            };
-            debug_assert!(value.kind != -1);
-            ptr::write(ret, optval_as_tv(e, value, true));
-        } else if working && !tty && super::retired::hosts::is_option_hidden(index) {
-            result = 0;
-        }
-        *end = saved;
-        *arg = end;
-        result
-    }
-});
-parser!(eval_index, (e, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
-    unsafe {
-        let evaluate = evaluating(context);
-        if check_can_index(e, ret, evaluate, verbose) == 0 {
-            return 0;
-        }
-        let mut first: Value = core::mem::zeroed();
-        let mut second: Value = core::mem::zeroed();
-        let mut empty1 = false;
-        let mut empty2 = false;
-        let mut range = false;
-        let mut key = ptr::null();
-        let mut keylen = -1;
-        if **arg == b'.' {
-            key = (*arg).add(1);
-            keylen = 0;
-            while eval_isdictc(&e.expression, i32::from(*key.offset(keylen) as i8)) {
-                keylen += 1;
-            }
-            if keylen == 0 {
-                return 0;
-            }
-            *arg = whitespace(key.offset(keylen).cast_mut());
+        } else if esc == b'u' {
+            4
         } else {
-            *arg = whitespace((*arg).add(1));
-            if **arg == b':' {
-                empty1 = true;
-            } else if eval1(e, arg, &mut first, context) == 0 {
-                return 0;
-            } else if evaluate && !tv_check_str(&e.expression, &first) {
-                clear_value(e.values(), &mut first);
-                return 0;
-            }
-            if **arg == b':' {
-                range = true;
-                *arg = whitespace((*arg).add(1));
-                if **arg == b']' {
-                    empty2 = true;
-                } else if eval1(e, arg, &mut second, context) == 0 {
-                    if !empty1 {
-                        clear_value(e.values(), &mut first);
-                    }
-                    return 0;
-                } else if evaluate && !tv_check_str(&e.expression, &second) {
-                    if !empty1 {
-                        clear_value(e.values(), &mut first);
-                    }
-                    clear_value(e.values(), &mut second);
-                    return 0;
-                }
-            }
-            if **arg != b']' {
-                if verbose {
-                    (crate::value::typval_retired::reovim_value_message)(c"E111: Missing ']'".as_ptr().cast());
-                }
-                clear_value(e.values(), &mut first);
-                if range {
-                    clear_value(e.values(), &mut second);
-                }
-                return 0;
-            }
-            *arg = whitespace((*arg).add(1));
-        }
-        if evaluate {
-            let result = eval_index_inner(
-                e,
-                ret,
-                range,
-                if empty1 { ptr::null_mut() } else { &mut first },
-                if empty2 { ptr::null_mut() } else { &mut second },
-                false,
-                key,
-                keylen,
-                verbose,
-            );
-            if !empty1 {
-                clear_value(e.values(), &mut first);
-            }
-            if range {
-                clear_value(e.values(), &mut second);
-            }
-            result
-        } else {
-            1
-        }
-    }
-});
-parser!(eval_index_inner, (e, ret: *mut Value, range: bool, first: *mut Value, second: *mut Value, exclusive: bool, key: *const u8, keylen: isize, verbose: bool) -> i32, {
-    unsafe {
-        let mut key = key;
-        let mut n1 = if !first.is_null() && (*ret).kind != DICT {
-            value_number(e.values(), first, ptr::null_mut())
-        } else {
-            0
+            8
         };
-        let mut n2 = 0;
-        if range {
-            if (*ret).kind == DICT {
-                if verbose {
-                    (crate::value::typval_retired::reovim_value_message)(c"E719: Cannot slice a Dictionary".as_ptr().cast());
-                }
-                return 0;
-            }
-            n2 = if second.is_null() {
-                i64::MAX
+        if let Some((val, used)) = parse_hex_escape(&rest[1..], max_digits) {
+            if is_hex {
+                out.push(val as u8);
             } else {
-                value_number(e.values(), second, ptr::null_mut())
-            };
+                let mut utf_buf = [0u8; 7];
+                out.extend_from_slice(safe_tv::encode_utf_char(val as i32, &mut utf_buf));
+            }
+            return Some(1 + used);
         }
-        match (*ret).kind {
-            NUMBER | STRING => {
-                let mut buf = [0u8; 65];
-                let s = string_value(e, ret, &mut buf);
-                let len = garray::string_len(s) as i32;
-                let out = if exclusive {
-                    if range {
-                        string_slice(&e.expression, s, n1, n2, true)
-                    } else {
-                        char_from_string(&e.expression, s, n1)
-                    }
-                } else if range {
-                    if n1 < 0 {
-                        n1 = (i64::from(len) + n1).max(0);
-                    }
-                    if n2 < 0 {
-                        n2 += i64::from(len);
-                    } else if n2 >= i64::from(len) {
-                        n2 = i64::from(len);
-                    }
-                    if n1 >= i64::from(len) || n2 < 0 || n1 > n2 {
-                        ptr::null_mut()
-                    } else {
-                        duplicate(
-                            e.values(),
-                            s.add(n1 as usize),
-                            n2 as usize - n1 as usize + 1,
-                        )
-                    }
-                } else if n1 >= i64::from(len) || n1 < 0 {
-                    ptr::null_mut()
-                } else {
-                    duplicate(e.values(), s.add(n1 as usize), 1)
-                };
-                clear_value(e.values(), ret);
-                (*ret).kind = STRING;
-                (*ret).data.string = out;
+        return Some(0);
+    }
+    if (b'0'..=b'7').contains(&esc) {
+        let (val, used) = parse_octal_escape(rest);
+        out.push(val);
+        return Some(used);
+    }
+    None
+}
+
+/// Pure Safe Rust flag builder for `\<special>` keycode scanning (`FKEY_CODE | ...`).
+#[inline]
+fn special_key_scan_flags(rest_after_lt: &[u8]) -> i32 {
+    5 | if rest_after_lt.first() != Some(&b'*') {
+        8
+    } else {
+        0
+    }
+}
+
+/// Pure Safe Rust terminator check for Vimscript double-quoted or interpolated strings.
+#[inline]
+fn is_valid_string_terminator(bytes: &[u8], idx: usize, interpolate: bool) -> bool {
+    bytes.get(idx) == Some(&b'"') || (interpolate && bytes.get(idx) == Some(&b'{'))
+}
+
+/// Length of the `<Key>` at the start of `bytes` (`<` included), `None` when it is no special key.
+fn special_key_len(bytes: &[u8]) -> Option<usize> {
+    crate::keycodes::special_key_slice(bytes, special_key_scan_flags(&bytes[1..]))
+}
+
+/// Appends the key code of the `<Key>` at the start of `bytes`; returns its length in the source.
+fn push_special_key(bytes: &[u8], out: &mut Vec<u8>) -> Option<usize> {
+    let mut code = [0u8; 32];
+    let flags = special_key_scan_flags(&bytes[1..]);
+    let (used, len) = crate::keycodes::trans_special_slice(bytes, flags, false, &mut code)?;
+    out.extend_from_slice(&code[..len]);
+    Some(used)
+}
+
+/// `"text"`.
+fn eval_string(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> bool {
+    let text = read_string(cursor, evaluate, false);
+    if evaluate && let Some(text) = &text {
+        safe_tv::set_string_bytes(ret, text);
+    }
+    text.is_some()
+}
+
+/// Moves over `"text"`, or with `interpolate` over the part of `$"text{expr}"` up to the next `{`
+/// or the end. The text it stands for is only complete with `evaluate`.
+pub(super) fn read_string<'a>(
+    cursor: &mut Cursor<'a>,
+    evaluate: bool,
+    interpolate: bool,
+) -> Option<Cow<'a, [u8]>> {
+    let source = cursor.bytes();
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let off = usize::from(!interpolate);
+    let mut idx = off;
+    // Whether the text is what stands in the source.
+    let mut plain = true;
+    while idx < source.len() && source[idx] != b'"' {
+        let b = source[idx];
+        if b == b'\\' && idx + 1 < source.len() {
+            plain = false;
+            idx += 1;
+            if source[idx] == b'<'
+                && let Some(len) = special_key_len(&source[idx..])
+            {
+                idx += len.saturating_sub(1);
             }
-            BLOB => {
-                blob_slice_index(e.values(), (*ret).data.blob, range, n1, n2, exclusive, ret);
+        } else if interpolate && matches!(b, b'{' | b'}') {
+            if b == b'{' && source.get(idx + 1) != Some(&b'{') {
+                break;
             }
-            LIST => {
-                if first.is_null() {
-                    n1 = 0;
+            plain = false;
+            idx += 1;
+            if b == b'}' && source.get(idx) != Some(&b'}') {
+                safe_tv::emit_string_error(STRAY_CURLY, cursor.rest());
+                return None;
+            }
+        }
+        idx += cluster_len_slice_bytes(&source[idx..], arabic);
+    }
+    if !is_valid_string_terminator(source, idx, interpolate) {
+        safe_tv::emit_string_error(c"E114: Missing quote: %s", cursor.rest());
+        return None;
+    }
+    if plain || !evaluate {
+        cursor.advance(idx + off);
+        return Some(Cow::Borrowed(&source[off..idx]));
+    }
+    let mut out = Vec::with_capacity(idx - off);
+    let mut pos = off;
+    while pos < source.len() && source[pos] != b'"' {
+        match source[pos] {
+            b'\\' => {
+                pos += 1;
+                if let Some(consumed) = decode_string_backslash_escape(&source[pos..], &mut out) {
+                    pos += consumed;
+                    continue;
                 }
-                if second.is_null() {
-                    n2 = i64::MAX;
-                }
-                if list_slice_index(
-                    e.values(),
-                    (*ret).data.list,
-                    range,
-                    n1,
-                    n2,
-                    exclusive,
-                    ret,
-                    verbose,
-                ) == 0
+                if source[pos] == b'<'
+                    && let Some(consumed) = push_special_key(&source[pos..], &mut out)
                 {
-                    return 0;
+                    pos += consumed;
+                    continue;
                 }
             }
-            DICT => {
-                let mut buf = [0u8; 65];
-                if key.is_null() {
-                    key = value_string(e.values(), first, buf.as_mut_ptr());
-                    if key.is_null() {
-                        return 0;
-                    }
-                }
-                let item = dict_find(e.values(), (*ret).data.dict, key, keylen);
-                if item.is_null() && verbose {
-                    dict_key_error(e, keylen, key);
-                }
-                if item.is_null() || is_lua_partial(e, ptr::addr_of!((*item).value)) {
-                    return 0;
-                }
-                let mut tmp = core::mem::MaybeUninit::uninit();
-                value_copy(e.values(), ptr::addr_of!((*item).value), tmp.as_mut_ptr());
-                clear_value(e.values(), ret);
-                ptr::copy_nonoverlapping(tmp.as_ptr(), ret, 1);
-            }
+            b'{' if interpolate && source.get(pos + 1) != Some(&b'{') => break,
+            b'{' | b'}' if interpolate => pos += 1,
             _ => {}
         }
-        1
+        let step = cluster_len_slice_bytes(&source[pos..], arabic);
+        out.extend_from_slice(&source[pos..pos + step]);
+        pos += step;
     }
-});
-parser!(handle_subscript, (e, arg: *mut *const u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32, {
-    unsafe {
-        let evaluate = evaluating(context);
-        let mut result = 1;
-        let mut dict = ptr::null_mut();
-        let mut lua_name = ptr::null();
-        if is_lua_partial(e, ret) {
-            if !evaluate {
-                clear_value(e.values(), ret);
-            }
-            if **arg != b'.' {
-                clear_value(e.values(), ret);
-                result = 0;
-            } else {
-                *arg = (*arg).add(1);
-                lua_name = *arg;
-                let len = check_luafunc_name(e, *arg, true);
-                if len == 0 {
-                    clear_value(e.values(), ret);
-                    result = 0;
-                }
-                *arg = (*arg).add(len as usize);
-            }
-        }
-        while result == 1
-            && (((**arg == b'['
-                || (**arg == b'.' && (*ret).kind == DICT)
-                || (**arg == b'(' && (!evaluate || matches!((*ret).kind, FUNC | PARTIAL))))
-                && !matches!(*(*arg).sub(1), b' ' | b'\t'))
-                || (**arg == b'-' && *(*arg).add(1) == b'>'))
-        {
-            if **arg == b'(' {
-                result = call_func_rettv(
-                    e,
-                    arg.cast(),
-                    context,
-                    ret,
-                    evaluate,
-                    dict,
-                    ptr::null_mut(),
-                    lua_name,
-                );
-                if crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
-                    if result == 1 {
-                        clear_value(e.values(), ret);
-                    }
-                    result = 0;
-                }
-                dict_unref(e.values(), dict);
-                dict = ptr::null_mut();
-            } else if **arg == b'-' {
-                result = if *(*arg).add(2) == b'{' {
-                    eval_lambda(e, arg.cast(), ret, context, verbose)
-                } else {
-                    eval_method(e, arg.cast(), ret, context, verbose)
-                };
-            } else {
-                dict_unref(e.values(), dict);
-                dict = if (*ret).kind == DICT {
-                    (*ret).data.dict
-                } else {
-                    ptr::null_mut()
-                };
-                if !dict.is_null() {
-                    (*dict).refs += 1;
-                }
-                if eval_index(e, arg.cast(), ret, context, verbose) == 0 {
-                    clear_value(e.values(), ret);
-                    result = 0;
-                }
-            }
-        }
-        if !dict.is_null() && matches!((*ret).kind, FUNC | PARTIAL) {
-            set_selfdict(e, ret, dict);
-        }
-        dict_unref(e.values(), dict);
-        result
+    if source.get(pos) == Some(&b'"') && !interpolate {
+        pos += 1;
     }
-});
-parser!(set_selfdict, (e, ret: *mut Value, dict: *mut Dict) -> (), {
-    unsafe {
-        let _ = e;
-        if (*ret).kind == PARTIAL {
-            let partial = (*ret).data.pointer.cast::<Partial>();
-            if !(*partial).auto && !(*partial).dict.is_null() {
-                return;
-            }
-        }
-        userfunc::reovim_user_make_partial(gc::user_host(), dict, ret);
+    cursor.advance(pos);
+    Some(Cow::Owned(out))
+}
+/// Pure Safe Rust option scope prefix parser (`g:` -> `(2, 1)`, `l:` -> `(2, 2)`, else `(0, 0)`).
+#[inline]
+pub fn parse_option_scope_prefix(bytes: &[u8]) -> (usize, i32) {
+    match bytes {
+        [b'g', b':', ..] => (2, 1),
+        [b'l', b':', ..] => (2, 2),
+        _ => (0, 0),
     }
-});
-parser!(var_item_copy, (e, conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32, {
-    unsafe {
-        if super::retired::hosts::reovim_parser_copy_recurse >= 100 {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E698: Variable nested too deep for making a copy"
-                    .as_ptr()
-                    .cast(),
-            );
-            return 0;
+}
+
+/// An option in an expression: `&name`, `&g:name` or `&l:name` (also with `+` for exists()).
+pub(super) struct OptionName<'a> {
+    pub(super) name: &'a [u8],
+    /// Index in the option table, [`INVALID_OPTION`] when there is no such option.
+    pub(super) index: i32,
+    /// Which value is meant: `0` the effective one, else the global or the local one.
+    pub(super) scope: i32,
+}
+
+/// Reads the option at the cursor; `None` leaves the cursor in place when no name follows.
+pub(super) fn read_option_name<'a>(cursor: &mut Cursor<'a>) -> Option<OptionName<'a>> {
+    let mut end = *cursor;
+    end.advance(1);
+    let (skip, scope) = parse_option_scope_prefix(end.bytes());
+    end.advance(skip);
+    let start = end;
+    let (len, index) = crate::options::find_option_end(start.bytes())?;
+    end.advance(len);
+    *cursor = end;
+    Some(OptionName {
+        name: end.since(start),
+        index,
+        scope,
+    })
+}
+
+/// The value of an option, `ret` being `None` when only its existence matters.
+pub(super) fn eval_option(
+    cursor: &mut Cursor<'_>,
+    ret: Option<&mut Value>,
+    evaluate: bool,
+) -> bool {
+    let working = cursor.peek() == b'+';
+    let Some(OptionName { name, index, scope }) = read_option_name(cursor) else {
+        if ret.is_some() {
+            safe_tv::emit_string_error(c"E112: Option name missing: %s", cursor.rest());
         }
-        super::retired::hosts::reovim_parser_copy_recurse += 1;
-        let mut result = 1;
-        match (*source).kind {
-            NUMBER | FLOAT | FUNC | PARTIAL | BOOL | SPECIAL => {
-                value_copy(e.values(), source, target)
-            }
-            STRING => {
-                if conversion.is_null()
-                    || (*conversion.cast::<crate::value::mbyte::Conversion>()).kind == 0
-                    || (*source).data.string.is_null()
-                {
-                    value_copy(e.values(), source, target);
-                } else {
-                    (*target).kind = STRING;
-                    (*target).lock = 0;
-                    let mut s = crate::value::mbyte::reovim_string_convert_ext(conversion.cast(), (*source).data.string, ptr::null_mut(), ptr::null_mut(), lifecycle::mbyte_host());
-                    if s.is_null() {
-                        s = duplicate(
-                            e.values(),
-                            (*source).data.string,
-                            garray::string_len((*source).data.string),
-                        );
-                    }
-                    (*target).data.string = s;
-                }
-            }
-            LIST => {
-                (*target).kind = LIST;
-                (*target).lock = 0;
-                let list = (*source).data.list;
-                let out = if list.is_null() {
-                    ptr::null_mut()
-                } else if copy_id != 0 && (*list).copy_id == copy_id {
-                    let copy = (*list).copy_list;
-                    if !copy.is_null() {
-                        (*copy).refs += 1;
-                    }
-                    copy
-                } else {
-                    list_copy(e.values(), conversion, list, deep, copy_id)
-                };
-                (*target).data.list = out;
-                if out.is_null() && !list.is_null() {
-                    result = 0;
-                }
-            }
-            BLOB => blob_copy(e.values(), (*source).data.blob, target),
-            DICT => {
-                (*target).kind = DICT;
-                (*target).lock = 0;
-                let dict = (*source).data.dict;
-                let out = if dict.is_null() {
-                    ptr::null_mut()
-                } else if copy_id != 0 && (*dict).copy_id == copy_id {
-                    let copy = (*dict).copy_dict;
-                    (*copy).refs += 1;
-                    copy
-                } else {
-                    dict_copy(e.values(), conversion, dict, deep, copy_id)
-                };
-                (*target).data.dict = out;
-                if out.is_null() && !dict.is_null() {
-                    result = 0;
-                }
-            }
-            _ => {
-                crate::value::expression::evaluator::retired::hosts::internal_error(c"var_item_copy(UNKNOWN)".as_ptr().cast());
-                result = 0;
-            }
-        }
-        super::retired::hosts::reovim_parser_copy_recurse -= 1;
-        result
+        return false;
+    };
+    if !evaluate {
+        return true;
     }
-});
-parser!(skip_luafunc_name, (e, source: *const u8) -> *const u8, {
-    unsafe {
-        let _ = e;
-        const NAME_BYTE: [bool; 256] = {
-            let mut table = [false; 256];
-            let mut byte = 0usize;
-            while byte < table.len() {
-                table[byte] = (byte as u8).is_ascii_alphanumeric()
-                    || matches!(byte as u8, b'_' | b'-' | b'.' | b'\'');
-                byte += 1;
-            }
-            table
+    let Ok(name) = CString::new(name) else {
+        return false;
+    };
+    let option = OptionRef::new(&name, index, scope);
+    let tty = option.is_tty();
+    if index == INVALID_OPTION && !tty {
+        if ret.is_some() {
+            safe_tv::emit_string_error(c"E113: Unknown option: %s", &name);
+        }
+        return false;
+    }
+    let Some(ret) = ret else {
+        return !(working && !tty && super::retired::hosts::is_option_hidden(index));
+    };
+    let value = option.current();
+    debug_assert!(value.is_some());
+    *ret = value.map_or_else(Value::unknown, |value| value.into_value(true));
+    true
+}
+
+/// Pure Safe Rust parser for `.key` dictionary subscript syntax (`rest` begins immediately after `.`).
+/// Returns `Some((key_len, after_ws_offset))` when at least one valid dictionary key byte is present.
+#[inline]
+fn parse_dot_dict_key(rest: &[u8]) -> Option<(usize, usize)> {
+    let key_len = rest
+        .iter()
+        .take_while(|&&b| is_dict_char(i32::from(b as i8)))
+        .count();
+    if key_len == 0 {
+        return None;
+    }
+    let after_ws = key_len + skip_ascii_horiz_ws(&rest[key_len..]);
+    Some((key_len, after_ws))
+}
+
+/// `.key`, `[expr]` or `[first : last]` after a value.
+fn eval_index(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    if check_can_index_val(ret, evaluate, verbose) == 0 {
+        return false;
+    }
+    if cursor.peek() == b'.' {
+        // Without a key the cursor stays on the dot: ":let d." quotes it in E488.
+        let rest = &cursor.bytes()[1..];
+        let Some((len, next)) = parse_dot_dict_key(rest) else {
+            return false;
         };
-        let mut p = source;
-        while NAME_BYTE[*p as usize] {
-            p = p.add(1);
-        }
-        p
+        cursor.advance(1 + next);
+        return !evaluate
+            || eval_index_inner(ret, false, None, None, false, Some(&rest[..len]), verbose);
     }
-});
-parser!(check_luafunc_name, (e, source: *const u8, paren: bool) -> i32, {
-    unsafe {
-        let p = skip_luafunc_name(e, source);
-        if *p == if paren { b'(' } else { 0 } {
-            p.offset_from(source) as i32
-        } else {
-            0
+    let mut bound = |cursor: &mut Cursor<'_>, value: &mut Value| {
+        eval1(e, cursor, value, context.as_deref_mut()) && (!evaluate || safe_tv::check_str(value))
+    };
+    let mut first = Value::unknown();
+    let mut second = Value::unknown();
+    cursor.advance_white(1);
+    let has_first = cursor.peek() != b':';
+    if has_first && !bound(cursor, &mut first) {
+        return false;
+    }
+    let range = cursor.peek() == b':';
+    let mut has_second = false;
+    if range {
+        cursor.advance_white(1);
+        has_second = cursor.peek() != b']';
+        if has_second && !bound(cursor, &mut second) {
+            return false;
         }
     }
-});
-pub unsafe fn classify_variable(source: *const u8) -> i32 {
-    unsafe {
-        if !(*source).is_ascii_uppercase() {
-            return 1;
+    if cursor.peek() != b']' {
+        if verbose {
+            safe_tv::emit_error(c"E111: Missing ']'");
         }
-        let mut p = source.add(1);
-        while *p != 0 {
-            if (*p).is_ascii_lowercase() {
-                return 2;
+        return false;
+    }
+    cursor.advance_white(1);
+    let first = has_first.then_some(&first);
+    let second = has_second.then_some(&second);
+    !evaluate || eval_index_inner(ret, range, first, second, false, None, verbose)
+}
+/// Pure Safe Rust subscript range resolver for `eval_index_inner`.
+/// Rejects dictionary slicing (`E719`) when `range` is true and computes `(n1, n2)`.
+fn resolve_index_bounds(
+    kind: i32,
+    first: Option<&Value>,
+    second: Option<&Value>,
+    range: bool,
+    verbose: bool,
+) -> Option<(i64, i64)> {
+    let n1 = if kind != DICT {
+        first.map_or(0, safe_tv::number_or_zero)
+    } else {
+        0
+    };
+    let n2 = if range {
+        if kind == DICT {
+            if verbose {
+                safe_tv::emit_error(c"E719: Cannot slice a Dictionary");
             }
-            p = p.add(1);
+            return None;
         }
+        second.map_or(i64::MAX, safe_tv::number_or_zero)
+    } else {
+        0
+    };
+    Some((n1, n2))
+}
+
+/// Pure Safe Rust inclusive byte-slicing of a `NUMBER`/`STRING` `Value` in place.
+fn slice_string_or_number_inclusive(ret: &mut Value, range: bool, n1: i64, n2: i64) {
+    let mut buf = [0u8; 65];
+    let s = safe_tv::get_string_buf(ret, &mut buf).unwrap_or(c"");
+    let bytes = s.to_bytes();
+    let out =
+        resolve_byte_slice_range(bytes.len(), range, n1, n2).map(|slice_range| &bytes[slice_range]);
+    let out = Value::string(out);
+    safe_tv::clear_val(ret);
+    ret.put(out);
+}
+
+/// Replaces `ret` by its item at `first` or `key`, or by its slice from `first` to `second`.
+fn eval_index_inner(
+    ret: &mut Value,
+    range: bool,
+    first: Option<&Value>,
+    second: Option<&Value>,
+    exclusive: bool,
+    key: Option<&[u8]>,
+    verbose: bool,
+) -> bool {
+    let Some((n1, n2)) = resolve_index_bounds(ret.kind(), first, second, range, verbose) else {
+        return false;
+    };
+    match ret.kind() {
+        NUMBER | STRING if exclusive => {
+            let mut buf = [0u8; 65];
+            let text = safe_tv::get_string_buf(ret, &mut buf).unwrap_or(c"");
+            let out = if range {
+                string_slice_cstr(text, n1, n2, true)
+            } else {
+                char_from_string_cstr(text, n1)
+            };
+            let out = Value::string(out);
+            safe_tv::clear_val(ret);
+            ret.put(out);
+        }
+        NUMBER | STRING => slice_string_or_number_inclusive(ret, range, n1, n2),
+        BLOB => {
+            if range {
+                ret.slice_blob(n1, n2, exclusive);
+            } else {
+                ret.index_blob(n1);
+            }
+        }
+        LIST => {
+            return ret.slice_list(range, n1, n2, exclusive, verbose);
+        }
+        DICT => {
+            let mut buf = [0u8; 65];
+            let key = match key {
+                Some(key) => key,
+                None => match first.and_then(|v| safe_tv::get_string_buf(v, &mut buf)) {
+                    Some(key) => key.to_bytes(),
+                    None => return false,
+                },
+            };
+            let Some(value) = ret.as_dict().and_then(|dict| dict.find_value(key)) else {
+                if verbose && let Ok(key) = CString::new(key) {
+                    safe_tv::emit_string_error(
+                        c"E716: Key not present in Dictionary: \"%s\"",
+                        &key,
+                    );
+                }
+                return false;
+            };
+            if is_lua_callable(&value) {
+                return false;
+            }
+            let value = value.known();
+            safe_tv::clear_val(ret);
+            *ret = value;
+        }
+        _ => {}
+    }
+    true
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SubscriptAction {
+    Call,
+    Lambda,
+    Method,
+    Index,
+}
+
+/// Pure Safe Rust parser for `.field(` after `v:lua` in `handle_subscript`.
+/// Returns `Ok((name_start_offset, total_consumed))` when `rest` starts with `.` followed
+/// by a valid `v:lua.<name>(` sequence, or `Err(consumed)` on invalid `v:lua` syntax.
+#[inline]
+fn parse_lua_subscript_call(rest: &[u8]) -> Result<(usize, usize), usize> {
+    if rest.first() != Some(&b'.') {
+        return Err(0);
+    }
+    let len = check_luafunc_name_bytes(&rest[1..], true);
+    if len == 0 {
+        Err(1)
+    } else {
+        Ok((1, 1 + len as usize))
+    }
+}
+
+/// Pure Safe Rust classifier for the next subscript, call, lambda, or method step.
+#[inline]
+fn classify_subscript_step(
+    next: &[u8],
+    prev_is_horiz_ws: bool,
+    ret_kind: i32,
+    evaluate: bool,
+) -> Option<SubscriptAction> {
+    let first = *next.first()?;
+    if first == b'-' && next.get(1) == Some(&b'>') {
+        return Some(if next.get(2) == Some(&b'{') {
+            SubscriptAction::Lambda
+        } else {
+            SubscriptAction::Method
+        });
+    }
+    if prev_is_horiz_ws {
+        return None;
+    }
+    match first {
+        b'(' if !evaluate || matches!(ret_kind, FUNC | PARTIAL) => Some(SubscriptAction::Call),
+        b'[' => Some(SubscriptAction::Index),
+        b'.' if ret_kind == DICT => Some(SubscriptAction::Index),
+        _ => None,
+    }
+}
+
+/// Everything that can follow a value: calls, indexes, `.key`, `->method()` and `->{lambda}()`.
+/// On failure `ret` is cleared where the failing step does not do so itself.
+///
+/// Nothing follows most values: that is one look at the next byte. `v:lua` needs what follows it.
+#[inline(always)]
+pub(super) fn handle_subscript(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    if !matches!(cursor.peek(), b'(' | b'[' | b'.' | b'-') && ret.kind() != PARTIAL {
+        return true;
+    }
+    follow_subscripts(e, cursor, ret, context, verbose)
+}
+#[inline(never)]
+fn follow_subscripts(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    // The Dictionary that the last subscript was taken from. It ends as `tv_dict_unref()` ends it, not as a value.
+    let mut dict: Option<OwnedDict> = None;
+    let mut lua_name = None;
+    if is_lua_callable(ret) {
+        if !evaluate {
+            safe_tv::clear_val(ret);
+        }
+        let parsed = parse_lua_subscript_call(cursor.bytes());
+        if let Ok((name_off, consumed)) = parsed {
+            let mut name = *cursor;
+            name.advance(name_off);
+            lua_name = Some(name);
+            cursor.advance(consumed);
+        } else if let Err(consumed) = parsed {
+            cursor.advance(consumed);
+            safe_tv::clear_val(ret);
+            return false;
+        }
+    }
+    let mut ok = true;
+    while ok {
+        let after_white = matches!(cursor.previous(), b' ' | b'\t');
+        let action = classify_subscript_step(cursor.bytes(), after_white, ret.kind(), evaluate);
+        let Some(action) = action else {
+            break;
+        };
+        let context = context.as_deref_mut();
+        match action {
+            SubscriptAction::Call => {
+                let site = CallSite {
+                    selfdict: dict.take(),
+                    base: None,
+                    lua_name,
+                };
+                ok = call_func_rettv(e, cursor, context, ret, site);
+                if safe_tv::is_aborting() {
+                    if ok {
+                        safe_tv::clear_val(ret);
+                    }
+                    ok = false;
+                }
+            }
+            SubscriptAction::Lambda => ok = eval_lambda(e, cursor, ret, context, verbose),
+            SubscriptAction::Method => ok = eval_method(e, cursor, ret, context, verbose),
+            SubscriptAction::Index => {
+                dict = ret.as_dict().cloned();
+                ok = eval_index(e, cursor, ret, context, verbose);
+                if !ok {
+                    safe_tv::clear_val(ret);
+                }
+            }
+        }
+    }
+    if let Some(dict) = dict
+        && matches!(ret.kind(), FUNC | PARTIAL)
+    {
+        set_selfdict(ret, &dict);
+    }
+    ok
+}
+/// Binds `dict` as `self` to the function that `value` refers to, if that takes one and has none yet.
+pub fn set_selfdict(value: &mut Value, dict: &OwnedDict) {
+    let bound = |partial: &OwnedPartial| !partial.auto && partial.dict.is_some();
+    if !value.as_partial().is_some_and(bound) {
+        userfunc::make_partial(dict, value);
+    }
+}
+/// Pure Safe Rust prefix length of a `v:lua.*` callable identifier (`[A-Za-z0-9_.\-']*`).
+#[inline]
+pub fn skip_luafunc_name_bytes(source: &[u8]) -> usize {
+    source
+        .iter()
+        .take_while(|&&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b'\''))
+        .count()
+}
+
+/// Pure Safe Rust `check_luafunc_name`: returns byte length when `source` ends with `(` (if `paren`)
+/// or end-of-slice (if `!paren`), else `0`.
+#[inline]
+pub fn check_luafunc_name_bytes(source: &[u8], paren: bool) -> i32 {
+    let n = skip_luafunc_name_bytes(source);
+    let ok = if paren {
+        source.get(n) == Some(&b'(')
+    } else {
+        n == source.len()
+    };
+    if ok { n as i32 } else { 0 }
+}
+
+/// Pure Safe Rust variable flavour classification matching Vim's `var_flavour`:
+/// - `1` (`VAR_FLAVOUR_DEFAULT`): does not start with an ASCII uppercase letter
+/// - `2` (`VAR_FLAVOUR_SESSION`): starts with uppercase and contains at least one lowercase letter
+/// - `4` (`VAR_FLAVOUR_SHADA`): starts with uppercase and contains no lowercase letters
+#[inline]
+pub fn classify_variable_bytes(source: &[u8]) -> i32 {
+    let Some((&first, rest)) = source.split_first() else {
+        return 1;
+    };
+    if !first.is_ascii_uppercase() {
+        return 1;
+    }
+    if rest.iter().any(u8::is_ascii_lowercase) {
+        2
+    } else {
         4
     }
 }
-parser!(var_flavour, (e, source: *const u8) -> i32, {
-    let _ = e;
-    unsafe { classify_variable(source) }
-});
-parser!(get_v_event, (e, saved: *mut SavedEvent) -> *mut Dict, {
-    unsafe {
-        let _ = e;
-        let vr = lifecycle::var_runtime_host(); let event = vars::reovim_vars_get_dict(*(*vr).init_indices().add(4), vr);
-        let table = ptr::addr_of_mut!((*event).table);
-        (*saved).saved = (*table).used > 0;
-        if (*saved).saved {
-            ptr::copy_nonoverlapping(table, ptr::addr_of_mut!((*saved).table), 1);
-            crate::hashtab::reovim_hash_init(table);
-        }
-        event
+
+/// `call_func_retstr()`: the text that the function `name` gives for all of `args` but the last, which
+/// has no value.
+pub(crate) fn call_for_text(name: &CStr, args: &mut [Value]) -> Option<CString> {
+    let mut ret = Value::unknown();
+    if !call_vim_function(name, args, &mut ret) {
+        return None;
     }
-});
-parser!(restore_v_event, (e, event: *mut Dict, saved: *mut SavedEvent) -> (), {
-    unsafe {
-        dict_free_contents(e.values(), event);
-        let table = ptr::addr_of_mut!((*event).table);
-        if (*saved).saved {
-            ptr::copy_nonoverlapping(ptr::addr_of!((*saved).table), table, 1);
-        } else {
-            crate::hashtab::reovim_hash_init(table);
-        }
-    }
-});
-parser!(eval_expr_ext, (e, source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value, {
-    unsafe {
-        let tv = crate::allocation::xmalloc(size_of::<Value>()).cast();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(
-            e,
-            &mut context,
-            command,
-            !command.is_null() && e.command_skip(command),
-        );
-        let mut result = 2;
-        if simple {
-            result = eval0_simple_funccal(e, source, tv, command, &mut context);
-        }
-        if result == 2 {
-            result = eval0(e, source, tv, command, &mut context);
-        }
-        let out = if result == 0 {
-            crate::allocation::xfree(tv.cast());
-            ptr::null_mut()
-        } else {
-            tv
-        };
-        clear_evalarg(e, &mut context, command);
-        out
-    }
-});
-parser!(call_func_retstr, (e, name: *const u8, argc: i32, args: *mut Value) -> *mut c_void, {
-    unsafe {
-        let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-        if call_vim_function(e, name, argc, args, ret.as_mut_ptr()) == 0 {
-            return ptr::null_mut();
-        }
-        let mut buf = [0u8; 65];
-        let s = string_value(e, ret.as_ptr(), &mut buf);
-        let out = duplicate(e.values(), s, garray::string_len(s));
-        clear_value(e.values(), ret.as_mut_ptr());
-        out.cast()
-    }
-});
-parser!(call_func_retlist, (e, name: *const u8, argc: i32, args: *mut Value) -> *mut c_void, {
-    unsafe {
-        let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-        if call_vim_function(e, name, argc, args, ret.as_mut_ptr()) == 0 {
-            return ptr::null_mut();
-        }
-        if (*ret.as_ptr()).kind != LIST {
-            clear_value(e.values(), ret.as_mut_ptr());
-            return ptr::null_mut();
-        }
-        (*ret.as_ptr()).data.list.cast()
-    }
-});
-parser!(buf_byteidx_to_charidx, (e, buffer: *mut c_void, line: i32, byte: i32) -> i32, {
-    unsafe {
-        if buffer.is_null() || !e.buffer_loaded(buffer) {
-            return -1;
-        }
-        let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
-        let s = crate::storage::memline::reovim_ml_get_buf(buffer, line, lifecycle::memline_host());
-        if *s == 0 {
-            return 0;
-        }
-        let mut p = s;
-        let mut count = 0i32;
-        while *p != 0 && p.offset_from(s) <= byte as isize {
-            p = p.add(cluster(&e.expression, p));
-            count += 1;
-        }
-        if *p == 0 && byte != 0 && p.offset_from(s) == byte as isize {
-            count += 1;
-        }
-        count - 1
-    }
-});
-parser!(buf_charidx_to_byteidx, (e, buffer: *mut c_void, line: i32, character: i32) -> i32, {
-    unsafe {
-        let mut character = character;
-        if buffer.is_null() || !e.buffer_loaded(buffer) {
-            return -1;
-        }
-        let line = line.min(*buffer.byte_add(crate::value::window::BUF_LINES).cast::<i32>());
-        let s = crate::storage::memline::reovim_ml_get_buf(buffer, line, lifecycle::memline_host());
-        let mut p = s;
-        while *p != 0 {
-            character = character.wrapping_sub(1);
-            if character <= 0 {
-                break;
-            }
-            p = p.add(cluster(&e.expression, p));
-        }
-        p.offset_from(s) as i32
-    }
-});
-parser!(typval_tostring, (e, tv: *mut Value, quotes: bool) -> *mut u8, {
-    unsafe {
-        if tv.is_null() {
-            let s = c"(does not exist)".as_ptr().cast();
-            duplicate(e.values(), s, 16)
-        } else if !quotes && (*tv).kind == STRING {
-            let s = if (*tv).data.string.is_null() {
-                e.values().empty()
-            } else {
-                (*tv).data.string
-            };
-            duplicate(e.values(), s, garray::string_len(s))
-        } else {
-            encode_tv2string(e, tv, ptr::null_mut())
-        }
-    }
-});
-parser!(var_set_global, (e, name: *const u8, value: Value) -> (), {
-    unsafe {
-        let mut value = value;
-        let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();
-        userfunc::reovim_user_save_funccal(gc::user_host(), saved.as_mut_ptr().cast());
-        e.set_var(name, garray::string_len(name), &mut value, false);
-        userfunc::reovim_user_restore_funccal(gc::user_host());
-    }
-});
-#[repr(C)]
-pub struct VariableHost(pub u8);
-static VARIABLES: VariableHost = VariableHost(0);
-#[inline]
-fn variables<'a>(_e: &'a EvaluatorFrame<'_>) -> &'a VariableHost {
-    &VARIABLES
+    let mut buf = [0u8; 65];
+    let text = safe_tv::get_string_buf(&ret, &mut buf);
+    Some(text.unwrap_or_default().to_owned())
 }
-#[inline]
-unsafe fn string_value(e: &EvaluatorFrame<'_>, tv: *const Value, buf: &mut [u8; 65]) -> *const u8 {
-    unsafe {
-        let s = value_string(e.values(), tv, buf.as_mut_ptr());
-        if s.is_null() { e.values().empty() } else { s }
+
+/// `call_func_retlist()`: the list that it gives; `None` for another value.
+pub(crate) fn call_for_list(name: &CStr, args: &mut [Value]) -> Option<OwnedList> {
+    let mut ret = Value::unknown();
+    if !call_vim_function(name, args, &mut ret) {
+        return None;
     }
+    ret.as_list().cloned()
 }
-#[inline]
-unsafe fn append(e: &EvaluatorFrame<'_>, array: *mut GArray, source: *const u8, len: usize) {
-    unsafe {
-        if len == 0 {
-            return;
-        }
-        garray::grow(e.values().array(), array, len as i32);
-        ptr::copy(source, (*array).data.add((*array).len as usize), len);
-        (*array).len += len as i32;
-    }
-}
-#[inline]
-unsafe fn watched(dict: *const Dict) -> bool {
-    unsafe {
-        if dict.is_null() {
-            return false;
-        }
-        let head = ptr::addr_of!((*dict).watchers);
-        (*head).next.cast_const() != head
-    }
-}
-parser!(eval_one_expr_in_str, (e, source: *mut u8, array: *mut GArray, evaluate: bool) -> *mut u8, {
-    unsafe {
-        let start = whitespace(source.add(1));
-        let mut end = start;
-        if *start == 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E1279: Missing '}': %s".as_ptr().cast(), source);
-            return ptr::null_mut();
-        }
-        if skip_expr(e, &mut end, ptr::null_mut()) == 0 {
-            return ptr::null_mut();
-        }
-        end = whitespace(end);
-        if *end != b'}' {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E1279: Missing '}': %s".as_ptr().cast(), source);
-            return ptr::null_mut();
-        }
-        if evaluate {
-            *end = 0;
-            let result = eval_to_string_eap(e, start, false, ptr::null_mut(), false);
-            *end = b'}';
-            if result.is_null() {
-                return ptr::null_mut();
-            }
-            append(e, array, result, garray::string_len(result));
-            crate::allocation::xfree(result.cast());
-        }
-        end.add(1)
-    }
-});
-parser!(eval_all_expr_in_str, (e, source: *mut u8) -> *mut u8, {
-    unsafe {
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 80,
-            data: ptr::null_mut(),
-        };
-        let mut p = source;
-        while *p != 0 {
-            let start = p;
-            while !matches!(*p, b'{' | b'}' | 0) {
-                p = p.add(1);
-            }
-            let escaped = *p != 0 && *p == *p.add(1);
-            if escaped {
-                p = p.add(1);
-            } else if *p == b'}' {
-                (crate::value::typval_retired::reovim_value_string_error)(e.stray_curly(), source);
-                garray::clear(e.values().array(), &mut array);
-                return ptr::null_mut();
-            }
-            append(e, &mut array, start, p.offset_from(start) as usize);
-            if *p == 0 {
-                break;
-            }
-            if escaped {
-                p = p.add(1);
-                continue;
-            }
-            p = eval_one_expr_in_str(e, p, &mut array, true);
-            if p.is_null() {
-                garray::clear(e.values().array(), &mut array);
-                return ptr::null_mut();
-            }
-        }
-        append(e, &mut array, c"".as_ptr().cast(), 1);
-        array.data
-    }
-});
-parser!(ex_let_env, (e, source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8, {
-    unsafe {
-        if constant {
-            (crate::value::typval_retired::reovim_value_message)(c"E996: Cannot lock an environment variable".as_ptr().cast());
-            return ptr::null_mut();
-        }
-        let mut arg = source.add(1).cast_const();
-        let name = arg;
-        let len = get_env_len(&e.expression, &mut arg);
-        if len == 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), source);
-            return ptr::null_mut();
-        }
-        if !operation.is_null() && b"+-*/%".contains(&*operation) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                operation,
-            );
-            return ptr::null_mut();
-        }
-        if !endchars.is_null()
-            && crate::text::reovim_text_find_nul(
-                endchars,
-                *whitespace(arg.cast_mut()) as std::ffi::c_char,
-            )
-            .is_null()
-        {
-            (crate::value::typval_retired::reovim_value_message)(c"E18: Unexpected characters in :let".as_ptr().cast());
-            return ptr::null_mut();
-        }
-        if e.secure() {
-            return ptr::null_mut();
-        }
-        let end = name.add(len as usize).cast_mut();
-        let saved = *end;
-        *end = 0;
-        let mut buf = [0u8; 65];
-        let mut s = value_string(e.values(), tv, buf.as_mut_ptr());
-        let mut owned = ptr::null_mut();
-        if !s.is_null() && !operation.is_null() && *operation == b'.' {
-            let previous = e.getenv(name);
-            if !previous.is_null() {
-                let a = garray::string_len(previous);
-                let b = garray::string_len(s);
-                owned = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(previous, owned, a);
-                ptr::copy_nonoverlapping(s, owned.add(a), b + 1);
-                s = owned;
-                crate::allocation::xfree(previous.cast());
-            }
-        }
-        let out = if s.is_null() {
-            ptr::null_mut()
-        } else {
-            crate::environment::access::reovim_vim_setenv_ext(name, s);
-            arg.cast_mut()
-        };
-        *end = saved;
-        crate::allocation::xfree(owned.cast());
-        out
-    }
-});
-parser!(ex_let_register, (e, source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8, {
-    unsafe {
-        if constant {
-            (crate::value::typval_retired::reovim_value_message)(c"E996: Cannot lock a register".as_ptr().cast());
-            return ptr::null_mut();
-        }
-        let arg = source.add(1);
-        if !operation.is_null() && b"+-*/%".contains(&*operation) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                operation,
-            );
-            return ptr::null_mut();
-        }
-        if !endchars.is_null()
-            && crate::text::reovim_text_find_nul(
-                endchars,
-                *whitespace(arg.add(1)) as std::ffi::c_char,
-            )
-            .is_null()
-        {
-            (crate::value::typval_retired::reovim_value_message)(c"E18: Unexpected characters in :let".as_ptr().cast());
-            return ptr::null_mut();
-        }
-        let register = if *arg == b'@' {
-            34
-        } else {
-            i32::from(*arg as i8)
-        };
-        let mut buf = [0u8; 65];
-        let mut s = value_string(e.values(), tv, buf.as_mut_ptr());
-        let mut owned = ptr::null_mut();
-        if !s.is_null() && !operation.is_null() && *operation == b'.' {
-            let previous = crate::upcalls_l5_input::reovim_upcall_l5i_reg_get_contents(register, 2).cast::<u8>();
-            if !previous.is_null() {
-                let a = garray::string_len(previous);
-                let b = garray::string_len(s);
-                owned = crate::allocation::xmalloc(a + b + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(previous, owned, a);
-                ptr::copy_nonoverlapping(s, owned.add(a), b + 1);
-                s = owned;
-                crate::allocation::xfree(previous.cast());
-            }
-        }
-        let out = if s.is_null() {
-            ptr::null_mut()
-        } else {
-            crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(register, s, garray::string_len(s) as isize, 0);
-            arg.add(1)
-        };
-        crate::allocation::xfree(owned.cast());
-        out
-    }
-});
-parser!(do_unlet_var, (e, value: *mut LValue, name_end: *mut u8, command: *mut c_void, _deep: i32) -> i32, {
-    unsafe {
-        if (*value).tv.is_null() {
-            let saved = *name_end;
-            *name_end = 0;
-            let result = if *(*value).name == b'$' {
-                crate::environment::access::reovim_vim_unsetenv_ext((*value).name.add(1));
-                1
-            } else {
-                do_unlet(
-                    e,
-                    (*value).name,
-                    (*value).len,
-                    (*command.cast::<userfunc::ExCommand>()).force != 0,
-                )
-            };
-            *name_end = saved;
-            return result;
-        }
-        if (!(*value).list.is_null()
-            && value_check_lock(
-                &e.expression,
-                (*(*value).list).lock,
-                (*value).name,
-                (*value).len,
-            ))
-            || (!(*value).dict.is_null()
-                && value_check_lock(
-                    &e.expression,
-                    (*(*value).dict).lock,
-                    (*value).name,
-                    (*value).len,
-                ))
-        {
-            return 0;
-        }
-        if (*value).range {
-            tv_list_unlet_range(
-                e,
-                (*value).list,
-                (*value).item,
-                (*value).first,
-                !(*value).empty_end,
-                (*value).last,
-            );
-        } else if !(*value).list.is_null() {
-            list_item_remove(e.values(), (*value).list, (*value).item);
-        } else {
-            let dict = (*value).dict;
-            debug_assert!(!dict.is_null());
-            let item = (*value).dict_item;
-            let watched = watched(dict);
-            let mut old = core::mem::MaybeUninit::uninit();
-            let mut key = ptr::null_mut();
-            if watched {
-                value_copy(e.values(), ptr::addr_of!((*item).value), old.as_mut_ptr());
-                let source = ptr::addr_of!((*item).key).cast::<u8>();
-                key = duplicate(e.values(), source, garray::string_len(source));
-            }
-            dict_item_remove(e.values(), dict, item);
-            if watched {
-                tv_dict_watcher_notify(&e.expression, dict, key, ptr::null_mut(), old.as_mut_ptr());
-                clear_value(e.values(), old.as_mut_ptr());
-                crate::allocation::xfree(key.cast());
-            }
-        }
-        1
-    }
-});
-parser!(do_unlet, (e, name: *const u8, len: usize, force: bool) -> i32, {
-    unsafe {
-        let mut varname = ptr::null();
-        let mut dict = ptr::null_mut();
-        let mut table = find_var_ht_dict(e, name, len, &mut varname, &mut dict);
-        if !table.is_null() && *varname != 0 {
-            let mut d = userfunc::reovim_user_get_current_funccal_dict(gc::user_host(), table);
-            if d.is_null() {
-                d = if table == ptr::addr_of_mut!((*e.global_dict()).table) {
-                    e.global_dict()
-                } else if table == e.compat_table() {
-                    e.vim_dict()
-                } else {
-                    let item =
-                        find_var_in_ht(e, table, i32::from(*name as i8), c"".as_ptr().cast(), 0, 0);
-                    (*item).value.data.dict
-                };
-                if d.is_null() {
-                    crate::value::expression::evaluator::retired::hosts::internal_error(c"do_unlet()".as_ptr().cast());
-                    return 0;
-                }
-            }
-            let mut slot = crate::hashtab::reovim_hash_find(
-                (*table).array,
-                (*table).mask,
-                varname,
-                e.values().removed(),
-            );
-            if (*slot).key.is_null() || (*slot).key == e.values().removed() {
-                slot = userfunc::reovim_user_find_hi_in_scoped_ht(gc::user_host(), name, &mut table);
-            }
-            if !slot.is_null() && !(*slot).key.is_null() && (*slot).key != e.values().removed() {
-                let item = dict_slot_item(slot);
-                if var_check_fixed(e, i32::from((*item).flags), name, usize::MAX)
-                    || var_check_ro(e, i32::from((*item).flags), name, usize::MAX)
-                    || value_check_lock(&e.expression, (*d).lock, name, usize::MAX)
-                {
-                    return 0;
-                }
-                if value_check_lock(&e.expression, (*d).lock, name, usize::MAX) {
-                    return 0;
-                }
-                let watched = watched(dict);
-                let mut old = core::mem::MaybeUninit::uninit();
-                if watched {
-                    value_copy(e.values(), ptr::addr_of!((*item).value), old.as_mut_ptr());
-                }
-                vars::reovim_vars_delete(table, slot, lifecycle::var_runtime_host());
-                if watched {
-                    tv_dict_watcher_notify(
-                        &e.expression,
-                        dict,
-                        varname,
-                        ptr::null_mut(),
-                        old.as_mut_ptr(),
-                    );
-                    clear_value(e.values(), old.as_mut_ptr());
-                }
-                return 1;
-            }
-        }
-        if force {
-            1
-        } else {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E108: No such variable: \"%s\"".as_ptr().cast(), name);
-            0
-        }
-    }
-});
-parser!(set_reg_var, (e, register: i32) -> (), {
-    unsafe {
-        let index = *variables(e).indices();
-        let item = e.variable_slot(index);
-        let value = ptr::addr_of_mut!((*item).value);
-        let name = [
-            if register == 0 || register == 32 {
-                34
-            } else {
-                register as u8
-            },
-            0,
-        ];
-        if (*value).data.string.is_null() || i32::from(*(*value).data.string as i8) != register {
-            set_vim_var_string(e, index, name.as_ptr(), 1);
-        }
-    }
-});
-parser!(v_exception, (e, old: *mut u8) -> *mut u8, {
-    unsafe {
-        let item = e.variable_slot(*variables(e).indices().add(1));
-        if old.is_null() {
-            (*item).value.data.string
-        } else {
-            (*item).value.data.string = old;
-            ptr::null_mut()
-        }
-    }
-});
-parser!(v_throwpoint, (e, old: *mut u8) -> *mut u8, {
-    unsafe {
-        let item = e.variable_slot(*variables(e).indices().add(2));
-        if old.is_null() {
-            (*item).value.data.string
-        } else {
-            (*item).value.data.string = old;
-            ptr::null_mut()
-        }
-    }
-});
-parser!(set_vcount, (e, count: i64, count1: i64, previous: bool) -> (), {
-    unsafe {
-        let ids = variables(e).indices();
-        let current = e.variable_slot(*ids.add(4));
-        if previous {
-            let prev = e.variable_slot(*ids.add(3));
-            (*prev).value.data.number = (*current).value.data.number;
-        }
-        (*current).value.data.number = count;
-        let second = e.variable_slot(*ids.add(5));
-        (*second).value.data.number = count1;
-    }
-});
-parser!(var_exists, (e, source: *const u8) -> bool, {
-    unsafe {
-        let mut arg = source;
-        let mut owned = ptr::null_mut();
-        let len = get_name_len(e, &mut arg, &mut owned, true, false);
-        let mut result = false;
-        if len > 0 {
-            let name = if owned.is_null() { source } else { owned };
-            let mut tv = core::mem::MaybeUninit::uninit();
-            result =
-                eval_variable(e, name, len, tv.as_mut_ptr(), ptr::null_mut(), false, true) == 1;
-            if result {
-                result =
-                    handle_subscript(e, &mut arg, tv.as_mut_ptr(), e.evaluate_context(), false) == 1;
-                if result {
-                    clear_value(e.values(), tv.as_mut_ptr());
-                }
-            }
-        }
-        if *arg != 0 {
-            result = false;
-        }
-        crate::allocation::xfree(owned.cast());
-        result
-    }
-});
-parser!(var_redir_start, (e, name: *mut u8, append_value: bool) -> i32, {
-    unsafe {
-        if !eval_isnamec1(&e.expression, i32::from(*name as i8)) {
-            (crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());
-            return 0;
-        }
-        let h = variables(e);
-        *h.redir_name() = duplicate(e.values(), name, garray::string_len(name));
-        *h.redir_value() = crate::allocation::xcalloc(1, size_of::<LValue>()).cast();
-        ptr::write(
-            h.redir_array(),
-            GArray {
-                len: 0,
-                maxlen: 0,
-                itemsize: 1,
-                growsize: 500,
-                data: ptr::null_mut(),
-            },
-        );
-        *h.redir_end() = lvalue::reovim_lvalue_get((*lifecycle::var_runtime_host()).lvalue(), *h.redir_name(), ptr::null_mut(), *h.redir_value(), false, false, 0, 2);
-        let end = *h.redir_end();
-        if end.is_null() || (**h.redir_value()).name.is_null() || *end != 0 {
-            lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue(), *h.redir_value());
-            if !end.is_null() && *end != 0 {
-                (crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg(), end);
-            } else {
-                (crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(), name);
-            }
-            *h.redir_end() = ptr::null_mut();
-            var_redir_stop(e);
-            return 0;
-        }
-        let before = *e.expression.called_emsg();
-        *e.expression.did_emsg() = 0;
-        let mut tv = Value {
-            kind: STRING,
-            lock: 0,
-            data: Payload {
-                string: e.values().empty().cast_mut(),
-            },
-        };
-        lvalue::reovim_lvalue_set(
-            (*lifecycle::var_runtime_host()).lvalue(),
-            *h.redir_value(),
-            end,
-            &mut tv,
-            true,
-            false,
-            if append_value {
-                c".".as_ptr().cast()
-            } else {
-                c"=".as_ptr().cast()
-            },
-        );
-        lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue(), *h.redir_value());
-        if *e.expression.called_emsg() > before {
-            *h.redir_end() = ptr::null_mut();
-            var_redir_stop(e);
-            return 0;
-        }
-        1
-    }
-});
-parser!(var_redir_str, (e, source: *const u8, length: i32) -> (), {
-    unsafe {
-        let h = variables(e);
-        if (*h.redir_value()).is_null() {
-            return;
-        }
-        let len = if length == -1 {
-            garray::string_len(source)
-        } else {
-            length as usize
-        };
-        append(e, h.redir_array(), source, len);
-    }
-});
-parser!(var_redir_stop, (e) -> (), {
-    unsafe {
-        let h = variables(e);
-        if !(*h.redir_value()).is_null() {
-            if !(*h.redir_end()).is_null() {
-                append(e, h.redir_array(), c"".as_ptr().cast(), 1);
-                let mut tv = Value {
-                    kind: STRING,
-                    lock: 0,
-                    data: Payload {
-                        string: (*h.redir_array()).data,
-                    },
-                };
-                *h.redir_end() = lvalue::reovim_lvalue_get((*lifecycle::var_runtime_host()).lvalue(), *h.redir_name(), ptr::null_mut(), *h.redir_value(), false, false, 0, 2);
-                if !(*h.redir_end()).is_null() && !(**h.redir_value()).name.is_null() {
-                    lvalue::reovim_lvalue_set(
-                        (*lifecycle::var_runtime_host()).lvalue(),
-                        *h.redir_value(),
-                        *h.redir_end(),
-                        &mut tv,
-                        false,
-                        false,
-                        c".".as_ptr().cast(),
-                    );
-                }
-                lvalue::reovim_lvalue_clear((*lifecycle::var_runtime_host()).lvalue(), *h.redir_value());
-            }
-            crate::allocation::xfree((*h.redir_array()).data.cast());
-            (*h.redir_array()).data = ptr::null_mut();
-            crate::allocation::xfree((*h.redir_value()).cast());
-            *h.redir_value() = ptr::null_mut();
-        }
-        crate::allocation::xfree((*h.redir_name()).cast());
-        *h.redir_name() = ptr::null_mut();
-    }
-});
-parser!(cat_prefix_varname, (e, prefix: i32, name: *const u8) -> *mut u8, {
-    unsafe {
-        let h = variables(e);
-        let n = garray::string_len(name);
-        let len = n + 3;
-        if len > *h.prefix_capacity() {
-            crate::allocation::xfree((*h.prefix_buffer()).cast());
-            *h.prefix_capacity() = len + 10;
-            *h.prefix_buffer() = crate::allocation::xmalloc(len + 10).cast();
-        }
-        let out = *h.prefix_buffer();
-        *out = prefix as u8;
-        *out.add(1) = b':';
-        ptr::copy_nonoverlapping(name, out.add(2), n + 1);
-        out
-    }
-});
-parser!(builtin_function, (e, name: *const u8, length: i32) -> bool, {
-    unsafe {
-        let _ = e;
-        if !(*name).is_ascii_lowercase() || *name.add(1) == b':' {
-            return false;
-        }
-        if length == -1 {
-            let mut p = name;
-            for _ in 0..8 {
-                if *p == 0 {
-                    return true;
-                }
-                if *p == b'#' {
-                    return false;
-                }
-                p = p.add(1);
-            }
-            strchr(p, i32::from(b'#')).is_null()
-        } else {
-            !core::slice::from_raw_parts(name, length as usize).contains(&b'#')
-        }
-    }
-});
-parser!(eval_fname_script, (e, name: *const u8) -> i32, {
-    unsafe {
-        if *name == b'<'
-            && (crate::value::expression::evaluator::retired::hosts::mb_strnicmp(name.add(1), c"SID>".as_ptr().cast(), 4) == 0
-                || crate::value::expression::evaluator::retired::hosts::mb_strnicmp(name.add(1), c"SNR>".as_ptr().cast(), 4) == 0)
-        {
-            5
-        } else if *name == b's' && *name.add(1) == b':' {
-            2
-        } else {
-            0
-        }
-    }
-});
-parser!(fname_trans_sid, (e, name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8, {
-    unsafe {
-        let prefix = eval_fname_script(e, name);
-        if prefix == 0 {
-            return name.cast_mut();
-        }
-        let suffix = name.add(prefix as usize);
-        ptr::copy_nonoverlapping([128u8, 253, 82].as_ptr(), buffer, 3);
-        let mut used = 3;
-        if !(*name == b's' || (*name.add(2)).eq_ignore_ascii_case(&b'I')) {
-            *buffer.add(used) = 0;
-        } else {
-            let id = *e.script_id();
-            if id <= 0 {
-                *error = 3;
-            } else {
-                let mut number = [0u8; 65];
-                write_number(number.as_mut_ptr(), i64::from(id));
-                let n = garray::string_len(number.as_ptr());
-                ptr::copy_nonoverlapping(number.as_ptr(), buffer.add(used), n);
-                used += n;
-                *buffer.add(used) = b'_';
-                used += 1;
-                *buffer.add(used) = 0;
-            }
-        }
-        let len = used + garray::string_len(suffix);
-        if len < 40 {
-            ptr::copy_nonoverlapping(suffix, buffer.add(used), len - used + 1);
-            buffer
-        } else {
-            let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
-            *owned = out;
-            let prefix_len = garray::string_len(buffer);
-            ptr::copy_nonoverlapping(buffer, out, prefix_len);
-            ptr::copy_nonoverlapping(suffix, out.add(prefix_len), garray::string_len(suffix) + 1);
-            out
-        }
-    }
-});
-parser!(get_func_arity, (e, name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32, {
-    unsafe {
-        let builtin = crate::value::expression::evaluator::vars::retired::builtin_lookup(name);
-        let count;
-        let min;
-        if !builtin.is_null() {
-            count = i32::from((*builtin).max);
-            min = i32::from((*builtin).min);
-            *varargs = false;
-        } else {
-            let mut buffer = [0u8; 41];
-            let mut owned = ptr::null_mut();
-            let mut error = 5;
-            let translated = fname_trans_sid(e, name, buffer.as_mut_ptr(), &mut owned, &mut error);
-            let function = if error == 5 {
-                e.find_function(translated)
-            } else {
-                ptr::null_mut()
-            };
-            crate::allocation::xfree(owned.cast());
-            if function.is_null() {
-                return 0;
-            }
-            let f = &*function.cast::<userfunc::Function>();
-            let args = f.args.len;
-            let defaults = f.defaults.len;
-            *varargs = f.varargs != 0;
-            count = args;
-            min = args - defaults;
-        }
-        *required = min;
-        *optional = count - min;
-        1
-    }
-});
-parser!(deref_func_name, (e, name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8, {
-    unsafe {
-        if !partial.is_null() {
-            *partial = ptr::null_mut();
-        }
-        let item = find_var(
-            e,
-            name,
-            *length as usize,
-            ptr::null_mut(),
-            i32::from(no_autoload),
-        );
-        if item.is_null() {
-            return name.cast_mut();
-        }
-        if !found.is_null() {
-            *found = true;
-        }
-        let tv = ptr::addr_of!((*item).value);
-        match (*tv).kind {
-            FUNC => {
-                let name = (*tv).data.string;
-                if name.is_null() {
-                    *length = 0;
-                    e.values().empty().cast_mut()
-                } else {
-                    *length = garray::string_len(name) as i32;
-                    name
-                }
-            }
-            PARTIAL => {
-                let p = (*tv).data.pointer.cast::<Partial>();
-                if p.is_null() {
-                    *length = 0;
-                    return e.values().empty().cast_mut();
-                }
-                if !partial.is_null() {
-                    *partial = p;
-                }
-                let name = partial_name(e, p);
-                *length = garray::string_len(name) as i32;
-                name
-            }
-            _ => name.cast_mut(),
-        }
-    }
-});
-parser!(func_call, (e, name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32, {
-    unsafe {
-        let mut argv: [Value; 21] = core::mem::zeroed();
-        let mut argc = 0;
-        let mut result = 0;
-        let mut item = first((*args).data.list);
-        let limit = 20
-            - if partial.is_null() {
-                0
-            } else {
-                (*partial).argc
-            };
-        let mut valid = true;
-        while !item.is_null() {
-            if argc == limit {
-                (crate::value::typval_retired::reovim_value_message)(c"E699: Too many arguments".as_ptr().cast());
-                valid = false;
-                break;
-            }
-            value_copy(
-                e.values(),
-                ptr::addr_of!((*item).value),
-                argv.as_mut_ptr().add(argc as usize),
-            );
-            argc += 1;
-            item = (*item).next;
-        }
-        if valid {
-            let line = e.cursor_line();
-            let mut call = FuncExec {
-                firstline: line,
-                lastline: line,
-                partial,
-                selfdict: dict,
-                ..FuncExec::evaluated()
-            };
-            result = e.call_func(name, -1, ret, argc, argv.as_mut_ptr(), &mut call);
-        }
-        while argc > 0 {
-            argc -= 1;
-            clear_value(e.values(), argv.as_mut_ptr().add(argc as usize));
-        }
-        result
-    }
-});
-parser!(get_func_arguments, (e, arg: *mut *mut u8, context: *mut EvalArg, partial_argc: i32, argv: *mut Value, argc: *mut i32) -> i32, {
-    unsafe {
-        let mut p = *arg;
-        let mut result = 1;
-        while *argc < 20 - partial_argc {
-            p = whitespace(p.add(1));
-            if matches!(*p, b')' | b',' | 0) {
-                break;
-            }
-            if eval1(e, &mut p, argv.add(*argc as usize), context) == 0 {
-                result = 0;
-                break;
-            }
-            *argc += 1;
-            if *p != b',' {
-                break;
-            }
-        }
-        p = whitespace(p);
-        if *p == b')' {
-            p = p.add(1);
-        } else {
-            result = 0;
-        }
-        *arg = p;
-        result
-    }
-});
-parser!(get_func_tv, (e, name: *const u8, length: i32, ret: *mut Value, arg: *mut *mut u8, context: *mut EvalArg, call: *mut FuncExec) -> i32, {
-    unsafe {
-        let mut argv: [Value; 21] = core::mem::zeroed();
-        let mut argc = 0;
-        let evaluate = evaluating(context);
-        let mut p = *arg;
-        let partial = (*call).partial;
-        let mut result = get_func_arguments(
-            e,
-            &mut p,
-            context,
-            if partial.is_null() {
-                0
-            } else {
-                (*partial).argc
-            },
-            argv.as_mut_ptr(),
-            &mut argc,
-        );
-        debug_assert!(matches!(result, 0 | 1));
-        if result == 1 {
-            let mut saved = 0;
-            if super::userfunc::retired::reovim_user_testing() {
-                let array = super::userfunc::retired::function_arguments();
-                if (*array).itemsize == 0 {
-                    ptr::write(
-                        array,
-                        GArray {
-                            len: 0,
-                            maxlen: 0,
-                            itemsize: size_of::<*mut Value>() as i32,
-                            growsize: 50,
-                            data: ptr::null_mut(),
-                        },
-                    );
-                }
-                for i in 0..argc {
-                    garray::grow(e.values().array(), array, 1);
-                    *(*array)
-                        .data
-                        .cast::<*mut Value>()
-                        .add((*array).len as usize) = argv.as_mut_ptr().add(i as usize);
-                    (*array).len += 1;
-                    saved += 1;
-                }
-            }
-            result = e.call_func(name, length, ret, argc, argv.as_mut_ptr(), call);
-            (*super::userfunc::retired::function_arguments()).len -= saved;
-        } else if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() && evaluate {
-            e.function_error(
-                if argc == 20 {
-                    c"E740: Too many arguments for function %s".as_ptr().cast()
-                } else {
-                    c"E116: Invalid arguments for function %s".as_ptr().cast()
-                },
-                name,
-            );
-        }
-        while argc > 0 {
-            argc -= 1;
-            clear_value(e.values(), argv.as_mut_ptr().add(argc as usize));
-        }
-        *arg = whitespace(p);
-        result
-    }
-});
-pub type CodecHost = u8;
-parser!(encode_list_write, (e, data:*mut c_void, source:*const u8, len:usize)->(), {
-    unsafe {
-        if len == 0 {
-            return;
-        }
-        let list = data.cast::<List>();
-        let scan_for = |byte: u8, from: usize| {
-            let at = source.add(from);
-            crate::text::reovim_text_memscan(at, byte as _, len - from).offset_from(at) as usize
-        };
-        let scan = |from: usize| scan_for(b'\n', from);
-        // Command output rarely holds NUL: scan once instead of once per line.
-        let has_nul = scan_for(0, 0) < len;
-        let mut offset = 0usize;
-        let last = (*list).last;
-        if !last.is_null() {
-            let n = scan(0);
-            if n > 0 {
-                let old = (*last).value.data.string;
-                let old_len = if old.is_null() {
-                    0
-                } else {
-                    garray::string_len(old)
-                };
-                let out = crate::value::expression::evaluator::retired::hosts::xrealloc(old.cast(), old_len + n + 1).cast::<u8>();
-                (*last).value.data.string = out;
-                let tail = out.add(old_len);
-                ptr::copy_nonoverlapping(source, tail, n);
-                *tail.add(n) = 0;
-                if has_nul {
-                    crate::text::reovim_text_memsub(tail, 0, b'\n' as _, n);
-                }
-            }
-            offset = n + 1;
-        }
-        while offset < len {
-            let start = offset;
-            let n = scan(start);
-            offset = start + n;
-            let out = if n == 0 {
-                ptr::null_mut()
-            } else {
-                let out = duplicate(e.values(), source.add(start), n);
-                if has_nul {
-                    crate::text::reovim_text_memsub(out, 0, b'\n' as _, n);
-                }
-                out
-            };
-            list_append_allocated(e.values(), list, out);
-            offset += 1;
-        }
-        if offset == len {
-            list_append_allocated(e.values(), list, ptr::null_mut());
-        }
-    }
-});
-parser!(encode_init_lrstate, (e, list:*const List)->ListReader, {
-    unsafe {
-        let _ = e;
-        let item = first(list);
-        let s = (*item).value.data.string;
-        ListReader {
-            list,
-            item,
-            offset: 0,
-            len: if s.is_null() {
-                0
-            } else {
-                garray::string_len(s)
-            },
-        }
-    }
-});
-// Keep one-byte reads on their original scalar path; no callbacks occur here.
-#[inline(never)]
-unsafe fn encode_read_single(
-    state: *mut ListReader,
-    output: *mut u8,
-    capacity: usize,
-    read: *mut usize,
+/// Pure Safe Rust byte-index to character-index conversion on a line slice (`buf_byteidx_to_charidx`).
+pub fn byteidx_to_charidx_bytes(
+    line: &[u8],
+    byte: i32,
+    cluster_len: impl Fn(&[u8]) -> usize,
 ) -> i32 {
-    unsafe {
-        let mut used = 0usize;
-        while used < capacity {
-            debug_assert!((*state).len == 0 || !(*(*state).item).value.data.string.is_null());
-            while (*state).offset < (*state).len && used < capacity {
-                let b = *(*(*state).item).value.data.string.add((*state).offset);
-                (*state).offset += 1;
-                *output.add(used) = if b == 10 { 0 } else { b };
-                used += 1;
-            }
-            if used < capacity {
-                (*state).item = (*(*state).item).next;
-                if (*state).item.is_null() {
-                    *read = used;
-                    return 1;
-                }
-                *output.add(used) = 10;
-                used += 1;
-                if (*(*state).item).value.kind != STRING {
-                    *read = used;
-                    return 0;
-                }
-                (*state).offset = 0;
-                let s = (*(*state).item).value.data.string;
-                (*state).len = if s.is_null() {
-                    0
-                } else {
-                    garray::string_len(s)
-                };
-            }
-        }
-        *read = capacity;
-        if (*state).offset < (*state).len || !(*(*state).item).next.is_null() {
-            2
-        } else {
-            1
-        }
+    if line.is_empty() {
+        return 0;
     }
+    let mut offset = 0usize;
+    let mut count = 0i32;
+    while offset < line.len() && (offset as isize) <= (byte as isize) {
+        let step = cluster_len(&line[offset..]).max(1).min(line.len() - offset);
+        offset += step;
+        count += 1;
+    }
+    if offset == line.len() && byte != 0 && (offset as isize) == (byte as isize) {
+        count += 1;
+    }
+    count - 1
 }
-parser!(encode_read_from_list, (e, state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize)->i32, {
-    unsafe {
-        let _ = e;
-        if capacity <= 1 {
-            return encode_read_single(state, output, capacity, read);
+
+/// Pure Safe Rust character-index to byte-index conversion on a line slice (`buf_charidx_to_byteidx`).
+pub fn charidx_to_byteidx_bytes(
+    line: &[u8],
+    mut character: i32,
+    cluster_len: impl Fn(&[u8]) -> usize,
+) -> i32 {
+    let mut offset = 0usize;
+    while offset < line.len() {
+        character = character.saturating_sub(1);
+        if character <= 0 {
+            break;
         }
-        let mut used = 0usize;
-        while used < capacity {
-            debug_assert!((*state).len == 0 || !(*(*state).item).value.data.string.is_null());
-            let n = (*state).len.saturating_sub((*state).offset).min(capacity - used);
-            let source = (*(*state).item).value.data.string;
-            let offset = (*state).offset;
-            for i in 0..n {
-                let b = *source.add(offset + i);
-                *output.add(used + i) = if b == 10 { 0 } else { b };
-            }
-            (*state).offset += n;
-            used += n;
-            if used < capacity {
-                (*state).item = (*(*state).item).next;
-                if (*state).item.is_null() {
-                    *read = used;
-                    return 1;
-                }
-                *output.add(used) = 10;
-                used += 1;
-                if (*(*state).item).value.kind != STRING {
-                    *read = used;
-                    return 0;
-                }
-                (*state).offset = 0;
-                let s = (*(*state).item).value.data.string;
-                (*state).len = if s.is_null() {
-                    0
-                } else {
-                    garray::string_len(s)
-                };
-            }
-        }
-        *read = capacity;
-        if (*state).offset < (*state).len || !(*(*state).item).next.is_null() {
-            2
-        } else {
-            1
-        }
+        let step = cluster_len(&line[offset..]).max(1).min(line.len() - offset);
+        offset += step;
     }
-});
-parser!(encode_vim_list_to_buf, (e, list:*const List, len_out:*mut usize, buffer:*mut *mut u8)->bool, {
-    unsafe {
-        let mut len = 0usize;
-        let mut item = first(list);
-        while !item.is_null() {
-            if (*item).value.kind != STRING {
-                return false;
-            }
-            len += 1;
-            let s = (*item).value.data.string;
-            if !s.is_null() {
-                len += garray::string_len(s);
-            }
-            item = (*item).next;
-        }
-        len = len.saturating_sub(1);
-        *len_out = len;
-        if len == 0 {
-            *buffer = ptr::null_mut();
-            return true;
-        }
-        let mut state = encode_init_lrstate(e, list);
-        let out = crate::allocation::xmalloc(len).cast();
-        let mut read = 0;
-        if encode_read_from_list(e, &mut state, out, len, &mut read) != 1 {
-            std::process::abort();
-        }
-        debug_assert_eq!(len, read);
-        *buffer = out;
-        true
-    }
-});
-#[inline]
-unsafe fn encode_result<const KIND: i32>(
-    e: &EvaluatorFrame<'_>,
-    tv: *mut Value,
-    len: *mut usize,
-) -> *mut u8 {
-    unsafe {
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 80,
-            data: ptr::null_mut(),
-        };
-        if KIND == 1 && matches!((*tv).kind, STRING | FUNC) {
-            let s = (*tv).data.string;
-            if !s.is_null() {
-                append(e, &mut array, s, garray::string_len(s));
-            }
-        } else {
-            let label = match KIND {
-                0 => c"encode_tv2string() argument",
-                1 => c":echo argument",
-                _ => c"encode_tv2json() argument",
-            };
-            let result = encoding::encode(
-                e,
-                ptr::addr_of_mut!(array).cast(),
-                tv,
-                label.as_ptr().cast(),
-                KIND,
-            );
-            if KIND == 2 {
-                if result == 0 {
-                    garray::clear(e.values().array(), &mut array);
-                }
-            } else {
-                debug_assert_eq!(result, 1);
-            }
-        }
-        if KIND != 1 {
-            encoding::retired::did_echo_string_emsg = false;
-        }
-        if !len.is_null() {
-            *len = array.len as usize;
-        }
-        append(e, &mut array, c"".as_ptr().cast(), 1);
-        array.data
-    }
+    offset as i32
 }
-parser!(encode_tv2string, (e, tv:*mut Value, len:*mut usize)->*mut u8, {
-    unsafe { encode_result::<0>(e, tv, len) }
-});
-parser!(encode_tv2echo, (e, tv:*mut Value, len:*mut usize)->*mut u8, {
-    unsafe { encode_result::<1>(e, tv, len) }
-});
-parser!(encode_tv2json, (e, tv:*mut Value, len:*mut usize)->*mut u8, {
-    unsafe { encode_result::<2>(e, tv, len) }
-});
-parser!(encode_check_json_key, (e, tv:*const Value)->bool, {
-    unsafe {
-        if (*tv).kind == STRING {
-            return true;
-        }
-        if (*tv).kind != DICT {
-            return false;
-        }
-        let dict = (*tv).data.dict;
-        if (*dict).table.used != 2 {
-            return false;
-        }
-        let tag = dict_find(e.values(), dict, c"_TYPE".as_ptr().cast(), 5);
-        if tag.is_null()
-            || (*tag).value.kind != LIST
-            || (*tag).value.data.list.cast_const() != encoding::retired::reovim_codec_msgpack_string()
-        {
-            return false;
-        }
-        let value = dict_find(e.values(), dict, c"_VAL".as_ptr().cast(), 4);
-        if value.is_null() || (*value).value.kind != LIST {
-            return false;
-        }
-        let mut item = first((*value).value.data.list);
-        while !item.is_null() {
-            if (*item).value.kind != STRING {
-                return false;
-            }
-            item = (*item).next;
-        }
-        true
-    }
-});
-#[inline]
-unsafe fn json_hex(e: &EvaluatorFrame<'_>, array: *mut GArray, c: i32) {
-    unsafe {
-        let hex = b"0123456789ABCDEF";
-        let bytes = [
-            b'\\',
-            b'u',
-            hex[((c >> 12) & 15) as usize],
-            hex[((c >> 8) & 15) as usize],
-            hex[((c >> 4) & 15) as usize],
-            hex[(c & 15) as usize],
-        ];
-        append(e, array, bytes.as_ptr(), 6);
-    }
+
+/// Borrows a buffer's line bytes and `'arabicshape'` state for index conversions.
+fn with_buf_line_bytes(buffer: *mut c_void, line: i32, f: impl FnOnce(&[u8], bool) -> i32) -> i32 {
+    let arabic = crate::value::mbyte::arabic_shaping();
+    // SAFETY: `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
+    let loaded =
+        reovim_state::typed_refs::LiveBuffer::from_raw(buffer).filter(|buf| buf.is_loaded());
+    loaded.map_or(-1, |buf| {
+        let line = line.min(buf.line_count());
+        crate::storage::memline::with_buf_line(buf, line, |bytes| f(bytes, arabic))
+    })
 }
-parser!(convert_to_json_string, (e, array:*mut GArray, source:*const u8, len:usize)->i32, {
-    unsafe {
-        if source.is_null() {
-            append(e, array, c"\"\"".as_ptr().cast(), 2);
-            return 1;
-        }
-        // A length-delimited input can end before a complete character or a NUL.
-        let decode_at = |i: usize| {
-            let byte = *source.add(i);
-            if byte < 0x80 {
-                (1, i32::from(byte))
-            } else {
-                crate::render::decode_bounded(source.add(i), len - i)
-                    .unwrap_or((1, i32::from(byte)))
-            }
-        };
-        let mut size = 0usize;
-        let mut i = 0;
-        while i < len {
-            let (width, c) = decode_at(i);
-            // An overlong NUL advances one byte, as in C.
-            let shift = if c == 0 { 1 } else { width };
-            let start = i;
-            i += shift;
-            match c {
-                8 | 9 | 10 | 12 | 13 | 34 | 92 => size += 2,
-                _ => {
-                    if c > 127 && shift == 1 {
-                        encoding::retired::reovim_codec_json_error(0, (len - start) as i32, source.add(start));
-                        return 0;
-                    }
-                    if (0xd800..=0xdfff).contains(&c) {
-                        encoding::retired::reovim_codec_json_error(1, (len - start) as i32, source.add(start));
-                        return 0;
-                    }
-                    size += if c >= 32 && crate::unicode::reovim_utf_printable(c) {
-                        shift
-                    } else {
-                        6 * (1 + usize::from(c >= 0x10000))
-                    };
-                }
-            }
-        }
-        append(e, array, c"\"".as_ptr().cast(), 1);
-        garray::grow(e.values().array(), array, size as i32);
-        i = 0;
-        let mut span_start = 0;
-        while i < len {
-            let (_, c) = decode_at(i);
-            // Output copies source spans. As in C, it advances by the length of
-            // the decoded character, which is shorter than an overlong sequence.
-            let shift = if c < 0x80 {
-                1
-            } else {
-                crate::text_unicode::reovim_text_charlen(c) as usize
-            };
-            match c {
-                8 | 9 | 10 | 12 | 13 | 34 | 92 => {
-                    append(e, array, source.add(span_start), i - span_start);
-                    span_start = i + shift;
-                    let escaped = [
-                        b'\\',
-                        match c {
-                            8 => b'b',
-                            9 => b't',
-                            10 => b'n',
-                            12 => b'f',
-                            13 => b'r',
-                            34 => b'"',
-                            _ => b'\\',
-                        },
-                    ];
-                    append(e, array, escaped.as_ptr(), 2);
-                }
-                _ => {
-                    if c < 32 || !crate::unicode::reovim_utf_printable(c) {
-                        append(e, array, source.add(span_start), i - span_start);
-                        span_start = i + shift;
-                        if c < 0x10000 {
-                            json_hex(e, array, c);
-                        } else {
-                            let tmp = c - 0x10000;
-                            json_hex(e, array, 0xd800 + ((tmp >> 10) & 1023));
-                            json_hex(e, array, 0xdfff + (tmp & 1023));
-                        }
-                    }
-                }
-            }
-            i += shift;
-        }
-        if span_start < len {
-            append(e, array, source.add(span_start), len - span_start);
-        }
-        if i > len && span_start <= len {
-            // C copies the terminating NUL with a trail byte left over at the end.
-            append(e, array, c"".as_ptr().cast(), 1);
-        }
-        append(e, array, c"\"".as_ptr().cast(), 1);
-        1
-    }
-});
-parser!(conv_error, (e, message:*const u8, stack:*const c_void, object:*const u8)->i32, {
-    unsafe {
-        let mut size = 0usize;
-        let entries = encoding::retired::reovim_codec_stack(stack, &mut size);
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 80,
-            data: ptr::null_mut(),
-        };
-        for i in 0..size {
-            if i != 0 {
-                append(e, &mut array, c", ".as_ptr().cast(), 2);
-            }
-            let v = ptr::read(entries.add(i));
-            let path = match v.kind {
-                0 => {
-                    let dict = v.data.dict;
-                    let slot = if dict.slot.is_null() {
-                        (*dict.dict).table.array
-                    } else {
-                        dict.slot.sub(1)
-                    };
-                    let mut tv = Value {
-                        kind: STRING,
-                        lock: 0,
-                        data: Payload {
-                            string: (*slot).key.cast_mut(),
-                        },
-                    };
-                    let key = encode_tv2string(e, &mut tv, ptr::null_mut());
-                    let path = encoding::retired::reovim_codec_path(0, 0, key);
-                    crate::allocation::xfree(key.cast());
-                    path
-                }
-                1 | 2 => {
-                    let list = v.data.list;
-                    let idx = if list.item == first(list.list) {
-                        0
-                    } else if list.item.is_null() {
-                        list_len(list.list) - 1
-                    } else {
-                        list_idx(e.values(), list.list, (*list.item).prev)
-                    };
-                    let item = if list.item.is_null() {
-                        (*list.list).last
-                    } else {
-                        (*list.item).prev
-                    };
-                    if v.kind == 1
-                        || item.is_null()
-                        || ((*item).value.kind != LIST && list_len((*item).value.data.list) <= 0)
-                    {
-                        encoding::retired::reovim_codec_path(1, idx, ptr::null())
-                    } else {
-                        let first = first((*item).value.data.list);
-                        debug_assert!(!first.is_null());
-                        let mut tv = ptr::read(ptr::addr_of!((*first).value));
-                        let key = encode_tv2echo(e, &mut tv, ptr::null_mut());
-                        let path = encoding::retired::reovim_codec_path(2, idx, key);
-                        crate::allocation::xfree(key.cast());
-                        path
-                    }
-                }
-                3 => match v.data.partial.stage {
-                    0 => std::process::abort(),
-                    1 => crate::value::typval_retired::reovim_value_translate(c"partial".as_ptr().cast()),
-                    _ => crate::value::typval_retired::reovim_value_translate(c"partial self dictionary".as_ptr().cast()),
-                },
-                4 => {
-                    let args = v.data.arguments;
-                    let index = args.argument.offset_from(args.argv) as i32 - 1;
-                    encoding::retired::reovim_codec_path(3, index, ptr::null())
-                }
-                _ => ptr::null(),
-            };
-            if !path.is_null() {
-                append(e, &mut array, path, garray::string_len(path));
-            }
-        }
-        append(e, &mut array, c"".as_ptr().cast(), 1);
-        e.two_string_error(
-            message,
-            crate::value::typval_retired::reovim_value_translate(object),
-            if size == 0 {
-                crate::value::typval_retired::reovim_value_translate(c"itself".as_ptr().cast())
-            } else {
-                array.data
-            },
-        );
-        garray::clear(e.values().array(), &mut array);
-        0
-    }
-});
-pub use crate::value::abi_types::ScriptContext;
-parser!(eval_to_string_safe, (e, source:*mut u8, sandbox:bool, simple:bool)->*mut u8, {
-    unsafe {
-        let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();
-        userfunc::reovim_user_save_funccal(gc::user_host(), saved.as_mut_ptr().cast());
-        if sandbox {
-            *e.sandbox().cast_mut() += 1;
-        }
-        *e.textlock() += 1;
-        let result = eval_to_string_eap(e, source, false, ptr::null_mut(), simple);
-        if sandbox {
-            *e.sandbox().cast_mut() -= 1;
-        }
-        *e.textlock() -= 1;
-        userfunc::reovim_user_restore_funccal(gc::user_host());
-        result
-    }
-});
-/// Option indexes of 'foldexpr' / 'foldtext' (upstream passes `kOptFoldexpr` / `kOptFoldtext`).
-use crate::options::ids::{K_OPT_FOLDEXPR, K_OPT_FOLDTEXT};
-parser!(eval_foldexpr, (e, window:*const c_void, prefix:*mut i32)->i32, {
-    unsafe {
-        let script_context = (&raw mut super::retired::hosts::current_sctx).cast::<ScriptContext>();
-        let saved = ptr::read(script_context);
-        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDEXPR, 2, lifecycle::option_host()) != 0;
-        let source = whitespace(super::retired::hosts::reovim_parser_window_expression(window, false));
-        ptr::write(script_context, super::retired::hosts::reovim_parser_window_context(window));
-        *e.emsg_off() += 1;
-        if sandbox {
-            *e.sandbox().cast_mut() += 1;
-        }
-        *e.textlock() += 1;
-        *prefix = 0;
-        let mut tv = core::mem::MaybeUninit::<Value>::uninit();
-        let result;
-        if eval0_simple_funccal(
-            e,
-            source,
-            tv.as_mut_ptr(),
-            ptr::null_mut(),
-            e.evaluate_context(),
-        ) == 0
-        {
-            result = 0;
-        } else {
-            let value = tv.as_ptr();
-            result = match (*value).kind {
-                NUMBER => (*value).data.number,
-                STRING if !(*value).data.string.is_null() => {
-                    let mut s = (*value).data.string;
-                    if *s != 0 && !(*s).is_ascii_digit() && *s != b'-' {
-                        *prefix = i32::from(*s);
-                        s = s.add(1);
-                    }
-                    atol(s)
-                }
-                _ => 0,
-            };
-            clear_value(e.values(), tv.as_mut_ptr());
-        }
-        *e.emsg_off() -= 1;
-        if sandbox {
-            *e.sandbox().cast_mut() -= 1;
-        }
-        *e.textlock() -= 1;
-        clear_evalarg(e, e.evaluate_context(), ptr::null_mut());
-        ptr::write(script_context, saved);
-        result as i32
-    }
-});
-parser!(eval_foldtext, (e, window:*const c_void, output:*mut c_void)->(), {
-    unsafe {
-        let sandbox = crate::options::reovim_was_set_insecurely(window.cast_mut(), K_OPT_FOLDTEXT, 2, lifecycle::option_host()) != 0;
-        let source = super::retired::hosts::reovim_parser_window_expression(window, true);
-        let mut saved = core::mem::MaybeUninit::<SavedCall>::uninit();
-        userfunc::reovim_user_save_funccal(gc::user_host(), saved.as_mut_ptr().cast());
-        if sandbox {
-            *e.sandbox().cast_mut() += 1;
-        }
-        *e.textlock() += 1;
-        let mut tv = core::mem::MaybeUninit::<Value>::uninit();
-        if eval0_simple_funccal(
-            e,
-            source,
-            tv.as_mut_ptr(),
-            ptr::null_mut(),
-            e.evaluate_context(),
-        ) == 0
-        {
-            super::retired::hosts::reovim_parser_empty_object(output);
-        } else {
-            if (*tv.as_ptr()).kind == LIST {
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_list_object(
-                    tv.as_mut_ptr().cast(),
-                    output,
-                );
-            } else {
-                let mut buf = [0u8; 65];
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_indirect_reovim_parser_string_object(
-                    string_value(e, tv.as_ptr(), &mut buf).cast(),
-                    output,
-                );
-            }
-            clear_value(e.values(), tv.as_mut_ptr());
-        }
-        clear_evalarg(e, e.evaluate_context(), ptr::null_mut());
-        if sandbox {
-            *e.sandbox().cast_mut() -= 1;
-        }
-        *e.textlock() -= 1;
-        userfunc::reovim_user_restore_funccal(gc::user_host());
-    }
-});
-use crate::ffi::libc_ext::{atol, strchr};
-parser!(do_string_sub, (e, source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize)->*mut u8, {
-    unsafe {
-        let saved = *e.cpoptions();
-        *e.cpoptions() = e.empty_option();
-        let mut array = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 1,
-            growsize: 200,
-            data: ptr::null_mut(),
-        };
-        let mut reg: RegMatch = core::mem::zeroed();
-        reg.ignorecase = *e.ignorecase() != 0;
-        reg.program = e.regex_compile(pattern, 3);
-        if !reg.program.is_null() {
-            let mut tail = source;
-            let end = source.add(length);
-            let all = *flags == b'g';
-            let mut zero = ptr::null_mut();
-            while e.regex_exec(&mut reg, source, tail.offset_from(source) as i32) {
-                if reg.start[0] == reg.end[0] {
-                    if zero == reg.start[0] {
-                        let n = cluster(&e.expression, tail);
-                        ptr::copy(tail, array.data.add(array.len as usize), n);
-                        array.len += n as i32;
-                        tail = tail.add(n);
-                        continue;
-                    }
-                    zero = reg.start[0];
-                }
-                let sublen =
-                    crate::regex::reovim_vim_regsub(ptr::addr_of_mut!(reg).cast(), replacement, expression, tail, 0, 2, lifecycle::regex_host());
-                if sublen <= 0 {
-                    garray::clear(e.values().array(), &mut array);
-                    break;
-                }
-                let space =
-                    end.offset_from(tail) + sublen as isize - reg.end[0].offset_from(reg.start[0]);
-                garray::grow(e.values().array(), &mut array, space as i32);
-                let prefix = reg.start[0].offset_from(tail) as i32;
-                ptr::copy(tail, array.data.add(array.len as usize), prefix as usize);
-                crate::regex::reovim_vim_regsub(
-                    ptr::addr_of_mut!(reg).cast(),
-                    replacement,
-                    expression,
-                    array.data.add((array.len + prefix) as usize),
-                    sublen,
-                    3,
-                    lifecycle::regex_host(),
-                );
-                array.len += prefix + sublen - 1;
-                tail = reg.end[0];
-                if *tail == 0 || !all {
-                    break;
-                }
-            }
-            if !array.data.is_null() {
-                ptr::copy(
-                    tail,
-                    array.data.add(array.len as usize),
-                    garray::string_len(tail) + 1,
-                );
-                array.len += end.offset_from(tail) as i32;
-            }
-            e.regex_free(reg.program);
-        }
-        let (copy, len) = if array.data.is_null() {
-            (source, length)
-        } else {
-            (array.data, array.len as usize)
-        };
-        // xstrnsave pads after the first embedded NUL; the caller can still request the logical length.
-        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        let prefix = garray::string_len(copy).min(len);
-        ptr::copy_nonoverlapping(copy, out, prefix);
-        ptr::write_bytes(out.add(prefix), 0, len + 1 - prefix);
-        garray::clear(e.values().array(), &mut array);
-        if *e.cpoptions() == e.empty_option() {
-            *e.cpoptions() = saved;
-        } else {
-            if **e.cpoptions() == 0 {
-                let opt_val: crate::options::OptionValue = core::mem::transmute(OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: NativeString {
-                            data: saved,
-                            len: garray::string_len(saved),
-                        },
-                    },
-                });
-                crate::options::reovim_set_option_value_give_err(
-                    crate::options::lookup::reovim_find_option(c"cpoptions".as_ptr().cast()),
-                    opt_val,
-                    0,
-                    lifecycle::option_host(),
-                );
-            }
-            crate::options::strings::reovim_free_string_option(saved);
-        }
-        if !result_len.is_null() {
-            *result_len = len;
-        }
-        out
-    }
-});
-
-macro_rules! parser_export {
-    ($name:ident, $export:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// C-owned storage and arguments obey the original function's contract.
-        #[allow(clippy::too_many_arguments)]
-        pub unsafe extern "C-unwind" fn $export(host: *const EvaluatorHost, $($arg:$ty),*) -> $ret {
-            // SAFETY: tables are immutable; callbacks retain no Rust references to mutable C state.
-            unsafe {
-                let frame=EvaluatorFrame {host:&*host,expression:ExpressionFrame{host:&*(*host).expression(),variables:[std::cell::Cell::new(ptr::null_mut()),std::cell::Cell::new(ptr::null_mut())]}};
-                $name(&frame,$($arg),*)
-            }
-        }
-    };
-}
-parser_export!(eval7, reovim_eval7, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32);
-parser_export!(eval_func, reovim_eval_func, (arg: *mut *mut u8, context: *mut EvalArg, name: *mut u8, len: i32, ret: *mut Value, flags: i32, base: *mut Value) -> i32);
-parser_export!(eval_lambda, reovim_eval_lambda, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
-parser_export!(eval_lit_dict, reovim_eval_lit_dict, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32);
-parser_export!(eval_string, reovim_eval_string, (arg: *mut *mut u8, ret: *mut Value, evaluate: bool, interpolate: bool) -> i32);
-parser_export!(find_option_var_end, reovim_find_option_var_end, (arg: *mut *const u8, index: *mut i32, flags: *mut i32) -> *const u8);
-parser_export!(eval_option, reovim_eval_option, (arg: *mut *const u8, ret: *mut Value, evaluate: bool) -> i32);
-parser_export!(eval_index, reovim_eval_index, (arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
-parser_export!(eval_index_inner, reovim_eval_index_inner, (ret: *mut Value, range: bool, first: *mut Value, second: *mut Value, exclusive: bool, key: *const u8, keylen: isize, verbose: bool) -> i32);
-parser_export!(handle_subscript, reovim_handle_subscript, (arg: *mut *const u8, ret: *mut Value, context: *mut EvalArg, verbose: bool) -> i32);
-parser_export!(set_selfdict, reovim_set_selfdict, (ret: *mut Value, dict: *mut Dict) -> ());
-parser_export!(var_item_copy, reovim_var_item_copy, (conversion: *const c_void, source: *const Value, target: *mut Value, deep: bool, copy_id: i32) -> i32);
-parser_export!(skip_luafunc_name, reovim_skip_luafunc_name, (source: *const u8) -> *const u8);
-parser_export!(check_luafunc_name, reovim_check_luafunc_name, (source: *const u8, paren: bool) -> i32);
-parser_export!(var_flavour, reovim_var_flavour, (source: *const u8) -> i32);
-parser_export!(get_v_event, reovim_get_v_event, (saved: *mut SavedEvent) -> *mut Dict);
-parser_export!(restore_v_event, reovim_restore_v_event, (event: *mut Dict, saved: *mut SavedEvent) -> ());
-parser_export!(eval_expr_ext, reovim_eval_expr_ext, (source: *mut u8, command: *mut c_void, simple: bool) -> *mut Value);
-parser_export!(call_func_retstr, reovim_call_func_retstr, (name: *const u8, argc: i32, args: *mut Value) -> *mut c_void);
-parser_export!(call_func_retlist, reovim_call_func_retlist, (name: *const u8, argc: i32, args: *mut Value) -> *mut c_void);
-parser_export!(buf_byteidx_to_charidx, reovim_buf_byteidx_to_charidx, (buffer: *mut c_void, line: i32, byte: i32) -> i32);
-parser_export!(buf_charidx_to_byteidx, reovim_buf_charidx_to_byteidx, (buffer: *mut c_void, line: i32, character: i32) -> i32);
-parser_export!(typval_tostring, reovim_typval_tostring, (tv: *mut Value, quotes: bool) -> *mut u8);
-parser_export!(var_set_global, reovim_var_set_global, (name: *const u8, value: Value) -> ());
-parser_export!(eval_one_expr_in_str, reovim_eval_one_expr_in_str, (source: *mut u8, array: *mut GArray, evaluate: bool) -> *mut u8);
-parser_export!(eval_all_expr_in_str, reovim_eval_all_expr_in_str, (source: *mut u8) -> *mut u8);
-parser_export!(ex_let_env, reovim_ex_let_env, (source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8);
-parser_export!(ex_let_register, reovim_ex_let_register, (source: *mut u8, tv: *const Value, constant: bool, endchars: *const u8, operation: *const u8) -> *mut u8);
-parser_export!(do_unlet_var, reovim_do_unlet_var, (value: *mut LValue, name_end: *mut u8, command: *mut c_void, _deep: i32) -> i32);
-parser_export!(do_unlet, reovim_do_unlet, (name: *const u8, len: usize, force: bool) -> i32);
-parser_export!(set_reg_var, reovim_set_reg_var, (register: i32) -> ());
-parser_export!(v_exception, reovim_v_exception, (old: *mut u8) -> *mut u8);
-parser_export!(v_throwpoint, reovim_v_throwpoint, (old: *mut u8) -> *mut u8);
-parser_export!(set_vcount, reovim_set_vcount, (count: i64, count1: i64, previous: bool) -> ());
-parser_export!(var_exists, reovim_var_exists, (source: *const u8) -> bool);
-parser_export!(var_redir_start, reovim_var_redir_start, (name: *mut u8, append_value: bool) -> i32);
-parser_export!(var_redir_str, reovim_var_redir_str, (source: *const u8, length: i32) -> ());
-parser_export!(var_redir_stop, reovim_var_redir_stop, () -> ());
-parser_export!(cat_prefix_varname, reovim_cat_prefix_varname, (prefix: i32, name: *const u8) -> *mut u8);
-parser_export!(builtin_function, reovim_builtin_function, (name: *const u8, length: i32) -> bool);
-parser_export!(eval_fname_script, reovim_eval_fname_script, (name: *const u8) -> i32);
-parser_export!(fname_trans_sid, reovim_fname_trans_sid, (name: *const u8, buffer: *mut u8, owned: *mut *mut u8, error: *mut i32) -> *mut u8);
-parser_export!(get_func_arity, reovim_get_func_arity, (name: *const u8, required: *mut i32, optional: *mut i32, varargs: *mut bool) -> i32);
-parser_export!(deref_func_name, reovim_deref_func_name, (name: *const u8, length: *mut i32, partial: *mut *mut Partial, no_autoload: bool, found: *mut bool) -> *mut u8);
-parser_export!(func_call, reovim_func_call, (name: *mut u8, args: *const Value, partial: *mut Partial, dict: *mut Dict, ret: *mut Value) -> i32);
-parser_export!(get_func_arguments, reovim_get_func_arguments, (arg: *mut *mut u8, context: *mut EvalArg, partial_argc: i32, argv: *mut Value, argc: *mut i32) -> i32);
-parser_export!(get_func_tv, reovim_get_func_tv, (name: *const u8, length: i32, ret: *mut Value, arg: *mut *mut u8, context: *mut EvalArg, call: *mut FuncExec) -> i32);
-parser_export!(encode_list_write, reovim_encode_list_write, (data:*mut c_void, source:*const u8, len:usize) -> ());
-parser_export!(encode_init_lrstate, reovim_encode_init_lrstate, (list:*const List) -> ListReader);
-parser_export!(encode_read_from_list, reovim_encode_read_from_list, (state:*mut ListReader, output:*mut u8, capacity:usize, read:*mut usize) -> i32);
-parser_export!(encode_vim_list_to_buf, reovim_encode_vim_list_to_buf, (list:*const List, len_out:*mut usize, buffer:*mut *mut u8) -> bool);
-parser_export!(encode_tv2string, reovim_encode_tv2string, (tv:*mut Value, len:*mut usize) -> *mut u8);
-parser_export!(encode_tv2echo, reovim_encode_tv2echo, (tv:*mut Value, len:*mut usize) -> *mut u8);
-parser_export!(encode_tv2json, reovim_encode_tv2json, (tv:*mut Value, len:*mut usize) -> *mut u8);
-parser_export!(encode_check_json_key, reovim_encode_check_json_key, (tv:*const Value) -> bool);
-parser_export!(convert_to_json_string, reovim_convert_to_json_string, (array:*mut GArray, source:*const u8, len:usize) -> i32);
-parser_export!(conv_error, reovim_conv_error, (message:*const u8, stack:*const c_void, object:*const u8) -> i32);
-parser_export!(eval_to_string_safe, reovim_eval_to_string_safe, (source:*mut u8, sandbox:bool, simple:bool) -> *mut u8);
-parser_export!(eval_foldexpr, reovim_eval_foldexpr, (window:*const c_void, prefix:*mut i32) -> i32);
-parser_export!(eval_foldtext, reovim_eval_foldtext, (window:*const c_void, output:*mut c_void) -> ());
-parser_export!(do_string_sub, reovim_do_string_sub, (source:*mut u8, length:usize, pattern:*mut u8, replacement:*mut u8, expression:*mut Value, flags:*const u8, result_len:*mut usize) -> *mut u8);
-
-parser!(f_string,(e,args:*mut Value,ret:*mut Value)->(),{
-    unsafe {(*ret).kind=STRING;(*ret).data.string=encode_tv2string(e,args,ptr::null_mut());}
-});
-parser_export!(f_string,reovim_f_string,(args:*mut Value,ret:*mut Value)->());
-
-parser!(eval_method,(e,arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verbose:bool)->i32,{
- unsafe{
-  let evaluate=evaluating(context);*arg=(*arg).add(2);let mut base=*ret;(*ret).kind=UNKNOWN;
-  let mut name=*arg;let mut lua=ptr::null_mut();let mut alias=ptr::null_mut();
-  let bytes=std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-  let len=if bytes.starts_with(b"v:lua."){
-   lua=name.add(6);*arg=crate::text::reovim_text_skipwhite(skip_luafunc_name(e,lua).cast_mut());(*arg).offset_from(lua) as i32
-  }else{let n=get_name_len(e,arg.cast(),&mut alias,evaluate,true);if !alias.is_null(){name=alias;}n};
-  let mut len=len;let mut owned=ptr::null_mut();let mut result=1;
-  if len<=0{if verbose{if lua.is_null(){(crate::value::typval_retired::reovim_value_message)(c"E260: Missing name after ->".as_ptr().cast());}else{(crate::value::typval_retired::reovim_value_string_error)(e.invexpr(),name);}}result=0;}
-  else{
-   *arg=crate::text::reovim_text_skipwhite(*arg);let mut paren=*arg;while *paren!=0 && *paren!=b'('{paren=paren.add(1);}
-   if **arg!=b'(' && lua.is_null() && alias.is_null() && *paren==b'('{
-    *arg=name;*paren=0;let mut reference=Value{kind:UNKNOWN,lock:0,data:Payload{number:0}};
-    if eval7(e,arg,&mut reference,context,false)==0{*arg=name.add(len as usize);result=0;}
-    else if *crate::text::reovim_text_skipwhite(*arg)!=0{if verbose{(crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg(),*arg);}result=0;}
-    else if reference.kind==FUNC && !reference.data.string.is_null(){name=reference.data.string;reference.data.string=ptr::null_mut();owned=name;len=garray::string_len(name) as i32;}
-    else if reference.kind==PARTIAL && !reference.data.pointer.is_null(){
-     let partial=reference.data.pointer.cast::<Partial>();
-     if (*partial).argc>0 || !(*partial).dict.is_null(){if verbose{(crate::value::typval_retired::reovim_value_message)(c"E1265: Cannot use a partial here".as_ptr().cast());}result=0;}
-     else{let source=crate::value::expression::evaluator::retired::hosts::expression_partial_name(partial.cast());name=duplicate(e.values(),source,garray::string_len(source));owned=name;if name.is_null(){result=0;name= *arg;}else{len=garray::string_len(name) as i32;}}
-    }else{if verbose{(crate::value::typval_retired::reovim_value_string_error)(c"E1085: Not a callable type: %s".as_ptr().cast(),name);}result=0;}
-    clear_value(e.values(),&mut reference);*paren=b'(';
-   }
-   if result==1{
-    if **arg!=b'('{if verbose{(crate::value::typval_retired::reovim_value_string_error)(c"E107: Missing parentheses: %s".as_ptr().cast(),name);}result=0;}
-    else if matches!(*(*arg).sub(1),b' '|b'\t'){if verbose{(crate::value::typval_retired::reovim_value_message)(c"E274: No white space allowed before parenthesis".as_ptr().cast());}result=0;}
-    else if !lua.is_null(){if evaluate{
-        let partial=e.lua_partial();(*ret).kind=PARTIAL;(*ret).data.pointer=partial.cast();(*partial).refs+=1;}result=call_func_rettv(e,arg,context,ret,evaluate,ptr::null_mut(),&mut base,lua);}
-    else{result=eval_func(e,arg,context,name,len,ret,i32::from(evaluate),&mut base);}
-   }
-  }
-  if evaluate{clear_value(e.values(),&mut base);}crate::allocation::xfree(owned.cast());if !alias.is_null(){crate::allocation::xfree(alias.cast());}result
- }
-});
-parser_export!(eval_method,reovim_eval_method,(arg:*mut *mut u8,ret:*mut Value,context:*mut EvalArg,verbose:bool)->i32);
-
-parser!(f_slice,(e,args:*mut Value,ret:*mut Value)->(),{
- unsafe{if check_can_index(e,args,true,false)!=1{return;}value_copy(e.values(),args,ret);let second=if (*args.add(2)).kind==UNKNOWN{ptr::null_mut()}else{args.add(2)};eval_index_inner(e,ret,true,args.add(1),second,true,ptr::null(),0,false);}
-});
-parser_export!(f_slice,reovim_f_slice,(args:*mut Value,ret:*mut Value)->());
 
 /// # Safety
-/// Native blob and input slice remain live for this append operation.
-pub unsafe extern "C" fn reovim_encode_blob_write(
-    _host: *const EvaluatorHost,
-    data: *mut c_void,
-    buffer: *const u8,
-    length: usize,
+/// `buffer` is NULL or a valid `buf_T*` with live memfile/line storage.
+pub unsafe extern "C-unwind" fn reovim_buf_charidx_to_byteidx(
+    buffer: *mut c_void,
+    line: i32,
+    character: i32,
 ) -> i32 {
-    unsafe {
-        let value = &crate::value::typval_retired::reovim_value_host;
-        crate::garray::reovim_ga_concat_len(
-            value.array(),
-            ptr::addr_of_mut!((*data.cast::<Blob>()).array),
-            buffer,
-            length,
-        );
-        length as i32
+    with_buf_line_bytes(buffer, line, |bytes, arabic| {
+        charidx_to_byteidx_bytes(bytes, character, |rest| {
+            cluster_len_slice_bytes(rest, arabic)
+        })
+    })
+}
+/// `typval_tostring()`: the text of `value`, or what stands for one that is not there. A String is in
+/// quotes with `quotes`.
+pub(crate) fn typval_text(value: Option<&Value>, quotes: bool) -> CString {
+    let Some(value) = value else {
+        return c"(does not exist)".to_owned();
+    };
+    if !quotes && value.kind() == STRING {
+        return value.as_text().unwrap_or_default().to_owned();
+    }
+    let text = encode::string(value);
+    let end = text.iter().position(|&byte| byte == 0);
+    CString::new(&text[..end.unwrap_or(text.len())]).unwrap_or_default()
+}
+/// `var_set_global()`: gives the global variable `name` the value, which is moved out.
+pub fn set_global(name: &CStr, value: &mut Value) {
+    with_saved_funccal(|| vars::set_variable(name, value, false, false));
+}
+#[inline]
+pub(super) fn watched(dict: Option<&Dict>) -> bool {
+    dict.is_some_and(Dict::is_watched)
+}
+/// Appends the string value of the `{expr}` at the cursor to `out` and moves behind the `}`.
+/// On failure the error is reported and the cursor stays at the `{`.
+pub(super) fn eval_interp_expr(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    out: &mut Vec<u8>,
+    evaluate: bool,
+) -> bool {
+    let mut end = *cursor;
+    end.advance_white(1);
+    let start = end;
+    let opened = start.peek() != 0;
+    if opened && !skip_expression(e, &mut end) {
+        return false;
+    }
+    end.skip_white();
+    if !opened || end.peek() != b'}' {
+        safe_tv::emit_string_error(c"E1279: Missing '}': %s", cursor.rest());
+        return false;
+    }
+    if evaluate {
+        let value = CString::new(end.since(start))
+            .ok()
+            .and_then(|expr| eval_to_string(e, &expr));
+        let Some(value) = value else {
+            return false;
+        };
+        out.extend_from_slice(value.to_bytes());
+    }
+    end.advance(1);
+    *cursor = end;
+    true
+}
+/// Pure Safe Rust classification of the next chunk in an interpolated string.
+#[derive(Debug, PartialEq, Eq)]
+enum InterpScan<'a> {
+    Literal(&'a [u8]),
+    Escaped {
+        prefix: &'a [u8],
+        next_offset: usize,
+    },
+    Expr {
+        prefix: &'a [u8],
+        expr_offset: usize,
+    },
+    StrayCurly,
+}
+
+/// Scans `bytes` for the next `{`, `}`, `{{`, or `}}` interpolation boundary.
+fn scan_interp_chunk(bytes: &[u8]) -> InterpScan<'_> {
+    let Some(pos) = bytes.iter().position(|&b| matches!(b, b'{' | b'}')) else {
+        return InterpScan::Literal(bytes);
+    };
+    let ch = bytes[pos];
+    if bytes.get(pos + 1) == Some(&ch) {
+        InterpScan::Escaped {
+            prefix: &bytes[..pos + 1],
+            next_offset: pos + 2,
+        }
+    } else if ch == b'}' {
+        InterpScan::StrayCurly
+    } else {
+        InterpScan::Expr {
+            prefix: &bytes[..pos],
+            expr_offset: pos,
+        }
     }
 }
 
-pub mod encoding;
+/// Replaces the `{expr}` parts of a heredoc line; `None` when one failed (which it has reported).
+pub(super) fn eval_all_expr_in_str(text: &CStr) -> Option<Vec<u8>> {
+    let frame = EvaluatorFrame::new();
+    let mut cursor = Cursor::new(text);
+    let mut out = Vec::new();
+    while cursor.peek() != 0 {
+        match scan_interp_chunk(cursor.bytes()) {
+            InterpScan::Literal(rest) => {
+                out.extend_from_slice(rest);
+                break;
+            }
+            InterpScan::Escaped {
+                prefix,
+                next_offset,
+            } => {
+                out.extend_from_slice(prefix);
+                cursor.advance(next_offset);
+            }
+            InterpScan::StrayCurly => {
+                safe_tv::emit_string_error(STRAY_CURLY, text);
+                return None;
+            }
+            InterpScan::Expr {
+                prefix,
+                expr_offset,
+            } => {
+                out.extend_from_slice(prefix);
+                cursor.advance(expr_offset);
+                if !eval_interp_expr(&frame, &mut cursor, &mut out, true) {
+                    return None;
+                }
+            }
+        }
+    }
+    Some(out)
+}
 
-pub(super) unsafe fn encode_messagepack(
-    e: &EvaluatorFrame<'_>,
-    packer: *mut PackerBuffer,
-    value: *mut Value,
-    label: *const u8,
-) -> i32 {
-    unsafe { encoding::encode(e, packer.cast(), value, label, 3) }
+/// Pure Safe Rust predicate checking whether `next_byte` is an allowed terminator in `endchars`.
+#[inline]
+pub(super) fn is_allowed_let_endchar(endchars: Option<&[u8]>, next_byte: u8) -> bool {
+    endchars.is_none_or(|allowed| allowed.contains(&next_byte))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LetStringOp {
+    Assign,
+    Concat,
+}
+
+/// Pure Safe Rust classifier for `:let` assignment operators on string targets (`$ENV`, `@reg`).
+#[inline]
+fn parse_let_string_op_bytes(op: Option<&[u8]>) -> Result<LetStringOp, ()> {
+    let Some(first) = op.and_then(|bytes| bytes.first().copied()) else {
+        return Ok(LetStringOp::Assign);
+    };
+    if is_invalid_string_let_op(first) {
+        Err(())
+    } else if first == b'.' {
+        Ok(LetStringOp::Concat)
+    } else {
+        Ok(LetStringOp::Assign)
+    }
+}
+
+/// Validates and classifies `:let` operators on string targets (`$ENV`, `@reg`), emitting `E734`
+/// for arithmetic operators.
+fn check_let_string_target_op(operation: Option<&CStr>) -> Option<LetStringOp> {
+    match parse_let_string_op_bytes(operation.map(CStr::to_bytes)) {
+        Ok(kind) => Some(kind),
+        Err(()) => {
+            if let Some(op) = operation {
+                safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op);
+            }
+            None
+        }
+    }
+}
+
+/// Pure Safe Rust helper resolving the RHS string for `:let $ENV` / `:let @reg`,
+/// concatenating `prev` when `.=` append mode is active.
+fn resolve_let_string_rhs<'a>(
+    tv: &'a Value,
+    buf: &'a mut [u8; 65],
+    prev: Option<&[u8]>,
+    scratch: &'a mut Vec<u8>,
+) -> Option<&'a CStr> {
+    let cur = safe_tv::get_string_buf(tv, buf)?;
+    if let Some(prev_bytes) = prev {
+        *scratch = concat_cstr_bytes(prev_bytes, cur.to_bytes());
+        CStr::from_bytes_with_nul(scratch).ok()
+    } else {
+        Some(cur)
+    }
+}
+
+/// `:let $NAME = value`, with the cursor at the `$`.
+pub(super) fn let_env(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>) -> bool {
+    if mode.constant {
+        safe_tv::emit_error(c"E996: Cannot lock an environment variable");
+        return false;
+    }
+    let source = cursor.rest();
+    cursor.advance(1);
+    let start = *cursor;
+    cursor.advance(crate::value::expression::env_name_len(cursor.bytes()));
+    let name = cursor.since(start);
+    if name.is_empty() {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", source);
+        return false;
+    }
+    let Some(op) = check_let_string_target_op(mode.op) else {
+        return false;
+    };
+    if !mode.may_end_at(cursor) || safe_tv::is_secure() {
+        return false;
+    }
+    lvalue::with_terminated(name, |name| {
+        let previous = match op {
+            LetStringOp::Concat => crate::environment::vim_getenv(name),
+            _ => None,
+        };
+        let mut buffer = [0u8; 65];
+        let mut scratch = Vec::new();
+        let previous = previous.as_deref();
+        let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
+            return false;
+        };
+        crate::environment::access::vim_setenv(name, text);
+        true
+    })
+}
+
+/// `:let @r = value`, with the cursor at the `@`.
+pub(super) fn let_register(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>) -> bool {
+    if mode.constant {
+        safe_tv::emit_error(c"E996: Cannot lock a register");
+        return false;
+    }
+    let Some(op) = check_let_string_target_op(mode.op) else {
+        return false;
+    };
+    let register = resolve_register_code(cursor.peek_at(1));
+    cursor.advance(2);
+    if !mode.may_end_at(cursor) {
+        return false;
+    }
+    let previous = match op {
+        LetStringOp::Concat => register_contents(register as u8).into(),
+        _ => Value::unknown(),
+    };
+    let mut buffer = [0u8; 65];
+    let mut scratch = Vec::new();
+    let previous = previous.as_text().map(CStr::to_bytes);
+    let Some(text) = resolve_let_string_rhs(value, &mut buffer, previous, &mut scratch) else {
+        return false;
+    };
+    crate::upcalls_l5_input::reovim_upcall_l5i_reg_write_contents(register, text.to_bytes(), false);
+    true
+}
+/// Removes what `lv` names; `force` is the `!` of `:unlet!`. False when that failed.
+pub(super) fn unlet_lvalue(lv: &LValue<'_>, force: bool) -> bool {
+    let name = lv.name.bytes();
+    match &lv.target {
+        Target::Environment => {
+            // The name begins with the `$`.
+            lv.with_terminated_name(|name| {
+                crate::environment::access::vim_unsetenv(&name[1..]);
+            });
+            true
+        }
+        Target::Whole => lv.with_terminated_name(|name| unlet_variable(name, force)),
+        Target::BlobIndex { .. } | Target::BlobRange { .. } => {
+            if !force {
+                lv.with_terminated_name(|name| {
+                    safe_tv::emit_string_error(c"E108: No such variable: \"%s\"", name);
+                });
+            }
+            force
+        }
+        Target::ListRange { list, first, last } => {
+            if refuse_locked(safe_tv::list_lock_val(list), name) {
+                return false;
+            }
+            safe_tv::with_list_items(list, |items| {
+                tv_list_unlet_range(items, *first, *last);
+            })
+            .is_some()
+        }
+        Target::ListItem { list, at } => {
+            if refuse_locked(safe_tv::list_lock_val(list), name) {
+                return false;
+            }
+            let removed = safe_tv::with_list_items(list, |items| items.remove(*at));
+            let is_list = removed.is_some();
+            if let Some(Some(mut value)) = removed {
+                value.clear();
+            }
+            is_list
+        }
+        Target::Item { dict, at } => {
+            if refuse_locked(safe_tv::dict_lock_val(dict), name) {
+                return false;
+            }
+            let Some(dict) = dict.as_dict() else {
+                return false;
+            };
+            let name = dict.is_watched().then(|| dict.name_at(*at));
+            let Some(mut old) = dict.take_at(*at) else {
+                return true;
+            };
+            if let Some(Some(name)) = name {
+                old = old.known();
+                notify_watchers(dict, &name, watcher_change(None, Some(&old)));
+            }
+            old.clear();
+            true
+        }
+        // `:unlet` does not resolve to a missing key.
+        Target::NewKey { .. } | Target::Lua | Target::Variable => false,
+    }
+}
+/// `do_unlet()`: removes the variable `name`; `force` is the `!` of `:unlet!`. False when that failed.
+pub fn unlet_variable(name: &CStr, force: bool) -> bool {
+    let bytes = name.to_bytes();
+    let place = scope_of(bytes).filter(|(_, key)| !key.is_empty());
+    let found = place.and_then(|(scope, key)| {
+        let at = |dict: ScopeDict| {
+            let at = dict.with(|dict| dict.place_of(key))?;
+            Some((dict, at))
+        };
+        let (owner, at) = at(scope.clone())
+            .or_else(|| at(userfunc::find_in_closures(bytes, false)?.scope().clone()))?;
+        Some((scope, key, owner, at))
+    });
+    let Some((scope, key, owner, at)) = found else {
+        if !force {
+            safe_tv::emit_string_error(c"E108: No such variable: \"%s\"", name);
+        }
+        return force;
+    };
+    let state = owner.with(|dict| dict.state_at(at));
+    let flags = state.map_or(0, |state| i32::from(state.flags));
+    if let Some(message) = fixed_error(flags).or_else(|| read_only_error(flags)) {
+        variable_error(message, VarErrName::CStr(name));
+        return false;
+    }
+    if refuse_locked(scope.with(|dict| dict.lock.get()), bytes) {
+        return false;
+    }
+    let watched = scope.with(|dict| dict.is_watched());
+    let Some(mut old) = owner.with(|dict| dict.take_at(at)) else {
+        return true;
+    };
+    if watched {
+        old = old.known();
+        let change = watcher_change(None, Some(&old));
+        let key = &name[bytes.len() - key.len()..];
+        scope.with(|dict| notify_watchers(dict, key, change));
+    }
+    old.clear();
+    true
+}
+#[derive(Clone, Copy)]
+enum VimVarSlot {
+    Exception = 30,
+    Throwpoint = 31,
+    Register = 32,
+}
+
+pub(super) fn set_reg_var(register: i32) {
+    let name = normalize_reg_var_byte(register);
+    // Every Normal mode command comes here, and few change the register.
+    if vars::retired::has_register_name(name) {
+        return;
+    }
+    let new = Value::string(Some(&[name]));
+    drop(vars::retired::put_vim_value(
+        VimVarSlot::Register as i32,
+        new,
+    ));
+    vars::retired::note_register_name(name);
+}
+/// Whether `text` names a variable that exists, with any subscripts.
+pub(super) fn var_exists(e: &EvaluatorFrame, text: &CStr) -> bool {
+    let mut cursor = Cursor::new(text);
+    let Ok(name) = read_name(e, &mut cursor, true, false) else {
+        return false;
+    };
+    let mut value = Value::unknown();
+    read_variable(name.bytes(), &mut value, false)
+        && with_evaluate_context(|context| {
+            handle_subscript(e, &mut cursor, &mut value, Some(context), false)
+        })
+        && cursor.peek() == 0
+}
+/// Pure Safe Rust formatter writing `<prefix>:<name>\0` into `dst`.
+#[inline]
+pub(super) fn write_prefixed_varname(prefix: u8, name: &[u8], dst: &mut [u8]) {
+    debug_assert_eq!(dst.len(), name.len() + 3);
+    dst[0] = prefix;
+    dst[1] = b':';
+    dst[2..2 + name.len()].copy_from_slice(name);
+    dst[2 + name.len()] = 0;
+}
+
+/// Pure Safe Rust check for whether `name` can denote a Vimscript builtin function:
+/// starts with ASCII lowercase, does not have a `:` scope prefix at index 1, and contains no `#`.
+#[inline]
+pub fn is_builtin_function_bytes(name: &[u8]) -> bool {
+    let Some(&first) = name.first() else {
+        return false;
+    };
+    if !first.is_ascii_lowercase() || name.get(1) == Some(&b':') {
+        return false;
+    }
+    !name.contains(&b'#')
+}
+
+/// Pure Safe Rust script-prefix length (`<SID>`/`<SNR>` case-insensitively -> 5, `s:` -> 2, else 0).
+#[inline]
+pub fn eval_fname_script_bytes(name: &[u8]) -> i32 {
+    if name.len() >= 5
+        && name[0] == b'<'
+        && (name[1..5].eq_ignore_ascii_case(b"SID>") || name[1..5].eq_ignore_ascii_case(b"SNR>"))
+    {
+        5
+    } else if name.starts_with(b"s:") {
+        2
+    } else {
+        0
+    }
+}
+
+/// Pure Safe Rust `<SNR><id>_` binary prefix formatter (`[0x80, 0xfd, 0x52, ...]`).
+/// Returns `Ok((buf, used))` or `Err(3)` when `script_id <= 0` is required.
+#[inline]
+fn format_sid_prefix_bytes(name: &[u8], script_id: i32) -> ([u8; 32], usize, Option<i32>) {
+    let mut buf = [0u8; 32];
+    buf[0] = 128;
+    buf[1] = 253;
+    buf[2] = 82;
+    let mut used = 3;
+    let needs_id =
+        name.first() == Some(&b's') || name.get(2).is_some_and(|b| b.eq_ignore_ascii_case(&b'I'));
+    if !needs_id {
+        return (buf, used, None);
+    }
+    if script_id <= 0 {
+        return (buf, used, Some(3));
+    }
+    let mut digits = [0u8; 16];
+    let mut n = script_id as u32;
+    let mut i = digits.len();
+    while n > 0 {
+        i -= 1;
+        digits[i] = b'0' + (n % 10) as u8;
+        n /= 10;
+    }
+    let num_slice = &digits[i..];
+    buf[used..used + num_slice.len()].copy_from_slice(num_slice);
+    used += num_slice.len();
+    buf[used] = b'_';
+    used += 1;
+    (buf, used, None)
+}
+
+/// Pure Safe Rust arity computation `(required, optional, has_varargs)` from `Function` counts.
+#[inline]
+const fn compute_func_arity(args_len: i32, defaults_len: i32, varargs: i32) -> (i32, i32, bool) {
+    let min = args_len - defaults_len;
+    (min, args_len - min, varargs != 0)
+}
+
+/// `fname_trans_sid()`: the place for a function name with the number of its script.
+pub(super) enum TranslatedName {
+    Short([u8; 40]),
+    Long(Vec<u8>),
+}
+
+impl TranslatedName {
+    pub(super) const NONE: Self = Self::Short([0; 40]);
+
+    /// `name` with the number of the script in place of `s:` or `<SID>`, which is `name` itself when
+    /// neither is in front. The error is `SidOutsideScript` when there is no script.
+    #[inline]
+    pub(super) fn translate<'a>(&'a mut self, name: &'a [u8]) -> (&'a [u8], FuncCallError) {
+        let prefix = eval_fname_script_bytes(name) as usize;
+        if prefix == 0 {
+            return (name, FuncCallError::Ok);
+        }
+        let suffix = &name[prefix..];
+        let script = reovim_base::editor_globals::CURRENT_SCRIPT.id();
+        let (sid, used, error) = format_sid_prefix_bytes(name, script);
+        let error = error.and_then(FuncCallError::from_code);
+        let len = used + suffix.len();
+        *self = if len < 40 {
+            Self::NONE
+        } else {
+            Self::Long(vec![0; len])
+        };
+        let text = match self {
+            Self::Short(text) => &mut text[..len],
+            Self::Long(text) => &mut text[..],
+        };
+        text[..used].copy_from_slice(&sid[..used]);
+        text[used..].copy_from_slice(suffix);
+        (text, error.unwrap_or(FuncCallError::Ok))
+    }
+}
+/// `get_func_arity()`: how many arguments the function `name` needs and how many more it takes, and
+/// whether there can be any number of them.
+pub(super) fn func_arity(name: &CStr) -> Option<(i32, i32, bool)> {
+    if let Some(place) = find(name.to_bytes()) {
+        let definition = &DEFINITIONS[place];
+        let min = i32::from(definition.min);
+        return Some((min, i32::from(definition.max) - min, false));
+    }
+    let function = userfunc::find_translated(name)?;
+    let (args, defaults) = (function.args.len(), function.defaults.len());
+    Some(compute_func_arity(
+        args as i32,
+        defaults as i32,
+        i32::from(function.varargs),
+    ))
+}
+/// What a name in front of a `(` leads to.
+#[derive(Default)]
+pub(super) struct CalledName {
+    /// The function that the variable of this name has. `None`: the name is that of a function.
+    pub name: Option<CString>,
+    pub partial: Option<OwnedPartial>,
+    /// There is a variable of this name.
+    pub found: bool,
+}
+
+/// `deref_func_name()`: looks for a variable `name` that has a Funcref.
+pub(super) fn deref_func_name(name: &[u8], no_autoload: bool) -> CalledName {
+    let Some(value) = scope::variable_value(name, !no_autoload) else {
+        return CalledName::default();
+    };
+    let (name, partial) = match value.kind() {
+        FUNC => (Some(value.as_text().unwrap_or_default()), None),
+        PARTIAL => (
+            Some(value.as_partial().map_or(c"", |partial| partial.name())),
+            value.as_partial().cloned(),
+        ),
+        _ => (None, None),
+    };
+    CalledName {
+        name: name.map(CStr::to_owned),
+        partial,
+        found: true,
+    }
+}
+/// Pure Safe Rust helper copying a `LIST` value's elements into `argv` up to `limit` slots.
+/// Returns `(argc, valid)`; sets `valid = false` and emits `E699` if the list exceeds `limit`.
+fn collect_list_call_args(args: &Value, limit: usize, argv: &mut CallValues) -> (usize, bool) {
+    let mut argc = 0;
+    let mut valid = true;
+    for item in safe_tv::list_values(args).iter() {
+        if argc == limit {
+            safe_tv::emit_error(c"E699: Too many arguments");
+            valid = false;
+            break;
+        }
+        safe_tv::copy_temporary(item, argv.place(argc));
+        argc += 1;
+    }
+    (argc, valid)
+}
+
+/// `func_call()`: calls the function `name` with the values of the list that `args` is.
+pub(super) fn func_call(
+    name: &CStr,
+    args: &Value,
+    partial: Option<OwnedPartial>,
+    selfdict: Option<OwnedDict>,
+    ret: &mut Value,
+) -> bool {
+    let mut argv = CallValues::new();
+    let bound = partial.as_ref().map_or(0, |partial| partial.args.len());
+    let limit = CallValues::MOST.saturating_sub(bound);
+    let (argc, valid) = collect_list_call_args(args, limit, &mut argv);
+    let called = valid && {
+        let mut call = FuncExec {
+            partial,
+            selfdict,
+            ..FuncExec::at_line(eval_host::cursor_line())
+        };
+        userfunc::call_func(name.to_bytes(), argv.room_for(argc), argc, ret, &mut call)
+    };
+    release_arguments(&mut argv.all()[..argc]);
+    called
+}
+/// Reads the `(arguments)` at the cursor, `limit` at most, into the places of `argv` from `first` on. Returns
+/// how many were read and whether the list was complete.
+pub(super) fn get_func_arguments(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    mut context: Option<&mut EvalArg>,
+    argv: &mut CallValues,
+    (first, limit): (usize, usize),
+) -> (usize, bool) {
+    let mut argc = 0;
+    let mut parsed = true;
+    while argc < limit {
+        cursor.advance_white(1);
+        if matches!(cursor.peek(), b')' | b',' | 0) {
+            break;
+        }
+        parsed = eval1(e, cursor, argv.place(first + argc), context.as_deref_mut());
+        if !parsed {
+            break;
+        }
+        argc += 1;
+        if cursor.peek() != b',' {
+            break;
+        }
+    }
+    cursor.skip_white();
+    let closed = cursor.peek() == b')';
+    if closed {
+        cursor.advance(1);
+    }
+    (argc, parsed && closed)
+}
+/// Calls the function whose name is the first `length` bytes of `text`, with the arguments at the
+/// cursor. An error in the arguments shows all of `text`, as in C.
+pub(super) fn get_func_tv(
+    e: &EvaluatorFrame,
+    (text, length): (&[u8], usize),
+    ret: &mut Value,
+    cursor: &mut Cursor<'_>,
+    context: Option<&mut EvalArg>,
+    call: &mut FuncExec,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    let bound = call
+        .partial
+        .as_ref()
+        .map_or(0, |partial| partial.args.len());
+    let mut argv = CallValues::new();
+    let places = (0, CallValues::MOST.saturating_sub(bound));
+    let (argc, parsed) = get_func_arguments(e, cursor, context, &mut argv, places);
+    let mut called = false;
+    if parsed {
+        let _exposed = userfunc::ExposedArguments::new(&argv.all()[..argc]);
+        called = userfunc::call_func(&text[..length], argv.room_for(argc), argc, ret, call);
+    } else if !safe_tv::is_aborting() && evaluate {
+        let message = if argc == CallValues::MOST {
+            c"E740: Too many arguments for function %s"
+        } else {
+            c"E116: Invalid arguments for function %s"
+        };
+        userfunc::emit_funcname_error(message, &CString::new(text).unwrap_or_default());
+    }
+    release_arguments(&mut argv.all()[..argc]);
+    cursor.skip_white();
+    called
+}
+pub type CodecHost = u8;
+#[inline]
+fn func_name_bytes(tv: &Value) -> Option<&[u8]> {
+    TypvalRef::from_ref(tv).as_func_name().map(CStr::to_bytes)
+}
+
+pub use crate::value::abi_types::ScriptContext;
+/// `eval_to_string_safe()`: the text of the expression `source`, `None` when it fails.
+pub fn eval_text_safe(source: &CStr, sandbox: bool, simple: bool) -> Option<CString> {
+    let frame = EvaluatorFrame::new();
+    with_saved_funccal(|| {
+        let _lock = EvalLockGuard::enter(sandbox, false, None);
+        let text = eval_to_owned_string(&frame, source, false, simple)?;
+        Some((*text).to_owned())
+    })
+}
+/// Pure Safe Rust extractor converting an evaluated `'foldexpr'` `Value` into `(level, prefix)`.
+#[inline]
+fn resolve_foldexpr_value(tv: &Value) -> (i32, i32) {
+    let value = TypvalRef::from_ref(tv);
+    if let Some(n) = value.as_number() {
+        (n as i32, 0)
+    } else if let Some(bytes) = value.as_nonnull_str_bytes() {
+        let (parsed_prefix, level) = parse_foldexpr_string_bytes(bytes);
+        (level as i32, parsed_prefix.map_or(0, i32::from))
+    } else {
+        (0, 0)
+    }
+}
+
+/// Option indexes of 'foldexpr' / 'foldtext' (upstream passes `kOptFoldexpr` / `kOptFoldtext`).
+use crate::options::ids::{K_OPT_FOLDEXPR, K_OPT_FOLDTEXT};
+/// `eval_foldexpr()`: the number and the character in front of it that 'foldexpr' of `window` gives.
+pub fn eval_foldexpr(window: LiveWindow<'_>) -> (i32, i32) {
+    let sandbox = crate::options::was_set_insecurely(Some(window), K_OPT_FOLDEXPR, 2);
+    // The expression can change the option.
+    let source = window.text(win::FOLDEXPR).map(StringOption::read);
+    let mut source = Cursor::new(source.as_deref().unwrap_or_default());
+    source.skip_white();
+    let _lock = EvalLockGuard::enter(sandbox, true, Some(window.read(win::FOLDEXPR_CONTEXT)));
+    let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(window));
+    let mut value = Value::unknown();
+    let evaluated = with_evaluate_context(|context| {
+        let frame = EvaluatorFrame::new();
+        eval0_simple(&frame, source.rest(), &mut value, Some(context))
+    });
+    if !evaluated {
+        return (0, 0);
+    }
+    resolve_foldexpr_value(&value)
+}
+/// `eval_foldtext()`: what 'foldtext' of `window` gives, a List as an array and any other value as
+/// a text. `None` when the expression failed.
+pub fn reovim_eval_foldtext(window: LiveWindow<'_>) -> Option<OwnedObject> {
+    let e = &EvaluatorFrame::new();
+    let sandbox = crate::options::was_set_insecurely(Some(window), K_OPT_FOLDTEXT, 2);
+    // The expression can change the option.
+    let source = window.text(win::FOLDTEXT).map(StringOption::read);
+    with_saved_funccal(|| {
+        let _lock = EvalLockGuard::enter(sandbox, false, None);
+        let _drawn = reovim_base::live_state::DrawnExpression::enter(Some(window));
+        let mut tv = Value::unknown();
+        let source = source.as_deref().unwrap_or_default();
+        with_evaluate_context(|context| eval0_simple(e, source.into(), &mut tv, Some(context)))
+            .then(|| {
+                if TypvalRef::from_ref(&tv).kind() == reovim_features::safe_facade::TypvalKind::List
+                {
+                    return OwnedObject::of(&tv);
+                }
+                let mut buf = [0u8; 65];
+                let text = safe_tv::get_string_buf(&tv, &mut buf).unwrap_or(c"");
+                ApiOwned::<ApiString>::copy_of(text.to_bytes()).into()
+            })
+    })
+}
+/// Pure Safe Rust parser for `foldexpr` string results (`[prefix]<signed-int>`).
+pub fn parse_foldexpr_string_bytes(bytes: &[u8]) -> (Option<u8>, i64) {
+    match bytes.first().copied() {
+        Some(ch) if !ch.is_ascii_digit() && ch != b'-' => {
+            (Some(ch), reovim_base::text::atol(&bytes[1..]))
+        }
+        _ => (None, reovim_base::text::atol(bytes)),
+    }
+}
+
+pub extern "C-unwind" fn reovim_set_reg_var(register: i32) {
+    set_reg_var(register);
+}
+pub extern "C-unwind" fn reovim_set_vcount(count: i64, count1: i64, previous: bool) {
+    vars::retired::set_counts(count, count1, previous);
+}
+/// Starts to put the messages into the variable that the expression `name` names. False when that
+/// failed.
+pub fn reovim_var_redir_start(name: &CStr, append_value: bool) -> bool {
+    redirection::start(name, append_value)
+}
+/// Adds `text` to the messages for the variable.
+pub(crate) fn var_redir_append(text: &[u8]) {
+    redirection::append(text);
+}
+pub extern "C-unwind" fn reovim_var_redir_stop() {
+    redirection::stop();
+}
+
+/// `string()`.
+pub fn reovim_f_string(args: &mut [Value], ret: &mut Value) {
+    ret.set_bytes(&encode::string(&args[0]));
+}
+
+/// Pure Safe Rust parser for `->v:lua.<name>` method targets.
+/// `bytes` begins at `v:lua.` and returns the byte length of `<name>` plus trailing horizontal whitespace.
+#[inline]
+fn parse_lua_method_name(bytes: &[u8]) -> Option<usize> {
+    let rest = bytes.strip_prefix(b"v:lua.")?;
+    let skipped = skip_luafunc_name_bytes(rest);
+    let ws = skip_ascii_horiz_ws(&rest[skipped..]);
+    Some(skipped + ws)
+}
+
+/// Pure Safe Rust lookahead for an indirect method call's `(` when not already at `(`.
+#[inline]
+fn find_method_open_paren(bytes: &[u8]) -> Option<usize> {
+    if bytes.first() == Some(&b'(') {
+        return None;
+    }
+    bytes.iter().position(|&b| b == b'(')
+}
+
+/// Whether a call's `(` is at the cursor, right behind the function `name`.
+fn at_call_paren(cursor: &Cursor<'_>, name: LineText<'_>, verbose: bool) -> bool {
+    let paren = cursor.peek() == b'(';
+    let adjacent = !matches!(cursor.previous(), b' ' | b'\t');
+    if verbose && !paren {
+        safe_tv::emit_string_error(c"E107: Missing parentheses: %s", name);
+    } else if verbose && !adjacent {
+        safe_tv::emit_error(c"E274: No white space allowed before parenthesis");
+    }
+    paren && adjacent
+}
+
+/// The name of the function that the method expression `callee` evaluates to; the cursor moves
+/// from its start to behind what was parsed.
+fn eval_callee(
+    e: &EvaluatorFrame,
+    callee: &CStr,
+    context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> (usize, Option<CString>) {
+    let mut cursor = Cursor::new(callee);
+    let mut reference = Value::unknown();
+    if !eval7(e, &mut cursor, &mut reference, context, false) {
+        return (0, None);
+    }
+    let end = cursor.pos();
+    if has_non_ws_tail(cursor.bytes()) {
+        if verbose {
+            safe_tv::emit_string_error(TRAILING_CHARACTERS, cursor.rest());
+        }
+        return (end, None);
+    }
+    if let Some(name) = func_name_bytes(&reference) {
+        return (end, CString::new(name).ok());
+    }
+    let Some(partial) = reference.as_partial() else {
+        if verbose {
+            safe_tv::emit_string_error(c"E1085: Not a callable type: %s", callee);
+        }
+        return (end, None);
+    };
+    let name =
+        (partial.args.is_empty() && partial.dict.is_none()).then(|| partial.name().to_owned());
+    if name.is_none() && verbose {
+        safe_tv::emit_error(c"E1265: Cannot use a partial here");
+    }
+    (end, name)
+}
+
+/// `->name(args)`, `->v:lua.name(args)` or `->(expression)(args)`, called with `base` first.
+fn eval_method_call(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    verbose: bool,
+    base: &mut Value,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    let start = *cursor;
+    if let Some(len) = parse_lua_method_name(start.bytes()) {
+        cursor.advance(6);
+        let lua_name = *cursor;
+        cursor.advance(len);
+        if len == 0 {
+            if verbose {
+                safe_tv::emit_string_error(INVALID_EXPRESSION, start.rest());
+            }
+            return false;
+        }
+        if !at_call_paren(cursor, start.rest(), verbose) {
+            return false;
+        }
+        if evaluate {
+            *ret = lua_callable();
+        }
+        let site = CallSite {
+            selfdict: None,
+            base: Some(base),
+            lua_name: Some(lua_name),
+        };
+        return call_func_rettv(e, cursor, context, ret, site);
+    }
+    let Ok(name) = read_name(e, cursor, evaluate, true) else {
+        if verbose {
+            safe_tv::emit_error(c"E260: Missing name after ->");
+        }
+        return false;
+    };
+    cursor.skip_white();
+    let mut target = None;
+    if !name.is_expanded()
+        && let Some(paren) = find_method_open_paren(cursor.bytes())
+    {
+        // The method name is an expression of its own, up to the parenthesis.
+        let mut end = *cursor;
+        end.advance(paren);
+        let Ok(callee) = CString::new(end.since(start)) else {
+            return false;
+        };
+        let (used, found) = eval_callee(e, &callee, context.as_deref_mut(), verbose);
+        *cursor = start;
+        cursor.advance(if used == 0 { name.len() } else { used });
+        if found.is_none() {
+            return false;
+        }
+        target = found;
+    }
+    let (text, len) = match &target {
+        Some(target) => (target.into(), target.as_bytes().len()),
+        None => (name.text(), name.len()),
+    };
+    at_call_paren(cursor, text, verbose)
+        && eval_func(e, cursor, context, (text, len), ret, Some(base))
+}
+
+/// A `->` method call; the value in `ret` becomes the first argument.
+fn eval_method(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+    verbose: bool,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    cursor.advance(2);
+    let mut base = core::mem::replace(ret, empty_value());
+    let called = eval_method_call(e, cursor, ret, context, verbose, &mut base);
+    if evaluate {
+        safe_tv::clear_val(&mut base);
+    }
+    called
+}
+
+/// `slice()`.
+pub fn reovim_f_slice(args: &[Value], ret: &mut Value) {
+    if check_can_index_val(&args[0], true, false) != 1 {
+        return;
+    }
+    safe_tv::copy_temporary(&args[0], ret);
+    eval_index_inner(ret, true, args.get(1), args.get(2), true, None, false);
 }
 
 pub mod direct {
-    use super::{
-        Dict, SavedEvent, Value, reovim_get_v_event, reovim_restore_v_event, reovim_set_reg_var,
-        reovim_var_flavour, reovim_var_set_global,
-    };
-
-    pub unsafe fn get_v_event(saved: *mut SavedEvent) -> *mut Dict {
-        unsafe { reovim_get_v_event(crate::host_tables::evaluator(), saved) }
-    }
-
-    pub unsafe fn restore_v_event(event: *mut Dict, saved: *mut SavedEvent) {
-        unsafe { reovim_restore_v_event(crate::host_tables::evaluator(), event, saved) }
-    }
-
-    pub unsafe fn set_reg_var(register: i32) {
-        unsafe { reovim_set_reg_var(crate::host_tables::evaluator(), register) }
-    }
-
-    pub unsafe fn var_flavour(source: *const u8) -> i32 {
-        unsafe { reovim_var_flavour(crate::host_tables::evaluator(), source) }
-    }
-
-    pub unsafe fn var_set_global(name: *const u8, value: Value) {
-        unsafe { reovim_var_set_global(crate::host_tables::evaluator(), name, value) }
-    }
+    pub use super::reovim_set_reg_var as set_reg_var;
 }
 
 #[cfg(test)]
@@ -2830,5 +2055,366 @@ mod fold_option_index_tests {
             crate::options::lookup::find(b"foldtext"),
             super::K_OPT_FOLDTEXT
         );
+    }
+
+    #[test]
+    fn classify_variable_bytes_matches_vim_flavour_rules() {
+        assert_eq!(super::classify_variable_bytes(b""), 1);
+        assert_eq!(super::classify_variable_bytes(b"foo"), 1);
+        assert_eq!(super::classify_variable_bytes(b"Foo"), 2);
+        assert_eq!(super::classify_variable_bytes(b"FOO_BAR"), 4);
+        assert_eq!(super::classify_variable_bytes(b"FOO_bAR"), 2);
+    }
+
+    #[test]
+    fn eval_fname_script_and_sid_prefix_match_vim_rules() {
+        assert_eq!(super::eval_fname_script_bytes(b"s:foo"), 2);
+        assert_eq!(super::eval_fname_script_bytes(b"<SID>foo"), 5);
+        assert_eq!(super::eval_fname_script_bytes(b"<sid>foo"), 5);
+        assert_eq!(super::eval_fname_script_bytes(b"<SNR>12_foo"), 5);
+        assert_eq!(super::eval_fname_script_bytes(b"g:foo"), 0);
+        assert_eq!(super::eval_fname_script_bytes(b"s"), 0);
+
+        let (buf, used, err) = super::format_sid_prefix_bytes(b"s:foo", 42);
+        assert_eq!(err, None);
+        assert_eq!(&buf[..used], b"\x80\xfdR42_");
+
+        let (buf, used, err) = super::format_sid_prefix_bytes(b"<SID>foo", 0);
+        assert_eq!(err, Some(3));
+        assert_eq!(&buf[..used], b"\x80\xfdR");
+
+        let (buf, used, err) = super::format_sid_prefix_bytes(b"<SNR>7_foo", 0);
+        assert_eq!(err, None);
+        assert_eq!(&buf[..used], b"\x80\xfdR");
+    }
+
+    #[test]
+    fn byteidx_and_charidx_bytes_roundtrip_utf8_lines() {
+        let utf8_step = |s: &[u8]| {
+            core::str::from_utf8(s)
+                .ok()
+                .and_then(|t| t.chars().next())
+                .map_or(1, char::len_utf8)
+        };
+        let line = "aé😀z".as_bytes();
+        assert_eq!(super::byteidx_to_charidx_bytes(b"", 0, utf8_step), 0);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 0, utf8_step), 0);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 1, utf8_step), 1);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 3, utf8_step), 2);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 7, utf8_step), 3);
+        assert_eq!(super::byteidx_to_charidx_bytes(line, 8, utf8_step), 4);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 1, utf8_step), 0);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 2, utf8_step), 1);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 3, utf8_step), 3);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 4, utf8_step), 7);
+        assert_eq!(super::charidx_to_byteidx_bytes(line, 5, utf8_step), 8);
+    }
+
+    #[test]
+    fn string_escape_decoders_match_vimscript_rules() {
+        assert_eq!(super::decode_simple_escape(b'b'), Some(8));
+        assert_eq!(super::decode_simple_escape(b'e'), Some(27));
+        assert_eq!(super::decode_simple_escape(b'f'), Some(12));
+        assert_eq!(super::decode_simple_escape(b'n'), Some(10));
+        assert_eq!(super::decode_simple_escape(b'r'), Some(13));
+        assert_eq!(super::decode_simple_escape(b't'), Some(9));
+        assert_eq!(super::decode_simple_escape(b'z'), None);
+
+        assert_eq!(super::parse_hex_escape(b"41z", 2), Some((0x41, 2)));
+        assert_eq!(super::parse_hex_escape(b"aZ", 2), Some((0x0a, 1)));
+        assert_eq!(super::parse_hex_escape(b"z", 2), None);
+        assert_eq!(super::parse_hex_escape(b"00e9!", 4), Some((0x00e9, 4)));
+        assert_eq!(super::parse_hex_escape(b"0001F600x", 8), Some((0x1F600, 8)));
+
+        assert_eq!(super::parse_octal_escape(b"101x"), (b'A', 3));
+        assert_eq!(super::parse_octal_escape(b"78"), (7, 1));
+        assert_eq!(super::parse_octal_escape(b"0"), (0, 1));
+    }
+
+    #[test]
+    fn resolve_byte_slice_range_handles_single_range_negative_and_bounds() {
+        assert_eq!(super::resolve_byte_slice_range(5, false, 0, 0), Some(0..1));
+        assert_eq!(super::resolve_byte_slice_range(5, false, 4, 0), Some(4..5));
+        assert_eq!(super::resolve_byte_slice_range(5, false, -1, 0), None);
+        assert_eq!(super::resolve_byte_slice_range(5, false, 5, 0), None);
+        assert_eq!(super::resolve_byte_slice_range(0, false, 0, 0), None);
+
+        assert_eq!(super::resolve_byte_slice_range(5, true, 1, 3), Some(1..4));
+        assert_eq!(super::resolve_byte_slice_range(5, true, -2, -1), Some(3..5));
+        assert_eq!(
+            super::resolve_byte_slice_range(5, true, -99, 99),
+            Some(0..5)
+        );
+        assert_eq!(super::resolve_byte_slice_range(5, true, 3, 1), None);
+        assert_eq!(super::resolve_byte_slice_range(0, true, 0, 10), None);
+    }
+
+    #[test]
+    fn let_env_register_and_nul_line_helpers_match_vim_rules() {
+        for &op in b"+-*/%" {
+            assert!(super::is_invalid_string_let_op(op));
+        }
+        assert!(!super::is_invalid_string_let_op(b'.'));
+        assert!(!super::is_invalid_string_let_op(b'='));
+
+        assert_eq!(super::concat_cstr_bytes(b"foo", b"bar"), b"foobar\0");
+        assert_eq!(super::concat_cstr_bytes(b"", b""), b"\0");
+
+        assert_eq!(super::resolve_register_code(b'@'), i32::from(b'"'));
+        assert_eq!(super::resolve_register_code(b'a'), i32::from(b'a'));
+        assert_eq!(super::normalize_reg_var_byte(0), b'"');
+        assert_eq!(super::normalize_reg_var_byte(i32::from(b' ')), b'"');
+        assert_eq!(super::normalize_reg_var_byte(i32::from(b'+')), b'+');
+
+        assert!(super::is_allowed_let_endchar(None, b';'));
+        assert!(super::is_allowed_let_endchar(Some(b"= \t"), b'='));
+        assert!(!super::is_allowed_let_endchar(Some(b"= \t"), b';'));
+    }
+
+    #[test]
+    fn decode_string_backslash_escape_handles_simple_hex_octal_and_fallback() {
+        let mut out = Vec::new();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"nrest", &mut out),
+            Some(1)
+        );
+        assert_eq!(out, b"\n");
+
+        out.clear();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"x41z", &mut out),
+            Some(3)
+        );
+        assert_eq!(out, b"A");
+
+        out.clear();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"xz", &mut out),
+            Some(0)
+        );
+        assert!(out.is_empty());
+
+        out.clear();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"101!", &mut out),
+            Some(3)
+        );
+        assert_eq!(out, b"A");
+
+        out.clear();
+        assert_eq!(
+            super::decode_string_backslash_escape(b"<CR>", &mut out),
+            None
+        );
+        assert_eq!(
+            super::decode_string_backslash_escape(b"", &mut out),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn scan_interp_chunk_classifies_literals_escapes_exprs_and_stray_braces() {
+        use super::InterpScan;
+        assert_eq!(
+            super::scan_interp_chunk(b"plain text"),
+            InterpScan::Literal(b"plain text")
+        );
+        assert_eq!(
+            super::scan_interp_chunk(b"a{{b"),
+            InterpScan::Escaped {
+                prefix: b"a{",
+                next_offset: 3,
+            }
+        );
+        assert_eq!(
+            super::scan_interp_chunk(b"a}}b"),
+            InterpScan::Escaped {
+                prefix: b"a}",
+                next_offset: 3,
+            }
+        );
+        assert_eq!(
+            super::scan_interp_chunk(b"hi {name}!"),
+            InterpScan::Expr {
+                prefix: b"hi ",
+                expr_offset: 3,
+            }
+        );
+        assert_eq!(
+            super::scan_interp_chunk(b"bad } brace"),
+            InterpScan::StrayCurly
+        );
+    }
+
+    #[test]
+    fn cluster_len_and_skip_ascii_horiz_ws_match_expected() {
+        assert_eq!(super::cluster_len_slice_bytes(b"", false), 0);
+        assert_eq!(super::cluster_len_slice_bytes(b"\0x", false), 1);
+        assert_eq!(super::cluster_len_slice_bytes(b"abc", false), 1);
+        assert_eq!(super::cluster_len_slice_bytes(b"\r\nx", false), 1);
+        assert_eq!(
+            super::cluster_len_slice_bytes("éx".as_bytes(), false),
+            "é".len()
+        );
+        assert_eq!(
+            super::cluster_len_slice_bytes("😀x".as_bytes(), false),
+            "😀".len()
+        );
+
+        assert_eq!(super::skip_ascii_horiz_ws(b""), 0);
+        assert_eq!(super::skip_ascii_horiz_ws(b"foo"), 0);
+        assert_eq!(super::skip_ascii_horiz_ws(b" \t foo"), 3);
+        assert_eq!(super::skip_ascii_horiz_ws(b"\t\t"), 2);
+    }
+
+    #[test]
+    fn resolve_foldexpr_value_decodes_numbers_strings_and_unknown() {
+        use crate::value::{NUMBER, STRING, UNKNOWN, Value};
+
+        let num = Value::number(3);
+        assert_eq!(super::resolve_foldexpr_value(&num), (3, 0));
+
+        let str_prefixed = Value::from(c">2");
+        assert_eq!(
+            super::resolve_foldexpr_value(&str_prefixed),
+            (2, i32::from(b'>'))
+        );
+
+        let str_neg = Value::from(c"-1");
+        assert_eq!(super::resolve_foldexpr_value(&str_neg), (-1, 0));
+
+        let unk = Value::unknown();
+        assert_eq!(super::resolve_foldexpr_value(&unk), (0, 0));
+    }
+
+    #[test]
+    fn unary_leader_string_flags_and_dot_key_parsers_match_vim_rules() {
+        assert_eq!(super::skip_unary_leader_prefix(b"! - + x"), 6);
+        assert_eq!(super::skip_unary_leader_prefix(b"!!foo"), 2);
+        assert_eq!(super::skip_unary_leader_prefix(b"foo"), 0);
+        assert_eq!(super::skip_unary_leader_prefix(b""), 0);
+
+        assert_eq!(super::special_key_scan_flags(b"CR>"), 13);
+        assert_eq!(super::special_key_scan_flags(b"*CR>"), 5);
+        assert_eq!(super::special_key_scan_flags(b""), 13);
+
+        assert!(super::is_valid_string_terminator(b"abc\"", 3, false));
+        assert!(!super::is_valid_string_terminator(b"abc{", 3, false));
+        assert!(super::is_valid_string_terminator(b"abc{", 3, true));
+        assert!(!super::is_valid_string_terminator(b"abc", 3, true));
+
+        assert_eq!(super::parse_dot_dict_key(b"foo_1 \t+ 2"), Some((5, 7)));
+        assert_eq!(super::parse_dot_dict_key(b"bar"), Some((3, 3)));
+        assert_eq!(super::parse_dot_dict_key(b"+bar"), None);
+        assert_eq!(super::parse_dot_dict_key(b""), None);
+    }
+
+    #[test]
+    fn index_bounds_and_subscript_classifiers_handle_all_actions() {
+        use super::SubscriptAction;
+        use crate::value::{DICT, FUNC, LIST, NUMBER, PARTIAL};
+
+        assert_eq!(
+            super::resolve_index_bounds(DICT, None, None, true, false),
+            None
+        );
+        assert_eq!(
+            super::resolve_index_bounds(DICT, None, None, false, false),
+            Some((0, 0))
+        );
+        assert_eq!(
+            super::resolve_index_bounds(LIST, None, None, true, false),
+            Some((0, i64::MAX))
+        );
+        assert_eq!(
+            super::resolve_index_bounds(LIST, None, None, false, false),
+            Some((0, 0))
+        );
+
+        assert_eq!(super::parse_lua_subscript_call(b".foo("), Ok((1, 4)));
+        assert_eq!(super::parse_lua_subscript_call(b".foo"), Err(1));
+        assert_eq!(super::parse_lua_subscript_call(b"[0]"), Err(0));
+
+        assert_eq!(
+            super::classify_subscript_step(b"->{x -> x}", true, NUMBER, true),
+            Some(SubscriptAction::Lambda)
+        );
+        assert_eq!(
+            super::classify_subscript_step(b"->len()", true, LIST, true),
+            Some(SubscriptAction::Method)
+        );
+        assert_eq!(
+            super::classify_subscript_step(b"(1)", false, FUNC, true),
+            Some(SubscriptAction::Call)
+        );
+        assert_eq!(
+            super::classify_subscript_step(b"(1)", false, NUMBER, false),
+            Some(SubscriptAction::Call)
+        );
+        assert_eq!(
+            super::classify_subscript_step(b"(1)", false, NUMBER, true),
+            None
+        );
+        assert_eq!(
+            super::classify_subscript_step(b"(1)", true, PARTIAL, true),
+            None
+        );
+        assert_eq!(
+            super::classify_subscript_step(b"[0]", false, LIST, true),
+            Some(SubscriptAction::Index)
+        );
+        assert_eq!(
+            super::classify_subscript_step(b".key", false, DICT, true),
+            Some(SubscriptAction::Index)
+        );
+        assert_eq!(
+            super::classify_subscript_step(b".key", false, LIST, true),
+            None
+        );
+    }
+
+    #[test]
+    fn method_parsers_formatters_arity_and_padding_work() {
+        assert_eq!(super::parse_lua_method_name(b"v:lua.mod.fn \t("), Some(8));
+        assert_eq!(super::parse_lua_method_name(b"v:lua.("), Some(0));
+        assert_eq!(super::parse_lua_method_name(b"other()"), None);
+
+        assert_eq!(super::find_method_open_paren(b"(1)"), None);
+        assert_eq!(super::find_method_open_paren(b"FnRef(1)"), Some(5));
+        assert_eq!(super::find_method_open_paren(b"no_paren"), None);
+
+        let mut prefixed = [0u8; 5];
+        super::write_prefixed_varname(b'g', b"xy", &mut prefixed);
+        assert_eq!(&prefixed, b"g:xy\0");
+
+        let mut place = super::TranslatedName::NONE;
+        let (name, error) = place.translate(b"Foo");
+        assert_eq!((name, error), (b"Foo".as_slice(), super::FuncCallError::Ok));
+        let long = [b"s:".as_slice(), &[b'x'; 60]].concat();
+        assert!(place.translate(&long).0.ends_with(&[b'x'; 60]));
+
+        assert_eq!(super::compute_func_arity(5, 2, 0), (3, 2, false));
+        assert_eq!(super::compute_func_arity(3, 0, 1), (3, 0, true));
+    }
+
+    #[test]
+    fn let_string_op_matches_vim_rules() {
+        use super::LetStringOp;
+
+        assert_eq!(
+            super::parse_let_string_op_bytes(None),
+            Ok(LetStringOp::Assign)
+        );
+        assert_eq!(
+            super::parse_let_string_op_bytes(Some(b"=")),
+            Ok(LetStringOp::Assign)
+        );
+        assert_eq!(
+            super::parse_let_string_op_bytes(Some(b".")),
+            Ok(LetStringOp::Concat)
+        );
+        for op in [b"+".as_slice(), b"-", b"*", b"/", b"%"] {
+            assert_eq!(super::parse_let_string_op_bytes(Some(op)), Err(()));
+        }
     }
 }

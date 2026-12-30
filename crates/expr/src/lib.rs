@@ -7,23 +7,11 @@ pub(crate) use reovim_state::*;
 /// L4 evaluator host-table accessors on top of the lower-layer ones in `reovim-state`.
 pub mod host_tables {
     pub use reovim_state::host_tables::*;
-    pub fn evaluator() -> *const crate::value::expression::evaluator::EvaluatorHost {
-        (&raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host)
-            .cast()
+    pub fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {
+        crate::value::expression::evaluator::eval_host::gc()
     }
-    pub fn var_runtime() -> *const crate::value::expression::evaluator::vars::VarRuntimeHost {
-        (&raw const crate::value::expression::evaluator::vars::retired::reovim_var_runtime_host)
-            .cast()
-    }
-    pub unsafe fn gc() -> *const crate::value::expression::evaluator::gc::GcHost {
-        unsafe { (*evaluator()).gc() }
-    }
-    pub unsafe fn provider() -> *const crate::value::expression::evaluator::provider::ProviderHost {
+    pub fn provider() -> *const crate::value::expression::evaluator::provider::ProviderHost {
         &raw const crate::value::expression::evaluator::funcs_retired::native::reovim_provider_host
-    }
-    pub unsafe fn user_function()
-    -> *const crate::value::expression::evaluator::userfunc::UserFunctionHost {
-        &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host
     }
 }
 pub mod upcall_exports;

@@ -1,90 +1,92 @@
 //! Module registration and Lua-owned event loop cleanup.
 
+use super::native::{self as uv, Loop, Native};
 use super::{
-    HandleKind, REGISTRY, State, context, fs, fs_event, fs_poll, handle, hooks, lua, pipe, process,
-    register_functions, req, set_loop, signal, stream, tty,
+    HandleKind, LuvStack, REGISTRY, fs, fs_event, fs_poll, handle, hooks, pipe, process, req,
+    signal, stream, tty,
 };
-use crate::runtime_rs::uv::{error::UvError, luv_handle, luv_loop};
-use core::{ffi::c_void, ptr};
+use core::ffi::CStr;
 
-unsafe extern "C-unwind" fn close_walk(handle: *mut c_void, _: *mut c_void) {
-    // SAFETY: libuv calls this on initialized handles from the owned loop.
-    unsafe {
-        // The worker signals its notification before the loop can release it.
-        if !super::thread::is_notification(handle) && luv_handle::handle_is_closing(handle) == 0 {
-            luv_handle::close(handle, handle::close_cb);
-        }
+pub(super) const OWNED_LOOP_KEY: &CStr = c"luv_owned_loop";
+pub(super) const LOOP_META: &CStr = c"uv_loop.meta";
+
+extern "C-unwind" fn close_walk(handle: Native<'_>, _: LuvStack) {
+    if !super::thread::is_notification(handle.as_ptr()) && !handle::is_stand_in(handle) {
+        handle::close_native(handle, handle::close_cb);
     }
 }
 
-unsafe extern "C-unwind" fn loop_gc(l: *mut State) -> i32 {
-    // SAFETY: The active userdata owns the loop recorded in this Lua registry.
-    unsafe {
-        let ctx = context(l);
-        let loop_ = (*ctx).loop_;
-        if !loop_.is_null() {
-            luv_loop::walk(loop_, close_walk, ptr::null_mut());
-            while luv_loop::close(loop_) != 0 {
-                luv_loop::run(loop_, 0);
-            }
+fn loop_gc(s: LuvStack) -> i32 {
+    let ctx = super::context(s);
+    if let Some(mut owned) = s
+        .inner()
+        .take_boxed::<crate::ffi::libuv::OwnedLoop>(1, LOOP_META)
+        && owned.is_open()
+    {
+        let loop_ = Loop::from_owned(&owned);
+        uv::uv_walk(loop_, close_walk, s);
+        while owned.try_close() != 0 {
+            uv::uv_run(loop_, 0);
         }
+        super::set_loop_stack(s, None);
     }
+    super::forget_ctx(ctx);
     0
 }
 
-/// Open the native luv module on the editor or worker Lua state.
-///
-/// # Safety
-/// `l` must have a live Lua stack and registry. Its registry belongs solely to
-/// this binding. A non-null borrowed loop outlives its use by the VM.
-pub(super) unsafe fn open_common(l: *mut State) -> i32 {
-    // SAFETY: The caller supplies a live state with its own registry. The native
-    // loop is initialized before it can be used or collected.
-    unsafe {
-        let ctx = context(l);
-        lua::lua_createtable(l, 0, 48);
-        if (*ctx).loop_.is_null() {
-            let loop_ = lua::lua_newuserdata(l, luv_loop::size());
-            let status = luv_loop::init(loop_);
-            if status < 0 {
-                let error = UvError(status);
-                return lua::luaL_error(
-                    l,
-                    c"%s: %s\n".as_ptr().cast(),
-                    error.name_ptr(),
-                    error.message_ptr(),
-                );
+/// Open the native luv module on a live `LuvStack`.
+pub(super) fn open_common_stack(s: LuvStack) -> i32 {
+    s.create_table(0, 48);
+    if super::context(s).get().loop_.is_none() {
+        let owned = match crate::ffi::libuv::OwnedLoop::new() {
+            Ok(owned) => owned,
+            Err(status) => {
+                let (name, msg) = super::constants::uv_error_name_and_desc(status);
+                s.raise_error(format!("{name}: {msg}\n"));
             }
-            super::new_metatable(l, c"uv_loop.meta");
-            register_functions(l, &[(c"__gc", loop_gc)]);
-            lua::lua_setmetatable(l, -2);
-            lua::lua_setfield(l, -2, c"_loop".as_ptr().cast());
-            set_loop(l, loop_);
-        }
-        hooks::install_defaults(ctx);
-
-        for class in [c"uv_handle", c"uv_stream"] {
-            lua::lua_createtable(l, 0, 0);
-            lua::lua_setfield(l, REGISTRY, class.as_ptr().cast());
-        }
-        handle::register_metatable(l, HandleKind::Handle, &[]);
-        handle::register_metatable(l, HandleKind::Stream, &[]);
-        handle::register_module(l);
-        stream::register_module(l);
-        signal::register(l);
-        fs_event::register(l);
-        fs_poll::register(l);
-        req::register_metatables(l, fs::scandir_gc);
-        register_functions(
-            l,
-            &[(c"cancel", req::cancel), (c"req_get_type", req::get_type)],
-        );
-        fs::register_dir_metatable(l);
-        register_functions(l, fs::FUNCTIONS);
-        pipe::register(l);
-        tty::register(l);
-        process::register(l);
-        super::f1::register(l);
+        };
+        let loop_ = Loop::from_owned(&owned);
+        s.new_metatable(LOOP_META);
+        s.register_safe_functions(&[(c"__gc", loop_gc)]);
+        s.pop(1);
+        s.inner().push_boxed(owned, LOOP_META);
+        s.push_value(-1);
+        s.set_field(REGISTRY, OWNED_LOOP_KEY);
+        s.set_field(-2, c"_loop");
+        super::set_loop_stack(s, Some(loop_));
     }
+    hooks::install_defaults(s);
+
+    for class in [c"uv_handle", c"uv_stream"] {
+        s.create_table(0, 0);
+        s.set_field(REGISTRY, class);
+    }
+    handle::register_metatable(s, HandleKind::Handle, &[]);
+    handle::register_metatable(s, HandleKind::Stream, &[]);
+    s.register_safe_functions(handle::METHODS);
+    s.register_safe_functions(handle::MODULE_FUNCTIONS);
+    s.register_safe_functions(stream::METHODS);
+    s.register_safe_functions(stream::MODULE_FUNCTIONS);
+    for (kind, funcs, methods) in [
+        (HandleKind::Signal, signal::FUNCTIONS, signal::METHODS),
+        (HandleKind::FsEvent, fs_event::FUNCTIONS, fs_event::METHODS),
+        (HandleKind::FsPoll, fs_poll::FUNCTIONS, fs_poll::METHODS),
+        (HandleKind::Process, process::FUNCTIONS, process::METHODS),
+    ] {
+        s.register_safe_functions(funcs);
+        handle::register_metatable(s, kind, methods);
+    }
+    req::register_metatables(s, fs::scandir_gc);
+    s.register_safe_functions(&[(c"cancel", req::cancel), (c"req_get_type", req::get_type)]);
+    fs::register_dir_metatable(s);
+    s.register_safe_functions(fs::FUNCTIONS);
+    for (kind, funcs, methods) in [
+        (HandleKind::Pipe, pipe::FUNCTIONS, pipe::METHODS),
+        (HandleKind::Tty, tty::FUNCTIONS, tty::METHODS),
+    ] {
+        s.register_safe_functions(funcs);
+        stream::register_metatable(s, kind, methods);
+    }
+    super::f1::register(s);
     1
 }

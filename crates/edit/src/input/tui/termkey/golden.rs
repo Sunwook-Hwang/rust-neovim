@@ -1,7 +1,8 @@
 //! Golden fixture replay and ported `neovim/test/unit/termkey_spec.lua` tests.
 
-use super::*;
-use std::collections::BTreeMap;
+use super::{terminfo::SPECIAL_KEYS, *};
+use core::ffi::CStr;
+use std::{collections::BTreeMap, ffi::CString};
 
 // ---------------------------------------------------------------------------
 // Minimal self-contained JSON parser (zero external crate dependencies)
@@ -192,6 +193,38 @@ fn cstr_bytes(buf: &[u8]) -> &[u8] {
     &buf[..n]
 }
 
+/// The slot of the capability `name`, such as `key_btab`, `key_shome` or `key_f12`.
+fn key_string<'k, 'a>(keys: &'k mut KeyStrings<'a>, name: &str) -> &'k mut Option<&'a CStr> {
+    const NAMES: [&str; SPECIAL_KEYS] = [
+        "backspace",
+        "beg",
+        "btab",
+        "clear",
+        "dc",
+        "end",
+        "find",
+        "home",
+        "ic",
+        "npage",
+        "ppage",
+        "select",
+        "suspend",
+        "undo",
+        "left",
+        "right",
+    ];
+    let name = name.strip_prefix("key_").unwrap();
+    let index = |name: &str| NAMES.iter().position(|&known| known == name);
+    if let Some(number) = name.strip_prefix('f').and_then(|n| n.parse::<usize>().ok()) {
+        return &mut keys.function[number - 1];
+    }
+    match (index(name), name.strip_prefix('s').and_then(index)) {
+        (Some(key), _) => &mut keys.special[key][0],
+        (_, Some(key)) => &mut keys.special[key][1],
+        _ => panic!("no key {name}"),
+    }
+}
+
 #[test]
 fn golden_matches_fixture() {
     let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -214,33 +247,27 @@ fn golden_matches_fixture() {
         } else {
             flags
         };
-        let mut tk = TermKey::new_abstract(core::ptr::null(), init_flags);
+        let mut tk = TermKey::new_abstract(init_flags);
         if let Some(bs) = case.get("bufsize") {
             assert!(tk.set_buffer_size(bs.as_i64() as usize));
         }
-        let mut ti_map: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        if let Some(caps) = case.get("ti_caps") {
-            for entry in caps.as_arr() {
-                let cap_name = entry.get("name").unwrap().as_str().to_string();
-                let mut seq = from_hex(entry.get("seq_hex").unwrap().as_str());
-                seq.push(0); // NUL-terminated for C hook contract
-                ti_map.insert(cap_name, seq);
-            }
-            unsafe extern "C" fn test_hook(
-                name: *const u8,
-                value: *const u8,
-                data: *mut core::ffi::c_void,
-            ) -> *const u8 {
-                let map = unsafe { &*data.cast::<BTreeMap<String, Vec<u8>>>() };
-                let key = unsafe { core::ffi::CStr::from_ptr(name.cast()) }
-                    .to_str()
-                    .unwrap_or("");
-                map.get(key).map_or(value, |v| v.as_ptr())
-            }
-            tk.hook_terminfo_getstr(Some(test_hook), (&raw mut ti_map).cast());
-        }
         if (init_flags & FLAG_NOSTART) != 0 {
-            assert!(tk.start());
+            let caps = case.get("ti_caps").map_or(&[][..], |caps| caps.as_arr());
+            let caps: Vec<(&str, CString)> = caps
+                .iter()
+                .map(|cap| {
+                    let seq = from_hex(cap.get("seq_hex").unwrap().as_str());
+                    (
+                        cap.get("name").unwrap().as_str(),
+                        CString::new(seq).unwrap(),
+                    )
+                })
+                .collect();
+            let mut keys = KeyStrings::NONE;
+            for (cap_name, seq) in &caps {
+                *key_string(&mut keys, cap_name) = Some(seq);
+            }
+            assert!(tk.start(&keys));
         }
         if let Some(cf) = case.get("canonflags") {
             tk.set_canonflags(cf.as_i64() as i32);
@@ -410,7 +437,7 @@ fn golden_matches_fixture() {
                         );
                         for (pi, (got_p, exp_p)) in params.iter().zip(exp_params.iter()).enumerate()
                         {
-                            let (val, subs) = got_p.interpret(8).expect("param");
+                            let (val, subs) = got_p.interpret(8);
                             assert_eq!(
                                 val,
                                 exp_p.get("val").unwrap().as_i64() as i32,
@@ -437,7 +464,7 @@ fn golden_matches_fixture() {
     }
 
     // 2. Replay strfkey format matrix
-    let tk = TermKey::new_abstract(core::ptr::null(), 0);
+    let tk = TermKey::new_abstract(0);
     for (idx, item) in root.get("strfkey").unwrap().as_arr().iter().enumerate() {
         let mut key = Key {
             kind: item.get("kind").unwrap().as_i64() as i32,
@@ -466,12 +493,12 @@ fn golden_matches_fixture() {
 #[test]
 fn termkey_spec_base_buffer_keyname_and_terminfo() {
     // 01base
-    let mut tk = TermKey::new_abstract(core::ptr::null(), 0);
+    let mut tk = TermKey::new_abstract(0);
     assert_eq!(tk.get_buffer_size(), 256);
     assert!(tk.is_started);
     tk.stop();
     assert!(!tk.is_started);
-    tk.start();
+    tk.start(&KeyStrings::NONE);
     assert!(tk.is_started);
 
     // 06buffer resize preserving pending bytes
@@ -496,7 +523,7 @@ fn termkey_spec_base_buffer_keyname_and_terminfo() {
     assert_eq!(tk.get_keyname(KeySym::Space as i32), "Space");
 
     // Terminfo trie matching & partial AGAIN
-    let mut tk_ti = TermKey::new_abstract(core::ptr::null(), FLAG_NOSTART);
+    let mut tk_ti = TermKey::new_abstract(FLAG_NOSTART);
     tk_ti.ti.load_sequences(&[
         (b"\x1b[3~", KeyInfo::sym(KeySym::Delete)),
         (b"\x1bOP", KeyInfo::func(1)),
@@ -515,7 +542,7 @@ fn csi_u_empty_params_does_not_stall_input() {
     // Returning RES_ERROR would stall controller::getkeys without consuming bytes.
     // Must treat as unknown CSI (RES_NONE -> unknown CSI consumed) so subsequent 'a' is decoded.
     for seq in [&b"\x1b[ua"[..], &b"\x9bua"[..]] {
-        let mut tk = TermKey::new_abstract(core::ptr::null(), FLAG_UTF8);
+        let mut tk = TermKey::new_abstract(FLAG_UTF8);
         assert_eq!(tk.push_bytes(seq), seq.len());
 
         let mut saw_a = false;
@@ -545,7 +572,7 @@ fn csi_modifier_i32_min_wrapping_no_panic() {
         &b"\x1b[3;2147483648~"[..],
         &b"\x1b[97;2147483648u"[..],
     ] {
-        let mut tk = TermKey::new_abstract(core::ptr::null(), FLAG_UTF8);
+        let mut tk = TermKey::new_abstract(FLAG_UTF8);
         assert_eq!(tk.push_bytes(seq), seq.len());
         let mut key = key_zero();
         let res = tk.getkey(&mut key);
@@ -562,7 +589,7 @@ fn csi_modifier_i32_min_wrapping_no_panic() {
 fn negative_codepoint_csi_u_matches_c_single_byte() {
     // `ESC [ ; u` passes missing arg0 (-1) into emit_codepoint(-1).
     // C's utf_char2bytes checks `c < 0x80` signed -> writes 1 byte (0xff) + NUL.
-    let mut tk = TermKey::new_abstract(core::ptr::null(), FLAG_UTF8);
+    let mut tk = TermKey::new_abstract(FLAG_UTF8);
     tk.push_bytes(b"\x1b[;u");
     let mut key = key_zero();
     assert_eq!(tk.getkey(&mut key), RES_KEY);
@@ -574,7 +601,7 @@ fn negative_codepoint_csi_u_matches_c_single_byte() {
 
 #[test]
 fn buffer_growth_shrink_half_slide_and_hightide() {
-    let mut tk = TermKey::new_abstract(core::ptr::null(), FLAG_UTF8);
+    let mut tk = TermKey::new_abstract(FLAG_UTF8);
     assert_eq!(tk.get_buffer_size(), 256);
 
     // Grow buffer and verify pending bytes survive.
@@ -620,7 +647,7 @@ fn esc_before_kitty_repeat_or_release_is_a_plain_esc() {
         (&b"\x1b\x1b[97;1:2u"[..], EVENT_REPEAT),
         (&b"\x1b\x1b[97;1:3u"[..], EVENT_RELEASE),
     ] {
-        let mut tk = TermKey::new_abstract(core::ptr::null(), 0);
+        let mut tk = TermKey::new_abstract(0);
         tk.push_bytes(seq);
         let mut key = key_zero();
         assert_eq!(tk.getkey(&mut key), RES_KEY);
@@ -633,7 +660,7 @@ fn esc_before_kitty_repeat_or_release_is_a_plain_esc() {
         assert_eq!(key.modifiers & MOD_ALT, 0, "{seq:?}");
     }
     // A press event after ESC still takes ESC as Alt.
-    let mut tk = TermKey::new_abstract(core::ptr::null(), 0);
+    let mut tk = TermKey::new_abstract(0);
     tk.push_bytes(b"\x1b\x1b[97;1:1u");
     let mut key = key_zero();
     assert_eq!(tk.getkey(&mut key), RES_KEY);

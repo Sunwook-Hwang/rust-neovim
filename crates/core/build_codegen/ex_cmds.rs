@@ -44,16 +44,6 @@ pub fn addr_type_value(name: &str) -> i32 {
     }
 }
 
-fn map_ex_func(func: &str) -> &str {
-    // Map the 3 spell commands redirected via #define in ex_docmd.c.
-    match func {
-        "ex_spellrepall" => "reovim_spell_repall_direct",
-        "ex_spellinfo" => "reovim_spell_info_direct",
-        "ex_spelldump" => "reovim_spell_ex_dump_direct",
-        other => other,
-    }
-}
-
 fn eval_flag_expr(val: &LuaValue, flags: &BTreeMap<String, u32>) -> u32 {
     match val {
         LuaValue::Int(n) => u32::try_from(*n).expect("u32 flag"),
@@ -149,7 +139,7 @@ pub fn parse_ex_cmds_lua(src: &str) -> ExCmdsTable {
 
         entries.push(ExCmdEntry {
             name,
-            func: map_ex_func(&raw_func).to_owned(),
+            func: raw_func,
             preview,
             argt,
             addr: addr_type_value(&addr_str),
@@ -200,81 +190,62 @@ fn escape_rust_cstr(s: &str) -> String {
     out
 }
 
-/// Renders `OUT_DIR/ex_cmds_defs.rs` from a parsed `ExCmdsTable`.
-#[allow(dead_code)]
-pub fn render_ex_cmds_rs(table: &ExCmdsTable) -> String {
-    render_ex_cmds_rs_with_resolver(table, &super::symbol_resolver::DirectSymbolIndex::empty())
+/// The enum variant for the handler that `ex_cmds.lua` calls `func`: `ex_quit_all` -> `QuitAll`.
+fn variant(func: &str) -> String {
+    let words = func.strip_prefix("ex_").unwrap_or(func).split('_');
+    words
+        .map(|word| word[..1].to_ascii_uppercase() + &word[1..])
+        .collect()
 }
 
-/// Renders `OUT_DIR/ex_cmds_defs.rs`, emitting direct `use crate::...;` imports
-/// for every command/preview handler found in `resolver` instead of `extern "C-unwind"`.
-pub fn render_ex_cmds_rs_with_resolver(
-    table: &ExCmdsTable,
-    resolver: &super::symbol_resolver::DirectSymbolIndex,
-) -> String {
+fn render_enum(code: &mut String, name: &str, doc: &str, funcs: &BTreeSet<&str>) {
+    writeln!(code, "/// {doc}").unwrap();
+    writeln!(code, "#[derive(Clone, Copy, Debug, PartialEq, Eq)]").unwrap();
+    writeln!(code, "pub enum {name} {{").unwrap();
+    for func in funcs {
+        writeln!(code, "    {},", variant(func)).unwrap();
+    }
+    code.push_str("}\n");
+}
+
+/// Renders `OUT_DIR/ex_cmds_defs.rs` from a parsed `ExCmdsTable`.
+pub fn render_ex_cmds_rs(table: &ExCmdsTable) -> String {
     let command_count = table.entries.len();
-    let mut funcs = BTreeSet::new();
-    let mut pfuncs = BTreeSet::new();
-    for e in &table.entries {
-        funcs.insert(e.func.as_str());
-        if let Some(pf) = &e.preview {
-            pfuncs.insert(pf.as_str());
-        }
-    }
-
-    let mut direct_uses = BTreeSet::new();
-    let mut extern_funcs = Vec::new();
-    let mut extern_pfuncs = Vec::new();
-    for f in &funcs {
-        if let Some(sym) = resolver.resolve_any_fn(f) {
-            direct_uses.insert(sym.use_stmt(f));
-        } else {
-            extern_funcs.push(*f);
-        }
-    }
-    for pf in &pfuncs {
-        if let Some(sym) = resolver.resolve_any_fn(pf) {
-            direct_uses.insert(sym.use_stmt(pf));
-        } else {
-            extern_pfuncs.push(*pf);
-        }
-    }
-
-    let mut code = super::symbol_resolver::render_sorted_uses(&direct_uses);
-    if !extern_funcs.is_empty() || !extern_pfuncs.is_empty() {
-        code.push_str("#[allow(clashing_extern_declarations)]\nunsafe extern \"C-unwind\" {\n");
-        for f in &extern_funcs {
-            writeln!(code, "    fn {f}(eap: *mut core::ffi::c_void);").unwrap();
-        }
-        for pf in &extern_pfuncs {
-            writeln!(
-                code,
-                "    fn {pf}(eap: *mut core::ffi::c_void, ns: i32, bufnr: i32) -> i32;"
-            )
-            .unwrap();
-        }
-        code.push_str("}\n");
-    }
+    let handlers = table.entries.iter().map(|e| e.func.as_str()).collect();
+    let previews = table
+        .entries
+        .iter()
+        .filter_map(|e| e.preview.as_deref())
+        .collect();
+    let mut code = String::new();
+    render_enum(&mut code, "Handler", "What runs an Ex command.", &handlers);
+    render_enum(
+        &mut code,
+        "Preview",
+        "What shows an Ex command while it is typed ('inccommand').",
+        &previews,
+    );
     writeln!(code, "pub const COMMAND_COUNT: i32 = {command_count};").unwrap();
     writeln!(
         code,
-        "pub static CMDNAMES: SyncCmdDefs<{command_count}> = SyncCmdDefs(["
+        "pub static CMDNAMES: [Definition; {command_count}] = ["
     )
     .unwrap();
     for e in &table.entries {
         let escaped = escape_rust_cstr(&e.name);
-        let prev = match &e.preview {
-            Some(pf) => format!("{pf} as *const core::ffi::c_void"),
-            None => "core::ptr::null()".to_owned(),
+        let handler = variant(&e.func);
+        let preview = match &e.preview {
+            Some(func) => format!("Some(Preview::{})", variant(func)),
+            None => "None".to_owned(),
         };
         writeln!(
             code,
-            "    crate::ex_cmds_table::Definition {{ name: c\"{escaped}\".as_ptr().cast::<u8>().cast_mut(), function: {} as *const core::ffi::c_void, preview: {prev}, flags: {}u32, address: {} }},",
-            e.func, e.argt, e.addr
+            "    Definition {{ name: c\"{escaped}\", handler: Handler::{handler}, preview: {preview}, flags: {}u32, address: {} }},",
+            e.argt, e.addr
         )
         .unwrap();
     }
-    code.push_str("]);\n");
+    code.push_str("];\n");
     write!(code, "pub static CMDIDXS1: [u16; 26] = [").unwrap();
     for v in &table.cmdidxs1 {
         write!(code, "{v}, ").unwrap();

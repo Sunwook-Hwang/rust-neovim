@@ -1,45 +1,14 @@
-//! Direct C entry points, globals (`vim_tempdir_dp`, `reovim_file_pattern_host`), and host structs for retired `fileio.c`.
-use super::{
-    encoding, messages, names, patterns::PatternHost, read, read_support::ReadHost, reload, stdio,
-    timestamps,
-};
-pub(super) use crate::decoration_provider::reovim_message_core_host;
-use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xstrdup},
-    filesystem::{
-        Stat,
-        operations::{
-            reovim_os_closedir as os_closedir, reovim_os_copy, reovim_os_remove,
-            reovim_os_rename as os_rename, reovim_os_rmdir as os_rmdir,
-            reovim_os_scandir as os_scandir,
-        },
-        reovim_fileio_read_eintr, reovim_os_fileinfo, reovim_os_fileinfo_id_equal,
-        reovim_os_fileinfo_link,
-    },
-    foundations::memory_retired::reovim_allocation_host,
-    garray::{GArray, reovim_ga_grow, reovim_ga_init},
-    message::{FormatArg, emsg, semsg_fmt, smsg_fmt},
-    paths::{NativePathHost, retired::reovim_native_path_host},
-    startup::globals_retired,
-    storage::memfile::{Host as MemfileHost, reovim_memfile_host},
-    value::abi_types::Exarg,
-    value::{
-        mbyte::{MbyteHost, Position, retired::reovim_mbyte_host},
-        window::reovim_window_host,
-    },
-};
+//! Direct C entry points and globals (`vim_tempdir_dp`) for retired `fileio.c`.
+use super::{encoding, names, reload};
+use crate::{filesystem::operations::reovim_os_rename as os_rename, value::abi_types::Exarg};
 use core::{
-    ffi::{CStr, c_long, c_void},
-    mem::{MaybeUninit, size_of},
+    ffi::{CStr, c_void},
     ptr,
+    sync::atomic::AtomicPtr,
 };
+use reovim_base::typed_refs::buf;
 
-#[cfg(target_os = "macos")]
-pub(crate) const MAXPATHL: usize = 1024;
-#[cfg(all(unix, not(target_os = "macos")))]
-pub(crate) const MAXPATHL: usize = 4096;
-#[cfg(windows)]
-pub(crate) const MAXPATHL: usize = 1024;
+pub(crate) use reovim_base::paths::MAXPATHL;
 
 pub(super) const BASENAMELEN: usize = 250;
 pub(crate) const TEMP_FILE_PATH_MAXLEN: usize = 256;
@@ -50,18 +19,7 @@ pub(super) const VV_FCS_REASON: i32 = 38;
 pub(super) const VV_FCS_CHOICE: i32 = 39;
 pub(super) const MODE_NORMAL_BUSY: i32 = 4097;
 pub(super) const K_UI_MESSAGES: i32 = 4;
-pub(super) const VIM_WARNING: i32 = 2;
 const UV_FS_COPYFILE_EXCL: i32 = 1;
-
-#[cfg(unix)]
-pub(super) const O_RDONLY: i32 = 0;
-#[cfg(windows)]
-pub(super) const O_RDONLY: i32 = 0;
-
-#[cfg(unix)]
-pub(super) const EINTR: i32 = 4;
-#[cfg(windows)]
-pub(super) const EINTR: i32 = 4;
 
 #[cfg(unix)]
 pub(super) const UV_ENOENT: i32 = -2;
@@ -86,7 +44,6 @@ const S_IFIFO: u64 = 0o010000;
 const S_IFSOCK: u64 = 0o140000;
 const S_IFCHR: u64 = 0o020000;
 const S_IFDIR: u64 = 0o040000;
-const S_IFLNK: u64 = 0o120000;
 
 pub(super) const EVENT_BUFADD: i32 = 0;
 pub(super) const EVENT_BUFDELETE: i32 = 2;
@@ -107,237 +64,245 @@ const EVENT_FILTERREADPRE: i32 = 63;
 const EVENT_STDINREADPRE: i32 = 108;
 
 #[cfg(unix)]
-pub(crate) const TEMP_CANDIDATES: [*const u8; 4] = [
-    c"$TMPDIR".as_ptr().cast(),
-    c"/tmp".as_ptr().cast(),
-    c".".as_ptr().cast(),
-    c"~".as_ptr().cast(),
-];
+pub(crate) const TEMP_CANDIDATES: [&CStr; 4] = [c"$TMPDIR", c"/tmp", c".", c"~"];
 #[cfg(windows)]
-pub(crate) const TEMP_CANDIDATES: [*const u8; 5] = [
-    c"$TMPDIR".as_ptr().cast(),
-    c"$TMP".as_ptr().cast(),
-    c"$TEMP".as_ptr().cast(),
-    c"$USERPROFILE".as_ptr().cast(),
-    c"".as_ptr().cast(),
-];
+pub(crate) const TEMP_CANDIDATES: [&CStr; 5] =
+    [c"$TMPDIR", c"$TMP", c"$TEMP", c"$USERPROFILE", c""];
 
 #[allow(non_upper_case_globals)]
-pub static mut vim_tempdir_dp: *mut c_void = ptr::null_mut();
-
-pub(crate) static mut VIM_TEMPDIR: *mut u8 = ptr::null_mut();
-static mut ALREADY_WARNED: bool = false;
-
-// The scan writes an inline uv_fs_t and uv_dirent_t into this storage.
-#[repr(C, align(16))]
-struct Request {
-    data: [u8; 512],
-}
+pub static vim_tempdir_dp: AtomicPtr<c_void> = AtomicPtr::new(ptr::null_mut());
 
 #[inline]
-pub(crate) unsafe fn p_fencs() -> *mut u8 {
-    unsafe { *(&raw const globals_retired::p_fencs).cast::<*mut u8>() }
+pub(super) fn msg_listdo_overwrite() -> i32 {
+    reovim_base::editor_globals::msg_listdo_overwrite()
 }
 #[inline]
-pub(crate) unsafe fn p_ccv() -> *mut u8 {
-    unsafe { *(&raw const globals_retired::p_ccv).cast::<*mut u8>() }
+pub(super) fn stdin_fd() -> i32 {
+    reovim_base::editor_globals::stdin_fd()
 }
 #[inline]
-pub(super) unsafe fn msg_listdo_overwrite() -> i32 {
-    unsafe { *(&raw const globals_retired::msg_listdo_overwrite).cast::<i32>() }
-}
-#[inline]
-pub(super) unsafe fn stdin_fd() -> i32 {
-    unsafe { *(&raw const globals_retired::stdin_fd).cast::<i32>() }
-}
-#[inline]
-pub(super) unsafe fn recoverymode() -> bool {
-    unsafe { *(&raw const globals_retired::recoverymode).cast::<bool>() }
-}
-#[inline]
-pub(super) unsafe fn cmdmod() -> i32 {
-    unsafe { *(&raw const globals_retired::cmdmod).cast::<i32>() }
+pub(super) fn cmdmod() -> i32 {
+    reovim_base::cmdmod::flags()
 }
 
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
-use crate::foundations::garray_retired::reovim_array_host;
-pub(super) use crate::options::retired::REOVIM_OPTION_HOST;
 use crate::runtime_rs::uv::error::UvError;
 
 #[cfg(unix)]
-use crate::ffi::libc_ext::{closedir, dirfd, dup, flock, readlink, symlink, umask};
+use crate::ffi::libc_ext::{dup, umask};
 
-unsafe fn errno_ptr() -> *const i32 {
-    #[cfg(target_os = "macos")]
-    unsafe {
-        __error()
-    }
-    #[cfg(target_os = "linux")]
-    unsafe {
-        __errno_location()
-    }
-    #[cfg(windows)]
-    unsafe {
-        _errno()
-    }
+pub(super) fn read_changed_error() {
+    crate::message::emsg_cstr(c"E812: Autocommands changed buffer or buffer name");
 }
 
-pub(super) unsafe extern "C-unwind" fn read_changed_error() {
-    unsafe {
-        emsg(
-            c"E812: Autocommands changed buffer or buffer name"
-                .as_ptr()
-                .cast(),
-        );
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ConversionError {
+    MissingTempFile,
+    ConvertFailed,
+    ReadOutputFailed,
 }
 
-pub(super) unsafe extern "C" fn read_conversion_error(id: i32) -> *const u8 {
-    match id {
-        0 => c"Can't find temp file for conversion".as_ptr().cast(),
-        1 => c"Conversion with 'charconvert' failed".as_ptr().cast(),
-        _ => c"can't read output of 'charconvert'".as_ptr().cast(),
-    }
-}
-
-pub(super) unsafe extern "C" fn file_message_translation(id: i32, count: i64) -> *const u8 {
-    match id {
-        0 => c"[unix]".as_ptr().cast(),
-        1 => c"[dos]".as_ptr().cast(),
-        2 => c"[mac]".as_ptr().cast(),
-        3 => c"%s%lldL, %lldB".as_ptr().cast(),
-        4 => {
-            if count == 1 {
-                c"%s%lld line, ".as_ptr().cast()
-            } else {
-                c"%s%lld lines, ".as_ptr().cast()
-            }
+impl ConversionError {
+    pub(super) const fn from_code(code: i32) -> Self {
+        match code {
+            0 => Self::MissingTempFile,
+            1 => Self::ConvertFailed,
+            _ => Self::ReadOutputFailed,
         }
-        _ => {
-            if count == 1 {
-                c"%lld byte".as_ptr().cast()
-            } else {
-                c"%lld bytes".as_ptr().cast()
-            }
+    }
+
+    pub(super) const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::MissingTempFile => c"Can't find temp file for conversion",
+            Self::ConvertFailed => c"Conversion with 'charconvert' failed",
+            Self::ReadOutputFailed => c"can't read output of 'charconvert'",
         }
     }
 }
 
-pub(super) unsafe extern "C" fn file_input_kind(perm: i32) -> i32 {
-    let mode = (perm as u64) & S_IFMT;
-    if mode == S_IFREG {
-        0
-    } else if mode == S_IFIFO {
-        1
-    } else if mode == S_IFSOCK {
-        2
-    } else if cfg!(unix) && mode == S_IFCHR {
-        3
-    } else if mode == S_IFDIR {
-        4
-    } else {
-        5
+pub(super) fn read_conversion_error(code: i32) -> &'static CStr {
+    ConversionError::from_code(code).as_cstr()
+}
+
+/// Typed classification of the file mode passed to `readfile`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileInputKind {
+    Regular,
+    Fifo,
+    Socket,
+    CharSpecial,
+    Directory,
+    Other,
+}
+
+impl FileInputKind {
+    pub(super) const fn from_perm(perm: i32) -> Self {
+        let mode = (perm as u64) & S_IFMT;
+        if mode == S_IFREG {
+            Self::Regular
+        } else if mode == S_IFIFO {
+            Self::Fifo
+        } else if mode == S_IFSOCK {
+            Self::Socket
+        } else if cfg!(unix) && mode == S_IFCHR {
+            Self::CharSpecial
+        } else if mode == S_IFDIR {
+            Self::Directory
+        } else {
+            Self::Other
+        }
+    }
+
+    pub(super) const fn is_readable_directly(self) -> bool {
+        matches!(self, Self::Regular | Self::Fifo | Self::Socket)
+    }
+
+    pub(super) const fn special_tag(self) -> Option<FileInputMsg> {
+        match self {
+            Self::Fifo => Some(FileInputMsg::Fifo),
+            Self::Socket => Some(FileInputMsg::Socket),
+            Self::CharSpecial => Some(FileInputMsg::CharSpecial),
+            Self::Regular | Self::Directory | Self::Other => None,
+        }
     }
 }
 
-pub(super) unsafe extern "C" fn file_restore_stdin() {
+pub(super) fn file_restore_stdin() {
     #[cfg(unix)]
-    unsafe {
+    {
         let _ = dup(2);
     }
 }
 
-pub(super) unsafe extern "C" fn file_input_translation(id: i32) -> *const u8 {
-    const MESSAGES: &[&CStr] = &[
-        c"",
-        c"Illegal file name",
-        c"is a directory",
-        c"is not a file",
-        c"[New]",
-        c"[New DIRECTORY]",
-        c"[File too big]",
-        c"[Permission Denied]",
-        c"E200: *ReadPre autocommands made the file unreadable",
-        c"E201: *ReadPre autocommands must not change current buffer",
-        c"[fifo]",
-        c"[socket]",
-        c"[character special]",
-        c"[RO]",
-        c"[readonly]",
-        c"[noeol]",
-        c"[CR missing]",
-        c"[long lines split]",
-        c"[NOT converted]",
-        c"[converted]",
-        c"[CONVERSION ERROR in line %lld]",
-        c"[ILLEGAL BYTE in line %lld]",
-        c"[READ ERRORS]",
-    ];
-    MESSAGES
-        .get(id as usize)
-        .copied()
-        .unwrap_or(c"Interrupted")
-        .as_ptr()
-        .cast()
+/// Typed status/error messages emitted during `readfile` (replacing magic integer IDs `0..=23`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileInputMsg {
+    Empty,
+    IllegalFileName,
+    IsDirectory,
+    IsNotFile,
+    New,
+    NewDirectory,
+    FileTooBig,
+    PermissionDenied,
+    ReadPreUnreadable,
+    ReadPreChangedBuf,
+    Fifo,
+    Socket,
+    CharSpecial,
+    Ro,
+    ReadOnly,
+    NoEol,
+    CrMissing,
+    LongLinesSplit,
+    NotConverted,
+    Converted,
+    ReadErrors,
+    Interrupted,
 }
 
-pub(super) unsafe extern "C" fn file_timestamp_translation(id: i32) -> *const u8 {
-    const MESSAGES: &[&CStr] = &[
-        c"E211: File \"%s\" no longer available",
-        c"W12: Warning: File \"%s\" has changed and the buffer was changed in Vim as well",
-        c"W11: Warning: File \"%s\" has changed since editing started",
-        c"W16: Warning: Mode of file \"%s\" has changed since editing started",
-        c"See \":help W12\" for more info.",
-        c"See \":help W11\" for more info.",
-        c"See \":help W16\" for more info.",
-        c"W13: Warning: File \"%s\" has been created after editing started",
-        c"Warning",
-        c"&OK\n&Load File\nLoad File &and Options",
-    ];
-    MESSAGES
-        .get(id as usize)
-        .copied()
-        .unwrap_or(c"E246: FileChangedShell autocommand deleted buffer")
-        .as_ptr()
-        .cast()
-}
-
-pub(super) unsafe extern "C-unwind" fn reload_error(id: i32, name: *const u8) {
-    unsafe {
-        if id == 0 {
-            semsg_fmt(
-                c"E462: Could not prepare for reloading \"%s\""
-                    .as_ptr()
-                    .cast(),
-                &[FormatArg::Str(name)],
-            );
-        } else {
-            semsg_fmt(
-                c"E321: Could not reload \"%s\"".as_ptr().cast(),
-                &[FormatArg::Str(name)],
-            );
+impl FileInputMsg {
+    pub(super) const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::Empty => c"",
+            Self::IllegalFileName => c"Illegal file name",
+            Self::IsDirectory => c"is a directory",
+            Self::IsNotFile => c"is not a file",
+            Self::New => c"[New]",
+            Self::NewDirectory => c"[New DIRECTORY]",
+            Self::FileTooBig => c"[File too big]",
+            Self::PermissionDenied => c"[Permission Denied]",
+            Self::ReadPreUnreadable => c"E200: *ReadPre autocommands made the file unreadable",
+            Self::ReadPreChangedBuf => {
+                c"E201: *ReadPre autocommands must not change current buffer"
+            }
+            Self::Fifo => c"[fifo]",
+            Self::Socket => c"[socket]",
+            Self::CharSpecial => c"[character special]",
+            Self::Ro => c"[RO]",
+            Self::ReadOnly => c"[readonly]",
+            Self::NoEol => c"[noeol]",
+            Self::CrMissing => c"[CR missing]",
+            Self::LongLinesSplit => c"[long lines split]",
+            Self::NotConverted => c"[NOT converted]",
+            Self::Converted => c"[converted]",
+            Self::ReadErrors => c"[READ ERRORS]",
+            Self::Interrupted => c"Interrupted",
         }
     }
 }
 
-unsafe extern "C-unwind" fn directory_error(path: *const u8) {
-    unsafe {
-        smsg_fmt(
-            0,
-            c"E484: Can't open file %s".as_ptr().cast(),
-            &[FormatArg::Str(path)],
-        );
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TimestampMsg {
+    NoLongerAvailable,
+    ChangedBoth,
+    ChangedFile,
+    ChangedMode,
+    HelpW12,
+    HelpW11,
+    HelpW16,
+    CreatedAfter,
+    DialogButtons,
+    BufferDeleted,
+}
+
+impl TimestampMsg {
+    pub(super) const fn as_cstr(self) -> &'static CStr {
+        match self {
+            Self::NoLongerAvailable => c"E211: File \"%s\" no longer available",
+            Self::ChangedBoth => {
+                c"W12: Warning: File \"%s\" has changed and the buffer was changed in Vim as well"
+            }
+            Self::ChangedFile => c"W11: Warning: File \"%s\" has changed since editing started",
+            Self::ChangedMode => {
+                c"W16: Warning: Mode of file \"%s\" has changed since editing started"
+            }
+            Self::HelpW12 => c"See \":help W12\" for more info.",
+            Self::HelpW11 => c"See \":help W11\" for more info.",
+            Self::HelpW16 => c"See \":help W16\" for more info.",
+            Self::CreatedAfter => {
+                c"W13: Warning: File \"%s\" has been created after editing started"
+            }
+            Self::DialogButtons => c"&OK\n&Load File\nLoad File &and Options",
+            Self::BufferDeleted => c"E246: FileChangedShell autocommand deleted buffer",
+        }
     }
 }
 
-pub(crate) unsafe fn temp_mask(mask: u32) -> u32 {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ReloadError {
+    PrepareFailed,
+    ReloadFailed,
+}
+
+impl ReloadError {
+    const fn prefix(self) -> &'static [u8] {
+        match self {
+            Self::PrepareFailed => b"E462: Could not prepare for reloading \"",
+            Self::ReloadFailed => b"E321: Could not reload \"",
+        }
+    }
+}
+
+pub(super) fn reload_error(kind: ReloadError, name: Option<&CStr>) {
+    let prefix = kind.prefix();
+    let name_bytes = name.map_or(b"[NULL]".as_slice(), CStr::to_bytes);
+    let mut msg = Vec::with_capacity(prefix.len() + name_bytes.len() + 2);
+    msg.extend_from_slice(prefix);
+    msg.extend_from_slice(name_bytes);
+    msg.extend_from_slice(b"\"\0");
+    if let Ok(cstr) = CStr::from_bytes_with_nul(&msg) {
+        crate::message::emsg_cstr(cstr);
+    }
+}
+
+pub fn directory_error(path: Option<&CStr>) {
+    let name = path.map_or(b"[NULL]".as_slice(), CStr::to_bytes);
+    crate::message::smsg_bytes(0, &[b"E484: Can't open file ", name].concat());
+}
+
+pub(crate) fn temp_mask(mask: u32) -> u32 {
     #[cfg(unix)]
-    unsafe {
+    {
         u32::from(umask(mask as u16))
     }
     #[cfg(not(unix))]
@@ -347,655 +312,512 @@ pub(crate) unsafe fn temp_mask(mask: u32) -> u32 {
     }
 }
 
-#[cfg(unix)]
-pub(crate) unsafe fn temp_lock(stream: *mut c_void) {
-    unsafe {
-        const LOCK_SH: i32 = 1;
-        flock(dirfd(stream), LOCK_SH);
-    }
-}
-
 const LOGLVL_DBG: i32 = 1;
 const LOGLVL_WRN: i32 = 3;
 const LOGLVL_ERR: i32 = 4;
 
-pub(crate) unsafe fn temp_log(message: i32, path: *const u8, user: *const u8, number: i32) {
-    unsafe {
-        let p = if path.is_null() {
-            ""
-        } else {
-            CStr::from_ptr(path.cast()).to_str().unwrap_or("")
-        };
-        let u = if user.is_null() {
-            ""
-        } else {
-            CStr::from_ptr(user.cast()).to_str().unwrap_or("")
-        };
-        match message {
-            0 => {
-                let _ = crate::logging::log_fmt(
-                    LOGLVL_DBG,
-                    ptr::null(),
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("$TMPDIR is unset"),
-                );
-            }
-            1 => {
-                let _ = crate::logging::log_fmt(
-                    LOGLVL_WRN,
-                    ptr::null(),
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("$TMPDIR tempdir not a directory (or does not exist): \"{p}\""),
-                );
-            }
-            2 => {
-                let _ = crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir root not owned by current user ({u}): {p}"),
-                );
-            }
-            3 => {
-                let _ = crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir root not a directory: {p}"),
-                );
-            }
-            4 => {
-                let _ = crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir root has invalid permissions ({number:o}): {p}"),
-                );
-            }
-            5 => {
-                let err = CStr::from_ptr(UvError(number).message_ptr().cast())
-                    .to_str()
-                    .unwrap_or("");
-                let _ = crate::logging::log_fmt(
-                    LOGLVL_WRN,
-                    ptr::null(),
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir create failed: {err}: {p}"),
-                );
-            }
-            6 => {
-                let _ = crate::logging::log_fmt(
-                    LOGLVL_ERR,
-                    ptr::null(),
-                    c"temp_log",
-                    line!(),
-                    true,
-                    format_args!("tempdir disappeared (antivirus or broken cleanup job?): {p}"),
-                );
-            }
-            7 => {
-                let mut buf = [0u8; 96];
-                let n = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!("E5431: tempdir disappeared ({number} times)"),
-                );
-                crate::message::msg_schedule_semsg_bytes(&buf[..n]);
-            }
-            _ => {}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TempLogEvent {
+    TmpdirUnset,
+    TmpdirNotDir,
+    RootNotOwned,
+    RootNotDir,
+    RootBadPerms(i32),
+    CreateFailed(i32),
+    Disappeared,
+    DisappearedNotice(i32),
+}
+
+pub(crate) fn temp_log(event: TempLogEvent, path: &str, user: &str) {
+    match event {
+        TempLogEvent::DisappearedNotice(count) => {
+            let mut buf = [0u8; 96];
+            let n = crate::message::format_into_stack_buf(
+                &mut buf,
+                format_args!("E5431: tempdir disappeared ({count} times)"),
+            );
+            crate::message::msg_schedule_semsg_bytes(&buf[..n]);
+        }
+        TempLogEvent::TmpdirUnset => {
+            let _ = crate::logging::log_line(
+                LOGLVL_DBG,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("$TMPDIR is unset"),
+            );
+        }
+        TempLogEvent::TmpdirNotDir => {
+            let _ = crate::logging::log_line(
+                LOGLVL_WRN,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("$TMPDIR tempdir not a directory (or does not exist): \"{path}\""),
+            );
+        }
+        TempLogEvent::RootNotOwned => {
+            let _ = crate::logging::log_line(
+                LOGLVL_ERR,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir root not owned by current user ({user}): {path}"),
+            );
+        }
+        TempLogEvent::RootNotDir => {
+            let _ = crate::logging::log_line(
+                LOGLVL_ERR,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir root not a directory: {path}"),
+            );
+        }
+        TempLogEvent::RootBadPerms(perm) => {
+            let _ = crate::logging::log_line(
+                LOGLVL_ERR,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir root has invalid permissions ({perm:o}): {path}"),
+            );
+        }
+        TempLogEvent::CreateFailed(code) => {
+            let err = UvError(code).text().to_str().unwrap_or("");
+            let _ = crate::logging::log_line(
+                LOGLVL_WRN,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir create failed: {err}: {path}"),
+            );
+        }
+        TempLogEvent::Disappeared => {
+            let _ = crate::logging::log_line(
+                LOGLVL_ERR,
+                c"temp_log",
+                line!(),
+                true,
+                format_args!("tempdir disappeared (antivirus or broken cleanup job?): {path}"),
+            );
         }
     }
 }
 
-#[allow(non_upper_case_globals)]
-pub static reovim_file_pattern_host: PatternHost = PatternHost(0);
-
-unsafe impl Send for ReadHost {}
-unsafe impl Sync for ReadHost {}
-
-pub(super) unsafe fn windows() -> &'static crate::value::window::WindowHost {
-    &reovim_window_host
+pub(super) fn undo_limit() -> i64 {
+    reovim_base::option_values::UNDORELOAD.get()
 }
 
-pub(super) unsafe fn paths() -> &'static NativePathHost {
-    &reovim_native_path_host
+/// Typed autocmd events fired across `readfile` (replacing magic `INPUT_EVENTS[0..=10]` indices).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FileReadEvent {
+    BufReadCmd,
+    FileReadCmd,
+    BufNewFile,
+    FilterReadPre,
+    StdinReadPre,
+    BufReadPre,
+    FileReadPre,
+    FilterReadPost,
+    BufReadPost,
+    FileReadPost,
+    FileType,
 }
 
-pub(super) fn allocation() -> *const AllocationHost {
-    &raw const reovim_allocation_host
-}
-
-pub(super) fn memfile() -> *const MemfileHost {
-    &raw const reovim_memfile_host
-}
-
-pub(super) fn mbyte() -> *const MbyteHost {
-    &raw const reovim_mbyte_host
-}
-
-pub(crate) fn read_host() -> &'static ReadHost {
-    &READ_HOST
-}
-
-pub(super) unsafe fn undo_limit() -> i64 {
-    unsafe { *(&raw const globals_retired::p_ur).cast::<i64>() }
-}
-
-pub(super) unsafe fn bad_char_offset() -> usize {
-    crate::value::window::BUFFER_START_ENCODING + size_of::<*mut c_void>()
-}
-
-pub(super) unsafe fn keep_filetype_offset() -> usize {
-    crate::value::window::BUFFER_OPERATION_END + size_of::<Position>() + 3
-}
-
-pub(super) unsafe fn orig_mode_offset() -> usize {
-    crate::value::window::READ_MTIME_NS + 16
-}
-
-pub(super) unsafe fn ro_locked_offset() -> usize {
-    crate::options::BUFFER_READ_LOCK
-}
-
-pub(super) fn no_check_timestamps_ptr() -> *const i32 {
-    (&raw const globals_retired::no_check_timestamps).cast()
-}
-
-pub(super) fn did_check_timestamps_ptr() -> *mut bool {
-    (&raw mut globals_retired::did_check_timestamps).cast()
-}
-
-pub(super) fn need_check_timestamps_ptr() -> *mut bool {
-    (&raw mut globals_retired::need_check_timestamps).cast()
-}
-
-pub(super) fn already_warned_ptr() -> *mut bool {
-    &raw mut ALREADY_WARNED
-}
-
-pub(super) fn allbuf_lock_ptr() -> *mut i32 {
-    (&raw mut globals_retired::allbuf_lock).cast()
-}
-
-pub(super) fn autoread_ptr() -> *const i32 {
-    (&raw const globals_retired::p_ar).cast()
-}
-
-static READ_HOST: ReadHost = ReadHost(0);
-
-pub(super) const INPUT_EVENTS: [i32; 11] = [
-    EVENT_BUFREADCMD,
-    EVENT_FILEREADCMD,
-    EVENT_BUFNEWFILE,
-    EVENT_FILTERREADPRE,
-    EVENT_STDINREADPRE,
-    EVENT_BUFREADPRE,
-    EVENT_FILEREADPRE,
-    EVENT_FILTERREADPOST,
-    EVENT_BUFREADPOST,
-    EVENT_FILEREADPOST,
-    EVENT_FILETYPE,
-];
-
-pub(super) unsafe fn deleted_offsets() -> [usize; 4] {
-    let del0 = crate::storage::memline::DELETED_BYTES;
-    let del1 = crate::storage::memline::DELETED_BYTES2;
-    [
-        del0,
-        del1,
-        del1 + size_of::<usize>(),
-        del1 + 2 * size_of::<usize>(),
-    ]
-}
-
-unsafe fn remove_recursive(name: *const u8) -> i32 {
-    unsafe {
-        let mut st = MaybeUninit::<Stat>::zeroed();
-        if !(reovim_os_fileinfo_link(name, st.as_mut_ptr())
-            && st.assume_init().mode & S_IFMT == S_IFDIR)
-        {
-            return if reovim_os_remove(name) == 0 { 0 } else { -1 };
+impl FileReadEvent {
+    pub(super) const fn event_id(self) -> i32 {
+        match self {
+            Self::BufReadCmd => EVENT_BUFREADCMD,
+            Self::FileReadCmd => EVENT_FILEREADCMD,
+            Self::BufNewFile => EVENT_BUFNEWFILE,
+            Self::FilterReadPre => EVENT_FILTERREADPRE,
+            Self::StdinReadPre => EVENT_STDINREADPRE,
+            Self::BufReadPre => EVENT_BUFREADPRE,
+            Self::FileReadPre => EVENT_FILEREADPRE,
+            Self::FilterReadPost => EVENT_FILTERREADPOST,
+            Self::BufReadPost => EVENT_BUFREADPOST,
+            Self::FileReadPost => EVENT_FILEREADPOST,
+            Self::FileType => EVENT_FILETYPE,
         }
-        let mut gap = GArray {
-            len: 0,
-            maxlen: 0,
-            itemsize: 0,
-            growsize: 0,
-            data: ptr::null_mut(),
+    }
+}
+
+fn join_child_path_nul(base: &[u8], child: &[u8]) -> Vec<u8> {
+    let mut full = Vec::with_capacity(base.len() + 1 + child.len() + 1);
+    full.extend_from_slice(base);
+    full.push(b'/');
+    full.extend_from_slice(child);
+    full.push(0);
+    full
+}
+
+fn rename_temp_candidate(from: &[u8], suffix_idx: u8) -> Vec<u8> {
+    let mut tmp = Vec::with_capacity(from.len() + 4);
+    tmp.extend_from_slice(from);
+    tmp.push(b'.');
+    tmp.push(b'0' + suffix_idx);
+    tmp.push(0);
+    tmp
+}
+
+#[cfg(unix)]
+pub(crate) fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
+    use std::os::unix::ffi::OsStrExt;
+    Some(std::path::Path::new(std::ffi::OsStr::from_bytes(
+        path_bytes,
+    )))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn bytes_to_path(path_bytes: &[u8]) -> Option<&std::path::Path> {
+    std::str::from_utf8(path_bytes)
+        .ok()
+        .map(std::path::Path::new)
+}
+
+/// Pure Safe Rust directory scanner replacing `MaybeUninit<Request>` + `os_scandir` +
+/// `GArray` and a sort of pointers. Returns lexicographically sorted entry basenames.
+/// `filter` receives each NUL-terminated entry name in that order, after the whole directory has been
+/// read: `< 0` stops, `0` skips, `> 0` keeps.
+pub fn read_dir_entries_filtered(
+    path_bytes: &[u8],
+    mut filter: impl FnMut(&[u8]) -> i32,
+) -> std::io::Result<Vec<Vec<u8>>> {
+    let path = bytes_to_path(path_bytes).ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "invalid UTF-8 path")
+    })?;
+    let mut names: Vec<Vec<u8>> = std::fs::read_dir(path)?
+        .filter_map(Result::ok)
+        .map(|entry| entry.file_name().into_encoded_bytes())
+        .filter(|name| !is_dot_or_dotdot(name))
+        .collect();
+    names.sort();
+    let mut kept = Vec::with_capacity(names.len());
+    for mut name in names {
+        name.push(0);
+        let verdict = filter(&name);
+        if verdict < 0 {
+            break;
+        }
+        if verdict > 0 {
+            name.pop();
+            kept.push(name);
+        }
+    }
+    Ok(kept)
+}
+
+fn stat_path(path: &CStr) -> Option<std::fs::Metadata> {
+    bytes_to_path(path.to_bytes()).and_then(|p| std::fs::metadata(p).ok())
+}
+
+fn stat_link(path: &CStr) -> Option<std::fs::Metadata> {
+    bytes_to_path(path.to_bytes()).and_then(|p| std::fs::symlink_metadata(p).ok())
+}
+
+pub fn remove_recursive_cstr(name: &CStr) -> i32 {
+    if !stat_link(name).is_some_and(|st| st.is_dir()) {
+        return if crate::runtime_rs::uv::fs::unlink(name).is_ok() {
+            0
+        } else {
+            -1
         };
-        if c_readdir_core(&raw mut gap, name, ptr::null_mut(), None) == 0 {
-            return -1;
-        }
-        let mut ret = 0;
-        let base = CStr::from_ptr(name.cast()).to_bytes();
-        for i in 0..gap.len as usize {
-            let entry = *gap.data.cast::<*mut u8>().add(i);
-            let ebytes = CStr::from_ptr(entry.cast()).to_bytes();
-            let mut full = Vec::with_capacity(base.len() + 1 + ebytes.len() + 1);
-            full.extend_from_slice(base);
-            full.push(b'/');
-            full.extend_from_slice(ebytes);
-            full.push(0);
-            if remove_recursive(full.as_ptr()) != 0 {
-                ret = -1;
-            }
-            reovim_xfree(entry.cast(), &raw const reovim_allocation_host);
-        }
-        reovim_xfree(gap.data.cast(), &raw const reovim_allocation_host);
-        if os_rmdir(name) != 0 {
+    }
+    let base = name.to_bytes();
+    let Ok(entries) = read_dir_entries_filtered(base, |_| 1) else {
+        directory_error(Some(name));
+        return -1;
+    };
+    let mut ret = 0;
+    for entry in &entries {
+        let full = join_child_path_nul(base, entry);
+        let Ok(full_cstr) = CStr::from_bytes_with_nul(&full) else {
+            ret = -1;
+            continue;
+        };
+        if remove_recursive_cstr(full_cstr) != 0 {
             ret = -1;
         }
-        ret
+    }
+    if crate::runtime_rs::uv::fs::rmdir(name).is_err() {
+        ret = -1;
+    }
+    ret
+}
+
+pub use super::timestamps::buffer as c_buf_check_timestamp;
+pub(crate) use reload::reload as c_buf_reload;
+fn is_dot_or_dotdot(name: &[u8]) -> bool {
+    matches!(name, b"." | b"..")
+}
+
+#[cfg(unix)]
+fn copy_symlink_if_link(from: &CStr, to: &CStr) -> Option<i32> {
+    if !stat_link(from).is_some_and(|st| st.file_type().is_symlink()) {
+        return None;
+    }
+    let from_path = bytes_to_path(from.to_bytes())?;
+    let to_path = bytes_to_path(to.to_bytes())?;
+    let Ok(target) = std::fs::read_link(from_path) else {
+        return Some(0);
+    };
+    Some(i32::from(
+        std::os::unix::fs::symlink(target, to_path).is_ok(),
+    ))
+}
+
+pub use super::timestamps::check as c_check_timestamps;
+
+pub use encoding::reovim_fileio_set_options as c_set_file_options;
+/// Sets 'fileencoding' to the encoding that `++enc` gave to `command`, if any.
+pub fn c_set_forced_fenc(command: &Exarg) {
+    encoding::reovim_fileio_set_encoding(command, K_OPT_FILEENCODING);
+}
+pub use names::shorten as c_shorten_buf_fname;
+pub extern "C-unwind" fn c_shorten_fnames(force: i32) {
+    let mut dirname = vec![0u8; MAXPATHL];
+    names::shorten_all(force, &mut dirname);
+}
+pub fn vim_copyfile_cstr(from: &CStr, to: &CStr) -> i32 {
+    #[cfg(unix)]
+    if let Some(res) = copy_symlink_if_link(from, to) {
+        return res;
+    }
+    let acl = crate::filesystem::attributes::reovim_os_get_acl(from.as_ptr().cast());
+    let copied = crate::runtime_rs::uv::fs::copyfile(from, to, UV_FS_COPYFILE_EXCL).is_ok();
+    if copied {
+        crate::filesystem::attributes::reovim_os_set_acl(to.as_ptr().cast(), acl);
+    }
+    crate::filesystem::attributes::reovim_os_free_acl(acl);
+    i32::from(copied)
+}
+
+pub fn c_vim_deltempdir() {
+    let Some(dir) = crate::filesystem::tempdir::take_dir_for_delete() else {
+        return;
+    };
+    if let Ok(dir_cstr) = CStr::from_bytes_until_nul(&dir) {
+        remove_recursive_cstr(dir_cstr);
     }
 }
 
-unsafe fn stat_mtime(info: *const Stat) -> (i64, i64) {
-    unsafe {
-        let base = info
-            .cast::<u8>()
-            .add(crate::value::window::FILE_INFO_MODIFIED_SECONDS);
-        let times = base.cast::<[c_long; 2]>().read();
-        #[allow(clippy::unnecessary_cast)]
-        (times[0] as i64, times[1] as i64)
-    }
+fn path_tail_bytes(path: &[u8]) -> &[u8] {
+    reovim_base::paths::tail_bytes(path, reovim_base::paths::HOST_PATH_FLAGS, |b| {
+        b.is_ascii_alphabetic()
+    })
 }
 
-pub unsafe extern "C-unwind" fn c_add_quoted_fname(
-    ret_buf: *mut u8,
-    buf_len: usize,
-    buf: *const c_void,
-    fname: *const u8,
-) {
-    unsafe { messages::quoted(ret_buf, buf_len, buf.cast_mut(), fname) }
-}
-pub unsafe extern "C-unwind" fn c_buf_check_timestamp(buf: *mut c_void) -> i32 {
-    unsafe { timestamps::buffer(buf) }
-}
-pub unsafe extern "C-unwind" fn c_buf_reload(
-    buf: *mut c_void,
-    orig_mode: i32,
-    reload_options: bool,
-) {
-    unsafe { reload::reload(buf, orig_mode, reload_options) }
-}
-pub unsafe extern "C" fn c_buf_store_file_info(buf: *mut c_void, file_info: *const Stat) {
-    unsafe {
-        let (sec, nsec) = stat_mtime(file_info);
-        super::reovim_fileio_store_metadata(
-            buf.byte_add(crate::value::window::BUFFER_MODIFIED_SECONDS)
-                .cast(),
-            buf.byte_add(crate::value::window::BUFFER_MODIFIED_NANOSECONDS)
-                .cast(),
-            buf.byte_add(crate::value::window::READ_MTIME_NS + 8).cast(),
-            buf.byte_add(crate::value::window::READ_MTIME_NS + 16)
-                .cast(),
-            sec,
-            nsec,
-            (*file_info).size,
-            (*file_info).mode,
-        );
-    }
-}
-pub unsafe extern "C-unwind" fn c_check_timestamps(focus: i32) -> i32 {
-    unsafe { timestamps::check(focus) }
-}
-pub unsafe extern "C-unwind" fn c_delete_recursive(name: *const u8) -> i32 {
-    unsafe { remove_recursive(name) }
-}
-pub unsafe extern "C-unwind" fn c_file_pat_to_reg_pat(
-    pat: *const u8,
-    pat_end: *const u8,
-    allow_dirs: *mut u8,
-    no_bslash: i32,
-) -> *mut u8 {
-    unsafe { reovim_file_pattern_host.translate(pat, pat_end, allow_dirs, no_bslash) }
-}
-pub unsafe extern "C-unwind" fn c_filemess(buf: *mut c_void, name: *const u8, s: *const u8) {
-    unsafe { messages::message(buf, name, s) }
-}
-pub unsafe extern "C" fn c_get2c(fd: *mut c_void) -> i32 {
-    unsafe { stdio::reovim_fileio_read_number(fd, 2) as i32 }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_get3c(fd: *mut c_void) -> i32 {
-    unsafe { stdio::reovim_fileio_read_number(fd, 3) as i32 }
-}
-pub unsafe extern "C" fn c_get4c(fd: *mut c_void) -> i32 {
-    unsafe { stdio::reovim_fileio_read_number(fd, 4) as i32 }
-}
-pub unsafe extern "C" fn c_get8ctime(fd: *mut c_void) -> i64 {
-    unsafe { stdio::reovim_fileio_read_number(fd, 8) }
-}
-pub unsafe extern "C" fn c_get_fio_flags(name: *const u8) -> i32 {
-    unsafe { encoding::reovim_fileio_encoding_flags(name) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_is_dev_fd_file(fname: *const u8) -> bool {
-    unsafe { names::reovim_fileio_is_dev_fd(fname) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C-unwind" fn c_match_file_list(
-    list: *mut u8,
-    sfname: *mut u8,
-    ffname: *mut u8,
-) -> bool {
-    unsafe {
-        let mut buf = [0u8; 100];
-        reovim_file_pattern_host.matches_list(list, sfname, ffname, buf.as_mut_ptr(), buf.len())
-    }
-}
-pub unsafe extern "C-unwind" fn c_match_file_pat(
-    pattern: *mut u8,
-    prog: *mut *mut c_void,
-    fname: *mut u8,
-    sfname: *mut u8,
-    tail: *mut u8,
-    allow_dirs: i32,
-) -> bool {
-    unsafe {
-        reovim_file_pattern_host.matches(pattern, prog.cast(), fname, sfname, tail, allow_dirs)
-    }
-}
-pub unsafe extern "C" fn c_modname(fname: *const u8, ext: *const u8, prepend_dot: bool) -> *mut u8 {
-    unsafe { names::modname(fname, ext, prepend_dot) }
-}
-pub unsafe extern "C-unwind" fn c_msg_add_fileformat(eol_type: i32) -> bool {
-    unsafe { messages::format(eol_type) }
-}
-pub unsafe extern "C-unwind" fn c_msg_add_lines(insert_space: i32, lnum: i32, nchars: i64) {
-    unsafe { messages::count(insert_space, lnum, nchars) }
-}
-pub unsafe extern "C" fn c_need_conversion(fenc: *const u8) -> bool {
-    unsafe { encoding::reovim_fileio_need_conversion(fenc) }
-}
-pub unsafe extern "C" fn c_prep_exarg(eap: *mut Exarg, buf: *const c_void) {
-    unsafe {
-        let fenc = *buf
-            .byte_add(crate::options::BUFFER_ENCODING)
-            .cast::<*const u8>();
-        let ff_ptr = *buf
-            .byte_add(crate::options::BUFFER_FORMAT)
-            .cast::<*const u8>();
-        let ff = if ff_ptr.is_null() { 0 } else { *ff_ptr };
-        let bad_char = *buf
-            .byte_add(crate::value::window::BUFFER_START_ENCODING + size_of::<*mut c_void>())
-            .cast::<i32>();
-        let bin = *buf
-            .byte_add(crate::value::window::BUFFER_BINARY)
-            .cast::<i32>()
-            != 0;
-        encoding::reovim_fileio_prep_exarg(eap, fenc, ff, bad_char, bin, &reovim_allocation_host);
-    }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_put_bytes(fd: *mut c_void, number: u64, len: usize) -> bool {
-    unsafe { stdio::reovim_fileio_put_bytes(fd, number, len) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_put_time(fd: *mut c_void, time_: i64) -> i32 {
-    unsafe { stdio::reovim_fileio_put_time(fd, time_, &reovim_allocation_host) }
-}
-pub unsafe extern "C" fn c_read_eintr(fd: i32, buf: *mut c_void, bufsize: usize) -> isize {
-    unsafe { reovim_fileio_read_eintr(fd, buf.cast(), bufsize, errno_ptr(), EINTR) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C" fn c_read_string(fd: *mut c_void, cnt: usize) -> *mut u8 {
-    unsafe { stdio::reovim_fileio_read_string(fd, cnt, &reovim_allocation_host) }
-}
-pub unsafe extern "C-unwind" fn c_readdir_core(
-    gap: *mut GArray,
-    path: *const u8,
-    context: *mut c_void,
-    checkitem: Option<unsafe extern "C-unwind" fn(*mut c_void, *const u8) -> i32>,
+pub(crate) fn vim_rename_cstr(
+    from: &CStr,
+    to: &CStr,
+    same_fname: bool,
+    file_ignore_case: bool,
 ) -> i32 {
-    unsafe {
-        reovim_ga_init(
-            &raw const reovim_array_host,
-            gap,
-            size_of::<*mut u8>() as i32,
-            20,
-        );
-        let mut request = MaybeUninit::<Request>::uninit();
-        let dir = request.as_mut_ptr().cast();
-        if !os_scandir(dir, path) {
-            directory_error(path);
+    let mut use_tmp = false;
+    if same_fname {
+        if !file_ignore_case || path_tail_bytes(from.to_bytes()) == path_tail_bytes(to.to_bytes()) {
             return 0;
         }
-        loop {
-            let name = crate::filesystem::operations::os_scandir_next(dir);
-            if name.is_null() {
-                break;
-            }
-            if matches!(CStr::from_ptr(name.cast()).to_bytes(), b"." | b"..") {
-                continue;
-            }
-            if let Some(check) = checkitem {
-                let result = check(context, name);
-                if result < 0 {
-                    break;
-                }
-                if result == 0 {
-                    continue;
-                }
-            }
-            reovim_ga_grow(&raw const reovim_array_host, gap, 1);
-            (*gap)
-                .data
-                .cast::<*mut u8>()
-                .add((*gap).len as usize)
-                .write(reovim_xstrdup(name, &raw const reovim_allocation_host));
-            (*gap).len += 1;
-        }
-        os_closedir(dir);
-        if (*gap).len > 0 {
-            crate::text::reovim_sort_strings((*gap).data.cast(), (*gap).len);
-        }
-        1
+        use_tmp = true;
     }
-}
-pub unsafe extern "C-unwind" fn c_readfile(
-    fname: *mut u8,
-    sfname: *mut u8,
-    from: i32,
-    lines_to_skip: i32,
-    lines_to_read: i32,
-    eap: *mut Exarg,
-    flags: i32,
-    silent: bool,
-) -> i32 {
-    unsafe {
-        read::reovim_fileio_read(
-            fname,
-            sfname,
-            from,
-            lines_to_skip,
-            lines_to_read,
-            eap,
-            flags,
-            silent,
-        )
-    }
-}
-pub unsafe extern "C-unwind" fn c_set_file_options(set_options: bool, eap: *mut Exarg) {
-    unsafe { encoding::reovim_fileio_set_options(set_options, eap, &REOVIM_OPTION_HOST.0) }
-}
-pub unsafe extern "C-unwind" fn c_set_forced_fenc(eap: *mut Exarg) {
-    unsafe {
-        encoding::reovim_fileio_set_encoding(
-            eap,
-            K_OPT_FILEENCODING,
-            &REOVIM_OPTION_HOST.0,
-            &reovim_allocation_host,
-        )
-    }
-}
-pub unsafe extern "C-unwind" fn c_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32 {
-    unsafe { READ_HOST.set_name(fname.cast_mut(), sfname.cast_mut()) }
-}
-pub unsafe extern "C-unwind" fn c_shorten_buf_fname(
-    buf: *mut c_void,
-    dirname: *mut u8,
-    force: i32,
-) {
-    unsafe { names::shorten(buf, dirname, force) }
-}
-pub unsafe extern "C-unwind" fn c_shorten_fnames(force: i32) {
-    unsafe {
-        let mut dirname = vec![0u8; MAXPATHL];
-        names::shorten_all(force, dirname.as_mut_ptr());
-    }
-}
-pub unsafe extern "C" fn c_time_differs(file_info: *const Stat, mtime: i64, mtime_ns: i64) -> bool {
-    unsafe {
-        let (sec, nsec) = stat_mtime(file_info);
-        #[cfg(any(target_os = "linux", windows))]
-        const SLOP: u64 = 1;
-        #[cfg(not(any(target_os = "linux", windows)))]
-        const SLOP: u64 = 0;
-        super::reovim_fileio_time_differs(sec, nsec, mtime, mtime_ns, SLOP)
-    }
-}
-pub unsafe extern "C" fn c_vim_copyfile(from: *const u8, to: *const u8) -> i32 {
-    unsafe {
-        #[cfg(unix)]
+    let Some(src) = stat_path(from) else {
+        return -1;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Some(dst) = stat_path(to)
+            && src.dev() == dst.dev()
+            && src.ino() == dst.ino()
         {
-            let mut st = MaybeUninit::<Stat>::zeroed();
-            if reovim_os_fileinfo_link(from, st.as_mut_ptr())
-                && st.assume_init().mode & S_IFMT == S_IFLNK
-            {
-                let mut link = vec![0u8; MAXPATHL + 1];
-                let n = readlink(from, link.as_mut_ptr(), MAXPATHL);
-                if n <= 0 {
+            use_tmp = true;
+        }
+    }
+    if use_tmp {
+        let from_bytes = from.to_bytes();
+        for n in 0u8..10 {
+            let tmp = rename_temp_candidate(from_bytes, n);
+            let Ok(tmp_cstr) = CStr::from_bytes_with_nul(&tmp) else {
+                continue;
+            };
+            if stat_path(tmp_cstr).is_none() && os_rename(from, tmp_cstr) != 0 {
+                if os_rename(tmp_cstr, to) != 0 {
                     return 0;
                 }
-                link[n as usize] = 0;
-                return i32::from(symlink(link.as_ptr(), to) == 0);
+                os_rename(tmp_cstr, from);
+                return -1;
             }
         }
-        let acl = crate::filesystem::attributes::reovim_os_get_acl(from);
-        let copied = reovim_os_copy(from, to, UV_FS_COPYFILE_EXCL) == 0;
-        if copied {
-            crate::filesystem::attributes::reovim_os_set_acl(to, acl);
+        return -1;
+    }
+    let _ = crate::runtime_rs::uv::fs::unlink(to);
+    if os_rename(from, to) != 0 {
+        return 0;
+    }
+    if vim_copyfile_cstr(from, to) == 0 {
+        return -1;
+    }
+    if stat_path(from).is_some() {
+        let _ = crate::runtime_rs::uv::fs::unlink(from);
+    }
+    0
+}
+
+/// `vim_rename()`: moves the file `from` to `to`, by a copy when they are not on one file system.
+pub fn rename(from: &CStr, to: &CStr) -> bool {
+    let same_fname = crate::paths::native::same_name(from, to);
+    let ignore_case = reovim_base::option_values::FILEIGNORECASE.get();
+    vim_rename_cstr(from, to, same_fname, ignore_case) != -1
+}
+pub use crate::filesystem::tempdir::tempname as c_vim_tempname;
+pub extern "C" fn c_write_lnum_adjust(offset: i32) {
+    if let Some(mut curbuf) = crate::value::window::host::curbuf_live_mut() {
+        let line = curbuf.read(buf::NOEOL_LINE);
+        if line != 0 {
+            curbuf.write(buf::NOEOL_LINE, line + offset);
         }
-        crate::filesystem::attributes::reovim_os_free_acl(acl);
-        i32::from(copied)
     }
 }
-pub unsafe extern "C-unwind" fn c_vim_deltempdir() {
-    unsafe {
-        let dir = VIM_TEMPDIR;
-        if dir.is_null() {
-            return;
-        }
-        #[cfg(unix)]
-        if !vim_tempdir_dp.is_null() {
-            closedir(vim_tempdir_dp);
-            vim_tempdir_dp = ptr::null_mut();
-        }
-        *reovim_native_path_host.tail(dir).sub(1) = 0;
-        remove_recursive(dir);
-        reovim_xfree(dir.cast(), &raw const reovim_allocation_host);
-        VIM_TEMPDIR = ptr::null_mut();
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_builders_append_nul_and_suffix() {
+        assert_eq!(join_child_path_nul(b"/tmp/a", b"b.txt"), b"/tmp/a/b.txt\0");
+        assert_eq!(rename_temp_candidate(b"Foo.txt", 3), b"Foo.txt.3\0");
+        assert!(is_dot_or_dotdot(b"."));
+        assert!(is_dot_or_dotdot(b".."));
+        assert!(!is_dot_or_dotdot(b"..."));
+        assert!(!is_dot_or_dotdot(b"a"));
     }
-}
-pub unsafe extern "C" fn c_vim_fgets(buf: *mut u8, size: i32, fp: *mut c_void) -> bool {
-    unsafe { stdio::reovim_fileio_fgets(buf, size, fp, errno_ptr().cast_mut(), EINTR) }
-}
-#[allow(dead_code)]
-pub unsafe extern "C-unwind" fn c_vim_gettempdir() -> *mut u8 {
-    unsafe { crate::filesystem::tempdir::get() }
-}
-pub unsafe extern "C" fn c_vim_rename(from: *const u8, to: *const u8) -> i32 {
-    unsafe {
-        let paths = &reovim_native_path_host;
-        let mut use_tmp = false;
-        if paths.fnamecmp(from, to) == 0 {
-            if *(&raw const globals_retired::p_fic).cast::<i32>() == 0
-                || CStr::from_ptr(paths.tail(from).cast()) == CStr::from_ptr(paths.tail(to).cast())
-            {
-                return 0;
-            }
-            use_tmp = true;
-        }
-        let mut src = MaybeUninit::<Stat>::zeroed();
-        if !reovim_os_fileinfo(from, src.as_mut_ptr()) {
-            return -1;
-        }
-        let src = src.assume_init();
-        let mut dst = MaybeUninit::<Stat>::zeroed();
-        if reovim_os_fileinfo(to, dst.as_mut_ptr())
-            && reovim_os_fileinfo_id_equal(&raw const src, dst.as_ptr())
-        {
-            use_tmp = true;
-        }
-        if use_tmp {
-            let from_bytes = CStr::from_ptr(from.cast()).to_bytes();
-            let mut tmp = vec![0u8; from_bytes.len() + 10];
-            tmp[..from_bytes.len()].copy_from_slice(from_bytes);
-            for n in 0..10 {
-                let tail = format!(".{n}\0");
-                tmp[from_bytes.len()..from_bytes.len() + tail.len()]
-                    .copy_from_slice(tail.as_bytes());
-                let mut probe = MaybeUninit::<Stat>::zeroed();
-                if !reovim_os_fileinfo(tmp.as_ptr(), probe.as_mut_ptr())
-                    && os_rename(from, tmp.as_ptr()) != 0
-                {
-                    if os_rename(tmp.as_ptr(), to) != 0 {
-                        return 0;
-                    }
-                    os_rename(tmp.as_ptr(), from);
-                    return -1;
-                }
-            }
-            return -1;
-        }
-        reovim_os_remove(to);
-        if os_rename(from, to) != 0 {
-            return 0;
-        }
-        if c_vim_copyfile(from, to) == 0 {
-            return -1;
-        }
-        let mut again = MaybeUninit::<Stat>::zeroed();
-        if reovim_os_fileinfo(from, again.as_mut_ptr()) {
-            reovim_os_remove(from);
-        }
-        0
-    }
-}
-pub unsafe extern "C-unwind" fn c_vim_tempname() -> *mut u8 {
-    unsafe { crate::filesystem::tempdir::tempname() }
-}
-pub unsafe extern "C" fn c_write_eintr(fd: i32, buf: *const c_void, bufsize: usize) -> isize {
-    unsafe {
-        crate::filesystem::descriptors::reovim_fileio_write_eintr(
-            fd,
-            buf.cast(),
-            bufsize,
-            errno_ptr(),
-            EINTR,
-        )
-    }
-}
-pub unsafe extern "C" fn c_write_lnum_adjust(offset: i32) {
-    unsafe {
-        let curbuf = *reovim_window_host.current_buf();
-        super::reovim_fileio_adjust_write_line(
-            curbuf
-                .byte_add(crate::value::window::BUFFER_NOEOL_LINE)
-                .cast(),
-            offset,
+
+    #[test]
+    fn read_dir_entries_filtered_sorts_and_filters_entries() {
+        let dir =
+            std::env::temp_dir().join(format!("rvim_b113_readdir_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("zebra.txt"), b"z").unwrap();
+        std::fs::write(dir.join("alpha.txt"), b"a").unwrap();
+        std::fs::write(dir.join("skip.tmp"), b"s").unwrap();
+
+        let dir_bytes = dir.as_os_str().as_encoded_bytes();
+        let all = read_dir_entries_filtered(dir_bytes, |_| 1).unwrap();
+        assert_eq!(
+            all,
+            vec![
+                b"alpha.txt".to_vec(),
+                b"skip.tmp".to_vec(),
+                b"zebra.txt".to_vec(),
+            ]
         );
+
+        let filtered = read_dir_entries_filtered(dir_bytes, |nul_name| {
+            assert_eq!(nul_name.last(), Some(&0));
+            i32::from(nul_name.ends_with(b".txt\0"))
+        })
+        .unwrap();
+        assert_eq!(filtered, vec![b"alpha.txt".to_vec(), b"zebra.txt".to_vec()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn typed_fileio_messages_preserve_exact_vim_strings() {
+        assert_eq!(
+            ConversionError::from_code(0).as_cstr(),
+            c"Can't find temp file for conversion"
+        );
+        assert_eq!(
+            ConversionError::from_code(1).as_cstr(),
+            c"Conversion with 'charconvert' failed"
+        );
+        assert_eq!(
+            ConversionError::from_code(99).as_cstr(),
+            c"can't read output of 'charconvert'"
+        );
+        assert_eq!(
+            TimestampMsg::NoLongerAvailable.as_cstr(),
+            c"E211: File \"%s\" no longer available"
+        );
+        assert_eq!(
+            TimestampMsg::BufferDeleted.as_cstr(),
+            c"E246: FileChangedShell autocommand deleted buffer"
+        );
+        assert_eq!(
+            ReloadError::PrepareFailed.prefix(),
+            b"E462: Could not prepare for reloading \""
+        );
+        assert_eq!(
+            ReloadError::ReloadFailed.prefix(),
+            b"E321: Could not reload \""
+        );
+        assert_eq!(path_tail_bytes(b"/tmp/dir/file.txt"), b"file.txt");
+    }
+
+    #[test]
+    fn file_input_kind_msg_and_read_events_preserve_exact_contracts() {
+        assert_eq!(
+            FileInputKind::from_perm(S_IFREG as i32 | 0o644),
+            FileInputKind::Regular
+        );
+        assert!(FileInputKind::Regular.is_readable_directly());
+        assert_eq!(FileInputKind::Regular.special_tag(), None);
+
+        assert_eq!(
+            FileInputKind::from_perm(S_IFIFO as i32),
+            FileInputKind::Fifo
+        );
+        assert!(FileInputKind::Fifo.is_readable_directly());
+        assert_eq!(FileInputKind::Fifo.special_tag(), Some(FileInputMsg::Fifo));
+
+        assert_eq!(
+            FileInputKind::from_perm(S_IFSOCK as i32),
+            FileInputKind::Socket
+        );
+        assert_eq!(
+            FileInputKind::Socket.special_tag(),
+            Some(FileInputMsg::Socket)
+        );
+
+        assert_eq!(
+            FileInputKind::from_perm(S_IFDIR as i32),
+            FileInputKind::Directory
+        );
+        assert!(!FileInputKind::Directory.is_readable_directly());
+        assert_eq!(FileInputKind::Directory.special_tag(), None);
+
+        assert_eq!(FileInputMsg::Empty.as_cstr(), c"");
+        assert_eq!(FileInputMsg::IsDirectory.as_cstr(), c"is a directory");
+        assert_eq!(FileInputMsg::New.as_cstr(), c"[New]");
+        assert_eq!(FileInputMsg::NewDirectory.as_cstr(), c"[New DIRECTORY]");
+        assert_eq!(FileInputMsg::FileTooBig.as_cstr(), c"[File too big]");
+        assert_eq!(
+            FileInputMsg::ReadPreUnreadable.as_cstr(),
+            c"E200: *ReadPre autocommands made the file unreadable"
+        );
+        assert_eq!(FileInputMsg::Ro.as_cstr(), c"[RO]");
+        assert_eq!(FileInputMsg::ReadOnly.as_cstr(), c"[readonly]");
+        assert_eq!(FileInputMsg::NoEol.as_cstr(), c"[noeol]");
+        assert_eq!(FileInputMsg::ReadErrors.as_cstr(), c"[READ ERRORS]");
+        assert_eq!(FileInputMsg::Interrupted.as_cstr(), c"Interrupted");
+
+        assert_eq!(FileReadEvent::BufReadCmd.event_id(), EVENT_BUFREADCMD);
+        assert_eq!(FileReadEvent::FileReadCmd.event_id(), EVENT_FILEREADCMD);
+        assert_eq!(FileReadEvent::BufNewFile.event_id(), EVENT_BUFNEWFILE);
+        assert_eq!(FileReadEvent::FilterReadPre.event_id(), EVENT_FILTERREADPRE);
+        assert_eq!(FileReadEvent::StdinReadPre.event_id(), EVENT_STDINREADPRE);
+        assert_eq!(FileReadEvent::BufReadPre.event_id(), EVENT_BUFREADPRE);
+        assert_eq!(FileReadEvent::FileReadPre.event_id(), EVENT_FILEREADPRE);
+        assert_eq!(
+            FileReadEvent::FilterReadPost.event_id(),
+            EVENT_FILTERREADPOST
+        );
+        assert_eq!(FileReadEvent::BufReadPost.event_id(), EVENT_BUFREADPOST);
+        assert_eq!(FileReadEvent::FileReadPost.event_id(), EVENT_FILEREADPOST);
+        assert_eq!(FileReadEvent::FileType.event_id(), EVENT_FILETYPE);
     }
 }

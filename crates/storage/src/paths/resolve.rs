@@ -1,56 +1,40 @@
 //! Resolve the directory part on the filesystem and preserve the filename part.
-#[cfg(any(target_os = "macos", windows))]
-use super::retired::entry_path_fix_case;
-use super::retired::{MAXPATHL, PATHSEP_STR, os_dirname, os_realpath, reovim_allocation_host};
-use super::{BACKSLASH, UNIX, WINDOWS, absolute, reovim_path_append, with_url};
-use core::{ptr, slice};
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz, reovim_xstrdup};
-use reovim_base::text::{length, reovim_text_strlcpy};
+use super::retired::{MAXPATHL, os_dirname, os_realpath};
+use super::{BACKSLASH, UNIX, WINDOWS, append_bytes, is_absolute_bytes, with_url_bytes};
+use core::ffi::CStr;
+use reovim_base::text::strlcpy_bytes;
+use std::ffi::CString;
 
-// All buffers have cap writable bytes. OS callbacks and owned return values
-// use the same current directory, platform separator and allocator as the editor.
-pub unsafe extern "C" fn reovim_path_full_directory(
-    directory: *const u8,
-    buf: *mut u8,
-    cap: usize,
-    flags: u32,
-) -> i32 {
-    unsafe {
-        let alloc = &raw const reovim_allocation_host;
-        if cap == 0 {
-            return 0;
-        }
-        if *directory == 0 {
-            if cap >= MAXPATHL {
-                return os_dirname(buf, cap);
-            }
-            // On ENOBUFS os_dirname formats an error using libuv's updated
-            // length. Keep its diagnostic within the caller's actual buffer.
-            let scratch = reovim_xmalloc(MAXPATHL, alloc).cast::<u8>();
-            *scratch = 0;
-            let ok = os_dirname(scratch, cap);
-            reovim_text_strlcpy(buf, scratch, cap);
-            reovim_xfree(scratch.cast(), alloc);
-            return ok;
-        }
-        if !os_realpath(directory, buf, cap).is_null() {
-            return 1;
-        }
-        if absolute(directory, flags) {
-            return 0;
-        }
-
-        let cwd = reovim_xmalloc(MAXPATHL, alloc).cast();
-        let ok = os_dirname(cwd, MAXPATHL);
-        if ok != 0 {
-            reovim_text_strlcpy(buf, cwd, cap);
-        }
-        reovim_xfree(cwd.cast(), alloc);
-        if ok == 0 {
-            return 0;
-        }
-        reovim_path_append(buf, directory, cap, flags, PATHSEP_STR)
+/// Writes the full name of the directory `directory`, the current one when that is empty, to `buf`. When
+/// the current directory cannot be had, `buf` says why.
+pub fn full_directory(directory: &CStr, buf: &mut [u8], flags: u32) -> bool {
+    if buf.is_empty() {
+        return false;
     }
+    if directory.is_empty() {
+        let Err(why) = os_dirname(buf) else {
+            return true;
+        };
+        strlcpy_bytes(buf, why.to_bytes());
+        return false;
+    }
+    if os_realpath(directory, buf) {
+        return true;
+    }
+    let bytes = directory.to_bytes();
+    if is_absolute_bytes(bytes, flags) {
+        return false;
+    }
+    let mut cwd = vec![0u8; MAXPATHL];
+    let Ok(cwd) = os_dirname(&mut cwd) else {
+        return false;
+    };
+    let used = strlcpy_bytes(buf, cwd.to_bytes()).min(buf.len() - 1);
+    append_bytes(buf, used, bytes, flags, separator_text(flags)) != 0
+}
+
+fn separator_text(flags: u32) -> &'static [u8] {
+    if flags & BACKSLASH != 0 { b"\\" } else { b"/" }
 }
 
 // A final ".." belongs to the directory passed to realpath. Otherwise the
@@ -71,117 +55,93 @@ fn directory_prefix(name: &[u8], windows: bool) -> usize {
     }
 }
 
-unsafe fn path_to_absolute(
-    name: *const u8,
-    bytes: &[u8],
-    buf: *mut u8,
-    cap: usize,
-    force: bool,
-    flags: u32,
-) -> i32 {
-    unsafe {
-        let alloc = &raw const reovim_allocation_host;
-        let windows = flags & WINDOWS != 0;
-        let implicit_drive = windows && matches!(bytes.first(), Some(b'/' | b'\\'));
-        let mut suffix = name;
-        if force || !absolute(name, flags) || implicit_drive {
-            let prefix = directory_prefix(bytes, windows);
-            let ok = if prefix == 0 {
-                reovim_path_full_directory(c"".as_ptr().cast(), buf, cap, flags)
-            } else {
-                let directory = reovim_xmemdupz(name.cast(), prefix, alloc);
-                let ok = reovim_path_full_directory(directory.cast(), buf, cap, flags);
-                reovim_xfree(directory, alloc);
-                ok
-            };
-            if ok == 0 {
-                return 0;
-            }
-            suffix = name.add(prefix);
-        }
-        reovim_path_append(buf, suffix, cap, flags, PATHSEP_STR)
-    }
-}
-
-pub unsafe extern "C" fn reovim_path_full_name(
-    name: *const u8,
-    buf: *mut u8,
-    cap: usize,
-    force: bool,
-    flags: u32,
-) -> i32 {
-    unsafe {
-        if cap == 0 {
+fn path_to_absolute(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32 {
+    let bytes = name.to_bytes();
+    let windows = flags & WINDOWS != 0;
+    let implicit_drive = windows && matches!(bytes.first(), Some(b'/' | b'\\'));
+    let mut suffix_off = 0usize;
+    if force || !is_absolute_bytes(bytes, flags) || implicit_drive {
+        suffix_off = directory_prefix(bytes, windows);
+        let directory = CString::new(&bytes[..suffix_off]).expect("C strings hold no NUL");
+        if !full_directory(&directory, buf, flags) {
             return 0;
         }
-        *buf = 0;
-        if name.is_null() {
-            return 0;
+    }
+    let used = CStr::from_bytes_until_nul(buf).map_or(0, CStr::count_bytes);
+    append_bytes(
+        buf,
+        used,
+        &bytes[suffix_off..],
+        flags,
+        separator_text(flags),
+    )
+}
+
+/// Safe slice-based path resolution matching `reovim_path_full_name`.
+pub fn full_name_into(name: &CStr, buf: &mut [u8], force: bool, flags: u32) -> i32 {
+    let Some(first) = buf.first_mut() else {
+        return 0;
+    };
+    *first = 0;
+    let bytes = name.to_bytes();
+    let mut ok = 0;
+    if bytes.len() < buf.len() {
+        if with_url_bytes(bytes) != 0 {
+            strlcpy_bytes(buf, bytes);
+            return 1;
         }
-        let bytes = slice::from_raw_parts(name, length(name));
-        let mut ok = 0;
-        if bytes.len() < cap {
-            if with_url(name) != 0 {
-                reovim_text_strlcpy(buf, name, cap);
-                return 1;
-            }
-            ok = path_to_absolute(name, bytes, buf, cap, force, flags);
-        }
-        if ok == 0 {
-            reovim_text_strlcpy(buf, name, cap);
-        }
-        ok
+        ok = path_to_absolute(name, buf, force, flags);
+    }
+    if ok == 0 {
+        strlcpy_bytes(buf, bytes);
+    }
+    ok
+}
+
+/// Resolves `name` to a NUL-terminated owned byte buffer (`Vec<u8>`), matching `FullName_save`.
+pub fn save_full_name_bytes(name: &CStr, force: bool, flags: u32) -> Vec<u8> {
+    let mut buf = [0u8; MAXPATHL];
+    if full_name_into(name, &mut buf, force, flags) != 0 {
+        let len = CStr::from_bytes_until_nul(&buf).map_or(0, |s| s.to_bytes().len());
+        buf[..=len].to_vec()
+    } else {
+        name.to_bytes_with_nul().to_vec()
     }
 }
 
-pub unsafe extern "C" fn reovim_path_save_full_name(
-    name: *const u8,
-    force: bool,
-    flags: u32,
-) -> *mut u8 {
-    unsafe {
-        let alloc = &raw const reovim_allocation_host;
-        if name.is_null() {
-            return ptr::null_mut();
-        }
-        let buf = reovim_xmalloc(MAXPATHL, alloc).cast();
-        if reovim_path_full_name(name, buf, MAXPATHL, force, flags) != 0 {
-            return buf;
-        }
-        reovim_xfree(buf.cast(), alloc);
-        reovim_xstrdup(name, alloc)
-    }
+/// Returns whether a non-Unix path requires full-name normalization before case fixing.
+fn needs_full_name_fix(bytes: &[u8], is_abs: bool, has_url: bool, flags: u32) -> bool {
+    (!is_abs && !has_url)
+        || (flags & WINDOWS != 0 && matches!(bytes.first(), Some(b'/' | b'\\')))
+        || bytes.windows(2).any(|pair| {
+            pair == b".." || pair == b"//" || (flags & BACKSLASH != 0 && pair == b"\\\\")
+        })
 }
 
-pub unsafe extern "C" fn reovim_path_save_absolute(name: *const u8, flags: u32) -> *mut u8 {
-    unsafe {
-        if absolute(name, flags) {
-            reovim_xstrdup(name, &raw const reovim_allocation_host)
-        } else {
-            reovim_path_save_full_name(name, true, flags)
-        }
+/// nvim's `fix_fname()`: the full name of `name`, or on systems without links in paths its given name
+/// when that is good enough, with the case that the file has.
+pub fn fix_name(name: &CStr, flags: u32) -> CString {
+    let full = |force| {
+        CString::from_vec_with_nul(save_full_name_bytes(name, force, flags))
+            .expect("one NUL ends the name")
+    };
+    if flags & UNIX != 0 {
+        return full(true);
     }
-}
-
-pub unsafe extern "C" fn reovim_path_fix_name(name: *const u8, flags: u32) -> *mut u8 {
-    unsafe {
-        if flags & UNIX != 0 {
-            return reovim_path_save_full_name(name, true, flags);
-        }
-        let bytes = slice::from_raw_parts(name, length(name));
-        if (!absolute(name, flags) && with_url(name) == 0)
-            || (flags & WINDOWS != 0 && matches!(bytes.first(), Some(b'/' | b'\\')))
-            || bytes.windows(2).any(|pair| {
-                pair == b".." || pair == b"//" || (flags & BACKSLASH != 0 && pair == b"\\\\")
-            })
-        {
-            return reovim_path_save_full_name(name, false, flags);
-        }
-        let owned = reovim_xstrdup(name, &raw const reovim_allocation_host);
-        #[cfg(any(target_os = "macos", windows))]
-        entry_path_fix_case(owned);
-        owned
+    let bytes = name.to_bytes();
+    if needs_full_name_fix(
+        bytes,
+        is_absolute_bytes(bytes, flags),
+        with_url_bytes(bytes) != 0,
+        flags,
+    ) {
+        return full(false);
     }
+    #[cfg(any(target_os = "macos", windows))]
+    if let Some(fixed) = super::identity::fix_case(name) {
+        return fixed;
+    }
+    name.to_owned()
 }
 
 #[cfg(test)]
@@ -203,5 +163,18 @@ mod tests {
             assert_eq!(&path[..directory_prefix(path.as_bytes(), true)], expected);
         }
         assert_eq!(directory_prefix(br"C:\dir\leaf", false), 0);
+    }
+
+    #[test]
+    fn needs_full_name_fix_handles_relative_dotdot_and_url() {
+        use super::{BACKSLASH, WINDOWS, needs_full_name_fix};
+        assert!(needs_full_name_fix(b"rel/path", false, false, 0));
+        assert!(!needs_full_name_fix(b"mailto:a@b", false, true, 0));
+        assert!(needs_full_name_fix(b"http://x", false, true, 0));
+        assert!(needs_full_name_fix(b"/a/../b", true, false, 0));
+        assert!(needs_full_name_fix(b"/a//b", true, false, 0));
+        assert!(needs_full_name_fix(br"a\\b", true, false, BACKSLASH));
+        assert!(needs_full_name_fix(b"/root", true, false, WINDOWS));
+        assert!(!needs_full_name_fix(b"/clean/path", true, false, 0));
     }
 }

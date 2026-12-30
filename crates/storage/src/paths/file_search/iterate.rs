@@ -1,398 +1,399 @@
 //! Resume a depth-first file search and ascend to each permitted parent directory.
-use super::{
-    ApiString, Context, PATHSEPSTR, Stack,
-    init::{append, needs_separator},
-    isalpha,
-    state::*,
-    state_host,
+use super::{CBytes, Context, MAX_PATH, PATHSEPSTR, StackFrame, init::needs_separator, state::*};
+use crate::paths::{
+    compare::fnamecmp,
+    expand::expand_wildcards,
+    identity::simplify,
+    is_abs_name_bytes,
+    retired::{PLATFORM, os_dirname, os_isdir, os_path_exists, path_breakcheck},
+    search::offset_in_directory,
+    separator, with_url_bytes,
 };
-use crate::paths::{reovim_path_abs_name, reovim_path_shorten, reovim_path_with_url, separator};
-use core::ptr;
-use reovim_base::allocation::{reovim_xfree, reovim_xmalloc, reovim_xmemdupz};
-use reovim_base::text::length;
-use reovim_base::text_unicode::starts;
-type Expand =
-    unsafe extern "C-unwind" fn(i32, *mut *mut u8, *mut i32, *mut *mut *mut u8, i32) -> i32;
+use core::ffi::CStr;
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
+use reovim_base::typed_refs::buf;
+use std::ffi::CString;
 
-#[repr(C)]
-pub struct WalkCfg {
-    pub options: *const core::ffi::c_void,
-    pub interrupted: *const bool,
-    pub breakcheck: unsafe extern "C-unwind" fn(),
-    pub expand: Expand,
-    pub exists: unsafe extern "C" fn(*const u8) -> bool,
-    pub suffixes: unsafe extern "C" fn() -> *mut u8,
-    pub simplify: unsafe extern "C" fn(*mut u8) -> usize,
-    pub signed_char: bool,
-    pub trace: Option<unsafe extern "C" fn(i32, *const u8, *const u8)>,
+/// Bounded, always NUL-terminated path scratch buffer replacing raw `ApiString` (`xmalloc`/`xfree`).
+struct PathScratch {
+    buf: Vec<u8>,
+    size: usize,
+    maxpath: usize,
 }
 
-unsafe fn children(
-    stack: *mut Stack,
-    ctx: *mut Context,
-    file: &mut ApiString,
+impl PathScratch {
+    fn new(maxpath: usize) -> Self {
+        let cap = maxpath.max(1);
+        Self {
+            buf: vec![0u8; cap],
+            size: 0,
+            maxpath: cap,
+        }
+    }
+
+    #[inline]
+    fn clear(&mut self) {
+        self.size = 0;
+        self.buf[0] = 0;
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.size
+    }
+
+    #[inline]
+    fn as_bytes(&self) -> &[u8] {
+        &self.buf[..self.size]
+    }
+
+    #[inline]
+    fn as_c_str(&self) -> &CStr {
+        CStr::from_bytes_until_nul(&self.buf[..=self.size])
+            .expect("PathScratch is always NUL-terminated")
+    }
+
+    fn append_bytes(&mut self, bytes: &[u8]) {
+        debug_assert!(self.size + bytes.len() < self.maxpath);
+        let end = self.size + bytes.len();
+        self.buf[self.size..end].copy_from_slice(bytes);
+        self.buf[end] = 0;
+        self.size = end;
+    }
+
+    fn push_byte(&mut self, byte: u8) -> bool {
+        if self.size + 1 >= self.maxpath {
+            return false;
+        }
+        self.buf[self.size] = byte;
+        self.size += 1;
+        self.buf[self.size] = 0;
+        true
+    }
+
+    fn trim_prefix(&mut self, offset: usize) {
+        debug_assert!(offset <= self.size);
+        self.buf.copy_within(offset..=self.size, 0);
+        self.size -= offset;
+    }
+
+    fn set_len(&mut self, new_len: usize) {
+        debug_assert!(new_len < self.maxpath);
+        self.size = new_len;
+        self.buf[self.size] = 0;
+    }
+}
+
+/// Computes the new length of `path` after stripping one trailing directory component for upward search.
+fn parent_dir_end(bytes: &[u8], mut end: usize, flags: u32) -> usize {
+    while end > 0 && end < bytes.len() && separator(i32::from(bytes[end]), flags, false) {
+        end -= 1;
+    }
+    while end > 0 && !separator(i32::from(bytes[end - 1]), flags, false) {
+        end -= 1;
+    }
+    end
+}
+/// A copy of 'suffixesadd' of the current buffer.
+pub(super) fn suffixes_to_add() -> Vec<u8> {
+    reovim_base::live_state::current_buffer().map_or_else(Vec::new, |buffer| {
+        buffer.read_cstr_bytes(buf::SUFFIXESADD).to_vec()
+    })
+}
+
+fn children(
+    stack: &mut StackFrame,
+    ctx: &Context,
+    file: &mut PathScratch,
     flags: u32,
-    h: &WalkCfg,
-) -> Result<ApiString, ()> {
-    unsafe {
-        let state = state_host();
-        let sep = PATHSEPSTR.as_ptr();
-        let cap = state.maxpath;
-        let fixed = (*stack).fixed;
-        let mut rest = (*stack).wild;
-        if !(*stack).names.is_null() {
-            return Ok(ApiString {
-                data: rest.data.add(rest.size),
-                size: 0,
-            });
-        }
-        let mut paths = [file.data, ptr::null_mut()];
-        let start = (*ctx).start;
-        if !reovim_path_abs_name(fixed.data, flags) && !start.data.is_null() {
-            if start.size + 1 >= cap {
-                return Err(());
-            }
-            append(file, start.data, start.size);
-            if needs_separator(start, flags) {
-                append(file, sep, 1);
-            }
-        }
-        if file.size + fixed.size + 1 >= cap {
+) -> Result<usize, ()> {
+    let sep = PATHSEPSTR[0];
+    let cap = MAX_PATH;
+    if stack.names.is_some() {
+        return Ok(stack.wild.len());
+    }
+    if !is_abs_name_bytes(stack.fixed.as_bytes(), flags)
+        && let Some(start) = ctx.start.as_ref()
+    {
+        if start.len() + 1 >= cap {
             return Err(());
         }
-        append(file, fixed.data, fixed.size);
-        if needs_separator(fixed, flags) {
-            append(file, sep, 1);
+        file.append_bytes(start.as_bytes());
+        if needs_separator(start.as_bytes(), flags) {
+            file.append_bytes(&[sep]);
         }
-        if *rest.data != 0 {
-            if starts(rest.data, b"**") {
-                let depth = rest.data.add(2);
-                // The restrict byte is plain C char, including its signedness.
-                if *depth != 0 && (!h.signed_char || (*depth as i8) > 0) {
-                    *depth -= 1;
-                    if file.size + 1 >= cap {
-                        return Err(());
-                    }
-                    *file.data.add(file.size) = b'*';
-                    file.size += 1;
-                }
-                if *depth == 0 {
-                    ptr::copy(rest.data.add(3), rest.data, rest.size - 3 + 1);
-                    rest.size -= 3;
-                    (*stack).wild.size = rest.size;
-                } else {
-                    rest.data = rest.data.add(3);
-                    rest.size -= 3;
-                }
-                if (*stack).empty_star == 0 {
-                    (*stack).empty_star = 1;
-                    paths[1] = fixed.data;
-                }
-            }
-            while *rest.data != 0 && !separator((*rest.data).into(), flags, false) {
-                if file.size + 1 >= cap {
+    }
+    if file.len() + stack.fixed.len() + 1 >= cap {
+        return Err(());
+    }
+    file.append_bytes(stack.fixed.as_bytes());
+    if needs_separator(stack.fixed.as_bytes(), flags) {
+        file.append_bytes(&[sep]);
+    }
+    let mut wild_off = 0usize;
+    let mut below_start = false;
+    if !stack.wild.is_empty() {
+        if stack.wild.as_bytes().starts_with(b"**") && stack.wild.len() >= 3 {
+            let depth = stack.wild.as_bytes()[2];
+            // The restrict byte is plain C char, including its signedness.
+            if depth != 0 && (core::ffi::c_char::MIN == 0 || (depth as i8) > 0) {
+                stack.wild.as_mut_bytes()[2] = depth - 1;
+                if !file.push_byte(b'*') {
                     return Err(());
                 }
-                *file.data.add(file.size) = *rest.data;
-                file.size += 1;
-                rest.data = rest.data.add(1);
-                rest.size -= 1;
             }
-            *file.data.add(file.size) = 0;
-            if separator((*rest.data).into(), flags, false) {
-                rest.data = rest.data.add(1);
-                rest.size -= 1;
+            if stack.wild.as_bytes()[2] == 0 {
+                stack.wild.remove_prefix(3);
+            } else {
+                wild_off = 3;
+            }
+            if stack.empty_star == 0 {
+                stack.empty_star = 1;
+                below_start = true;
             }
         }
-        if reovim_path_with_url(paths[0]) != 0 {
-            (*stack).names = reovim_xmalloc(core::mem::size_of::<*mut u8>(), state.alloc).cast();
-            *(*stack).names = reovim_xmemdupz(paths[0].cast(), file.size, state.alloc).cast();
-            (*stack).count = 1;
-        } else {
-            (h.expand)(
-                if paths[1].is_null() { 1 } else { 2 },
-                paths.as_mut_ptr(),
-                &raw mut (*stack).count,
-                &raw mut (*stack).names,
-                1 | 8 | 0x20 | 0x400,
-            );
-        }
-        (*stack).index = 0;
-        (*stack).stage = 0;
-        Ok(rest)
-    }
-}
-
-unsafe fn check_names(
-    stack: *mut Stack,
-    ctx: *mut Context,
-    file: &mut ApiString,
-    flags: u32,
-    h: &WalkCfg,
-) -> Result<bool, ()> {
-    unsafe {
-        let state = state_host();
-        let sep = PATHSEPSTR.as_ptr();
-        for i in (*stack).index..(*stack).count {
-            let dir = *(*stack).names.add(i as usize);
-            if reovim_path_with_url(dir) == 0
-                && !crate::upcalls::reovim_upcall_l2_path_os_isdir(dir)
-            {
-                continue;
-            }
-            let n = length(dir);
-            if n + 1 + (*ctx).file.size >= state.maxpath {
+        let wild_bytes = stack.wild.as_bytes();
+        while wild_off < wild_bytes.len()
+            && !separator(i32::from(wild_bytes[wild_off]), flags, false)
+        {
+            if !file.push_byte(wild_bytes[wild_off]) {
                 return Err(());
             }
-            file.size = 0;
-            append(file, dir, n);
-            if needs_separator(ApiString { data: dir, size: n }, flags) {
-                append(file, sep, 1);
-            }
-            append(file, (*ctx).file.data, length((*ctx).file.data));
-            let base = file.size;
-            let mut suffix = if (*ctx).tag != 0 {
-                c"".as_ptr().cast_mut().cast()
-            } else {
-                (h.suffixes)()
-            };
-            loop {
-                let url = reovim_path_with_url(file.data) != 0;
-                if url
-                    || ((h.exists)(file.data)
-                        && ((*ctx).what == 2
-                            || (((*ctx).what == 1)
-                                == crate::upcalls::reovim_upcall_l2_path_os_isdir(file.data))))
-                {
-                    let visited = reovim_file_search_visit(
-                        &raw mut (*(*ctx).files).visited,
-                        file.data,
-                        file.size,
-                        c"".as_ptr().cast(),
-                        0,
-                        state,
-                    );
-                    if visited != 0 {
-                        (*stack).index = i + 1;
-                        reovim_file_search_push(ctx, stack);
-                        if !url {
-                            file.size = (h.simplify)(file.data);
-                        }
-                        let scratch = state.scratch;
-                        if crate::upcalls::reovim_upcall_l2_path_os_dirname(
-                            (*scratch).data,
-                            state.maxpath,
-                        ) != 0
-                        {
-                            (*scratch).size = length((*scratch).data);
-                            let short = reovim_path_shorten(
-                                file.data,
-                                (*scratch).data,
-                                flags,
-                                isalpha,
-                                state.compare_n,
-                            );
-                            if !short.is_null() {
-                                let offset = short.offset_from(file.data) as usize;
-                                ptr::copy(short, file.data, file.size - offset + 1);
-                                file.size -= offset;
-                            }
-                        }
-                        if let Some(trace) = h.trace {
-                            trace(3, file.data, ptr::null());
-                        }
-                        return Ok(true);
-                    }
-                    if let Some(trace) = h.trace {
-                        trace(2, file.data, ptr::null());
-                    }
-                }
-                if *suffix == 0 {
-                    break;
-                }
-                file.size = base
-                    + crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
-                        &mut suffix,
-                        file.data.add(base),
-                        state.maxpath - base,
-                        c",".as_ptr().cast_mut().cast(),
-                    );
-            }
+            wild_off += 1;
         }
-        Ok(false)
-    }
-}
-
-unsafe fn push_dirs(
-    stack: *mut Stack,
-    ctx: *mut Context,
-    wild: ApiString,
-    star: bool,
-    _h: &WalkCfg,
-) {
-    unsafe {
-        let state = state_host();
-        for i in (*stack).index..(*stack).count {
-            let dir = *(*stack).names.add(i as usize);
-            if star && (state.compare)(dir, (*stack).fixed.data) == 0 {
-                continue;
-            }
-            if crate::upcalls::reovim_upcall_l2_path_os_isdir(dir) {
-                let next = reovim_file_search_stack_new(
-                    dir,
-                    length(dir),
-                    wild.data,
-                    wild.size,
-                    (*stack).level - 1,
-                    i32::from(star),
-                    state,
-                );
-                reovim_file_search_push(ctx, next);
-            }
+        if wild_off < wild_bytes.len() && separator(i32::from(wild_bytes[wild_off]), flags, false) {
+            wild_off += 1;
         }
     }
+    if with_url_bytes(file.as_bytes()) != 0 {
+        stack.names = Some(vec![CBytes::from_bytes(file.as_bytes())]);
+    } else {
+        let paths = [file.as_c_str(), stack.fixed.as_c_str()];
+        let paths = if below_start { &paths[..] } else { &paths[..1] };
+        stack.names = expand_wildcards(paths, 1 | 8 | 0x20 | 0x400, PLATFORM).map(|found| {
+            found
+                .names()
+                .map(|name| CBytes::from_bytes(name.to_bytes()))
+                .collect()
+        });
+    }
+    stack.index = 0;
+    stack.stage = 0;
+    Ok(wild_off)
 }
 
-unsafe fn process(
-    stack: *mut Stack,
-    ctx: *mut Context,
-    file: &mut ApiString,
+fn check_names(
+    stack: &mut StackFrame,
+    ctx: &mut Context,
+    file: &mut PathScratch,
     flags: u32,
-    h: &WalkCfg,
 ) -> Result<bool, ()> {
-    unsafe {
-        let state = state_host();
-        let fixed = (*stack).fixed;
-        let wild = (*stack).wild;
-        let seen = (*stack).names.is_null()
-            && reovim_file_search_visit(
-                &raw mut (*(*ctx).dirs).visited,
-                fixed.data,
-                fixed.size,
-                wild.data,
-                wild.size,
-                state,
-            ) == 0;
-        if let Some(trace) = h.trace {
-            trace(i32::from(!seen), fixed.data, wild.data);
+    let sep = PATHSEPSTR[0];
+    let files_idx = ctx.files.expect("files list initialized");
+    let Some(names) = stack.names.as_deref() else {
+        return Ok(false);
+    };
+    let suffixes = if ctx.tag {
+        Vec::new()
+    } else {
+        suffixes_to_add()
+    };
+    for (i, dir) in names.iter().enumerate().skip(stack.index) {
+        if with_url_bytes(dir.as_bytes()) == 0 && !os_isdir(dir.as_c_str()) {
+            continue;
         }
-        if seen || (*stack).level <= 0 {
-            return Ok(false);
+        let n = dir.len();
+        if n + 1 + ctx.file.len() >= MAX_PATH {
+            return Err(());
         }
-        *file.data = 0;
-        file.size = 0;
-        let rest = children(stack, ctx, file, flags, h)?;
-        if (*stack).stage == 0 {
-            if *rest.data == 0 {
-                if check_names(stack, ctx, file, flags, h)? {
-                    return Ok(true);
+        file.clear();
+        file.append_bytes(dir.as_bytes());
+        if needs_separator(dir.as_bytes(), flags) {
+            file.append_bytes(&[sep]);
+        }
+        file.append_bytes(&ctx.file.as_bytes()[..ctx.file.cstr_len()]);
+        let base = file.len();
+        let mut suf_off = 0usize;
+        loop {
+            let url = with_url_bytes(file.as_bytes()) != 0;
+            if (url
+                || (os_path_exists(file.as_c_str())
+                    && (ctx.what == 2 || ((ctx.what == 1) == os_isdir(file.as_c_str())))))
+                && visit_entry(
+                    &mut ctx.file_lists[files_idx].visited,
+                    file.as_c_str(),
+                    Some(b""),
+                )
+            {
+                stack.index = i + 1;
+                if !url {
+                    let new_len = simplify(&mut file.buf, flags);
+                    file.set_len(new_len);
                 }
-            } else {
-                push_dirs(stack, ctx, rest, false, h);
+                let mut dir_buf = vec![0u8; MAX_PATH];
+                if let Ok(dir) = os_dirname(&mut dir_buf)
+                    && let Some(start) = offset_in_directory(file.as_c_str(), dir, flags)
+                {
+                    file.trim_prefix(start);
+                }
+                return Ok(true);
             }
-            (*stack).index = 0;
-            (*stack).stage = 1;
+            if suf_off >= suffixes.len() {
+                break;
+            }
+            let (added, consumed) =
+                copy_option_part_bytes(&suffixes[suf_off..], b",", &mut file.buf[base..]);
+            let skip = skip_to_option_part_offset(&suffixes[suf_off + consumed..]);
+            suf_off += consumed + skip;
+            file.set_len(base + added);
         }
-        if starts((*stack).wild.data, b"**") {
-            push_dirs(stack, ctx, (*stack).wild, true, h);
+    }
+    Ok(false)
+}
+
+fn push_dirs(stack: &StackFrame, ctx: &mut Context, wild: &[u8], star: bool) {
+    let Some(names) = stack.names.as_deref() else {
+        return;
+    };
+    for dir in names.iter().skip(stack.index) {
+        if star && fnamecmp(dir.as_bytes(), stack.fixed.as_bytes(), PLATFORM) == 0 {
+            continue;
         }
-        Ok(false)
+        if os_isdir(dir.as_c_str()) {
+            ctx.stack.push(StackFrame::new(
+                dir.as_bytes(),
+                wild,
+                stack.level - 1,
+                i32::from(star),
+            ));
+        }
     }
 }
 
-pub unsafe fn reovim_file_search_next(ctx: *mut Context, flags: u32, h: &WalkCfg) -> *mut u8 {
-    unsafe {
-        if ctx.is_null() {
-            return ptr::null_mut();
+fn process(
+    stack: &mut StackFrame,
+    ctx: &mut Context,
+    file: &mut PathScratch,
+    flags: u32,
+) -> Result<bool, ()> {
+    let dirs_idx = ctx.dirs.expect("dirs list initialized");
+    let seen = stack.names.is_none()
+        && !visit_entry(
+            &mut ctx.dir_lists[dirs_idx].visited,
+            stack.fixed.as_c_str(),
+            Some(stack.wild.as_bytes()),
+        );
+    if seen || stack.level <= 0 {
+        return Ok(false);
+    }
+    file.clear();
+    let rest_off = children(stack, ctx, file, flags)?;
+    if stack.stage == 0 {
+        if rest_off >= stack.wild.len() {
+            if check_names(stack, ctx, file, flags)? {
+                return Ok(true);
+            }
+        } else {
+            push_dirs(stack, ctx, &stack.wild.as_bytes()[rest_off..], false);
         }
-        let state = state_host();
-        let sep = PATHSEPSTR.as_ptr();
+        stack.index = 0;
+        stack.stage = 1;
+    }
+    if stack.wild.as_bytes().starts_with(b"**") {
+        push_dirs(stack, ctx, stack.wild.as_bytes(), true);
+    }
+    Ok(false)
+}
+
+impl Context {
+    /// The next match, simplified and relative to the current directory; `None` when there is none.
+    pub fn next(&mut self, flags: u32) -> Option<CString> {
+        let ctx = self;
+        let sep = PATHSEPSTR[0];
         // Clearing all visited lists leaves the active headers empty. Recreate
         // them before the first access, including for a freshly reset context.
-        if (*ctx).files.is_null() {
-            (*ctx).files = reovim_file_search_get_list(
-                (*ctx).file.data,
-                (*ctx).file.size,
-                &raw mut (*ctx).file_lists,
-                state,
-            );
+        if ctx.files.is_none() {
+            ctx.files = Some(get_or_insert_list(ctx.file.as_c_str(), &mut ctx.file_lists));
         }
-        if (*ctx).dirs.is_null() {
-            (*ctx).dirs = reovim_file_search_get_list(
-                (*ctx).file.data,
-                (*ctx).file.size,
-                &raw mut (*ctx).dir_lists,
-                state,
-            );
+        if ctx.dirs.is_none() {
+            ctx.dirs = Some(get_or_insert_list(ctx.file.as_c_str(), &mut ctx.dir_lists));
         }
-        let mut file = ApiString {
-            data: reovim_xmalloc(state.maxpath, state.alloc).cast(),
-            size: 0,
-        };
-        let mut end = (*ctx).start.size;
+        let mut file = PathScratch::new(MAX_PATH);
+        let mut end = ctx.start.as_ref().map_or(0, CBytes::len);
         'upward: loop {
             loop {
-                (h.breakcheck)();
-                if h.interrupted.read_volatile() {
+                path_breakcheck();
+                if reovim_base::editor_globals::got_int() {
                     break;
                 }
-                let stack = reovim_file_search_pop(ctx);
-                if stack.is_null() {
+                let Some(mut stack) = ctx.stack.pop() else {
                     break;
-                }
-                match process(stack, ctx, &mut file, flags, h) {
-                    Ok(true) => return file.data,
-                    Ok(false) => reovim_file_search_stack_free(stack, state),
-                    Err(()) => {
-                        reovim_file_search_stack_free(stack, state);
-                        break 'upward;
+                };
+                match process(&mut stack, ctx, &mut file, flags) {
+                    Ok(true) => {
+                        ctx.stack.push(stack);
+                        return Some(file.as_c_str().to_owned());
                     }
+                    Ok(false) => {}
+                    Err(()) => break 'upward,
                 }
             }
-            let start = (*ctx).start.data;
-            if start.is_null() || (*ctx).stops.is_null() || h.interrupted.read_volatile() {
+            if reovim_base::editor_globals::got_int() {
                 break;
             }
-            let plen = end + usize::from(*start.add(end) != 0);
-            if reovim_file_search_in_stoplist(start, plen, (*ctx).stops, flags, state) {
+            let (Some(start), Some(stops)) = (ctx.start.as_mut(), ctx.stops.as_deref()) else {
+                break;
+            };
+            let plen = end + usize::from(end < start.len());
+            if in_stoplist(start, plen, stops, flags) {
                 break;
             }
-            while end > 0 && separator((*start.add(end)).into(), flags, false) {
-                end -= 1;
-            }
-            while end > 0 && !separator((*start.add(end - 1)).into(), flags, false) {
-                end -= 1;
-            }
-            *start.add(end) = 0;
-            (*ctx).start.size = end;
-            if *start == 0 {
+            end = parent_dir_end(start.as_bytes(), end, flags);
+            start.truncate(end);
+            if start.is_empty() {
                 break;
             }
             end -= 1;
-            if (*ctx).start.size + 1 + (*ctx).fixed.size >= state.maxpath {
+            if start.len() + 1 + ctx.fixed.len() >= MAX_PATH {
                 break;
             }
-            file.size = 0;
-            append(&mut file, start, (*ctx).start.size);
-            if needs_separator((*ctx).start, flags) {
-                append(&mut file, sep, 1);
+            file.clear();
+            file.append_bytes(start.as_bytes());
+            if needs_separator(start.as_bytes(), flags) {
+                file.append_bytes(&[sep]);
             }
-            append(&mut file, (*ctx).fixed.data, (*ctx).fixed.size);
-            let stack = reovim_file_search_stack_new(
-                file.data,
-                file.size,
-                (*ctx).wild.data,
-                (*ctx).wild.size,
-                (*ctx).level,
-                0,
-                state,
-            );
-            reovim_file_search_push(ctx, stack);
+            file.append_bytes(ctx.fixed.as_bytes());
+            let wild_slice = ctx.wild.as_ref().map_or(&[][..], CBytes::as_bytes);
+            ctx.stack
+                .push(StackFrame::new(file.as_bytes(), wild_slice, ctx.level, 0));
         }
-        reovim_xfree(file.data.cast(), state.alloc);
-        ptr::null_mut()
+        None
     }
 }
 
-// SAFETY: `WalkCfg` holds immutable static callbacks and global pointers.
-unsafe impl Sync for WalkCfg {}
+#[cfg(test)]
+mod tests {
+    use super::{PathScratch, parent_dir_end};
+    use crate::paths::{BACKSLASH, UNIX};
+
+    #[test]
+    fn path_scratch_appends_trims_and_bounds_checks() {
+        let mut s = PathScratch::new(10);
+        s.append_bytes(b"abc");
+        assert_eq!(s.as_bytes(), b"abc");
+        assert!(s.push_byte(b'/'));
+        assert_eq!(s.as_bytes(), b"abc/");
+        s.trim_prefix(2);
+        assert_eq!(s.as_bytes(), b"c/");
+        s.clear();
+        assert_eq!(s.as_bytes(), b"");
+    }
+
+    #[test]
+    fn parent_dir_end_strips_one_component_and_trailing_seps() {
+        assert_eq!(parent_dir_end(b"/a/b/c", 6, UNIX), 5);
+        assert_eq!(parent_dir_end(b"/a/b/", 4, UNIX), 3);
+        assert_eq!(parent_dir_end(b"a\\b\\c", 5, BACKSLASH), 4);
+        assert_eq!(parent_dir_end(b"plain", 5, UNIX), 0);
+    }
+}

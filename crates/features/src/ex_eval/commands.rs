@@ -1,340 +1,306 @@
-//! Ex conditional commands compose existing evaluation/iteration and cleanup kernels.
+//! `:if`, `:while`, `:for`, `:try` and the commands that divide, leave and end them; `:throw`, `:eval`.
 use super::{
-    cleanup::{ConditionalStack, SilentState, reovim_cleanup_conditionals, reovim_do_throw},
-    lifecycle::{reovim_do_intthrow, reovim_throw_exception},
-    pending::reovim_report_make_pending,
-    reovim_rewind_conditionals,
+    RewindTarget,
+    cleanup::{cleanup_conditionals, reovim_do_throw},
+    conditionals::{Conditional, ConditionalStack, flag, loop_flag, pending},
+    lifecycle::{reovim_do_intthrow, throw_text},
+    missing_end,
+    pending::{Held, reovim_report_make_pending},
+    retired, rewind_conditionals,
+    upcalls::{
+        reovim_upcall_l4e_x_eval_condition as condition, reovim_upcall_l4e_x_eval_string,
+        reovim_upcall_l4e_x_loop_items,
+    },
 };
-use crate::{
-    allocation::reovim_xmalloc,
-    value::{Value, expr_types::EvalArg},
-};
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
-#[repr(transparent)]
-pub struct CommandHost(pub u8);
-pub unsafe fn field<T>(command: *mut c_void, index: usize, h: &CommandHost) -> *mut T {
-    unsafe { command.cast::<u8>().add(*h.offsets().add(index)).cast() }
-}
-pub(super) unsafe fn stack(command: *mut c_void, h: &CommandHost) -> *mut ConditionalStack {
-    unsafe { *field(command, 4, h) }
-}
-unsafe fn arg(command: *mut c_void, h: &CommandHost) -> *mut u8 {
-    unsafe { *field(command, 0, h) }
-}
-unsafe fn id(command: *mut c_void, h: &CommandHost) -> i32 {
-    unsafe { *field(command, 1, h) }
-}
-pub(super) unsafe fn error(command: *mut c_void, kind: i32, h: &CommandHost) {
-    unsafe {
-        *field::<*const u8>(command, 3, h) = (h.text())(kind);
+use crate::{ex_command::ExCommand, upcalls_l4_eval::reovim_upcall_l4e_e_eval_argument};
+use core::{ffi::c_void, ptr};
+use reovim_base::line_source::LineText;
+
+pub fn reovim_ex_eval(command: &mut ExCommand<'_>) {
+    if let Some(mut value) = reovim_upcall_l4e_e_eval_argument(command) {
+        value.clear();
     }
 }
-unsafe fn skip(stack: *const ConditionalStack, h: &CommandHost) -> bool {
-    unsafe {
-        let p = &*(*(*(*h.cleanup()).pending()).lifecycle()).primitive();
-        *p.errors() != 0
-            || *p.interrupted()
-            || *p.thrown()
-            || ((*stack).index > 0 && (*stack).flags[(*stack).index as usize - 1] & 2 == 0)
+
+pub fn reovim_ex_if(command: &mut ExCommand<'_>) {
+    let stack = command.conditionals();
+    if stack.is_full() {
+        command.set_error(c"E579: :if nesting too deep");
+        return;
     }
-}
-macro_rules! command {
-    ($name:ident,$e:ident,$h:ident,$body:block) => {
-        /// # Safety
-        /// Command fields, Native state and kernel services follow the original Ex command contract.
-        pub unsafe extern "C-unwind" fn $name($e: *mut c_void, host: *const CommandHost) {
-            unsafe {
-                let $h = &*host;
-                $body
-            }
-        }
+    stack.push(Conditional::new(0));
+    let skip = stack.skips();
+    let flags = match condition(command, skip) {
+        Some(true) => flag::ACTIVE | flag::TRUE,
+        Some(false) => 0,
+        // The parts after this one do not run either.
+        None => flag::TRUE,
     };
+    set_top_flags(command, flags);
 }
-command!(reovim_ex_eval, e, h, {
-    let mut value = MaybeUninit::<Value>::uninit();
-    let mut context = MaybeUninit::<EvalArg>::uninit();
-    (h.fill())(
-        h.evaluator(),
-        context.as_mut_ptr(),
-        e,
-        *field::<i32>(e, 2, h) != 0,
-    );
-    if (h.eval())(
-        h.evaluator(),
-        arg(e, h),
-        value.as_mut_ptr(),
-        e,
-        context.as_mut_ptr(),
-    ) == 1
+
+fn set_top_flags(command: &mut ExCommand<'_>, flags: i32) {
+    if let Some(level) = command.conditionals().top_mut() {
+        level.flags = flags;
+    }
+}
+
+/// Lets the debugger stop at a command that was skipped, and throws the interrupt it raised.
+fn debug_skipped(command: &mut ExCommand<'_>) -> bool {
+    retired::reovim_ex_command_debug(command) && reovim_do_intthrow(command.conditionals())
+}
+
+/// The flags of the innermost conditional when it is an `:if`.
+fn top_if(stack: &ConditionalStack) -> Option<i32> {
+    stack
+        .top()
+        .filter(|level| !level.is(flag::LOOP | flag::TRY))
+        .map(|level| level.flags)
+}
+
+pub fn reovim_ex_endif(command: &mut ExCommand<'_>) {
+    reovim_base::editor_globals::set_did_endif(true);
+    let mut stack = command.conditionals();
+    let Some(flags) = top_if(stack) else {
+        command.set_error(c"E580: :endif without :if");
+        return;
+    };
+    if flags & flag::TRUE == 0 {
+        debug_skipped(command);
+        stack = command.conditionals();
+    }
+    stack.pop();
+}
+
+pub fn reovim_ex_else(command: &mut ExCommand<'_>) {
+    let is_else = command.cmdidx == retired::CMD_ELSE;
+    let mut skip = command.conditionals().skips();
+    let open = top_if(command.conditionals());
+    let misplaced = match open {
+        None if is_else => Some(c"E581: :else without :if"),
+        None => Some(c"E582: :elseif without :if"),
+        Some(flags) if flags & flag::ELSE == 0 => None,
+        Some(_) if is_else => Some(c"E583: Multiple :else"),
+        Some(_) => Some(c"E584: :elseif after :else"),
+    };
+    if let Some(message) = misplaced {
+        command.set_error(message);
+        if is_else {
+            return;
+        }
+        skip = true;
+    }
+    if skip || open.is_some_and(|flags| flags & flag::TRUE != 0) {
+        if misplaced.is_none() {
+            set_top_flags(command, flag::TRUE);
+        }
+        skip = true;
+    } else {
+        set_top_flags(command, flag::ACTIVE);
+    }
+    if !skip && retired::reovim_ex_command_debug(command) && reovim_base::editor_globals::got_int()
     {
-        let _ = (h.value_clear())(h.values(), value.as_mut_ptr());
+        reovim_do_intthrow(command.conditionals());
+        skip = true;
     }
-    (h.clear())(h.evaluator(), context.as_mut_ptr(), e);
-});
-command!(reovim_ex_if, e, h, {
-    let s = stack(e, h);
-    if (*s).index == 49 {
-        error(e, 0, h);
+    if is_else {
+        if let Some(level) = command.conditionals().top_mut() {
+            level.flags |= flag::ELSE;
+        }
+        return;
+    }
+    let first = command.arg().first().copied().unwrap_or(0);
+    let result = if skip && first != b'"' && reovim_base::text::ends_excmd_byte(i32::from(first)) {
+        retired::reovim_ex_command_expression_error(command.arg_cstr());
+        None
     } else {
-        (*s).index += 1;
-        (*s).flags[(*s).index as usize] = 0;
-        let skipped = skip(s, h);
-        let mut failed = false;
-        let result = (h.bool_eval())(h.evaluator(), arg(e, h), &mut failed, e, skipped, false);
-        if !skipped && !failed {
-            if result {
-                (*s).flags[(*s).index as usize] = 3;
-            }
-        } else {
-            (*s).flags[(*s).index as usize] = 1;
-        }
-    }
-});
-command!(reovim_ex_endif, e, h, {
-    *h.did_endif() = true;
-    let s = stack(e, h);
-    if (*s).index < 0 || (*s).flags[(*s).index as usize] & (8 | 16 | 256) != 0 {
-        error(e, 1, h);
-    } else {
-        if (*s).flags[(*s).index as usize] & 1 == 0 && (h.debug())(e) {
-            reovim_do_intthrow(stack(e, h).cast(), (*(*h.cleanup()).pending()).lifecycle());
-        }
-        (*stack(e, h)).index -= 1;
-    }
-});
-command!(reovim_ex_else, e, h, {
-    let s = stack(e, h);
-    let mut skipped = skip(s, h);
-    if (*s).index < 0 || (*s).flags[(*s).index as usize] & (8 | 16 | 256) != 0 {
-        if id(e, h) == *h.ids() {
-            error(e, 2, h);
-            return;
-        }
-        error(e, 3, h);
-        skipped = true;
-    } else if (*s).flags[(*s).index as usize] & 4 != 0 {
-        if id(e, h) == *h.ids() {
-            error(e, 4, h);
-            return;
-        }
-        error(e, 5, h);
-        skipped = true;
-    }
-    if skipped || (*s).flags[(*s).index as usize] & 1 != 0 {
-        if (*field::<*const u8>(e, 3, h)).is_null() {
-            (*s).flags[(*s).index as usize] = 1;
-        }
-        skipped = true;
-    } else {
-        (*s).flags[(*s).index as usize] = 2;
-    }
-    let life = &*(*(*h.cleanup()).pending()).lifecycle();
-    let p = &*life.primitive();
-    if !skipped && (h.debug())(e) && *p.interrupted() {
-        reovim_do_intthrow(s.cast(), life);
-        skipped = true;
-    }
-    if id(e, h) == *h.ids().add(1) {
-        let mut result = false;
-        let mut failed = false;
-        if skipped && *arg(e, h) != b'"' && (h.ends())(i32::from(*arg(e, h) as i8)) != 0 {
-            (h.expression_error())(arg(e, h));
-        } else {
-            result = (h.bool_eval())(h.evaluator(), arg(e, h), &mut failed, e, skipped, false);
-        }
-        if !skipped && !failed {
-            (*s).flags[(*s).index as usize] = if result { 3 } else { 0 };
-        } else if (*field::<*const u8>(e, 3, h)).is_null() {
-            (*s).flags[(*s).index as usize] = 1;
-        }
-    } else {
-        (*s).flags[(*s).index as usize] |= 4;
-    }
-});
-command!(reovim_ex_while, e, h, {
-    let s = stack(e, h);
-    if (*s).index == 49 {
-        error(e, 6, h);
-    } else {
-        if (*s).loop_flags & 1 == 0 {
-            (*s).index += 1;
-            (*s).loop_level += 1;
-            (*s).lines[(*s).index as usize] = -1;
-        }
-        (*s).flags[(*s).index as usize] = if id(e, h) == *h.ids().add(2) { 8 } else { 16 };
-        let skipped = skip(s, h);
-        let mut failed = false;
-        let result;
-        if id(e, h) == *h.ids().add(2) {
-            result = (h.bool_eval())(h.evaluator(), arg(e, h), &mut failed, e, skipped, false);
-        } else {
-            let mut context = MaybeUninit::<EvalArg>::uninit();
-            (h.fill())(h.evaluator(), context.as_mut_ptr(), e, skipped);
-            let info = if (*s).loop_flags & 1 != 0 {
-                failed = false;
-                (*s).for_info[(*s).index as usize]
-            } else {
-                let info = (h.for_eval())(
-                    h.iteration(),
-                    arg(e, h),
-                    &mut failed,
-                    e,
-                    context.as_mut_ptr(),
-                );
-                (*s).for_info[(*s).index as usize] = info;
-                info
-            };
-            result = !failed
-                && !info.is_null()
-                && !skipped
-                && (h.for_next())(h.iteration(), info, arg(e, h));
-            if !result {
-                (h.for_free())(h.iteration(), info);
-                (*s).for_info[(*s).index as usize] = ptr::null_mut();
-            }
-            (h.clear())(h.evaluator(), context.as_mut_ptr(), e);
-        }
-        if !skipped && !failed && result {
-            (*s).flags[(*s).index as usize] |= 3;
-            (*s).loop_flags ^= 1;
-        } else {
-            (*s).loop_flags &= !1;
-            if !skipped && !failed {
-                (*s).flags[(*s).index as usize] |= 1;
-            }
-        }
-    }
-});
-command!(reovim_ex_continue, e, h, {
-    let s = stack(e, h);
-    if (*s).loop_level <= 0 || (*s).index < 0 {
-        error(e, 7, h);
-    } else {
-        let index = reovim_cleanup_conditionals(s, 8 | 16, 0, h.cleanup());
-        assert!(index >= 0);
-        if (*s).flags[index as usize] & (8 | 16) != 0 {
-            reovim_rewind_conditionals(
-                s.cast(),
-                index,
-                256,
-                ptr::addr_of_mut!((*s).try_level),
-                (*(*(*h.cleanup()).pending()).lifecycle()).primitive(),
-            );
-            (*s).loop_flags |= 4;
-        } else {
-            (*s).pending[index as usize] = 16;
-            reovim_report_make_pending(16, ptr::null_mut(), (*h.cleanup()).pending());
-        }
-    }
-});
-command!(reovim_ex_break, e, h, {
-    let s = stack(e, h);
-    if (*s).loop_level <= 0 || (*s).index < 0 {
-        error(e, 8, h);
-    } else {
-        let index = reovim_cleanup_conditionals(s, 8 | 16, 1, h.cleanup());
-        if index >= 0 && (*s).flags[index as usize] & (8 | 16) == 0 {
-            (*s).pending[index as usize] = 8;
-            reovim_report_make_pending(8, ptr::null_mut(), (*h.cleanup()).pending());
-        }
-    }
-});
-command!(reovim_ex_endwhile, e, h, {
-    let s = stack(e, h);
-    let (missing, kind) = if id(e, h) == *h.ids().add(3) {
-        (9, 8)
-    } else {
-        (10, 16)
+        condition(command, skip)
     };
-    if (*s).loop_level <= 0 || (*s).index < 0 {
-        error(e, missing, h);
+    match result {
+        Some(true) => set_top_flags(command, flag::ACTIVE | flag::TRUE),
+        Some(false) => set_top_flags(command, 0),
+        None if misplaced.is_none() => set_top_flags(command, flag::TRUE),
+        None => {}
+    }
+}
+
+/// Gives the loop variables of a `:for` the next item. `None` when the loop is skipped or has none to walk.
+fn next_item(
+    header: LineText<'_>,
+    skip: bool,
+    again: bool,
+    level: &mut Conditional,
+) -> Option<bool> {
+    let assigned = match level.items.as_mut() {
+        _ if skip => None,
+        Some(items) => Some(items.assign_next(header)),
+        None => again.then_some(false),
+    };
+    if assigned != Some(true) {
+        level.items = None;
+    }
+    assigned
+}
+
+pub fn reovim_ex_while(command: &mut ExCommand<'_>) {
+    let is_while = command.cmdidx == retired::CMD_WHILE;
+    let kind = if is_while { flag::WHILE } else { flag::FOR };
+    let stack = command.conditionals();
+    if stack.is_full() {
+        command.set_error(c"E585: :while/:for nesting too deep");
+        return;
+    }
+    // A loop that jumped back here is still open.
+    let again = stack.loop_flags & loop_flag::HAD_LOOP != 0;
+    if !again {
+        stack.push(Conditional::new(kind));
+        stack.loop_level += 1;
+    }
+    let skip = stack.skips();
+    if again && let Some(level) = stack.top_mut() {
+        level.flags = kind;
+    }
+    let ran = is_while.then(|| condition(command, skip));
+    let new = (!is_while && !again).then(|| reovim_upcall_l4e_x_loop_items(command, skip));
+    let (header, stack) = command.argument_and_conditionals();
+    let result = ran.unwrap_or_else(|| {
+        let level = stack.top_mut()?;
+        if let Some(items) = new {
+            level.items = items;
+        }
+        next_item(header, skip, again, level)
+    });
+    if result == Some(true) {
+        stack.loop_flags ^= loop_flag::HAD_LOOP;
     } else {
-        let mut flags = (*s).flags[(*s).index as usize];
+        stack.loop_flags &= !loop_flag::HAD_LOOP;
+    }
+    if let (Some(run), Some(level)) = (result, stack.top_mut()) {
+        level.flags |= if run {
+            flag::ACTIVE | flag::TRUE
+        } else {
+            flag::TRUE
+        };
+    }
+}
+
+/// Makes the conditionals up to the innermost loop inactive. When the `:finally` clause of a `:try`
+/// in that loop must run first, `action` waits for its end and the result is `None`.
+fn leave_to_loop(command: &mut ExCommand<'_>, inclusive: bool, action: i8) -> Option<usize> {
+    let stack = command.conditionals();
+    let at = cleanup_conditionals(stack, flag::LOOP, inclusive)?;
+    let level = stack.level_mut(at)?;
+    if level.is(flag::LOOP) {
+        return Some(at);
+    }
+    level.pending = action;
+    reovim_report_make_pending(Held::from_flags(i32::from(action)));
+    None
+}
+
+pub fn reovim_ex_continue(command: &mut ExCommand<'_>) {
+    let stack = command.conditionals();
+    if stack.loop_level <= 0 || stack.is_empty() {
+        command.set_error(c"E586: :continue without :while or :for");
+    } else if let Some(at) = leave_to_loop(command, false, pending::CONTINUE) {
+        let stack = command.conditionals();
+        rewind_conditionals(stack, at + 1, RewindTarget::Try);
+        stack.loop_flags |= loop_flag::HAD_CONTINUE;
+    }
+}
+
+pub fn reovim_ex_break(command: &mut ExCommand<'_>) {
+    let stack = command.conditionals();
+    if stack.loop_level <= 0 || stack.is_empty() {
+        command.set_error(c"E587: :break without :while or :for");
+    } else {
+        leave_to_loop(command, true, pending::BREAK);
+    }
+}
+
+pub fn reovim_ex_endwhile(command: &mut ExCommand<'_>) {
+    let (missing, kind) = if command.cmdidx == retired::CMD_ENDWHILE {
+        (c"E588: :endwhile without :while", flag::WHILE)
+    } else {
+        (c"E588: :endfor without :for", flag::FOR)
+    };
+    let stack = command.conditionals();
+    let Some(level) = stack.top().filter(|_| stack.loop_level > 0) else {
+        command.set_error(missing);
+        return;
+    };
+    let flags = level.flags;
+    if flags & flag::LOOP == 0 {
+        // The loop to end is around the innermost conditional, unless a `:try` block is.
+        let mut at = stack.len() - 1;
+        let mut in_try_block = false;
+        while at > 0 && !in_try_block && !stack.level(at).is_some_and(|level| level.is(kind)) {
+            in_try_block = stack
+                .level(at)
+                .is_some_and(|level| level.is(flag::TRY) && !level.is(flag::FINALLY));
+            at -= 1;
+        }
+        if in_try_block {
+            command.set_error(missing);
+            return;
+        }
+        cleanup_conditionals(stack, flag::LOOP, false);
+        rewind_conditionals(stack, at + 1, RewindTarget::Try);
+        if flags & flag::TRY == 0 {
+            command.set_error(c"E171: Missing :endif");
+        } else if flags & flag::FINALLY != 0 {
+            command.set_error(c"E600: Missing :endtry");
+        }
+        command.conditionals().loop_flags |= loop_flag::HAD_ENDLOOP;
+    } else {
+        stack.loop_flags |= loop_flag::HAD_ENDLOOP;
         if flags & kind == 0 {
-            if flags & 8 != 0 {
-                error(e, 11, h);
-            } else if flags & 16 != 0 {
-                error(e, 12, h);
-            }
+            command.set_error(if flags & flag::WHILE != 0 {
+                c"E732: Using :endfor with :while"
+            } else {
+                c"E733: Using :endwhile with :for"
+            });
         }
-        if flags & (8 | 16) == 0 {
-            if flags & 256 == 0 {
-                error(e, 13, h);
-            } else if flags & 512 != 0 {
-                error(e, 14, h);
-            }
-            let mut index = (*s).index;
-            while index > 0 {
-                flags = (*s).flags[index as usize];
-                if flags & 256 != 0 && flags & 512 == 0 {
-                    error(e, missing, h);
-                    return;
-                }
-                if flags & kind != 0 {
-                    break;
-                }
-                index -= 1;
-            }
-            reovim_cleanup_conditionals(s, 8 | 16, 0, h.cleanup());
-            reovim_rewind_conditionals(
-                s.cast(),
-                index,
-                256,
-                ptr::addr_of_mut!((*s).try_level),
-                (*(*(*h.cleanup()).pending()).lifecycle()).primitive(),
-            );
-        } else if (*s).flags[(*s).index as usize] & 1 != 0
-            && (*s).flags[(*s).index as usize] & 2 == 0
-            && (h.debug())(e)
-        {
-            reovim_do_intthrow(s.cast(), (*(*h.cleanup()).pending()).lifecycle());
-        }
-        (*s).loop_flags |= 2;
-    }
-});
-command!(reovim_ex_throw, e, h, {
-    let source = arg(e, h);
-    let life = &*(*(*h.cleanup()).pending()).lifecycle();
-    let p = &*life.primitive();
-    let value = if !matches!(*source, 0 | b'|' | b'\n') {
-        (h.string())(h.evaluator(), source, e, *field::<i32>(e, 2, h) != 0)
-    } else {
-        (life.error())((h.text())(15));
-        ptr::null_mut()
-    };
-    if *field::<i32>(e, 2, h) == 0 && !value.is_null() {
-        if reovim_throw_exception(value.cast(), 0, ptr::null(), life) == 0 {
-            (*p.allocation()).free(value.cast());
-        } else {
-            reovim_do_throw(stack(e, h), h.cleanup());
+        if flags & flag::TRUE != 0 && flags & flag::ACTIVE == 0 {
+            debug_skipped(command);
         }
     }
-});
-command!(reovim_ex_try, e, h, {
-    let s = stack(e, h);
-    if (*s).index == 49 {
-        error(e, 16, h);
-    } else {
-        (*s).index += 1;
-        (*s).try_level += 1;
-        (*s).flags[(*s).index as usize] = 256;
-        (*s).pending[(*s).index as usize] = 0;
-        if !skip(s, h) {
-            (*s).flags[(*s).index as usize] |= 3;
-            let p = &*(*(*(*h.cleanup()).pending()).lifecycle()).primitive();
-            if *p.silent() != 0 {
-                let element =
-                    reovim_xmalloc(size_of::<SilentState>(), p.allocation()).cast::<SilentState>();
-                (*element).saved = *p.silent();
-                (*element).next = (*s).silent_states;
-                (*s).silent_states = element;
-                (*s).flags[(*s).index as usize] |= 16384;
-                *p.silent().cast_mut() = 0;
-            }
+}
+
+pub fn reovim_ex_throw(command: &mut ExCommand<'_>) {
+    if matches!(command.arg().first(), None | Some(b'|' | b'\n')) {
+        crate::message::emsg_cstr(c"E471: Argument required");
+        return;
+    }
+    let text = reovim_upcall_l4e_x_eval_string(command);
+    if text.is_some_and(throw_text) {
+        reovim_do_throw(command.conditionals());
+    }
+}
+
+pub fn reovim_ex_try(command: &mut ExCommand<'_>) {
+    let stack = command.conditionals();
+    if stack.is_full() {
+        command.set_error(c"E601: :try nesting too deep");
+        return;
+    }
+    stack.push(Conditional::new(flag::TRY));
+    stack.try_level += 1;
+    if stack.skips() {
+        return;
+    }
+    if let Some(level) = stack.top_mut() {
+        level.flags |= flag::ACTIVE | flag::TRUE;
+        // ":silent!" around ":try" is for ":try" itself, not for the commands inside.
+        let silent = reovim_base::editor_globals::emsg_silent();
+        if silent != 0 {
+            level.silent = Some(silent);
+            level.flags |= flag::SILENT;
+            reovim_base::editor_globals::set_emsg_silent(0);
         }
     }
-});
-command!(reovim_ex_endfunction, e, h, {
-    let _ = e;
-    (h.endfunction_error())();
-});
+}
+
+pub fn reovim_ex_endfunction() {
+    retired::reovim_ex_command_endfunction();
+}

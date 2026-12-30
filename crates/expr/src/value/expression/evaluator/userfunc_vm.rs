@@ -6,14 +6,21 @@
 //! targets. Eliminates per-line `get_func_line` `strlen`+`xmalloc`+`memcpy`+`xfree`,
 //! `do_cmdline` setup, Ex command-table lookup, dead-branch scanning, and
 //! blank/comment lines. Unsupported Ex commands or debug/profile/verbose>=12
-//! fall back transparently to `do_cmdline`.
+//! fall back transparently to `do_cmdline`: at the call, or behind the line that turned
+//! them on ([`resume`]).
 
 use super::*;
+use crate::value::execution_stack;
+use crate::value::expr_types::PendingTry;
+use core::ffi::CStr;
+use reovim_features::safe_facade::TypvalMut;
 use std::cell::RefCell;
 use std::rc::Rc;
 
 #[path = "userfunc_expr.rs"]
 mod expr;
+#[path = "userfunc_resume.rs"]
+mod resume;
 
 enum Stmt {
     Let {
@@ -49,9 +56,25 @@ enum Stmt {
     },
     PushFinally {
         finally_pc: usize,
+        /// Line of the `:endtry`.
+        end_line: i32,
     },
     EnterFinally,
     EndTry,
+}
+
+impl Stmt {
+    /// The line of a statement that evaluates something, and so can run other commands.
+    fn line(&self) -> Option<i32> {
+        match self {
+            Self::Let { line_no, .. }
+            | Self::LetLocal { line_no, .. }
+            | Self::Call { line_no, .. }
+            | Self::Return { line_no, .. }
+            | Self::IfFalse { line_no, .. } => Some(*line_no),
+            _ => None,
+        }
+    }
 }
 
 struct IfFrame {
@@ -75,32 +98,18 @@ struct TryFrame {
 
 struct Compiled {
     stmts: Box<[Stmt]>,
-    /// Locals live in slots (`expr` subset) instead of the `l:` dict.
-    slots: bool,
+    /// The names of the locals that live in slots (`expr` subset). `None` when they are in the `l:`
+    /// dict.
+    slots: Option<Box<[Box<[u8]>]>>,
+    /// The deepest `eval7` nesting in the parsed expressions; 0 for source text, which
+    /// `eval7` counts itself.
+    max_depth: i32,
 }
 
-type CacheEntry = (usize, usize, i32, Option<Rc<Compiled>>);
+type CacheEntry = (usize, usize, usize, Option<Rc<Compiled>>);
 
 thread_local! {
     static COMPILED: RefCell<Vec<CacheEntry>> = const { RefCell::new(Vec::new()) };
-    /// Slot locals of the compiled calls now running: (call, first of `MAX_LOCALS` slots).
-    static SLOT_FRAMES: RefCell<Vec<(*const Call, *mut Value)>> = const { RefCell::new(Vec::new()) };
-}
-
-/// Marks `fc`'s slot locals for garbage collection, as `set_ref_in_funccal` marks `l:`.
-///
-/// # Safety
-/// Main editor thread, during a mark phase; registered slots belong to live calls.
-pub(super) unsafe fn set_ref_in_slots(h: &UserFunctionHost, fc: *const Call, id: i32) -> bool {
-    SLOT_FRAMES.with(|f| {
-        f.borrow().iter().filter(|e| e.0 == fc).any(|&(_, slots)| {
-            // SAFETY: `slots` stays registered only while its `try_run` frame owns the
-            // array; zeroed slots are UNKNOWN, which marking skips.
-            (0..expr::MAX_LOCALS).any(|i| unsafe {
-                gc::reovim_gc_item(h.gc(), slots.add(i), id, ptr::null_mut(), ptr::null_mut())
-            })
-        })
-    })
 }
 
 /// Calls run with slot locals and with the `l:` dict, for `RVI_USERFUNC_STATS_PATH`.
@@ -112,8 +121,8 @@ pub(super) fn call_stats() -> (u64, u64) {
     (SLOT_CALLS.load(Relaxed), DICT_CALLS.load(Relaxed))
 }
 
-pub(super) fn invalidate(fp: *const Function) {
-    let key = fp as usize;
+pub(super) fn invalidate(fp: &Function) {
+    let key = core::ptr::from_ref(fp) as usize;
     COMPILED.with(|c| {
         let mut cache = c.borrow_mut();
         if let Ok(idx) = cache.binary_search_by_key(&key, |e| e.0) {
@@ -123,10 +132,14 @@ pub(super) fn invalidate(fp: *const Function) {
 }
 
 fn trim_ascii(s: &[u8]) -> &[u8] {
-    let blank = |b: &u8| matches!(b, b' ' | b'\t');
-    let start = s.iter().position(|b| !blank(b)).unwrap_or(s.len());
-    let end = s.iter().rposition(|b| !blank(b)).map_or(start, |i| i + 1);
-    &s[start..end]
+    let s = trim_ascii_start(s);
+    let end = s.iter().rposition(|b| !matches!(b, b' ' | b'\t'));
+    &s[..end.map_or(0, |i| i + 1)]
+}
+
+fn trim_ascii_start(s: &[u8]) -> &[u8] {
+    let blanks = s.iter().take_while(|b| matches!(b, b' ' | b'\t')).count();
+    &s[blanks..]
 }
 
 #[inline]
@@ -138,8 +151,13 @@ fn nul_box(s: &[u8]) -> Box<[u8]> {
 }
 
 /// Returns `true` if `s` contains an unquoted single `|` (Ex command separator)
-/// or an unquoted `=<<` (heredoc), which require the full `do_cmdline` parser.
+/// or an unquoted `=<<` (heredoc), which require the full `do_cmdline` parser, or if it is not
+/// sure where a quote ends: behind `@"` (the register) and in `$"{"a"}"`.
 fn has_unquoted_bar_or_heredoc(s: &[u8]) -> bool {
+    if s.contains(&b'\n') {
+        // Ends a command too.
+        return true;
+    }
     let (mut i, mut quote) = (0, 0u8);
     while i < s.len() {
         let b = s[i];
@@ -148,10 +166,32 @@ fn has_unquoted_bar_or_heredoc(s: &[u8]) -> bool {
             (b'\'', b'\'') if next == Some(b'\'') => i += 1,
             (b'"', b'\\') => i += 1,
             (q, c) if q != 0 && c == q => quote = 0,
+            (0, b'\'' | b'"') if i > 0 && matches!(s[i - 1], b'@' | b'$') => {
+                return s[i..].contains(&b'|') || s[i..].windows(3).any(|w| w == b"=<<");
+            }
             (0, b'\'' | b'"') => quote = b,
             (0, b'|') if next == Some(b'|') => i += 1,
             (0, b'|') => return true,
             (0, b'=') if s[i + 1..].starts_with(b"<<") => return true,
+            _ => {}
+        }
+        i += 1;
+    }
+    false
+}
+
+/// Whether `||` stands outside of all quotes and brackets of `s`. Where a command wants no expression
+/// it is not an operator: it ends the command.
+fn has_bare_bars(s: &[u8]) -> bool {
+    let (mut i, mut quote, mut depth) = (0, 0u8, 0);
+    while i < s.len() {
+        match (quote, s[i]) {
+            (b'"', b'\\') => i += 1,
+            (q, c) if q != 0 && c == q => quote = 0,
+            (0, c @ (b'\'' | b'"')) => quote = c,
+            (0, b'(' | b'[' | b'{') => depth += 1,
+            (0, b')' | b']' | b'}') => depth -= 1,
+            (0, b'|') if depth <= 0 => return true,
             _ => {}
         }
         i += 1;
@@ -165,14 +205,36 @@ fn is_empty_or_comment(s: &[u8]) -> bool {
 }
 
 /// Source text with no `env`; with one, the `expr` subset or `None`.
+/// The source text keeps its trailing blanks: E15 quotes the expression up to the end of the line.
 fn compile_expr<'a>(
     rest: &'a [u8],
     env: &mut Option<&mut expr::CompileEnv<'a>>,
 ) -> Option<expr::Expr> {
     match env {
-        Some(env) => expr::parse_expr(rest, env),
+        Some(env) => expr::parse_expr(trim_ascii(rest), env),
         None => Some(expr::Expr::Raw(nul_box(rest))),
     }
+}
+
+/// The command of a line, without the blanks and colons before it.
+fn command_of(line: &[u8]) -> &[u8] {
+    let before = line.iter().take_while(|b| matches!(b, b' ' | b'\t' | b':'));
+    &line[before.count()..]
+}
+
+/// The kind of block (`i`f, `w`hile, `t`ry) that the command `name` opens, divides or ends; 0 for
+/// another command.
+fn block_of(name: &[u8]) -> u8 {
+    match name {
+        b"if" | b"elseif" | b"elsei" | b"else" | b"el" | b"endif" | b"endi" | b"en" => b'i',
+        b"while" | b"whi" | b"wh" | b"endwhile" | b"endw" => b'w',
+        b"try" | b"finally" | b"fina" | b"endtry" | b"endt" => b't',
+        _ => 0,
+    }
+}
+
+fn opens_block(name: &[u8]) -> bool {
+    matches!(name, b"if" | b"while" | b"whi" | b"wh" | b"try")
 }
 
 #[inline(never)]
@@ -190,15 +252,7 @@ fn compile_lines<'a>(
 
     for (idx, &raw) in lines.iter().enumerate() {
         let line_no = (idx as i32) + 1;
-        let mut s = raw;
-        while let Some(&b) = s.first() {
-            if matches!(b, b' ' | b'\t' | b':') {
-                s = &s[1..];
-            } else {
-                break;
-            }
-        }
-        s = trim_ascii(s);
+        let s = command_of(raw);
         if s.is_empty() || s[0] == b'"' {
             continue;
         }
@@ -213,17 +267,16 @@ fn compile_lines<'a>(
         if !after_kw.is_empty() && !matches!(after_kw[0], b' ' | b'\t' | b'"') {
             return None;
         }
-        let rest = trim_ascii(after_kw);
+        let rest = trim_ascii_start(after_kw);
 
-        let block = match kw {
-            b"if" | b"elseif" | b"elsei" | b"else" | b"el" | b"endif" | b"endi" | b"en" => b'i',
-            b"while" | b"whi" | b"wh" | b"endwhile" | b"endw" => b'w',
-            b"try" | b"finally" | b"fina" | b"endtry" | b"endt" => b't',
-            _ => 0,
-        };
+        let block = block_of(kw);
         if block != 0 {
-            if matches!(kw, b"if" | b"while" | b"whi" | b"wh" | b"try") {
+            if opens_block(kw) {
                 blocks.push(block);
+                if blocks.len() >= 50 {
+                    // "nesting too deep" is for the command loop to report.
+                    return None;
+                }
             } else if blocks.last() != Some(&block) {
                 return None;
             } else if kw.starts_with(b"en") {
@@ -233,14 +286,15 @@ fn compile_lines<'a>(
 
         match kw {
             b"let" | b"const" => {
-                if rest.is_empty() || !rest.contains(&b'=') {
+                let target = rest.iter().position(|&b| b == b'=').map(|at| &rest[..at]);
+                if target.is_none_or(has_bare_bars) {
                     return None;
                 }
                 if let Some(env) = env.as_deref_mut() {
                     if kw == b"const" {
                         return None;
                     }
-                    let let_ = expr::parse_let(rest, env)?;
+                    let let_ = expr::parse_let(trim_ascii(rest), env)?;
                     stmts.push(Stmt::LetLocal { line_no, let_ });
                     continue;
                 }
@@ -251,24 +305,22 @@ fn compile_lines<'a>(
                 });
             }
             b"call" | b"cal" => {
-                if rest.is_empty() || rest[0] == b'"' {
+                if rest.is_empty() || rest[0] == b'"' || has_bare_bars(rest) {
                     return None;
                 }
-                let expr = compile_expr(rest, &mut env)?;
-                // ex_call needs a function call.
-                if env.is_some()
-                    && !matches!(
-                        expr,
-                        expr::Expr::Call { .. } | expr::Expr::Regex { kind: 0, .. }
-                    )
-                {
-                    return None;
-                }
+                let expr = match &mut env {
+                    Some(env) => expr::parse_call(rest, env)?,
+                    None => expr::Expr::Raw(nul_box(rest)),
+                };
                 stmts.push(Stmt::Call { line_no, expr });
             }
             b"return" | b"retu" => {
                 // In Vimscript, `return` takes an expression: a leading `"` starts a
                 // double-quoted string literal (e.g. `return "hello"`), not a comment.
+                if rest.first() == Some(&b'|') {
+                    // The bar ends `:return` here, `||` included: do_cmdline runs what follows.
+                    return None;
+                }
                 let expr = if rest.is_empty() {
                     None
                 } else {
@@ -431,7 +483,10 @@ fn compile_lines<'a>(
                     has_finally: false,
                     loop_depth: loop_stack.len(),
                 });
-                stmts.push(Stmt::PushFinally { finally_pc: 0 });
+                stmts.push(Stmt::PushFinally {
+                    finally_pc: 0,
+                    end_line: 0,
+                });
             }
             b"finally" | b"fina" => {
                 if !is_empty_or_comment(rest) {
@@ -442,7 +497,10 @@ fn compile_lines<'a>(
                     return None;
                 }
                 let finally_pc = stmts.len();
-                if let Stmt::PushFinally { finally_pc: slot } = &mut stmts[frame.push_idx] {
+                if let Stmt::PushFinally {
+                    finally_pc: slot, ..
+                } = &mut stmts[frame.push_idx]
+                {
                     *slot = finally_pc;
                 }
                 stmts.push(Stmt::EnterFinally);
@@ -456,6 +514,9 @@ fn compile_lines<'a>(
                 if !frame.has_finally {
                     return None;
                 }
+                if let Stmt::PushFinally { end_line, .. } = &mut stmts[frame.push_idx] {
+                    *end_line = line_no;
+                }
                 stmts.push(Stmt::EndTry);
             }
             _ => return None,
@@ -468,13 +529,10 @@ fn compile_lines<'a>(
     Some(stmts)
 }
 
-/// # Safety
-/// `fp` is a live user function whose lines and parameter names are C strings.
 #[inline(never)]
-unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<Compiled>> {
-    let key = fp as usize;
-    // SAFETY: Caller passes a live `fp`; only its line array header is read.
-    let (data_ptr, len) = unsafe { ((*fp).lines.data as usize, (*fp).lines.len) };
+fn get_or_compile(fp: &Function) -> Option<Rc<Compiled>> {
+    let key = core::ptr::from_ref(fp) as usize;
+    let (data_ptr, len) = (fp.lines.as_ptr().addr(), fp.lines.len());
     let hit = COMPILED.with(|c| {
         let cache = c.borrow();
         cache
@@ -488,42 +546,31 @@ unsafe fn get_or_compile(fp: *const Function) -> Option<Rc<Compiled>> {
     if let Some(cached) = hit {
         return cached;
     }
-    let count = len.max(0) as usize;
-    let mut slices: Vec<&[u8]> = Vec::with_capacity(count);
-    for i in 0..count {
-        // SAFETY: `(*fp).lines.data` holds `count` C-string pointers (or null).
-        let p = unsafe { *(*fp).lines.data.cast::<*mut u8>().add(i) };
-        if p.is_null() {
-            slices.push(&[]);
-        } else {
-            // SAFETY: Non-null entry is a NUL-terminated Vimscript line.
-            slices.push(unsafe { core::slice::from_raw_parts(p, garray::string_len(p)) });
-        }
-    }
-    // SAFETY: `(*fp).args` holds the parameter names; those with a default come last.
-    let params = unsafe {
-        let names = (*fp).args.data.cast::<*mut u8>();
-        let fixed = (*fp).args.len - (*fp).defaults.len.max(0);
-        (0..fixed.max(0) as usize)
-            .map(|i| *names.add(i))
-            .map(|p| core::slice::from_raw_parts(p, garray::string_len(p)))
-            .collect()
-    };
+    let slices: Vec<&[u8]> = fp
+        .lines
+        .iter()
+        .map(|line| line.as_deref().map_or(&[][..], CStr::to_bytes))
+        .collect();
+    let fixed = fp.args.len().saturating_sub(fp.defaults.len());
+    let params = fp.args[..fixed]
+        .iter()
+        .map(|name| name.to_bytes())
+        .collect();
     let mut env = expr::CompileEnv::new(params);
     // FC_CLOSURE: its `l:` names may live in the outer call (find_var_in_scoped_ht).
-    // SAFETY: Caller passes a live `fp`.
-    let closure = unsafe { (*fp).flags & 8 != 0 };
+    let closure = fp.flags.get() & 8 != 0;
     let compiled = match (!closure)
         .then(|| compile_lines(&slices, Some(&mut env)))
         .flatten()
     {
-        Some(stmts) if env.consistent() => Some((stmts, true)),
-        _ => compile_lines(&slices, None).map(|stmts| (stmts, false)),
+        Some(stmts) if env.consistent() => Some((stmts, Some((env.max_depth, env.slot_names())))),
+        _ => compile_lines(&slices, None).map(|stmts| (stmts, None)),
     };
-    let compiled = compiled.map(|(stmts, slots)| {
+    let compiled = compiled.map(|(stmts, parsed)| {
         Rc::new(Compiled {
             stmts: stmts.into_boxed_slice(),
-            slots,
+            max_depth: parsed.as_ref().map_or(0, |(depth, _)| *depth),
+            slots: parsed.map(|(_, slots)| slots.into()),
         })
     });
     COMPILED.with(|c| {
@@ -548,307 +595,336 @@ fn with_mut_cstr<R>(src: &[u8], f: impl FnOnce(*mut u8) -> R) -> R {
     }
 }
 
-/// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
-///
-/// # Safety
-/// Main editor thread, from `call_user_func` with its live `fc`, `fp` and argument array.
-#[inline(never)]
-pub(super) unsafe fn try_run(
-    h: &UserFunctionHost,
-    fc: *mut Call,
-    fp: *mut Function,
-    args: *const Value,
-) -> bool {
-    use compiled_body::{CompiledBody, PendingTry};
-    // SAFETY: Caller contract above; every statement runs on the editor thread between
-    // `CompiledBody::begin` and `end`, with slot values cleared before returning.
-    unsafe {
-        if *h.profiling() == 1
-            || *h.verbose() >= 12
-            || *h.debug_tick() != 0
-            || (*fc).breakpoint != 0
-        {
-            return false;
-        }
-        let Some(compiled) = get_or_compile(fp) else {
-            return false;
-        };
-        let Some(mut body) = CompiledBody::begin(fc.cast()) else {
-            return true;
-        };
-        let counter = if compiled.slots {
-            &SLOT_CALLS
-        } else {
-            &DICT_CALLS
-        };
-        counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
-        let stmts = &compiled.stmts;
-        let mut locals: [Value; expr::MAX_LOCALS] = core::mem::zeroed();
-        let slots = locals.as_mut_ptr();
-        SLOT_FRAMES.with(|f| f.borrow_mut().push((fc, slots)));
-        let mut ctx = expr::EvalCtx {
-            h,
-            locals: slots,
-            args,
-        };
-        // Open `:try` regions: (finally pc, pending state once its `:finally` is entered).
-        let mut tries: Vec<(usize, Option<PendingTry>)> = Vec::new();
-        let mut returning = false;
-        let mut pc = 0usize;
-        // Leave the body, or jump to the innermost `:finally` not yet entered.
-        macro_rules! unwind {
-            () => {
-                let keep = tries
-                    .iter()
-                    .rposition(|t| t.1.is_none())
-                    .map_or(0, |i| i + 1);
-                for (_, pending) in tries.drain(keep..).rev() {
-                    body.leave_try(pending, false);
-                }
-                match tries.last() {
-                    Some(t) => {
-                        pc = t.0;
-                        continue;
-                    }
-                    None => break,
-                }
-            };
-        }
-        while pc < stmts.len() {
-            let stop = match &stmts[pc] {
-                Stmt::Let {
-                    line_no,
-                    arg,
-                    is_const,
-                } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    pc += 1;
-                    body.run(if *is_const { c"const" } else { c"let" }, || {
-                        with_mut_cstr(arg, |p| {
-                            let mut cmd: ExCommand = core::mem::zeroed();
-                            cmd.arg = p;
-                            cmd.index = if *is_const {
-                                vars::retired::CMD_CONST
-                            } else {
-                                0
-                            };
-                            vars::retired::entry_ex_let(&mut cmd);
-                        })
-                    })
-                }
-                Stmt::LetLocal { line_no, let_ } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    pc += 1;
-                    body.run(c"let", || expr::assign(&mut ctx, let_))
-                }
-                Stmt::Call { line_no, expr } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    pc += 1;
-                    body.run(c"call", || match expr {
-                        // Source text: ex_call (E129/E107/E488, range = cursor line).
-                        expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
-                            let mut cmd: ExCommand = core::mem::zeroed();
-                            cmd.arg = p;
-                            cmd.firstline = (*h.evaluator()).cursor_line();
-                            cmd.lastline = cmd.firstline;
-                            ex_call(h, &mut cmd);
-                        }),
-                        _ => {
-                            let mut tv: Value = core::mem::zeroed();
-                            if expr::eval(&mut ctx, expr, &mut tv) {
-                                crate::value::typval_retired::entry_tv_clear(&mut tv);
-                            }
-                        }
-                    })
-                }
-                Stmt::Return { line_no, expr } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    pc += 1;
-                    let mut ret = true;
-                    let stop = body.run(c"return", || {
-                        let res = (*fc).result;
-                        let mut tv: Value = core::mem::zeroed();
-                        let ok = match expr {
-                            Some(expr) => expr::eval(&mut ctx, expr, &mut tv),
-                            None => {
-                                tv.kind = NUMBER;
-                                tv.data.number = 0;
-                                true
-                            }
-                        };
-                        if ok {
-                            crate::value::typval_retired::entry_tv_clear(res);
-                            *res = tv;
-                        } else {
-                            // ex_return: also returns on error, unless that error aborts.
-                            retired::update_force_abort();
-                            ret = !vars::retired::reovim_evaluator_aborting();
-                        }
-                        if ret {
-                            (*fc).returned = 1;
-                        }
-                    });
-                    if ret {
-                        returning = true;
-                    }
-                    stop || ret
-                }
-                Stmt::IfFalse {
-                    line_no,
-                    cmd,
-                    cond,
-                    jump_false,
-                    jump_err,
-                } => {
-                    *retired::reovim_userfunc_source_line() = *line_no;
-                    let (mut err, mut truthy) = (false, false);
-                    let stop = body.run(cmd, || match cond {
-                        expr::Expr::Raw(src) => with_mut_cstr(src, |p| {
-                            truthy = reovim_eval_to_bool(
-                                h.evaluator(),
-                                p,
-                                &mut err,
-                                ptr::null_mut(),
-                                false,
-                                false,
-                            );
-                        }),
-                        // eval_to_bool: a failed evaluation or conversion is an error.
-                        _ => {
-                            let mut tv: Value = core::mem::zeroed();
-                            let n = expr::eval(&mut ctx, cond, &mut tv)
-                                .then(|| expr::take_number(&mut tv))
-                                .flatten();
-                            (err, truthy) = (n.is_none(), n.is_some_and(|n| n != 0));
-                        }
-                    });
-                    pc = if err {
-                        *jump_err
-                    } else if truthy {
-                        pc + 1
-                    } else {
-                        *jump_false
-                    };
-                    stop
-                }
-                Stmt::Jump { target } => {
-                    pc = *target;
-                    false
-                }
-                Stmt::BackJump { target } => {
-                    crate::upcalls_l5_input::reovim_upcall_l5i_os_fast_breakcheck();
-                    pc = *target;
-                    *(*h.values()).got_int()
-                }
-                Stmt::PushFinally { finally_pc } => {
-                    body.enter_try();
-                    tries.push((*finally_pc, None));
-                    pc += 1;
-                    false
-                }
-                Stmt::EnterFinally => {
-                    if let Some(t) = tries.last_mut() {
-                        t.1 = Some(body.enter_finally());
-                    }
-                    pc += 1;
-                    false
-                }
-                Stmt::EndTry => {
-                    pc += 1;
-                    match tries.pop() {
-                        Some((_, pending)) => body.leave_try(pending, true) || returning,
-                        None => false,
-                    }
-                }
-            };
-            // get_func_line: an `abort` function stops at its first error outside `:try`.
-            let stop =
-                stop || ((*fp).flags & 1 != 0 && *h.did_emsg() != 0 && !retired::aborted_in_try());
-            if stop {
-                unwind!();
-            }
-        }
-        SLOT_FRAMES.with(|f| f.borrow_mut().pop());
-        (0..expr::MAX_LOCALS)
-            .for_each(|i| crate::value::typval_retired::entry_tv_clear(slots.add(i)));
-        body.end();
-        true
+#[inline]
+fn set_source_line(line: i32) {
+    execution_stack::set_line(line);
+}
+
+/// Releases what a `:return` would have given.
+fn forget_result(result: Option<Value>) {
+    if let Some(mut result) = result {
+        TypvalMut::from_mut(&mut result).clear();
     }
 }
 
-/// State-side handle on `reovim-command`'s `CompiledBody` (the `do_cmdline` shell around a
-/// compiled function body), driven through L4 command upcalls.
-mod compiled_body {
-    use crate::upcalls_l4_eval as up;
-    use core::ffi::{CStr, c_void};
+/// An open `:try` region.
+struct OpenTry {
+    finally_pc: usize,
+    end_line: i32,
+    /// Set once its `:finally` is entered.
+    pending: Option<Box<PendingTry>>,
+    /// What the `:return` gives that waits until its `:finally` is done.
+    returned: Option<Value>,
+}
 
-    pub(super) struct CompiledBody(*mut c_void);
-
-    /// Pending `:finally` state; dropping it without `leave_try` frees it.
-    pub(super) struct PendingTry(*mut c_void);
-
-    impl Drop for PendingTry {
-        fn drop(&mut self) {
-            // SAFETY: the handle came from `enter_finally` and was not consumed.
-            unsafe { up::reovim_upcall_l4e_cmd_body_pending_free(self.0) }
+/// Runs `fp`'s body for call `fc`; `false` leaves it to `do_cmdline`.
+#[inline(never)]
+pub(super) fn try_run(fc: &Call, fp: &Function, args: &[Value]) -> bool {
+    if reovim_base::editor_globals::lines_watched()
+        || fc.state.breakpoint.get() != 0
+        // The caller was interrupted: every line is read and skipped.
+        || reovim_base::editor_globals::got_int()
+    {
+        return false;
+    }
+    let Some(compiled) = get_or_compile(fp) else {
+        return false;
+    };
+    // This close to E1169 only the source text knows which operand is one too many.
+    if !super::parser::ParserRecurseGuard::fits(compiled.max_depth) {
+        return false;
+    }
+    let Some(mut body) = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_body_begin(
+        fc.state.level.get(),
+        fp.flags.get() & FC_ABORT != 0,
+    ) else {
+        return true;
+    };
+    let counter = if compiled.slots.is_some() {
+        &SLOT_CALLS
+    } else {
+        &DICT_CALLS
+    };
+    counter.fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+    let stmts = &compiled.stmts;
+    if stmts.is_empty() {
+        body.end();
+        return true;
+    }
+    let mut ctx = expr::EvalCtx::new(&fc.slots, args);
+    let mut tries: Vec<OpenTry> = Vec::new();
+    // A `:return` is on its way out, with no `:finally` before it that was not run.
+    let mut returning = false;
+    let mut pc = 0usize;
+    // Leave the body, or jump to the innermost `:finally` not yet entered.
+    macro_rules! unwind {
+        () => {
+            let keep = tries
+                .iter()
+                .rposition(|t| t.pending.is_none())
+                .map_or(0, |i| i + 1);
+            for left in tries.drain(keep..).rev() {
+                // An exception from a `:finally` block is thrown again at the `:endtry`.
+                if reovim_base::editor_globals::did_throw() {
+                    set_source_line(left.end_line);
+                }
+                body.leave_try(left.pending, false);
+                forget_result(left.returned);
+            }
+            match tries.last_mut() {
+                Some(t) => {
+                    if returning {
+                        // The function goes on in the clause as if it never returned.
+                        returning = false;
+                        fc.state.finished.set(false);
+                        let result = fc.result.replace(super::number_value(0));
+                        if crate::value::expression::safe_tv::is_aborting() {
+                            forget_result(Some(result));
+                        } else {
+                            t.returned = Some(result);
+                        }
+                    }
+                    pc = t.finally_pc;
+                    continue;
+                }
+                None => break,
+            }
+        };
+    }
+    while pc < stmts.len() {
+        let at = pc;
+        // Whether the condition of this line could not be told, and whether it is true.
+        let (mut err, mut truthy) = (false, false);
+        let stop = match &stmts[pc] {
+            Stmt::Let {
+                line_no,
+                arg,
+                is_const,
+            } => {
+                set_source_line(*line_no);
+                pc += 1;
+                body.run(if *is_const { c"const" } else { c"let" }, || {
+                    let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
+                    let mut cmd = Exarg::new();
+                    cmd.cmdidx = if *is_const {
+                        vars::retired::CMD_CONST
+                    } else {
+                        0
+                    };
+                    if let Some(mut cmd) = ExCommand::with_line(&mut cmd, arg.to_vec(), 0) {
+                        vars::ex_let(cmd.in_loop(&mut cstack));
+                    }
+                })
+            }
+            Stmt::LetLocal { line_no, let_ } => {
+                set_source_line(*line_no);
+                pc += 1;
+                body.run(c"let", || expr::assign(&mut ctx, let_))
+            }
+            Stmt::Call { line_no, expr } => {
+                set_source_line(*line_no);
+                pc += 1;
+                body.run(c"call", || match expr {
+                    // Source text: ex_call (E129/E107/E488, range = cursor line).
+                    expr::Expr::Raw(src) => {
+                        let mut cstack = ConditionalStack::inside_tries(tries.len() as i32);
+                        let mut cmd = Exarg::new();
+                        cmd.line1 = super::eval_host::cursor_line();
+                        cmd.line2 = cmd.line1;
+                        if let Some(mut cmd) = ExCommand::with_line(&mut cmd, src.to_vec(), 0) {
+                            super::userfunc::ex_call(&mut cmd.in_loop(&mut cstack));
+                        }
+                    }
+                    _ => {
+                        let mut tv = super::empty_value();
+                        if expr::eval(&mut ctx, expr, &mut tv) {
+                            TypvalMut::from_mut(&mut tv).clear();
+                        }
+                    }
+                })
+            }
+            Stmt::Return { line_no, expr } => {
+                set_source_line(*line_no);
+                pc += 1;
+                let mut ret = true;
+                let stop = body.run(c"return", || {
+                    let mut tv = super::empty_value();
+                    let ok = match expr {
+                        Some(expr) => expr::eval(&mut ctx, expr, &mut tv),
+                        None => {
+                            TypvalMut::from_mut(&mut tv).set_number(0);
+                            true
+                        }
+                    };
+                    if ok {
+                        super::give_result(fc, tv);
+                    } else {
+                        // ex_return: also returns on error, unless that error aborts.
+                        crate::value::expression::safe_tv::update_force_abort();
+                        ret = !crate::value::expression::safe_tv::is_aborting();
+                    }
+                    if ret {
+                        fc.state.finished.set(true);
+                    }
+                });
+                if ret {
+                    returning = true;
+                }
+                stop || ret
+            }
+            Stmt::IfFalse {
+                line_no,
+                cmd,
+                cond,
+                jump_false,
+                jump_err,
+            } => {
+                set_source_line(*line_no);
+                let stop = body.run(cmd, || match cond {
+                    expr::Expr::Raw(src) => {
+                        let text = CStr::from_bytes_until_nul(src).unwrap_or(c"");
+                        let condition = super::text_condition(text);
+                        (err, truthy) = (condition.is_none(), condition == Some(true));
+                    }
+                    // eval_to_bool: a failed evaluation or conversion is an error.
+                    _ => {
+                        let mut tv = super::empty_value();
+                        let n = expr::eval(&mut ctx, cond, &mut tv)
+                            .then(|| expr::take_number(&mut tv))
+                            .flatten();
+                        (err, truthy) = (n.is_none(), n.is_some_and(|n| n != 0));
+                    }
+                });
+                pc = if err {
+                    *jump_err
+                } else if truthy {
+                    pc + 1
+                } else {
+                    *jump_false
+                };
+                stop
+            }
+            Stmt::Jump { target } => {
+                pc = *target;
+                false
+            }
+            Stmt::BackJump { target } => {
+                crate::value::expression::safe_tv::fast_breakcheck();
+                pc = *target;
+                reovim_base::editor_globals::got_int()
+            }
+            Stmt::PushFinally {
+                finally_pc,
+                end_line,
+            } => {
+                body.enter_try();
+                tries.push(OpenTry {
+                    finally_pc: *finally_pc,
+                    end_line: *end_line,
+                    pending: None,
+                    returned: None,
+                });
+                pc += 1;
+                false
+            }
+            Stmt::EnterFinally => {
+                if let Some(t) = tries.last_mut() {
+                    t.pending = Some(body.enter_finally());
+                }
+                pc += 1;
+                false
+            }
+            Stmt::EndTry => {
+                pc += 1;
+                match tries.pop() {
+                    Some(left) => {
+                        // A pending exception is thrown again here: its call stack names this line.
+                        set_source_line(left.end_line);
+                        let stop = body.leave_try(left.pending, true);
+                        match left.returned {
+                            // The `:return` goes on, to the next `:finally` or out.
+                            Some(result) if !stop => {
+                                super::give_result(fc, result);
+                                fc.state.finished.set(true);
+                                returning = true;
+                            }
+                            result => forget_result(result),
+                        }
+                        stop || returning
+                    }
+                    None => false,
+                }
+            }
+        };
+        if reovim_base::editor_globals::lines_watched()
+            && let Some(line) = stmts[at].line()
+        {
+            let names = compiled.slots.as_deref().unwrap_or_default();
+            let behind = resume::Behind {
+                line: line as usize,
+                condition: (!err).then_some(truthy),
+                returning,
+                tries,
+            };
+            resume::go_on_with_lines(fc, names, &mut *body, behind);
+            return true;
+        }
+        // get_func_line: no more lines are read, those of an open `:finally` included, after a
+        // `:return` in a command that this line ran, such as with `execute()`, or at the first error
+        // of an `abort` function that was not turned into an exception.
+        if (!returning && fc.state.finished.get()) || super::func_aborted(fp) {
+            for left in tries.drain(..).rev() {
+                body.leave_try(left.pending, false);
+                forget_result(left.returned);
+            }
+            break;
+        }
+        if stop {
+            unwind!();
         }
     }
+    for slot in &fc.slots[..compiled.slots.as_ref().map_or(0, |names| names.len())] {
+        TypvalMut::from_mut(&mut slot.take()).clear();
+    }
+    body.end();
+    true
+}
 
-    impl CompiledBody {
-        /// # Safety
-        /// Main thread; `cookie` is the live `funccall` of the function being run.
-        pub(super) unsafe fn begin(cookie: *mut c_void) -> Option<Self> {
-            // SAFETY: forwarded caller contract.
-            let body = unsafe { up::reovim_upcall_l4e_cmd_body_begin(cookie) };
-            (!body.is_null()).then_some(Self(body))
-        }
+#[cfg(test)]
+mod userfunc_vm_safe_tests {
+    use super::{
+        Exarg, command_of, has_bare_bars, has_unquoted_bar_or_heredoc, nul_box, trim_ascii,
+        trim_ascii_start,
+    };
 
-        /// # Safety
-        /// Main thread, between `begin` and `end`.
-        pub(super) unsafe fn run(&mut self, name: &CStr, f: impl FnOnce()) -> bool {
-            // SAFETY: live handle from `begin`; `name` is NUL-terminated.
-            unsafe {
-                up::reovim_upcall_l4e_cmd_body_run_pre(self.0);
-                f();
-                up::reovim_upcall_l4e_cmd_body_run_post(self.0, name.as_ptr().cast())
-            }
-        }
+    #[test]
+    fn a_new_command_record_is_empty() {
+        let cmd = Exarg::new();
+        assert!(!cmd.has_argument());
+        assert!(!cmd.has_next());
+        assert_eq!(cmd.cmdidx, 0);
+        assert_eq!(cmd.line1, 0);
+        assert_eq!(cmd.line2, 0);
+    }
 
-        /// # Safety
-        /// Main thread, between `begin` and `end`.
-        pub(super) unsafe fn enter_try(&mut self) {
-            // SAFETY: live handle from `begin`.
-            unsafe { up::reovim_upcall_l4e_cmd_body_enter_try(self.0) }
-        }
-
-        /// # Safety
-        /// Main thread, between `begin` and `end`.
-        pub(super) unsafe fn enter_finally(&mut self) -> PendingTry {
-            // SAFETY: live handle from `begin`.
-            PendingTry(unsafe { up::reovim_upcall_l4e_cmd_body_enter_finally(self.0) })
-        }
-
-        /// # Safety
-        /// Main thread, between `begin` and `end`, once per `enter_try`.
-        pub(super) unsafe fn leave_try(
-            &mut self,
-            pending: Option<PendingTry>,
-            resume: bool,
-        ) -> bool {
-            let pending = pending.map_or(core::ptr::null_mut(), |p| {
-                let raw = p.0;
-                core::mem::forget(p);
-                raw
-            });
-            // SAFETY: live handle from `begin`; the command side takes `pending`.
-            unsafe { up::reovim_upcall_l4e_cmd_body_leave_try(self.0, pending, resume) }
-        }
-
-        /// # Safety
-        /// Main thread; consumes the handle.
-        pub(super) unsafe fn end(self) {
-            // SAFETY: live handle from `begin`; the command side frees it.
-            unsafe { up::reovim_upcall_l4e_cmd_body_end(self.0) }
-        }
+    #[test]
+    fn vm_line_helpers_handle_quotes_bars_and_heredocs() {
+        assert_eq!(trim_ascii(b" \t foo \t "), b"foo");
+        assert_eq!(trim_ascii(b" \t "), b"");
+        assert_eq!(trim_ascii_start(b" \t foo \t "), b"foo \t ");
+        assert_eq!(&*nul_box(b"abc"), b"abc\0");
+        assert_eq!(command_of(b" \t: : echo 1"), b"echo 1");
+        assert!(!has_unquoted_bar_or_heredoc(b"let x = a || b"));
+        assert!(has_unquoted_bar_or_heredoc(b"let x = 1 | return x"));
+        assert!(!has_unquoted_bar_or_heredoc(b"let s = 'a | b'"));
+        assert!(!has_unquoted_bar_or_heredoc(b"let s = \"a | b\""));
+        assert!(has_unquoted_bar_or_heredoc(b"let lines =<< END"));
+        assert!(!has_unquoted_bar_or_heredoc(b"let s = '=<<'"));
+        assert!(has_unquoted_bar_or_heredoc(b"let s = @\" | echo 'x'"));
+        assert!(has_unquoted_bar_or_heredoc(b"let @\" =<< END"));
+        assert!(!has_unquoted_bar_or_heredoc(b"let s = @\" .. 'x'"));
+        assert!(has_unquoted_bar_or_heredoc(b"let s = 1\necho s"));
+        assert!(has_bare_bars(b"F(1) || G()"));
+        assert!(!has_bare_bars(b"F(a || b, ')') \" || c"));
     }
 }

@@ -5,14 +5,15 @@ edition = "2024"
 publish = false
 
 [features]
-exitfree = ["reovim-command/exitfree", "reovim-state/exitfree"]
 selftest = ["reovim-state/selftest"]
 
 [dependencies]
+memchr = "2.8"
 reovim-features = { path = "../features" }
 reovim-command = { path = "../command" }
 reovim-eval = { path = "../eval" }
 reovim-base = { path = "../base" }
 reovim-display = { path = "../display" }
 reovim-edit = { path = "../edit" }
+reovim-expr = { path = "../expr" }
 reovim-state = { path = "../state" }

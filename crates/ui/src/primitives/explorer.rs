@@ -14,7 +14,7 @@ use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 
-use crate::api::extmark::{SetOptions as ExtmarkSetOptions, entry_nvim_buf_set_extmark};
+use crate::api::extmark::{SetOptions as ExtmarkSetOptions, set_mark as set_extmark};
 use crate::api::native_call as api;
 use crate::decoration::ApiError;
 use crate::script::Object;
@@ -23,7 +23,10 @@ use crate::script::Object;
 pub struct DirEntry {
     pub name: Vec<u8>,
     pub path: Vec<u8>,
-    pub stat_key: String,
+    /// File type name, as in `uv.fs_lstat().type`.
+    pub kind: &'static str,
+    pub device: u64,
+    pub inode: u64,
     pub size: u64,
     pub mtime_sec: i64,
     pub is_dir: bool,
@@ -170,16 +173,17 @@ fn stat_type_str(ft: fs::FileType) -> &'static str {
     "unknown"
 }
 
-fn build_stat_key(meta: &fs::Metadata) -> (String, i64) {
-    let ty = stat_type_str(meta.file_type());
+/// Device, inode and modification time in seconds.
+fn stat_identity(meta: &fs::Metadata) -> (u64, u64, i64) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        (format!("{ty}:{}:{}", meta.dev(), meta.ino()), meta.mtime())
+        (meta.dev(), meta.ino(), meta.mtime())
     }
     #[cfg(not(unix))]
     {
-        (format!("{ty}:0:0"), 0)
+        let _ = meta;
+        (0, 0, 0)
     }
 }
 
@@ -251,11 +255,13 @@ pub fn scan_dir(dir: &[u8], hidden: bool, sort_key: &str, reverse: bool) -> Vec<
                 && fs::metadata(&full_path_os)
                     .map(|m| m.is_dir())
                     .unwrap_or(false));
-        let (stat_key, mtime_sec) = build_stat_key(&lmeta);
+        let (device, inode, mtime_sec) = stat_identity(&lmeta);
         items.push(DirEntry {
             name,
             path: full_path,
-            stat_key,
+            kind: stat_type_str(ft),
+            device,
+            inode,
             size: lmeta.len(),
             mtime_sec,
             is_dir,
@@ -349,18 +355,12 @@ pub fn apply_tree_mark_specs(
 }
 
 fn set_row_tracking_extmark(buf: i64, row_ns: i64, row: i64) -> Option<i64> {
-    let mut err = ApiError {
-        kind: -1,
-        message: std::ptr::null_mut(),
+    let mut err = ApiError::NONE;
+    let mark_opts = ExtmarkSetOptions {
+        invalidate: true,
+        ..ExtmarkSetOptions::default()
     };
-    // SAFETY: `ExtmarkSetOptions` is a POD C-ABI struct where all-zero represents
-    // no optional fields set (`is_set__ == 0`), and `entry_nvim_buf_set_extmark`
-    // is invoked on the main editor thread with valid mutable pointers for the call.
-    let mark_id = unsafe {
-        let mut mark_opts: ExtmarkSetOptions = std::mem::zeroed();
-        mark_opts.invalidate = true;
-        entry_nvim_buf_set_extmark(buf as i32, row_ns, row, 0, &mut mark_opts, &mut err)
-    };
+    let mark_id = set_extmark(buf as i32, row_ns, row, 0, &mark_opts, &mut err);
     (err.kind == -1 && mark_id > 0).then_some(mark_id)
 }
 

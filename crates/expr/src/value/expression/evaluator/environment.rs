@@ -2,91 +2,346 @@
 #[allow(unused_imports)]
 use self::environment_funcs_retired::*;
 use super::*;
+use crate::environment::stdpaths::{appname_bytes, get_xdg_home_bytes, stdpaths_get_xdg_var_bytes};
+use crate::value::ValueView;
+use crate::value::expression::safe_tv;
+use core::ffi::CStr;
+use reovim_features::safe_facade::{ListRef, TypvalRef};
+use std::collections::HashSet;
+
 const MICROSOFT: bool = cfg!(windows);
-const XDG_TYPES: [i32; 7] = [0, 1, 2, 3, 4, 5, 6];
 const SEPARATOR: i8 = if cfg!(windows) {
     b';' as i8
 } else {
     b':' as i8
 };
-macro_rules! environment {
- ($name:ident,$symbol:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:block)=>{
-  #[allow(unused_variables)]
-  unsafe fn $name($($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Native values, OS environment services and allocations obey builtin contracts.
-  pub unsafe extern "C" fn $symbol($($arg:$ty),*)->$ret{unsafe{$name($($arg),*)}}
- };
-}
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
-unsafe fn duplicate(text: *const u8, len: usize) -> *mut u8 {
-    unsafe {
-        let p = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, p, len);
-        *p.add(len) = 0;
-        p
-    }
-}
-unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
-    unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
-        if p.is_null() { values().empty() } else { p }
-    }
-}
-environment!(f_environ,reovim_f_environ,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{
-  let _=args;let v=values();crate::value::reovim_tv_dict_alloc_ret(v,ret);let size=funcs_retired::native::os_get_fullenv_size();let env=crate::allocation::xmalloc(core::mem::size_of::<*mut u8>()*(size+1)).cast::<*mut u8>();*env.add(size)=ptr::null_mut();funcs_retired::native::os_copy_fullenv(env,size);
-  for i in (0..size).rev(){let text=*env.add(i);let mut end=text.add(usize::from(*text==b'='));while *end!=0 && *end!=b'='{end=end.add(1);}assert_eq!(*end,b'=');let len=end.offset_from(text);assert!(len>0);let value=end.add(1);let saved=*end;*end=0;
-   let key=if MICROSOFT{environment_funcs_retired::reovim_environment_uppercase(text)}else{duplicate(text,len as usize)};*end=saved;
-   if !crate::value::reovim_tv_dict_find(v,(*ret).data.dict,key,len).is_null(){crate::allocation::xfree(key.cast());continue;}
-   crate::value::reovim_tv_dict_add_str_len(v,(*ret).data.dict,key,len as usize,value,-1);crate::allocation::xfree(key.cast());
-  }funcs_retired::native::os_free_fullenv(env);
- }
-});
-environment!(f_getenv,reovim_f_getenv,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let mut buf=[0u8;65];let p=vars::retired::reovim_evaluator_host.getenv(string(args,buf.as_mut_ptr()));if p.is_null(){(*ret).kind=SPECIAL;(*ret).data.small=0;}else{(*ret).data.string=p;(*ret).kind=STRING;}}
-});
-environment!(f_setenv,reovim_f_setenv,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=ret;let mut namebuf=[0u8;65];let mut valuebuf=[0u8;65];let name=string(args,namebuf.as_mut_ptr());if vars::retired::reovim_evaluator_host.secure(){return;}
-if (*args.add(1)).kind==SPECIAL && (*args.add(1)).data.small==0{funcs_retired::native::vim_unsetenv_ext(name);}else{funcs_retired::native::vim_setenv_ext(name,string(args.add(1),valuebuf.as_mut_ptr()));}}
-});
-environment!(get_xdg_var_list,reovim_xdg_var_list,(kind:i32,ret:*mut Value)->(),{
- unsafe{let v=values();let list=crate::value::reovim_tv_list_alloc(v,-2);(*ret).kind=LIST;(*ret).data.list=list;(*list).refs+=1;let dirs=environment_funcs_retired::reovim_environment_xdg(kind);if dirs.is_null(){return;}let mut cursor=ptr::null();let app=environment_funcs_retired::reovim_environment_app(false);
-  loop{let mut len=0;let mut dir=ptr::null();cursor=funcs_retired::native::vim_env_iter(SEPARATOR,dirs,cursor,&mut dir,&mut len);if !dir.is_null() && len>0{let entry=funcs_retired::native::concat_fnames_realloc(duplicate(dir,len),app,true);crate::value::reovim_tv_list_append_allocated_string(v,list,entry);}
-if cursor.is_null(){break;}}crate::allocation::xfree(dirs.cast());
- }
-});
-environment!(f_stdpath,reovim_f_stdpath,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let mut buf=[0u8;65];let key=crate::value::reovim_tv_get_string_buf_chk(values(),args,buf.as_mut_ptr());if key.is_null(){return;}
-  match std::ffi::CStr::from_ptr(key.cast()).to_bytes(){
-   b"config"=>(*ret).data.string=environment_funcs_retired::reovim_environment_home(XDG_TYPES[0]),b"data"=>(*ret).data.string=environment_funcs_retired::reovim_environment_home(XDG_TYPES[1]),b"cache"=>(*ret).data.string=environment_funcs_retired::reovim_environment_home(XDG_TYPES[2]),b"state"|b"log"=>(*ret).data.string=environment_funcs_retired::reovim_environment_home(XDG_TYPES[3]),b"run"=>(*ret).data.string=environment_funcs_retired::reovim_environment_xdg(XDG_TYPES[4]),b"config_dirs"=>get_xdg_var_list(XDG_TYPES[5],ret),b"data_dirs"=>get_xdg_var_list(XDG_TYPES[6],ret),_=>(crate::value::typval_retired::reovim_value_string_error)(c"E6100: \"%s\" is not a valid stdpath".as_ptr().cast(),key),
-  }
- }
-});
-environment!(f_hostname,reovim_f_hostname,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _=args;let mut buf=[0u8;256];funcs_retired::native::os_get_hostname(buf.as_mut_ptr(),256);(*ret).kind=STRING;(*ret).data.string=duplicate(buf.as_ptr(),garray::string_len(buf.as_ptr()));}
-});
-environment!(f_getpid,reovim_f_getpid,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=funcs_retired::native::os_get_pid();}});
-environment!(f_localtime,reovim_f_localtime,(args:*mut Value,ret:*mut Value)->(),{unsafe{let _=args;(*ret).data.number=environment_funcs_retired::reovim_environment_time();}});
 
-environment!(list2proftime,reovim_list2proftime,(arg:*mut Value,time:*mut u64)->i32,{
- unsafe{if (*arg).kind!=LIST{return 0;}let list=(*arg).data.list;if list.is_null() || (*list).len!=2{return 0;}let mut error=false;let high=crate::value::reovim_tv_list_find_nr(values(),list,0,&mut error) as i32;let low=crate::value::reovim_tv_list_find_nr(values(),list,1,&mut error) as i32;if error{return 0;}
-  let mut bytes=[0u8;8];bytes[..4].copy_from_slice(&low.to_ne_bytes());bytes[4..].copy_from_slice(&high.to_ne_bytes());*time=u64::from_ne_bytes(bytes);1
- }
-});
-environment!(f_reltime,reovim_f_reltime,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{let mut result=0;if (*args).kind==UNKNOWN{result=funcs_retired::native::profile_start();}else if (*args.add(1)).kind==UNKNOWN{if list2proftime(args,&mut result)==0{return;}result=funcs_retired::native::profile_end(result);}else{let mut start=0;if list2proftime(args,&mut start)==0 || list2proftime(args.add(1),&mut result)==0{return;}result=result.wrapping_sub(start);}
-  let bytes=result.to_ne_bytes();let low=i32::from_ne_bytes(bytes[..4].try_into().unwrap());let high=i32::from_ne_bytes(bytes[4..].try_into().unwrap());crate::value::reovim_tv_list_alloc_ret(values(),ret,2);crate::value::reovim_tv_list_append_number(values(),(*ret).data.list,i64::from(high));crate::value::reovim_tv_list_append_number(values(),(*ret).data.list,i64::from(low));
- }
-});
-environment!(f_reltimestr,reovim_f_reltimestr,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=STRING;(*ret).data.string=ptr::null_mut();let mut time=0;if list2proftime(args,&mut time)==1{let text=funcs_retired::native::profile_msg(time);(*ret).data.string=duplicate(text,garray::string_len(text));}}
-});
-environment!(f_reltimefloat,reovim_f_reltimefloat,(args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).kind=FLOAT;(*ret).data.float=0.0;let mut time=0;if list2proftime(args,&mut time)==1{(*ret).data.float=(time as i64) as f64/1_000_000_000.0;}}
-});
+/// Semantic mapping of `stdpath(what)` keys to XDG directory kind indices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StdpathTarget {
+    Home(usize),
+    XdgSingle(usize),
+    XdgList(usize),
+}
+
+impl StdpathTarget {
+    fn from_bytes(key: &[u8]) -> Option<Self> {
+        match key {
+            b"config" => Some(Self::Home(0)),
+            b"data" => Some(Self::Home(1)),
+            b"cache" => Some(Self::Home(2)),
+            b"state" | b"log" => Some(Self::Home(3)),
+            b"run" => Some(Self::XdgSingle(4)),
+            b"config_dirs" => Some(Self::XdgList(5)),
+            b"data_dirs" => Some(Self::XdgList(6)),
+            _ => None,
+        }
+    }
+}
+
+/// Pure Safe Rust split of a `KEY=VALUE` environment string into `(key, value)` slices.
+/// Preserves leading `=` on Windows drive-current-directory entries (e.g. `=C:=C:\`).
+pub fn split_env_entry_bytes(entry: &[u8]) -> Option<(&[u8], &[u8])> {
+    let search_start = usize::from(entry.first() == Some(&b'='));
+    let rel = entry.get(search_start..)?.iter().position(|&b| b == b'=')?;
+    let eq = search_start + rel;
+    if eq == 0 {
+        return None;
+    }
+    Some((&entry[..eq], &entry[eq + 1..]))
+}
+
+fn os_str_bytes(s: &std::ffi::OsStr) -> Vec<u8> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        s.as_bytes().to_vec()
+    }
+    #[cfg(not(unix))]
+    {
+        s.to_string_lossy().into_owned().into_bytes()
+    }
+}
+
+/// Pure Safe Rust UTF-8 uppercase conversion used for Windows environment keys.
+fn uppercase_utf8_bytes(source: &[u8]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(source.len());
+    let mut rest = source;
+    while !rest.is_empty() {
+        let (step, c) = reovim_base::utf8::decode_with_length_slice(rest);
+        let mapped = reovim_base::utf8proc::toupper(c);
+        let mut buf = [0u8; 7];
+        out.extend_from_slice(safe_tv::encode_utf_char(mapped, &mut buf));
+        rest = &rest[step..];
+    }
+    out
+}
+
+pub fn reovim_f_environ(ret: &mut Value) {
+    let entries: Vec<(Vec<u8>, Vec<u8>)> = std::env::vars_os()
+        .map(|(k, v)| (os_str_bytes(&k), os_str_bytes(&v)))
+        .collect();
+    let mut ret_val = crate::value::ValueMut::from_value(ret);
+    let Some(dict) = ret_val.alloc_dict() else {
+        return;
+    };
+    let mut seen = HashSet::with_capacity(entries.len());
+    for (key_bytes, val_bytes) in entries.into_iter().rev() {
+        if key_bytes.is_empty() {
+            continue;
+        }
+        let key = if MICROSOFT {
+            uppercase_utf8_bytes(&key_bytes)
+        } else {
+            key_bytes
+        };
+        if key.contains(&0) || seen.contains(&key) {
+            continue;
+        }
+        safe_tv::dict_add_bytes(dict, &key, &val_bytes);
+        seen.insert(key);
+    }
+}
+
+pub fn reovim_f_getenv(args: &mut [Value], ret: &mut Value) {
+    let mut buf = [0u8; 65];
+    let key = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or_default();
+    match crate::environment::vim_getenv(key) {
+        Some(value) => ret.set_bytes(&value),
+        None => ret.put(crate::value::Value::null()),
+    }
+}
+
+pub fn reovim_f_setenv(args: &mut [Value], _ret: &mut Value) {
+    let mut namebuf = [0u8; 65];
+    let mut valuebuf = [0u8; 65];
+    let name = args[0].text(&mut namebuf).unwrap_or_default();
+    if crate::value::expression::safe_tv::is_secure() {
+        return;
+    }
+    let unset = args[1].kind() == SPECIAL && safe_tv::is_empty(&args[1]);
+    if unset {
+        crate::environment::access::vim_unsetenv(name);
+    } else {
+        let value = args[1].text(&mut valuebuf).unwrap_or_default();
+        crate::environment::access::vim_setenv(name, value);
+    }
+}
+
+/// Pure Safe Rust path concatenation for `xdg_var_list` entries.
+fn join_xdg_entry(dir: &[u8], app: &[u8], path_sep: u8) -> Vec<u8> {
+    let mut entry = Vec::with_capacity(dir.len() + 1 + app.len());
+    entry.extend_from_slice(dir);
+    if !reovim_base::paths::ends_with_separator(dir, reovim_base::paths::HOST_PATH_FLAGS) {
+        entry.push(path_sep);
+    }
+    entry.extend_from_slice(app);
+    entry
+}
+
+fn xdg_var_list(kind: usize, ret: &mut Value) {
+    let mut ret_val = crate::value::ValueMut::from_value(ret);
+    let Some(list) = ret_val.alloc_list(-2) else {
+        return;
+    };
+    let Some(dirs_bytes) = stdpaths_get_xdg_var_bytes(kind) else {
+        return;
+    };
+    let app_bytes = appname_bytes(false);
+    let sep = SEPARATOR as u8;
+    let path_sep = if MICROSOFT { b'\\' } else { b'/' };
+    for dir in dirs_bytes.split(|&b| b == sep).filter(|d| !d.is_empty()) {
+        list.append_bytes(&join_xdg_entry(dir, &app_bytes, path_sep));
+    }
+}
+
+pub fn reovim_f_stdpath(args: &mut [Value], ret: &mut Value) {
+    crate::value::ValueMut::from_value(ret).set_empty_string();
+    let mut buf = [0u8; 65];
+    let Some(key) = safe_tv::get_string_buf(&args[0], &mut buf) else {
+        return;
+    };
+    match StdpathTarget::from_bytes(key.to_bytes()) {
+        Some(StdpathTarget::XdgList(kind)) => xdg_var_list(kind, ret),
+        None => safe_tv::emit_string_error(c"E6100: \"%s\" is not a valid stdpath", key),
+        Some(target) => {
+            let path = match target {
+                StdpathTarget::Home(kind) => get_xdg_home_bytes(kind),
+                StdpathTarget::XdgSingle(kind) => stdpaths_get_xdg_var_bytes(kind),
+                StdpathTarget::XdgList(_) => unreachable!(),
+            };
+            match path {
+                Some(path) => ret.set_bytes(&path),
+                None => ret.set_empty_string(),
+            }
+        }
+    }
+}
+
+pub fn reovim_f_hostname(ret: &mut Value) {
+    let mut buf = [0u8; 256];
+    reovim_base::environment_identity::write_hostname(&mut buf);
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    safe_tv::set_string_bytes(ret, &buf[..len]);
+}
+
+pub fn reovim_f_getpid(ret: &mut Value) {
+    ret.set_number(funcs_retired::native::os_get_pid());
+}
+
+pub fn reovim_f_localtime(ret: &mut Value) {
+    ret.set_number(environment_funcs_retired::environment_time());
+}
+
+/// Pure Safe Rust conversion between Vimscript's `[high, low]` reltime pair and `u64` nanoseconds.
+#[inline]
+pub fn proftime_from_words(high: i32, low: i32) -> u64 {
+    let mut bytes = [0u8; 8];
+    bytes[..4].copy_from_slice(&low.to_ne_bytes());
+    bytes[4..].copy_from_slice(&high.to_ne_bytes());
+    u64::from_ne_bytes(bytes)
+}
+
+/// Pure Safe Rust inverse of [`proftime_from_words`]: returns `(high, low)`.
+#[inline]
+pub fn proftime_to_words(time: u64) -> (i32, i32) {
+    let bytes = time.to_ne_bytes();
+    let low = i32::from_ne_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+    let high = i32::from_ne_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+    (high, low)
+}
+
+/// Pure Safe Rust conversion from `proftime_T` nanoseconds to floating-point seconds.
+#[inline]
+pub fn proftime_to_seconds(time: u64) -> f64 {
+    (time as i64) as f64 / 1_000_000_000.0
+}
+
+fn list_to_proftime(arg: &Value) -> Option<u64> {
+    let list = ListRef::from_ref(safe_tv::list_ref(arg)?);
+    if list.len() != 2 {
+        return None;
+    }
+    let mut items = list.iter();
+    let high = items.next()?.get_number_checked();
+    let low = items.next()?.get_number_checked();
+    Some(proftime_from_words(high? as i32, low? as i32))
+}
+
+pub fn reovim_f_reltime(args: &mut [Value], ret: &mut Value) {
+    let result = match args {
+        [] => funcs_retired::native::profile_start(),
+        [start] => {
+            let Some(start) = list_to_proftime(start) else {
+                return;
+            };
+            funcs_retired::native::profile_end(start)
+        }
+        [start, end, ..] => {
+            let (Some(start), Some(end)) = (list_to_proftime(start), list_to_proftime(end)) else {
+                return;
+            };
+            end.wrapping_sub(start)
+        }
+    };
+    let (high, low) = proftime_to_words(result);
+    let mut out = safe_tv::ListOut::alloc_ret(ret, 2);
+    out.push_number(i64::from(high));
+    out.push_number(i64::from(low));
+}
+
+pub fn reovim_f_reltimestr(args: &mut [Value], ret: &mut Value) {
+    ret.set_empty_string();
+    if let Some(time) = list_to_proftime(&args[0]) {
+        let signed = if time <= i64::MAX as u64 {
+            time as i64
+        } else {
+            -((u64::MAX - time) as i64)
+        };
+        let seconds = signed as f64 / 1_000_000_000.0;
+        let mut formatted = format!("{seconds:10.6}");
+        if formatted.len() > 49 {
+            formatted.truncate(49);
+        }
+        safe_tv::set_string_bytes(ret, formatted.as_bytes());
+    }
+}
+
+pub fn reovim_f_reltimefloat(args: &mut [Value], ret: &mut Value) {
+    let seconds = list_to_proftime(&args[0]).map_or(0.0, proftime_to_seconds);
+    ret.put(crate::value::Value::float(seconds));
+}
 
 #[path = "environment_funcs_retired.rs"]
 pub(crate) mod environment_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_env_entry_handles_plain_and_windows_drive_keys() {
+        assert_eq!(
+            split_env_entry_bytes(b"HOME=/Users/dev"),
+            Some((b"HOME".as_slice(), b"/Users/dev".as_slice()))
+        );
+        assert_eq!(
+            split_env_entry_bytes(b"EMPTY="),
+            Some((b"EMPTY".as_slice(), b"".as_slice()))
+        );
+        assert_eq!(
+            split_env_entry_bytes(b"=C:=C:\\work"),
+            Some((b"=C:".as_slice(), b"C:\\work".as_slice()))
+        );
+        assert_eq!(split_env_entry_bytes(b"NOEQUALS"), None);
+        assert_eq!(split_env_entry_bytes(b"="), None);
+    }
+
+    #[test]
+    fn stdpath_target_maps_all_known_keys() {
+        assert_eq!(
+            StdpathTarget::from_bytes(b"config"),
+            Some(StdpathTarget::Home(0))
+        );
+        assert_eq!(
+            StdpathTarget::from_bytes(b"data"),
+            Some(StdpathTarget::Home(1))
+        );
+        assert_eq!(
+            StdpathTarget::from_bytes(b"cache"),
+            Some(StdpathTarget::Home(2))
+        );
+        assert_eq!(
+            StdpathTarget::from_bytes(b"state"),
+            Some(StdpathTarget::Home(3))
+        );
+        assert_eq!(
+            StdpathTarget::from_bytes(b"log"),
+            Some(StdpathTarget::Home(3))
+        );
+        assert_eq!(
+            StdpathTarget::from_bytes(b"run"),
+            Some(StdpathTarget::XdgSingle(4))
+        );
+        assert_eq!(
+            StdpathTarget::from_bytes(b"config_dirs"),
+            Some(StdpathTarget::XdgList(5))
+        );
+        assert_eq!(
+            StdpathTarget::from_bytes(b"data_dirs"),
+            Some(StdpathTarget::XdgList(6))
+        );
+        assert_eq!(StdpathTarget::from_bytes(b"invalid"), None);
+    }
+
+    #[test]
+    fn uppercase_utf8_bytes_and_join_xdg_entry_are_pure_safe() {
+        assert_eq!(uppercase_utf8_bytes(b"path_Var1"), b"PATH_VAR1");
+        assert_eq!(uppercase_utf8_bytes("äöü".as_bytes()), "ÄÖÜ".as_bytes());
+        assert_eq!(join_xdg_entry(b"/etc/xdg", b"rvim", b'/'), b"/etc/xdg/rvim");
+        assert_eq!(
+            join_xdg_entry(b"/etc/xdg/", b"rvim", b'/'),
+            b"/etc/xdg/rvim"
+        );
+    }
+}

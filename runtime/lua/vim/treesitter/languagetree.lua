@@ -44,26 +44,52 @@ local query = require('vim.treesitter.query')
 local language = require('vim.treesitter.language')
 local Range = require('vim.treesitter._range')
 
+--- The parse of a region on the worker thread. All callers that need the region wait for the same one.
+---@class vim.treesitter.BackgroundParse
+---@field id integer
+---@field tick integer The changedtick of the text that is parsed.
+---@field status integer 0: runs, 1: done, 2: its time is used up and it can go on, -1: no result
+---@field waiting { state: ParserThreadState, step: fun() }[]
+---@field sharers integer How many waited when it stopped last.
+---@field tree TSTree? Until one of the callers has taken it.
+---@field changes Range6[]?
+---@field guard userdata
+
 local rvim_ts_async_wake = nil
-local rvim_ts_async_waiters = {} ---@type table<integer, fun()>
+local rvim_ts_running = {} ---@type table<integer, vim.treesitter.BackgroundParse>
+
+--- Notes how a background parse stopped, and lets those go on that wait for it. nvim parses in the steps
+--- of the callers, so each of them pays a part of the time.
+---@param job vim.treesitter.BackgroundParse
+---@param status integer
+---@param tree? TSTree
+---@param changes? Range6[]
+---@param elapsed? number
+local function settle_rvim_job(job, status, tree, changes, elapsed)
+  rvim_ts_running[job.id] = nil
+  job.status, job.tree, job.changes = status, tree, changes
+  local waiting = job.waiting
+  job.waiting = {}
+  job.sharers = math.max(#waiting, 1)
+  for _, waiter in ipairs(waiting) do
+    waiter.state.background_time = (waiter.state.background_time or 0) + (elapsed or 0) / #waiting
+    waiter.state.is_out_of_time = status == 2
+    vim.schedule(waiter.step)
+  end
+end
 
 local function get_rvim_ts_async_wake()
   if not rvim_ts_async_wake then
     rvim_ts_async_wake = vim.uv.new_async(vim.schedule_wrap(function()
-      local rvim_mod = vim.rvim
-      local is_ready = rvim_mod and rvim_mod.ts_parse_async_is_ready
-      local ready = {}
-      for job_id, cb in pairs(rvim_ts_async_waiters) do
-        if not is_ready or is_ready(job_id) then
-          ready[#ready + 1] = { job_id, cb }
+      local ready = {} ---@type integer[]
+      for job_id in pairs(rvim_ts_running) do
+        if vim.rvim.ts_parse_async_is_ready(job_id) then
+          ready[#ready + 1] = job_id
         end
       end
-      for i = 1, #ready do
-        local job_id, cb = ready[i][1], ready[i][2]
-        if rvim_ts_async_waiters[job_id] == cb then
-          rvim_ts_async_waiters[job_id] = nil
-          cb()
-        end
+      table.sort(ready)
+      for _, job_id in ipairs(ready) do
+        settle_rvim_job(rvim_ts_running[job_id], vim.rvim.ts_parse_async_take(job_id))
       end
     end))
     rvim_ts_async_wake:unref()
@@ -71,50 +97,27 @@ local function get_rvim_ts_async_wake()
   return rvim_ts_async_wake
 end
 
-local function cancel_rvim_job_set(jobs, tree_jobs, reschedule)
-  if not jobs then
-    return
-  end
-  local rvim_mod = vim.rvim
-  for job_id in pairs(jobs) do
-    jobs[job_id] = nil
-    if tree_jobs then
-      tree_jobs[job_id] = nil
-    end
-    local cb = rvim_ts_async_waiters[job_id]
-    rvim_ts_async_waiters[job_id] = nil
-    if rvim_mod and rvim_mod.ts_parse_async_cancel then
-      rvim_mod.ts_parse_async_cancel(job_id)
-    end
-    if reschedule and cb then
-      vim.schedule(cb)
+---@param job vim.treesitter.BackgroundParse
+local function cancel_rvim_job(job)
+  vim.rvim.ts_parse_async_cancel(job.id)
+  settle_rvim_job(job, -1)
+end
+
+--- Cancels the background parses of a LanguageTree. Whoever waits for one goes on without it.
+local function cancel_rvim_own_jobs(tree)
+  local jobs = tree._rvim_bg_jobs
+  if jobs then
+    tree._rvim_bg_jobs = nil
+    for _, job in pairs(jobs) do
+      cancel_rvim_job(job)
     end
   end
 end
 
-local function cancel_rvim_bg_jobs(tree, reschedule)
-  local jobs = tree._rvim_bg_jobs
-  if jobs then
-    tree._rvim_bg_jobs = nil
-    local rvim_mod = vim.rvim
-    for job_id, owner_jobs in pairs(jobs) do
-      if type(owner_jobs) == 'table' then
-        owner_jobs[job_id] = nil
-      end
-      local cb = rvim_ts_async_waiters[job_id]
-      rvim_ts_async_waiters[job_id] = nil
-      if rvim_mod and rvim_mod.ts_parse_async_cancel then
-        rvim_mod.ts_parse_async_cancel(job_id)
-      end
-      if reschedule and cb then
-        vim.schedule(cb)
-      end
-    end
-  end
-  if tree._children then
-    for _, child in pairs(tree._children) do
-      cancel_rvim_bg_jobs(child, reschedule)
-    end
+local function cancel_rvim_bg_jobs(tree)
+  cancel_rvim_own_jobs(tree)
+  for _, child in pairs(tree._children) do
+    cancel_rvim_bg_jobs(child)
   end
 end
 local rvim = vim.rvim
@@ -124,6 +127,17 @@ local hrtime = vim.uv.hrtime
 
 -- Parse in 3ms chunks.
 local default_parse_timeout_ns = 3 * 1000000
+-- A text of so many bytes may be parsed in one chunk.
+local short_text_bytes = 64 * 1024
+
+--- How long a background parse may run. nvim looks at the time after each chunk.
+---@param thread_state ParserThreadState
+---@param sharers integer How many callers pay for it.
+---@return number
+local function background_budget(thread_state, sharers)
+  local left = math.max(thread_state.time_left or math.huge, 0) * sharers
+  return (math.floor(left / default_parse_timeout_ns) + 1) * default_parse_timeout_ns
+end
 
 ---@type Range2[]
 local entire_document_range = {
@@ -147,7 +161,11 @@ local entire_document_range = {
 ---| 'on_child_added'
 ---| 'on_child_removed'
 
----@alias ParserThreadState { timeout: integer? }
+---@class ParserThreadState
+---@field timeout integer?
+---@field time_left number? What is left of 'redrawtime', in nanoseconds.
+---@field background_time number? The time of background parses that is not counted yet.
+---@field is_out_of_time boolean? A background parse stopped because its time was used up.
 
 --- @type table<TSCallbackNameOn,TSCallbackName>
 local TSCallbackNames = {
@@ -184,6 +202,11 @@ local TSCallbackNames = {
 ---@field private _valid_regions table<integer,true> Set of valid region IDs.
 ---@field private _num_valid_regions integer Number of valid regions
 ---@field private _is_entirely_valid boolean Whether the entire tree (excluding children) is valid.
+---@field private _rvim_region_gen integer Changes whenever the meaning of a region index changes.
+---@field private _rvim_tree_gen integer Changes whenever a tree or a region changes.
+---@field private _rvim_halted integer? Region whose unfinished parse `_parser` holds.
+---@field private _rvim_bg_jobs table<integer, vim.treesitter.BackgroundParse>? By region.
+---@field private _rvim_inside_tick integer? The changedtick of the last parse of the root, if one was inside of a change that may go on.
 ---@field private _logger? fun(logtype: string, msg: string)
 ---@field private _logfile? file*
 local LanguageTree = {}
@@ -228,6 +251,8 @@ function LanguageTree.new(source, lang, opts)
     _valid_regions = {},
     _num_valid_regions = 0,
     _num_regions = 1,
+    _rvim_region_gen = 0,
+    _rvim_tree_gen = 0,
     _is_entirely_valid = false,
     _parser = vim._create_ts_parser(lang),
     _ranges_being_parsed = {},
@@ -335,14 +360,15 @@ end
 ---@param reload boolean|nil
 function LanguageTree:invalidate(reload)
   self._rvim_invalidate_gen = (self._rvim_invalidate_gen or 0) + 1
-  cancel_rvim_bg_jobs(self, true)
+  cancel_rvim_bg_jobs(self)
   self._valid_regions = {}
   self._num_valid_regions = 0
   self._is_entirely_valid = false
-  self._parser:reset()
+  self:_regions_changed()
 
   -- buffer was reloaded, reparse all trees
   if reload then
+    self._rvim_inside_tick = nil
     for _, t in pairs(self._trees) do
       self:_do_callback('changedtree', t:included_ranges(true), t)
     end
@@ -486,6 +512,225 @@ function LanguageTree:source()
   return self._source
 end
 
+--- The region list or the text of its regions changed: a parse that is suspended now must not store
+--- its tree, and the parser must not continue it.
+---
+--- @private
+function LanguageTree:_regions_changed()
+  self._rvim_region_gen = self._rvim_region_gen + 1
+  self._rvim_tree_gen = self._rvim_tree_gen + 1
+  self._rvim_halted = nil
+  self._parser:reset()
+  cancel_rvim_own_jobs(self)
+end
+
+--- The background parse of region {i}: the one that there is, or a new one if the region is large.
+--- (Every such parse takes a snapshot of the whole buffer.)
+---
+--- @private
+--- @param i integer
+--- @param ranges Range6[]
+--- @param thread_state ParserThreadState
+--- @return vim.treesitter.BackgroundParse?
+function LanguageTree:_get_background_parse(i, ranges, thread_state)
+  local source = self._source
+  if
+    thread_state.timeout == nil
+    or vim.g._ts_force_sync_parsing
+    or type(source) ~= 'number'
+    or not (rvim and rvim.ts_parse_async_start)
+  then
+    return
+  end
+  ---@cast source integer
+  local jobs = self._rvim_bg_jobs or {}
+  local tick = vim.api.nvim_buf_get_changedtick(source)
+  local job = jobs[i]
+  if job and job.tick == tick then
+    return job
+  elseif job then
+    jobs[i] = nil
+    cancel_rvim_job(job)
+  end
+
+  local last = ranges[#ranges]
+  local line_count = last and last[4] - ranges[1][1] + 1 or vim.api.nvim_buf_line_count(source)
+  if
+    not (
+      (self._trees[i] == nil and line_count >= 2000)
+      or (self._rvim_large_edit and line_count >= 1000)
+    )
+  then
+    return
+  end
+
+  local id = rvim.ts_parse_async_start(
+    self._parser,
+    self._trees[i],
+    source,
+    true,
+    get_rvim_ts_async_wake(),
+    background_budget(thread_state, 1)
+  )
+  if not id then
+    return
+  end
+  job = { id = id, tick = tick, status = 0, waiting = {}, sharers = 1, guard = newproxy(true) }
+  -- A parse that stopped keeps its text until somebody goes on with it.
+  getmetatable(job.guard).__gc = function()
+    rvim.ts_parse_async_cancel(id)
+  end
+  jobs[i] = job
+  self._rvim_bg_jobs = jobs
+  rvim_ts_running[id] = job
+
+  -- What needs no more than one chunk is parsed at once.
+  if
+    self._trees[i]
+    or (last and last[6] - ranges[1][3] or vim.api.nvim_buf_get_offset(source, line_count))
+      <= short_text_bytes
+  then
+    local t0 = hrtime()
+    local status, tree, changes, elapsed = rvim.ts_parse_async_take(id, thread_state.timeout)
+    thread_state.background_time = (thread_state.background_time or 0) - (hrtime() - t0)
+    if status ~= 0 then
+      settle_rvim_job(job, status, tree, changes, elapsed)
+      thread_state.background_time = thread_state.background_time + (elapsed or 0)
+    end
+    if status == 2 then
+      coroutine.yield(self._trees, false)
+    end
+  end
+  return job
+end
+
+--- Parse region {i} on a background thread when the region is large, yielding until it is done.
+---
+--- @private
+--- @param i integer
+--- @param ranges Range6[]
+--- @param thread_state ParserThreadState
+--- @return number? parse_time
+--- @return TSTree? tree `nil` if there is no background parse, it was cancelled, or another caller has the tree
+--- @return Range6[]? tree_changes
+function LanguageTree:_parse_region_in_background(i, ranges, thread_state)
+  local t0 = hrtime()
+  local job = self:_get_background_parse(i, ranges, thread_state)
+  if not job then
+    return
+  end
+  local parse_time = hrtime() - t0
+
+  while job.status == 0 or job.status == 2 do
+    if job.status == 2 then
+      job.status = 0
+      rvim_ts_running[job.id] = job
+      rvim.ts_parse_async_resume(job.id, background_budget(thread_state, job.sharers))
+    end
+    coroutine.yield(self._trees, false, job)
+  end
+
+  if self._rvim_bg_jobs and self._rvim_bg_jobs[i] == job then
+    self._rvim_bg_jobs[i] = nil
+  end
+  local tree, changes = job.tree, job.changes
+  job.tree = nil
+  -- nvim looks at the time after the chunk that ends a long parse.
+  if thread_state.time_left < 0 then
+    parse_time = thread_state.timeout
+  end
+  return parse_time, tree, changes
+end
+
+--- Parse region {i}, yielding whenever the time slice is used up.
+---
+--- @private
+--- @param i integer
+--- @param ranges Range6[]
+--- @param thread_state ParserThreadState
+--- @return number? parse_time `nil` if the region was replaced or parsed by others while this waited
+--- @return TSTree? tree
+--- @return Range6[]? tree_changes
+function LanguageTree:_parse_region(i, ranges, thread_state)
+  local gen = self._rvim_region_gen
+  if not self._rvim_halted then
+    self._parser:set_included_ranges(ranges)
+    local parse_time, tree, tree_changes = self:_parse_region_in_background(i, ranges, thread_state)
+    if
+      self._rvim_region_gen ~= gen
+      or self._valid_regions[i]
+      or (not tree and self._rvim_halted)
+    then
+      return
+    elseif tree then
+      return parse_time, tree, tree_changes
+    end
+    self._parser:set_included_ranges(ranges)
+  end
+
+  while true do
+    local parse_time, tree, tree_changes = tcall(
+      self._parser.parse,
+      self._parser,
+      self._trees[i],
+      self._source,
+      true,
+      thread_state.timeout
+    )
+    if tree then
+      self._rvim_halted = nil
+      return parse_time, tree, tree_changes
+    end
+    self._rvim_halted = i
+    coroutine.yield(self._trees, false)
+    if self._rvim_region_gen ~= gen or self._valid_regions[i] then
+      return
+    end
+  end
+end
+
+--- Callbacks can ask for a parse while a command changes the text: `on_bytes` was called for text that
+--- is not there yet, or the other way round.
+---
+--- @private
+--- @param old_tree TSTree? What the tree of the root was before its parse.
+function LanguageTree:_note_parse_inside_change(old_tree)
+  local source = self._source
+  if self._parent or type(source) ~= 'number' or not rvim then
+    return
+  end
+  ---@cast source integer
+  local tick = vim.api.nvim_buf_get_changedtick(source)
+  if self._rvim_inside_tick then
+    self._rvim_inside_tick = tick
+  elseif not rvim.ts_tree_describes(old_tree, source) then
+    self._rvim_inside_tick = tick
+    vim.schedule(function()
+      self:_settle_text()
+    end)
+  end
+end
+
+--- The command that asked for a parse inside of its change is done.
+---
+--- @private
+function LanguageTree:_settle_text()
+  local tick = self._rvim_inside_tick
+  if not tick then
+    return
+  end
+  local source = self._source --[[@as integer]]
+  if
+    vim.api.nvim_buf_is_loaded(source)
+    and tick == vim.api.nvim_buf_get_changedtick(source)
+    and rvim.ts_tree_describes(self._trees[1], source)
+  then
+    self._rvim_inside_tick = nil
+  else
+    self:invalidate(true)
+  end
+end
+
 --- @private
 --- @param range boolean|Range|Range[]?
 --- @param thread_state ParserThreadState
@@ -497,126 +742,62 @@ function LanguageTree:_parse_regions(range, thread_state)
   local no_regions_parsed = 0
   local total_parse_time = 0
 
-  -- If there are no ranges, set to an empty list
-  -- so the included ranges in the parser are cleared.
-  for i, ranges in pairs(self:included_regions()) do
-    if
-      not self._valid_regions[i]
-      and (
-        intercepts_region(ranges, range)
-        or (self._trees[i] and intercepts_region(self._trees[i]:included_ranges(false), range))
-      )
-    then
-      self._parser:set_included_ranges(ranges)
-
-      local parse_time, tree, tree_changes
-      local used_bg = false
-      local rvim = vim.rvim
+  -- Other parses of this LanguageTree can run whenever this one yields, and they can replace the
+  -- list of regions. An index only means something in the list it was taken from: start again then.
+  local restart ---@type boolean
+  repeat
+    restart = false
+    -- If there are no ranges, set to an empty list
+    -- so the included ranges in the parser are cleared.
+    for i, ranges in pairs(self:included_regions()) do
       if
-        thread_state.timeout ~= nil
-        and not vim.g._ts_force_sync_parsing
-        and type(self._source) == 'number'
-        and rvim
-        and rvim.ts_parse_async_start
-      then
-        local line_count = vim.api.nvim_buf_line_count(self._source --[[@as integer]])
-        if
-          (self._trees[i] == nil and line_count >= 2000)
-          or (self._rvim_large_edit and line_count >= 1000)
-        then
-          local t0 = vim.uv.hrtime()
-          local job_id = rvim.ts_parse_async_start(
-            self._parser,
-            self._trees[i],
-            self._source,
-            true,
-            get_rvim_ts_async_wake()
-          )
-          if job_id then
-            used_bg = true
-            local jobs = self._rvim_bg_jobs
-            if not jobs then
-              jobs = {}
-              self._rvim_bg_jobs = jobs
-            end
-            local owner_jobs = thread_state._rvim_bg_jobs
-            jobs[job_id] = owner_jobs or true
-            if owner_jobs then
-              owner_jobs[job_id] = true
-            end
-            parse_time = vim.uv.hrtime() - t0
-            while true do
-              local status, t, ch = rvim.ts_parse_async_take(job_id)
-              if status == 1 then
-                if self._rvim_bg_jobs then
-                  self._rvim_bg_jobs[job_id] = nil
-                end
-                if owner_jobs then
-                  owner_jobs[job_id] = nil
-                end
-                tree, tree_changes = t, ch
-                break
-              elseif status == -1 then
-                if self._rvim_bg_jobs then
-                  self._rvim_bg_jobs[job_id] = nil
-                end
-                if owner_jobs then
-                  owner_jobs[job_id] = nil
-                end
-                used_bg = false
-                break
-              end
-              coroutine.yield(self._trees, false, job_id)
-            end
-          end
-        end
-      end
-
-      if not used_bg then
-        parse_time, tree, tree_changes = tcall(
-          self._parser.parse,
-          self._parser,
-          self._trees[i],
-          self._source,
-          true,
-          thread_state.timeout
+        not self._valid_regions[i]
+        and (
+          intercepts_region(ranges, range)
+          or (self._trees[i] and intercepts_region(self._trees[i]:included_ranges(false), range))
         )
-        while true do
-          if tree then
-            break
-          end
-          coroutine.yield(self._trees, false)
-
-          parse_time, tree, tree_changes = tcall(
-            self._parser.parse,
-            self._parser,
-            self._trees[i],
-            self._source,
-            true,
-            thread_state.timeout
-          )
+      then
+        -- The parser holds one unfinished parse at most: finish that one first.
+        local halted = self._rvim_halted
+        if halted and halted ~= i then
+          i, ranges, restart = halted, self:included_regions()[halted], true
         end
-      end
 
-      self:_subtract_time(thread_state, parse_time)
+        local parse_time, tree, tree_changes = self:_parse_region(i, ranges, thread_state)
+        if not tree then
+          restart = true
+          break
+        end
 
-      self:_do_callback('changedtree', tree_changes, tree)
-      self._trees[i] = tree
-      vim.list_extend(changes, tree_changes)
+        self:_do_callback('changedtree', tree_changes, tree)
+        self:_note_parse_inside_change(self._trees[i])
+        self._trees[i] = tree
+        self._rvim_tree_gen = self._rvim_tree_gen + 1
+        -- Need to run injections when we parsed something
+        self._processed_injection_region = nil
+        vim.list_extend(changes, tree_changes)
 
-      total_parse_time = total_parse_time + parse_time
-      no_regions_parsed = no_regions_parsed + 1
-      if not self._valid_regions[i] then
-        self._valid_regions[i] = true
-        self._num_valid_regions = self._num_valid_regions + 1
-      end
+        total_parse_time = total_parse_time + parse_time
+        no_regions_parsed = no_regions_parsed + 1
+        if not self._valid_regions[i] then
+          self._valid_regions[i] = true
+          self._num_valid_regions = self._num_valid_regions + 1
+        end
 
-      if self._num_valid_regions == self._num_regions then
-        self._is_entirely_valid = true
-        self._rvim_large_edit = nil
+        if self._num_valid_regions == self._num_regions then
+          self._is_entirely_valid = true
+          self._rvim_large_edit = nil
+        end
+
+        local gen = self._rvim_region_gen
+        self:_subtract_time(thread_state, parse_time)
+        if restart or self._rvim_region_gen ~= gen then
+          restart = true
+          break
+        end
       end
     end
-  end
+  until not restart
 
   return changes, no_regions_parsed, total_parse_time
 end
@@ -718,85 +899,53 @@ function LanguageTree:_async_parse(range, on_parse)
   local total_parse_time = 0
   local redrawtime = vim.o.redrawtime * 1000000
 
-  local my_bg_jobs = {}
-  local thread_state = { _rvim_bg_jobs = my_bg_jobs } ---@type ParserThreadState
-  local bg_wait_start = nil
+  local thread_state = {} ---@type ParserThreadState
 
-  local parse_gen = self._rvim_parse_gen or 0
-  local invalidate_gen = self._rvim_invalidate_gen or 0
-  ---@type fun(): table<integer, TSTree>, boolean
+  local invalidate_gen = self._rvim_invalidate_gen
+  ---@type fun(): table<integer, TSTree>, boolean, vim.treesitter.BackgroundParse?
   local parse = coroutine.wrap(self._parse)
 
   local function step()
-    if bg_wait_start then
-      total_parse_time = total_parse_time + (hrtime() - bg_wait_start)
-      bg_wait_start = nil
-    end
-    if (self._rvim_parse_gen or 0) ~= parse_gen then
-      cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
-      -- A synchronous `parse()` already completed while we were waiting on a bg job:
-      -- notify waiting async callbacks with `self._trees` (clearing `_ranges_being_parsed`
-      -- and `TSHighlighter.parsing`) without cancelling any newer async parse or double-parsing.
-      if is_buffer_parser and not vim.api.nvim_buf_is_valid(source --[[@as number]]) then
-        self._ranges_being_parsed[range_string] = nil
-        return nil
-      end
-      self:_run_async_callbacks(range, nil, self._trees)
-      return self._trees
-    end
-    local needs_reset = false
+    total_parse_time = total_parse_time + (thread_state.background_time or 0)
+    thread_state.background_time = nil
     if is_buffer_parser then
       if
         not vim.api.nvim_buf_is_valid(source --[[@as number]])
       then
-        cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
+        cancel_rvim_bg_jobs(self)
         return nil
       end
 
       -- If buffer was changed in the middle of parsing, reset parse state
       if buf.changedtick ~= ct then
         ct = buf.changedtick
-        needs_reset = true
+        total_parse_time = 0
+        parse = coroutine.wrap(self._parse)
       end
     end
-    if (self._rvim_invalidate_gen or 0) ~= invalidate_gen then
-      invalidate_gen = self._rvim_invalidate_gen or 0
-      needs_reset = true
-    end
-    if needs_reset then
-      cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
-      total_parse_time = 0
+    if self._rvim_invalidate_gen ~= invalidate_gen then
+      invalidate_gen = self._rvim_invalidate_gen
       parse = coroutine.wrap(self._parse)
     end
+    if thread_state.is_out_of_time and total_parse_time > redrawtime then
+      self:_run_async_callbacks(range, 'TIMEOUT', nil)
+      return nil
+    end
+    thread_state.is_out_of_time = nil
 
     thread_state.timeout = not vim.g._ts_force_sync_parsing and default_parse_timeout_ns or nil
-    local parse_time, trees, finished, waiting_job_id = tcall(parse, self, range, thread_state)
+    thread_state.time_left = redrawtime - total_parse_time
+    local parse_time, trees, finished, job = tcall(parse, self, range, thread_state)
     total_parse_time = total_parse_time + parse_time
 
     if finished then
       self:_run_async_callbacks(range, nil, trees)
       return trees
-    elseif total_parse_time > redrawtime then
-      cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
+    elseif total_parse_time + (thread_state.background_time or 0) > redrawtime then
       self:_run_async_callbacks(range, 'TIMEOUT', nil)
       return nil
-    elseif waiting_job_id then
-      if
-        (self._rvim_invalidate_gen or 0) ~= invalidate_gen
-        or (
-          is_buffer_parser
-          and (
-            not vim.api.nvim_buf_is_valid(source --[[@as number]])
-            or buf.changedtick ~= ct
-          )
-        )
-      then
-        cancel_rvim_job_set(my_bg_jobs, self._rvim_bg_jobs, false)
-        vim.schedule(step)
-      else
-        bg_wait_start = hrtime()
-        rvim_ts_async_waiters[waiting_job_id] = step
-      end
+    elseif job and job.status == 0 then
+      job.waiting[#job.waiting + 1] = { state = thread_state, step = step }
     else
       vim.schedule(step)
     end
@@ -831,8 +980,7 @@ function LanguageTree:parse(range, on_parse)
   if on_parse then
     return self:_async_parse(range, on_parse)
   end
-  self._rvim_parse_gen = (self._rvim_parse_gen or 0) + 1
-  cancel_rvim_bg_jobs(self, true)
+  cancel_rvim_bg_jobs(self)
   local trees, _ = self:_parse(range, {})
   return trees
 end
@@ -852,6 +1000,13 @@ end
 --- @return table<integer, TSTree> trees
 --- @return boolean finished
 function LanguageTree:_parse(range, thread_state)
+  -- The rest of that change came without another `on_bytes`.
+  local inside_tick = self._rvim_inside_tick
+  if inside_tick and inside_tick ~= vim.api.nvim_buf_get_changedtick(self._source) then
+    self:invalidate(true)
+    self._rvim_inside_tick = inside_tick -- this can be inside of the change too
+  end
+
   if self:is_valid(nil, type(range) == 'table' and range or nil) then
     self:_log('valid')
     return self._trees, true
@@ -864,29 +1019,32 @@ function LanguageTree:_parse(range, thread_state)
   local query_time = 0
   local total_parse_time = 0
 
-  -- At least 1 region is invalid
-  if not self:is_valid(true, type(range) == 'table' and range or nil) then
-    changes, no_regions_parsed, total_parse_time = self:_parse_regions(range, thread_state)
-
-    -- Need to run injections when we parsed something
-    if no_regions_parsed > 0 then
-      self._processed_injection_region = nil
+  while true do
+    -- At least 1 region is invalid
+    if not self:is_valid(true, type(range) == 'table' and range or nil) then
+      changes, no_regions_parsed, total_parse_time = self:_parse_regions(range, thread_state)
     end
-  end
 
-  if
-    range
-    and not (
-      self._processed_injection_region
-      and contains_region(
-        self._processed_injection_region,
-        range ~= true and range or entire_document_range
+    if
+      not range
+      or (
+        self._processed_injection_region
+        and contains_region(
+          self._processed_injection_region,
+          range ~= true and range or entire_document_range
+        )
       )
-    )
-  then
+    then
+      break
+    end
+
+    -- `nil` if a tree was replaced while the query ran: its regions are those of an old tree.
     local injections_by_lang = self:_get_injections(range, thread_state)
-    local time = tcall(self._add_injections, self, injections_by_lang)
-    self:_subtract_time(thread_state, time)
+    if injections_by_lang then
+      local time = tcall(self._add_injections, self, injections_by_lang)
+      self:_subtract_time(thread_state, time)
+      break
+    end
   end
 
   self:_log({
@@ -897,9 +1055,20 @@ function LanguageTree:_parse(range, thread_state)
     range = range,
   })
 
-  for _, child in pairs(self._children) do
-    child:_parse(range, thread_state)
-  end
+  -- A child can be removed, added or replaced by another parse while this one waits.
+  local parsed = {} ---@type table<string, vim.treesitter.LanguageTree>
+  local again ---@type boolean
+  repeat
+    again = false
+    for lang, child in pairs(self._children) do
+      if parsed[lang] ~= child then
+        parsed[lang] = child
+        child:_parse(range, thread_state)
+        again = true
+        break
+      end
+    end
+  until not again
 
   return self._trees, true
 end
@@ -973,7 +1142,8 @@ end
 --- `remove_child` must be called on the parent to remove it.
 function LanguageTree:destroy()
   -- Cleanup here
-  cancel_rvim_bg_jobs(self, false)
+  -- (a parse that waits for one of these jobs still has to finish the rest and run its callbacks)
+  cancel_rvim_bg_jobs(self)
   for _, child in pairs(self._children) do
     child:destroy()
   end
@@ -1073,6 +1243,7 @@ function LanguageTree:set_included_regions(new_regions)
 
   self._regions = new_regions
   self._num_regions = #new_regions
+  self:_regions_changed()
 end
 
 ---Gets the set of included regions managed by this LanguageTree. This can be different from the
@@ -1129,10 +1300,10 @@ end
 ---Finds the intersection between two regions, assuming they are sorted in ascending order by
 ---starting point.
 ---@param region1 Range6[]
----@param region2 Range6[]?
+---@param region2 Range6[]? No ranges mean the whole buffer.
 ---@return Range6[]
 local function clip_regions(region1, region2)
-  if not region2 then
+  if not region2 or #region2 == 0 then
     return region1
   end
 
@@ -1174,6 +1345,8 @@ end
 ---@param parent_ranges Range6[]?
 ---@param result table<string,Range6[][]>
 local function add_injection(t, pattern, lang, combined, ranges, parent_ranges, result)
+  -- A tree that is not parsed again yet can have its nodes outside of its new region.
+  ranges = clip_regions(ranges, parent_ranges)
   if #ranges == 0 then
     -- Make sure not to add an empty range set as this is interpreted to mean the whole buffer.
     return
@@ -1184,7 +1357,7 @@ local function add_injection(t, pattern, lang, combined, ranges, parent_ranges, 
   end
 
   if not combined then
-    table.insert(result[lang], clip_regions(ranges, parent_ranges))
+    table.insert(result[lang], ranges)
     return
   end
 
@@ -1200,7 +1373,7 @@ local function add_injection(t, pattern, lang, combined, ranges, parent_ranges, 
     table.insert(result[lang], regions)
   end
 
-  for _, range in ipairs(clip_regions(ranges, parent_ranges)) do
+  for _, range in ipairs(ranges) do
     table.insert(t[lang][pattern], range)
   end
 end
@@ -1301,7 +1474,7 @@ end
 --- @private
 --- @param range Range|Range[]|true
 --- @param thread_state ParserThreadState
---- @return table<string, Range6[][]>
+--- @return table<string, Range6[][]>? injections `nil` if the trees changed while this yielded
 function LanguageTree:_get_injections(range, thread_state)
   if not self._injection_query or #self._injection_query.captures == 0 then
     self._processed_injection_region = entire_document_range
@@ -1309,6 +1482,7 @@ function LanguageTree:_get_injections(range, thread_state)
   end
 
   local start = hrtime()
+  local tree_gen = self._rvim_tree_gen
 
   ---@type table<string,Range6[][]>
   local result = {}
@@ -1353,22 +1527,22 @@ function LanguageTree:_get_injections(range, thread_state)
           inj_query.query,
           rust_plan,
           start_line,
-          end_line + 1
+          end_line + 1,
+          self._parent ~= nil
         )
         if ok then
           handled = true
           if matches then
             for i = 1, #matches do
               local m = matches[i]
-              local pattern, lang_kind, lang_str, combined, ranges =
-                m[1], m[2], m[3], m[4], m[5]
+              local pattern, lang_kind, lang_str, combined, ranges = m[1], m[2], m[3], m[4], m[5]
               local lang ---@type string?
               if lang_kind == 0 then
                 lang = lang_str and resolve_lang(lang_str)
               elseif lang_kind == 1 then
                 lang = self:lang()
               elseif lang_kind == 2 then
-                lang = self._parent and self._parent:lang()
+                lang = self._parent:lang()
               elseif lang_kind == 3 then
                 local ft = lang_str and vim.filetype.match({ filename = lang_str })
                 lang = ft and resolve_lang(ft)
@@ -1405,6 +1579,9 @@ function LanguageTree:_get_injections(range, thread_state)
     end
   end
 
+  if self._rvim_tree_gen ~= tree_gen then
+    return
+  end
   if full_scan then
     self._processed_injection_region = entire_document_range
   else
@@ -1451,14 +1628,21 @@ function LanguageTree:_edit(
     )
   end
 
-  self._parser:reset()
+  self:_regions_changed()
 
   if self._regions then
     local regions = {} ---@type table<integer, Range6[]>
+    local num_regions = 0
     for i, tree in pairs(self._trees) do
       regions[i] = tree:included_ranges(true)
+      num_regions = num_regions + 1
+    end
+    -- Regions that were not parsed yet are lost here; only the parent can find them again.
+    if num_regions ~= self._num_regions and self._parent then
+      self._parent._processed_injection_region = nil
     end
     self._regions = regions
+    self._num_regions = num_regions
   end
 
   local changed_range = {
@@ -1544,12 +1728,23 @@ function LanguageTree:_on_bytes(
   if old_row >= 64 or new_row >= 64 then
     self._rvim_large_edit = true
   end
-  cancel_rvim_bg_jobs(self, true)
+  cancel_rvim_bg_jobs(self)
+  local inside_tick = self._rvim_inside_tick
+  if inside_tick then
+    self:invalidate(true) -- the text of the tree can have this change already
+    self._rvim_inside_tick = inside_tick -- and the next one too
+  end
+
+  local deleted_byte = old_byte
+  local tree = self._trees[1]
+  if rvim and tree and old_row > 0 and start_col + old_col + new_col == 0 then
+    deleted_byte = rvim.ts_deleted_bytes(tree, buf, old_row, new_row, old_byte, new_byte)
+  end
 
   -- Edit trees together BEFORE emitting a bytes callback.
   self:_edit(
     start_byte,
-    start_byte + old_byte,
+    start_byte + deleted_byte,
     start_byte + new_byte,
     start_row,
     start_col,

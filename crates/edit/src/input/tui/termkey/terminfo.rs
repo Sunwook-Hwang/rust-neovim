@@ -24,30 +24,30 @@
 //! Safe Rust terminfo trie driver (port of `neovim/src/nvim/tui/termkey/driver-ti.c`).
 
 use super::{Key, KeyInfo, KeyKind, KeySym, MOD_SHIFT, RES_AGAIN, RES_EOF, RES_KEY, RES_NONE};
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
 
-/// Terminfo string lookup hook callback (FFI edge matching `TermKey_Terminfo_Getstr_Hook`).
-pub(crate) type TerminfoHook = unsafe extern "C" fn(*const u8, *const u8, *mut c_void) -> *const u8;
+pub(super) const SPECIAL_KEYS: usize = 16;
+pub(super) const FUNCTION_KEYS: usize = 63;
 
-/// Mirror of C `TerminfoEntry` (`neovim/src/nvim/tui/terminfo_defs.h`).
-const K_TERM_COUNT: usize = 49;
-const K_TERM_KEY_COUNT: usize = 16;
-const K_TERMINFO_FUNC_KEY_MAX: usize = 63;
-
-#[repr(C)]
-struct CTerminfoEntry {
-    bce: bool,
-    has_tc_or_rgb: bool,
-    su: bool,
-    max_colors: i32,
-    lines: i32,
-    columns: i32,
-    defs: [*const u8; K_TERM_COUNT],
-    keys: [[*const u8; 2]; K_TERM_KEY_COUNT],
-    f_keys: [*const u8; K_TERMINFO_FUNC_KEY_MAX],
+/// What the terminal sends for its special keys and function keys, as its terminfo entry says.
+#[derive(Clone, Copy)]
+pub struct KeyStrings<'a> {
+    /// In the order of `TerminfoKey`: the key alone, and with shift.
+    pub special: [[Option<&'a CStr>; 2]; SPECIAL_KEYS],
+    /// F1 is the first.
+    pub function: [Option<&'a CStr>; FUNCTION_KEYS],
 }
 
-// Indices into `CTerminfoEntry::keys` (`TerminfoKey` in `terminfo_enum_defs.h`).
+impl KeyStrings<'_> {
+    pub const BACKSPACE: usize = K_BACKSPACE;
+    pub const DELETE: usize = K_DC;
+    pub(super) const NONE: Self = Self {
+        special: [[None; 2]; SPECIAL_KEYS],
+        function: [None; FUNCTION_KEYS],
+    };
+}
+
+// Indices into `KeyStrings::special` (`TerminfoKey` in `terminfo_enum_defs.h`).
 const K_BACKSPACE: usize = 0;
 const K_BEG: usize = 1;
 const K_BTAB: usize = 2;
@@ -67,7 +67,6 @@ const K_RIGHT: usize = 15;
 
 struct FuncDef {
     ti_key: usize,
-    name: &'static str,
     sym: i32,
     mods: i32,
 }
@@ -75,97 +74,81 @@ struct FuncDef {
 const FUNCS: &[FuncDef] = &[
     FuncDef {
         ti_key: K_BACKSPACE,
-        name: "backspace",
         sym: KeySym::Backspace as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_BEG,
-        name: "beg",
         sym: KeySym::Begin as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_BTAB,
-        name: "btab",
         sym: KeySym::Tab as i32,
         mods: MOD_SHIFT,
     },
     FuncDef {
         ti_key: K_CLEAR,
-        name: "clear",
         sym: KeySym::Clear as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_DC,
-        name: "dc",
         sym: KeySym::Delete as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_END,
-        name: "end",
         sym: KeySym::End as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_FIND,
-        name: "find",
         sym: KeySym::Find as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_HOME,
-        name: "home",
         sym: KeySym::Home as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_IC,
-        name: "ic",
         sym: KeySym::Insert as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_LEFT,
-        name: "left",
         sym: KeySym::Left as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_NPAGE,
-        name: "npage",
         sym: KeySym::PageDown as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_PPAGE,
-        name: "ppage",
         sym: KeySym::PageUp as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_RIGHT,
-        name: "right",
         sym: KeySym::Right as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_SELECT,
-        name: "select",
         sym: KeySym::Select as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_SUSPEND,
-        name: "suspend",
         sym: KeySym::Suspend as i32,
         mods: 0,
     },
     FuncDef {
         ti_key: K_UNDO,
-        name: "undo",
         sym: KeySym::Undo as i32,
         mods: 0,
     },
@@ -256,16 +239,12 @@ impl TrieNode {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct TerminfoDriver {
-    raw_ti: *const c_void,
     root: Option<TrieNode>,
 }
 
 impl TerminfoDriver {
-    pub(crate) fn new(raw_ti: *const c_void) -> Self {
-        Self { raw_ti, root: None }
-    }
-
     /// Populate the trie from explicit `(sequence, KeyInfo)` pairs (safe Rust API for tests).
     #[cfg(test)]
     pub(crate) fn load_sequences(&mut self, entries: &[(&[u8], KeyInfo)]) {
@@ -278,79 +257,41 @@ impl TerminfoDriver {
         self.root = Some(root.compress());
     }
 
-    /// Load terminfo sequences from the C `TerminfoEntry` pointer and optional C hook.
-    pub(crate) fn start(&mut self, hook: Option<TerminfoHook>, hook_data: *mut c_void) {
+    /// Build the trie of the strings in `keys`, unless there is one already.
+    pub(crate) fn start(&mut self, keys: &KeyStrings<'_>) {
         if self.root.is_some() {
             return;
         }
         let mut root = TrieNode::full_branch();
-        let entry_ptr = self.raw_ti.cast::<CTerminfoEntry>();
-
         for f in FUNCS {
-            let mut name_buf = [0u8; 32];
-            let base_name = format_c_name(&mut name_buf, b"key_", f.name.as_bytes());
-            let loaded = unsafe {
-                let raw = if entry_ptr.is_null() {
-                    core::ptr::null()
-                } else {
-                    (*entry_ptr).keys[f.ti_key][0]
-                };
-                resolve_seq(raw, base_name, hook, hook_data)
-            };
-            let Some(seq) = loaded else {
+            let [plain, shifted] = keys.special[f.ti_key].map(sequence);
+            let Some(plain) = plain else {
                 continue;
             };
-            root.insert(
-                &seq,
-                KeyInfo {
-                    kind: KeyKind::Keysym as i32,
-                    sym: f.sym,
-                    modifier_mask: f.mods,
-                    modifier_set: f.mods,
-                },
-            );
-
-            let shift_name = format_c_name(&mut name_buf, b"key_s", f.name.as_bytes());
-            let shifted = unsafe {
-                let raw = if entry_ptr.is_null() {
-                    core::ptr::null()
-                } else {
-                    (*entry_ptr).keys[f.ti_key][1]
-                };
-                resolve_seq(raw, shift_name, hook, hook_data)
-            };
-            if let Some(sseq) = shifted {
+            let mut insert = |seq: &[u8], modifiers: i32| {
                 root.insert(
-                    &sseq,
+                    seq,
                     KeyInfo {
                         kind: KeyKind::Keysym as i32,
                         sym: f.sym,
-                        modifier_mask: f.mods | MOD_SHIFT,
-                        modifier_set: f.mods | MOD_SHIFT,
+                        modifier_mask: modifiers,
+                        modifier_set: modifiers,
                     },
                 );
+            };
+            insert(plain, f.mods);
+            if let Some(shifted) = shifted {
+                insert(shifted, f.mods | MOD_SHIFT);
             }
         }
 
-        for i in 1..=K_TERMINFO_FUNC_KEY_MAX {
-            let mut name_buf = [0u8; 16];
-            let fname = format_fkey_name(&mut name_buf, i);
-            let loaded = unsafe {
-                let raw = if entry_ptr.is_null() {
-                    core::ptr::null()
-                } else {
-                    (*entry_ptr).f_keys[i - 1]
-                };
-                resolve_seq(raw, fname, hook, hook_data)
-            };
-            let Some(seq) = loaded else {
-                break;
-            };
+        // The first function key without a string ends the list.
+        for (number, seq) in (1..).zip(keys.function.into_iter().map_while(sequence)) {
             root.insert(
-                &seq,
+                seq,
                 KeyInfo {
                     kind: KeyKind::Function as i32,
-                    sym: i as i32,
+                    sym: number,
                     modifier_mask: 0,
                     modifier_set: 0,
                 },
@@ -399,43 +340,6 @@ impl TerminfoDriver {
     }
 }
 
-fn format_c_name<'a>(buf: &'a mut [u8; 32], prefix: &[u8], body: &[u8]) -> &'a [u8] {
-    let n = prefix.len() + body.len();
-    buf[..prefix.len()].copy_from_slice(prefix);
-    buf[prefix.len()..n].copy_from_slice(body);
-    buf[n] = 0;
-    &buf[..=n]
-}
-
-fn format_fkey_name(buf: &mut [u8; 16], index: usize) -> &[u8] {
-    let prefix = b"key_f";
-    buf[..prefix.len()].copy_from_slice(prefix);
-    let mut pos = prefix.len();
-    if index >= 10 {
-        buf[pos] = b'0' + (index / 10) as u8;
-        pos += 1;
-    }
-    buf[pos] = b'0' + (index % 10) as u8;
-    pos += 1;
-    buf[pos] = 0;
-    &buf[..=pos]
-}
-
-unsafe fn resolve_seq(
-    mut value: *const u8,
-    name_nul: &[u8],
-    hook: Option<TerminfoHook>,
-    hook_data: *mut c_void,
-) -> Option<Vec<u8>> {
-    if let Some(f) = hook {
-        value = unsafe { f(name_nul.as_ptr(), value, hook_data) };
-    }
-    if value.is_null() || value as isize == -1 {
-        return None;
-    }
-    let bytes = unsafe { CStr::from_ptr(value.cast()).to_bytes() };
-    if bytes.is_empty() {
-        return None;
-    }
-    Some(bytes.to_vec())
+fn sequence(text: Option<&CStr>) -> Option<&[u8]> {
+    text.map(CStr::to_bytes).filter(|bytes| !bytes.is_empty())
 }

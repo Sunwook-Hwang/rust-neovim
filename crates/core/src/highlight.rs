@@ -26,47 +26,7 @@ pub mod core {
         pub global: bool,
     }
     pub mod dictionary {
-        use crate::script::api_object::{ApiDict, ApiObject, ApiString};
-        #[repr(C)]
-        #[derive(Clone, Copy)]
-        pub struct KeyHighlight {
-            pub present: u64,
-            pub altfont: bool,
-            pub blink: bool,
-            pub bold: bool,
-            pub conceal: bool,
-            pub dim: bool,
-            pub italic: bool,
-            pub nocombine: bool,
-            pub overline: bool,
-            pub reverse: bool,
-            pub standout: bool,
-            pub strikethrough: bool,
-            pub undercurl: bool,
-            pub underdashed: bool,
-            pub underdotted: bool,
-            pub underdouble: bool,
-            pub underline: bool,
-            pub default: bool,
-            pub cterm: ApiDict,
-            pub foreground: ApiObject,
-            pub fg: ApiObject,
-            pub background: ApiObject,
-            pub bg: ApiObject,
-            pub ctermfg: ApiObject,
-            pub ctermbg: ApiObject,
-            pub special: ApiObject,
-            pub sp: ApiObject,
-            pub link: i64,
-            pub link_global: i64,
-            pub fallback: bool,
-            pub blend: i64,
-            pub fg_indexed: bool,
-            pub bg_indexed: bool,
-            pub force: bool,
-            pub update: bool,
-            pub url: ApiString,
-        }
+        pub use crate::script::keyset::KeyDict_highlight as KeyHighlight;
     }
     pub mod retired {
         const KEYSET_OPTIDX: [u32; 32] = [
@@ -142,54 +102,49 @@ pub fn combine(mut low: HlAttrs, high: HlAttrs) -> HlAttrs {
     low
 }
 
-/// # Safety
-/// Inputs must point to initialized C HlAttrs; output must be writable.
-pub unsafe extern "C" fn reovim_hl_combine(
-    low: *const HlAttrs,
-    high: *const HlAttrs,
-    out: *mut HlAttrs,
-) {
-    // SAFETY: the caller supplies valid attributes and writable output.
-    unsafe {
-        *out = combine(*low, *high);
-    }
+pub extern "C" fn reovim_hl_combine(low: &HlAttrs, high: &HlAttrs, out: &mut HlAttrs) {
+    *out = combine(*low, *high);
 }
 
-/// # Safety
-/// `attrs` must point to writable initialized C HlAttrs.
-pub unsafe extern "C" fn reovim_hl_force_colors(
-    attrs: *mut HlAttrs,
+pub fn force_colors(
+    attrs: &mut HlAttrs,
     normal_fg: i32,
     normal_bg: i32,
     normal_sp: i32,
     dark: bool,
 ) {
-    // SAFETY: caller supplies a valid attribute.
-    unsafe {
-        let a = &mut *attrs;
-        if a.rgb_fg_color == -1 {
-            a.rgb_fg_color = normal_fg;
-        }
-        if a.rgb_bg_color == -1 {
-            a.rgb_bg_color = normal_bg;
-        }
-        if a.rgb_sp_color == -1 {
-            a.rgb_sp_color = normal_sp;
-        }
-        if a.rgb_fg_color == -1 {
-            a.rgb_fg_color = if dark { 0xffffff } else { 0 };
-        }
-        if a.rgb_bg_color == -1 {
-            a.rgb_bg_color = if dark { 0 } else { 0xffffff };
-        }
-        if a.rgb_sp_color == -1 {
-            a.rgb_sp_color = 0xff0000;
-        }
-        if a.rgb_ae_attr & 1 != 0 {
-            std::mem::swap(&mut a.rgb_fg_color, &mut a.rgb_bg_color);
-            a.rgb_ae_attr &= !1;
-        }
+    if attrs.rgb_fg_color == -1 {
+        attrs.rgb_fg_color = normal_fg;
     }
+    if attrs.rgb_bg_color == -1 {
+        attrs.rgb_bg_color = normal_bg;
+    }
+    if attrs.rgb_sp_color == -1 {
+        attrs.rgb_sp_color = normal_sp;
+    }
+    if attrs.rgb_fg_color == -1 {
+        attrs.rgb_fg_color = if dark { 0xffffff } else { 0 };
+    }
+    if attrs.rgb_bg_color == -1 {
+        attrs.rgb_bg_color = if dark { 0 } else { 0xffffff };
+    }
+    if attrs.rgb_sp_color == -1 {
+        attrs.rgb_sp_color = 0xff0000;
+    }
+    if attrs.rgb_ae_attr & 1 != 0 {
+        std::mem::swap(&mut attrs.rgb_fg_color, &mut attrs.rgb_bg_color);
+        attrs.rgb_ae_attr &= !1;
+    }
+}
+
+pub extern "C" fn reovim_hl_force_colors(
+    attrs: &mut HlAttrs,
+    normal_fg: i32,
+    normal_bg: i32,
+    normal_sp: i32,
+    dark: bool,
+) {
+    force_colors(attrs, normal_fg, normal_bg, normal_sp, dark);
 }
 
 pub extern "C" fn reovim_rgb_blend(ratio: i32, back: i32, front: i32) -> i32 {
@@ -231,47 +186,122 @@ pub extern "C" fn reovim_cterm_blend(ratio: i32, back: i16, front: i16) -> i32 {
     ))
 }
 
-/// # Safety
-/// All four inputs must point to initialized C HlAttrs and output must be writable.
-pub unsafe extern "C" fn reovim_hl_blend(
-    back_raw: *const HlAttrs,
-    front_raw: *const HlAttrs,
-    back: *const HlAttrs,
-    front: *const HlAttrs,
+pub fn blend(
+    back_raw: &HlAttrs,
+    front_raw: &HlAttrs,
+    back: &HlAttrs,
+    front: &HlAttrs,
     through: bool,
-    out: *mut HlAttrs,
-) {
-    // SAFETY: caller supplies valid attributes and writable output.
-    unsafe {
-        let (b, f) = (*back, *front);
-        let ratio = f.hl_blend;
-        let mut a = if through { b } else { f };
-        if through {
-            a.rgb_fg_color = reovim_rgb_blend(ratio, b.rgb_fg_color, f.rgb_bg_color);
-            a.rgb_sp_color = if a.rgb_ae_attr & UNDERLINE != 0 && (*back_raw).rgb_sp_color != -1 {
-                reovim_rgb_blend(ratio, b.rgb_sp_color, f.rgb_bg_color)
-            } else {
-                -1
-            };
-            a.cterm_bg_color = f.cterm_bg_color;
-            a.cterm_fg_color = reovim_cterm_blend(ratio, b.cterm_fg_color, f.cterm_bg_color) as i16;
+) -> HlAttrs {
+    let (b, f) = (*back, *front);
+    let ratio = f.hl_blend;
+    let mut a = if through { b } else { f };
+    if through {
+        a.rgb_fg_color = reovim_rgb_blend(ratio, b.rgb_fg_color, f.rgb_bg_color);
+        a.rgb_sp_color = if a.rgb_ae_attr & UNDERLINE != 0 && back_raw.rgb_sp_color != -1 {
+            reovim_rgb_blend(ratio, b.rgb_sp_color, f.rgb_bg_color)
         } else {
-            a.rgb_fg_color = reovim_rgb_blend(ratio / 2, b.rgb_fg_color, f.rgb_fg_color);
-            a.rgb_sp_color = if a.rgb_ae_attr & UNDERLINE != 0 {
-                reovim_rgb_blend(ratio / 2, b.rgb_bg_color, f.rgb_sp_color)
-            } else {
-                -1
-            };
-        }
-        a.rgb_ae_attr &= !(FG_INDEXED | BG_INDEXED);
-        a.rgb_bg_color = if (*back_raw).rgb_bg_color == -1
-            && (ratio == 100 || (*front_raw).rgb_bg_color == -1)
-        {
+            -1
+        };
+        a.cterm_bg_color = f.cterm_bg_color;
+        a.cterm_fg_color = reovim_cterm_blend(ratio, b.cterm_fg_color, f.cterm_bg_color) as i16;
+    } else {
+        a.rgb_fg_color = reovim_rgb_blend(ratio / 2, b.rgb_fg_color, f.rgb_fg_color);
+        a.rgb_sp_color = if a.rgb_ae_attr & UNDERLINE != 0 {
+            reovim_rgb_blend(ratio / 2, b.rgb_bg_color, f.rgb_sp_color)
+        } else {
+            -1
+        };
+    }
+    a.rgb_ae_attr &= !(FG_INDEXED | BG_INDEXED);
+    a.rgb_bg_color =
+        if back_raw.rgb_bg_color == -1 && (ratio == 100 || front_raw.rgb_bg_color == -1) {
             -1
         } else {
             reovim_rgb_blend(ratio, b.rgb_bg_color, f.rgb_bg_color)
         };
-        a.hl_blend = -1;
-        *out = a;
+    a.hl_blend = -1;
+    a
+}
+
+pub extern "C" fn reovim_hl_blend(
+    back_raw: &HlAttrs,
+    front_raw: &HlAttrs,
+    back: &HlAttrs,
+    front: &HlAttrs,
+    through: bool,
+    out: &mut HlAttrs,
+) {
+    *out = blend(back_raw, front_raw, back, front, through);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BG_INDEXED, FG_INDEXED, HlAttrs, UNDERLINE, blend, force_colors};
+
+    fn empty_attrs() -> HlAttrs {
+        HlAttrs {
+            rgb_ae_attr: 0,
+            cterm_ae_attr: 0,
+            rgb_fg_color: -1,
+            rgb_bg_color: -1,
+            rgb_sp_color: -1,
+            cterm_fg_color: 0,
+            cterm_bg_color: 0,
+            hl_blend: -1,
+            url: -1,
+        }
     }
+
+    #[test]
+    fn force_colors_applies_defaults_and_reverse_swap() {
+        let mut dark_attrs = empty_attrs();
+        dark_attrs.rgb_ae_attr = 1;
+        force_colors(&mut dark_attrs, -1, -1, -1, true);
+        assert_eq!(dark_attrs.rgb_fg_color, 0);
+        assert_eq!(dark_attrs.rgb_bg_color, 0xffffff);
+        assert_eq!(dark_attrs.rgb_sp_color, 0xff0000);
+        assert_eq!(dark_attrs.rgb_ae_attr & 1, 0);
+
+        let mut light_attrs = empty_attrs();
+        force_colors(&mut light_attrs, 0x112233, -1, 0x445566, false);
+        assert_eq!(light_attrs.rgb_fg_color, 0x112233);
+        assert_eq!(light_attrs.rgb_bg_color, 0xffffff);
+        assert_eq!(light_attrs.rgb_sp_color, 0x445566);
+    }
+
+    #[test]
+    fn blend_clears_indexed_flags_and_handles_transparent_bg() {
+        let back_raw = empty_attrs();
+        let mut front_raw = empty_attrs();
+        front_raw.rgb_bg_color = 0x204060;
+        let mut back = empty_attrs();
+        back.rgb_fg_color = 0xffffff;
+        back.rgb_bg_color = 0x000000;
+        back.rgb_ae_attr = FG_INDEXED | BG_INDEXED | UNDERLINE;
+        let mut front = empty_attrs();
+        front.rgb_fg_color = 0x000000;
+        front.rgb_bg_color = 0x204060;
+        front.hl_blend = 100;
+        let out = blend(&back_raw, &front_raw, &back, &front, true);
+        assert_eq!(out.rgb_ae_attr & (FG_INDEXED | BG_INDEXED), 0);
+        assert_eq!(out.rgb_bg_color, -1);
+        assert_eq!(out.rgb_sp_color, -1);
+        assert_eq!(out.hl_blend, -1);
+    }
+}
+
+/// What is wrong with a highlight that an API function was given.
+#[derive(Clone, Copy, Debug)]
+pub enum HighlightError<'a> {
+    /// No attribute has this number.
+    Attribute(i64),
+    /// No color has this name; `None` for a null string.
+    Color(Option<&'a [u8]>),
+    /// The value of this key is neither a name nor a number.
+    ColorType(&'a ::core::ffi::CStr),
+    /// 'blend' is not in 0 to 100.
+    Blend,
+    /// The key of a link where none can be.
+    Link(&'a ::core::ffi::CStr),
 }

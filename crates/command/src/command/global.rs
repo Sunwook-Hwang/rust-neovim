@@ -1,352 +1,353 @@
 //! Global mark/execute passes, oldfile listing and substitution entry policy.
 use super::{
-    ex_cmds_retired::reovim_printing_host,
-    operations::cursor,
-    printing::{reovim_global_execute, reovim_global_execute_one},
-    ranges::{Exarg, lines},
+    buffer_commands::{modifier_flags, set_modifier_flags},
+    line_pattern::{Interrupted, LastPattern, LinePattern, Purpose, Wanted},
+    printing::{current_cursor, reovim_sub_message, set_cursor_line_col},
+    ranges::{live_buffer, live_window},
+    sub_preview::Target,
     substitute_controller::reovim_do_sub,
     substitution::reovim_sub_delimiter,
 };
-use crate::command::ex_docmd_retired::dispatch_native;
 use crate::{
-    allocation::reovim_xfree, garray::string_len, regex::MultiMatch, value::reovim_tv_list_find_str,
+    message::{emsg_cstr, msg_cstr, smsg_bytes},
+    regex::split_pattern,
+    storage::memline::{reovim_ml_clear_marked, reovim_ml_first_marked, reovim_ml_mark},
+    value::{List, ValueRef},
 };
-use core::{mem, ptr};
+use core::{ffi::c_int, ptr};
+use reovim_base::editor_globals::{got_int, set_got_int};
+use reovim_features::ex_command::ExCommand;
+use std::ffi::CString;
 
-const IDS: [i32; 7] = [2, 1, 0, 2, 32, 64, 133];
+/// `:browse`.
+const CMOD_BROWSE: i32 = 64;
+const CMD_EDIT: i32 = 133;
+/// Go to the first non-blank, and to the wanted column with 'nostartofline'.
+const BL_SOL_FIX: i32 = 5;
 
-use super::ex_cmds_retired::{
-    re_multiline, reovim_ex_range_host, search_regcomp, tv_get_string, vim_regfree,
-};
-use crate::storage::parallel_search::{self, ScanOutcome, parse_simple_pattern};
-unsafe fn global_error(kind: i32) {
-    unsafe {
-        let msg = match kind {
-            0 => c"E147: Cannot do :global recursive with a range",
-            1 => c"E10: \\ should be followed by /, ? or &",
-            2 => c"E148: Regular expression missing from global",
-            _ => c"E476: Invalid command",
+/// Why `:global` can not start.
+#[derive(Debug, PartialEq, Eq)]
+enum GlobalError {
+    NestedRange,
+    BackslashAlone,
+    NoPattern,
+    /// The delimiter is not allowed, which was reported.
+    BadDelimiter,
+}
+
+impl GlobalError {
+    fn report(&self) {
+        let message = match self {
+            Self::NestedRange => c"E147: Cannot do :global recursive with a range",
+            Self::BackslashAlone => c"E10: \\ should be followed by /, ? or &",
+            Self::NoPattern => c"E148: Regular expression missing from global",
+            Self::BadDelimiter => return,
         };
-        crate::message::emsg(msg.as_ptr().cast());
+        emsg_cstr(message);
     }
 }
 
-unsafe fn global_message(kind: i32, pattern: *const u8) {
-    unsafe {
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        match kind {
-            0 => {
-                crate::message::reovim_msg(
-                    (&raw const crate::startup::globals_retired::e_interr).cast(),
-                    0,
-                    msg_host,
-                );
-            }
-            1 => {
-                crate::message::smsg_fmt(
-                    0,
-                    c"Pattern found in every line: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(pattern)],
-                );
-            }
-            2 => {
-                crate::message::smsg_fmt(
-                    0,
-                    c"Pattern not found: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(pattern)],
-                );
-            }
-            _ => {
-                crate::message::reovim_msg(c"No old files".as_ptr().cast(), 0, msg_host);
-            }
-        }
+/// The argument of `:global`, `/pattern/command`.
+#[derive(Debug, PartialEq, Eq)]
+struct GlobalArgument {
+    pattern: CString,
+    /// What an empty pattern stands for.
+    last: LastPattern,
+    command: LineCommand,
+}
+
+/// The command that `:global` and `:folddoopen` run on each line. Copied, as it may change any
+/// text while it runs.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct LineCommand(CString);
+
+impl LineCommand {
+    /// Without a command the line is printed.
+    pub(super) fn new(text: &[u8]) -> Self {
+        Self(match text {
+            [] | [b'\n', ..] => c"p".to_owned(),
+            _ => CString::new(text).unwrap_or_default(),
+        })
     }
 }
 
-/// # Safety
-/// Regex storage initializes only active slots; marked-line execution may replace current buffer/window.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_global(e: *mut Exarg) {
-    unsafe {
-        let range = &reovim_ex_range_host;
-        let print = &reovim_printing_host;
-        if *print.busy() != 0 && ((*e).line1 != 1 || (*e).line2 != lines(range)) {
-            global_error(0);
-            return;
-        }
-        let kind = if (*e).forceit != 0 { b'v' } else { *(*e).cmd };
-        let mut cmd = (*e).arg;
-        let mut which = IDS[0];
-        let pat;
-        let len;
-        if *cmd == b'\\' {
-            cmd = cmd.add(1);
-            if !matches!(*cmd, b'/' | b'?' | b'&') {
-                global_error(1);
-                return;
-            }
-            which = if *cmd == b'&' { IDS[1] } else { IDS[2] };
-            cmd = cmd.add(1);
-            pat = c"".as_ptr().cast_mut().cast();
-            len = 0;
-        } else if *cmd == 0 {
-            global_error(2);
-            return;
-        } else if reovim_sub_delimiter(i32::from(*cmd as i8)) == 0 {
-            return;
-        } else {
-            let delimiter = *cmd;
-            cmd = cmd.add(1);
-            pat = cmd;
-            cmd = crate::regex::reovim_skip_regexp_ex(
-                cmd,
-                i32::from(delimiter as i8),
-                i32::from(crate::options::magic_isset()),
-                ptr::addr_of_mut!((*e).arg),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                &raw const crate::regex::reovim_regex_host,
-            );
-            if *cmd == delimiter {
-                *cmd = 0;
-                cmd = cmd.add(1);
-            }
-            len = string_len(pat);
-        }
-        let mut used = ptr::null_mut();
-        let mut regex = mem::MaybeUninit::<MultiMatch>::uninit();
-        if search_regcomp(
-            pat,
-            len,
-            &mut used,
-            IDS[3],
-            which,
-            IDS[4],
-            regex.as_mut_ptr(),
-        ) == 0
-        {
-            global_error(3);
-            return;
-        }
-        let rx = &raw const crate::regex::reovim_regex_host;
-        if *print.busy() != 0 {
-            let line = (*cursor(&*print.operations())).line;
-            let matched = crate::regex::reovim_vim_regexec_multi(
-                regex.as_mut_ptr(),
-                *range.window(),
-                *range.buffer(),
-                line,
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                rx,
-            );
-            if (kind == b'g' && matched != 0) || (kind == b'v' && matched == 0) {
-                reovim_global_execute_one(cmd, line, &raw const reovim_printing_host);
-            }
-        } else {
-            let ml = crate::host_tables::memline();
-            let mut count = 0;
-            let mut line = (*e).line1;
-            let regex_ref = &*regex.as_ptr();
-            let simple_pat = if !used.is_null()
-                && !regex_ref.prog.is_null()
-                && re_multiline(regex_ref.prog) == 0
-            {
-                let used_bytes = core::ffi::CStr::from_ptr(used.cast()).to_bytes();
-                parse_simple_pattern(used_bytes, regex_ref.ic != 0)
-            } else {
-                None
+impl GlobalArgument {
+    fn parse(
+        text: &[u8],
+        magic: bool,
+        is_delimiter: impl FnOnce(u8) -> bool,
+    ) -> Result<Self, GlobalError> {
+        let (&first, rest) = text.split_first().ok_or(GlobalError::NoPattern)?;
+        if first == b'\\' {
+            let last = match rest.first() {
+                Some(b'/' | b'?') => LastPattern::Search,
+                Some(b'&') => LastPattern::Substitute,
+                _ => return Err(GlobalError::BackslashAlone),
             };
-            let mut ran_fast = false;
-            if let Some(sp) = simple_pat {
-                let buf = *range.buffer();
-                match parallel_search::scan_matching_lines(
-                    buf,
-                    (*e).line1,
-                    (*e).line2,
-                    sp,
-                    ml,
-                    print.interrupted(),
-                    Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
-                ) {
-                    ScanOutcome::Done(hits) => {
-                        ran_fast = true;
-                        let mut confirmed: Vec<i32> = Vec::with_capacity(hits.len());
-                        for hit in hits {
-                            if hit.needs_combining_verify {
-                                let matched = crate::regex::reovim_vim_regexec_multi(
-                                    regex.as_mut_ptr(),
-                                    *range.window(),
-                                    buf,
-                                    hit.lnum,
-                                    0,
-                                    ptr::null_mut(),
-                                    ptr::null_mut(),
-                                    rx,
-                                );
-                                if matched == 0 {
-                                    continue;
-                                }
-                            }
-                            confirmed.push(hit.lnum);
-                        }
-                        if kind == b'g' {
-                            for lnum in confirmed {
-                                crate::storage::memline::reovim_ml_mark(lnum, ml);
-                                count += 1;
-                            }
-                        } else {
-                            let mut ci = 0usize;
-                            for lnum in (*e).line1..=(*e).line2 {
-                                if ci < confirmed.len() && confirmed[ci] == lnum {
-                                    ci += 1;
-                                } else {
-                                    crate::storage::memline::reovim_ml_mark(lnum, ml);
-                                    count += 1;
-                                }
-                            }
-                        }
-                    }
-                    ScanOutcome::Interrupted => {
-                        ran_fast = true;
-                    }
-                    ScanOutcome::Fallback => {}
-                }
-            }
-            if !ran_fast {
-                while line <= (*e).line2 && !*print.interrupted() {
-                    let matched = crate::regex::reovim_vim_regexec_multi(
-                        regex.as_mut_ptr(),
-                        *range.window(),
-                        *range.buffer(),
-                        line,
-                        0,
-                        ptr::null_mut(),
-                        ptr::null_mut(),
-                        rx,
-                    );
-                    if ptr::addr_of!((*regex.as_ptr()).prog).read().is_null() {
-                        break;
-                    }
-                    if (kind == b'g' && matched != 0) || (kind == b'v' && matched == 0) {
-                        crate::storage::memline::reovim_ml_mark(line, ml);
-                        count += 1;
-                    }
-                    crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                    line += 1;
-                }
-            }
-            if *print.interrupted() {
-                global_message(0, ptr::null());
-            } else if count == 0 {
-                global_message(if kind == b'v' { 1 } else { 2 }, used);
-            } else {
-                reovim_global_execute(cmd, &raw const reovim_printing_host);
-            }
-            crate::storage::memline::reovim_ml_clear_marked(ml);
+            return Ok(Self::new(&[], last, &rest[1..]));
         }
-        vim_regfree(ptr::addr_of!((*regex.as_ptr()).prog).read());
+        if !is_delimiter(first) {
+            return Err(GlobalError::BadDelimiter);
+        }
+        let span = split_pattern(rest, first, magic);
+        let command = rest.get(span.end + 1..).unwrap_or_default();
+        Ok(Self::new(&span.pattern, LastPattern::Either, command))
     }
-}
 
-/// # Safety
-/// Oldfile list remains Native-owned across messages; expansion string is freed after the editor callback.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_oldfiles(e: *mut Exarg) {
-    unsafe {
-        let range = &reovim_ex_range_host;
-        let print = &reovim_printing_host;
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        let list = super::ex_docmd_retired::reovim_filename_oldfiles();
-        let mut number = 0;
-        if list.is_null() {
-            global_message(3, ptr::null());
-            return;
-        }
-        crate::message::reovim_msg_start(msg_host);
-        *(&raw mut crate::startup::globals_retired::msg_scroll).cast::<i32>() = 1;
-        let mut item = (*list).first;
-        while !item.is_null() {
-            if *print.interrupted() {
-                break;
-            }
-            number += 1;
-            let name = tv_get_string(ptr::addr_of!((*item).value));
-            if !crate::message::reovim_message_filtered(name, msg_host) {
-                crate::message::reovim_msg_outnum(number, msg_host);
-                crate::message::reovim_msg_puts(c": ".as_ptr().cast(), msg_host);
-                crate::message::reovim_msg_outtrans(
-                    tv_get_string(ptr::addr_of!((*item).value)),
-                    0,
-                    false,
-                    msg_host,
-                );
-                crate::message::reovim_msg_clr_eos(msg_host);
-                crate::message::msg_putchar(10);
-                crate::command::ex_docmd_retired::os_breakcheck();
-            }
-            item = (*item).next;
-        }
-        *print.interrupted().cast_mut() = false;
-        if (*dispatch_native::modifiers()).flags & IDS[5] != 0 {
-            *(&raw mut crate::startup::globals_retired::quit_more).cast::<bool>() = false;
-            number = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-                ptr::null_mut(),
-                0,
-                false,
-                ptr::null_mut(),
-            );
-            crate::message::reovim_msg_starthere(msg_host);
-            if number > 0 && number <= (*list).len {
-                let p = reovim_tv_list_find_str(
-                    crate::command::ex_docmd_retired::filename_native::values(),
-                    list,
-                    number - 1,
-                );
-                if p.is_null() {
-                    return;
-                }
-                let s = super::ex_docmd_retired::expand_env_save(p.cast_mut());
-                (*e).arg = s;
-                (*e).cmdidx = IDS[6];
-                (*dispatch_native::modifiers()).flags &= !IDS[5];
-                super::editing::reovim_do_exedit(e, ptr::null_mut());
-                reovim_xfree(s.cast(), (*(*range.lookup()).arguments()).allocation());
-            }
+    fn new(pattern: &[u8], last: LastPattern, command: &[u8]) -> Self {
+        Self {
+            pattern: CString::new(pattern).unwrap_or_default(),
+            last,
+            command: LineCommand::new(command),
         }
     }
 }
 
-/// # Safety
-/// Exarg is borrowed through synchronous substitution execution; profile callback supplies Native zero time.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_entry(e: *mut Exarg) {
-    unsafe {
-        reovim_do_sub(e, crate::profile::reovim_profile_zero(), 0, 0);
+/// The lines `:global` still has to visit, first one first. The marks are in the current buffer's
+/// text blocks, so they stay with their lines while commands add, delete and move lines.
+pub(super) struct MarkedLines(());
+
+impl MarkedLines {
+    pub(super) fn mark(lines: &[i32]) -> Self {
+        for &line in lines {
+            reovim_ml_mark(line);
+        }
+        Self(())
     }
 }
 
-/// # Safety
-/// Argument pointer is restored after preview substitution; bytes are interpreted with Native ASCII classification.
-pub(crate) unsafe extern "C-unwind" fn reovim_ex_substitute_preview_entry(
-    e: *mut Exarg,
+impl Iterator for MarkedLines {
+    type Item = i32;
+
+    fn next(&mut self) -> Option<i32> {
+        let line = reovim_ml_first_marked();
+        (line != 0).then_some(line)
+    }
+}
+
+impl Drop for MarkedLines {
+    fn drop(&mut self) {
+        reovim_ml_clear_marked();
+    }
+}
+
+/// `:global` and `:vglobal`: marks the lines first, then runs the command on each. Inside another
+/// `:global` it works on the cursor line only.
+pub(crate) fn reovim_ex_global(e: &mut ExCommand<'_>) {
+    let nested = reovim_base::editor_globals::global_busy() != 0;
+    if nested && (e.line1 != 1 || e.line2 != super::ranges::lines()) {
+        GlobalError::NestedRange.report();
+        return;
+    }
+    // After a second mark, as in `:1'>g/x/d`, the text of the command begins with that mark: nvim then
+    // sees neither command and selects no line.
+    let wanted = match e.cmd().first() {
+        _ if e.forceit != 0 => Wanted::NotMatching,
+        Some(b'v') => Wanted::NotMatching,
+        Some(b'g') => Wanted::Matching,
+        _ => Wanted::Neither,
+    };
+    let magic = crate::options::magic_isset();
+    let argument = GlobalArgument::parse(e.arg(), magic, |first| {
+        reovim_sub_delimiter(i32::from(first as i8)) != 0
+    });
+    let argument = match argument {
+        Ok(argument) => argument,
+        Err(error) => return error.report(),
+    };
+    let Some(mut pattern) = LinePattern::compile(&argument.pattern, argument.last, Purpose::Global)
+    else {
+        emsg_cstr(c"E476: Invalid command");
+        return;
+    };
+    if nested {
+        let line = current_cursor().line;
+        if wanted.accepts(pattern.matches(line).unwrap_or(false)) {
+            run_on_line(&argument.command, line);
+        }
+        return;
+    }
+    match pattern.select_lines(e.line1, e.line2, wanted) {
+        Err(Interrupted) => {
+            msg_cstr(reovim_base::errors::E_INTERR, 0);
+        }
+        Ok(lines) if lines.is_empty() => {
+            let message: &[u8] = match wanted {
+                Wanted::NotMatching => b"Pattern found in every line: ",
+                Wanted::Matching | Wanted::Neither => b"Pattern not found: ",
+            };
+            smsg_bytes(0, &[message, pattern.text().to_bytes()].concat());
+        }
+        Ok(lines) => run_on_marked(MarkedLines::mark(&lines), &argument.command),
+    }
+}
+
+fn run_on_line(command: &LineCommand, line: i32) {
+    /// `DOCMD_NOWAIT`: no hit-enter prompt after the command.
+    const NO_WAIT: c_int = 2;
+    set_cursor_line_col(line, 0);
+    super::services::run_command_with(&command.0, NO_WAIT);
+}
+
+/// Runs `command` on every marked line, then puts the cursor and the messages in order. The line
+/// count is reported when the commands stayed in this buffer.
+pub(super) fn run_on_marked(mut marked: MarkedLines, command: &LineCommand) {
+    use super::ex_cmds_retired::{changed_line_abv_curs, printing_native};
+    use super::ex_docmd_retired::{beginline, os_breakcheck, setpcmark};
+    use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
+    use reovim_base::editor_globals as globals;
+
+    let original = live_buffer().as_ptr();
+    globals::set_msg_didout(true);
+    globals::set_sub_nsubs(0);
+    globals::set_sub_nlines(0);
+    let old_count = super::ranges::lines();
+    setpcmark();
+    printing_native::set_need_kind(true);
+    printing_native::set_need_begin(false);
+    globals::set_global_busy(1);
+    while !got_int()
+        && let Some(line) = marked.next()
+        && globals::global_busy() == 1
+    {
+        run_on_line(command, line);
+        os_breakcheck();
+    }
+    globals::set_global_busy(0);
+    if printing_native::need_begin() {
+        beginline(BL_SOL_FIX);
+    } else {
+        check_cursor(live_window());
+    }
+    changed_line_abv_curs();
+    if globals::msg_col() == 0 && globals::msg_scrolled() == 0 {
+        globals::set_msg_didout(false);
+    }
+    if !reovim_sub_message(false) && live_buffer().as_ptr() == original {
+        crate::message::msgmore_safe(super::ranges::lines() - old_count);
+    }
+}
+
+/// Runs `f` with a shared reference to `v:oldfiles`, if it holds a live list.
+fn with_old_files<R>(f: impl FnOnce(&List) -> R) -> Option<R> {
+    super::ex_docmd_retired::reovim_filename_oldfiles().map(|list| f(&list))
+}
+
+/// The number of names in `v:oldfiles`, `None` when it has no list.
+fn old_file_count() -> Option<i32> {
+    with_old_files(List::len)
+}
+
+/// The name at `index` in `v:oldfiles` as it is now: showing a name can run a callback that
+/// changes the list. A negative index counts from the end.
+pub(super) fn old_file(index: i32) -> Option<CString> {
+    with_old_files(|list| {
+        let value = list.find(index)?;
+        let mut numbuf = [0u8; 65];
+        let bytes = ValueRef::from_value(&value)
+            .str_bytes(&mut numbuf)
+            .unwrap_or(b"");
+        Some(CString::new(bytes).unwrap_or_default())
+    })
+    .flatten()
+}
+
+/// `:oldfiles`: lists `v:oldfiles`. With `:browse` it then asks for a number and edits that file.
+pub(crate) fn reovim_ex_oldfiles(e: &mut ExCommand<'_>) {
+    use crate::message::{
+        msg_clr_eos_safe, msg_outnum_safe, msg_outtrans_bytes, msg_putchar_safe, msg_puts_hl_bytes,
+        msg_start_safe, msg_starthere_safe,
+    };
+    if old_file_count().is_none() {
+        msg_cstr(c"No old files", 0);
+        return;
+    }
+    msg_start_safe();
+    reovim_base::editor_globals::set_msg_scroll(1);
+    let mut index = 0;
+    while !got_int()
+        && let Some(name) = old_file(index)
+    {
+        index += 1;
+        if crate::message::filtered_cstr(&name) {
+            continue;
+        }
+        msg_outnum_safe(index);
+        msg_puts_hl_bytes(b": ", 0, false);
+        // Read again, as an item that is no string reports its error here a second time.
+        let name = old_file(index - 1).unwrap_or(name);
+        msg_outtrans_bytes(name.to_bytes(), 0, false);
+        msg_clr_eos_safe();
+        msg_putchar_safe(i32::from(b'\n'));
+        super::ex_docmd_retired::os_breakcheck();
+    }
+    set_got_int(false);
+    if modifier_flags() & CMOD_BROWSE == 0 {
+        return;
+    }
+    reovim_base::editor_globals::set_quit_more(false);
+    let number = super::services::prompt_for_input(None, 0, false);
+    msg_starthere_safe();
+    let Some(name) = (number > 0).then(|| old_file(number - 1)).flatten() else {
+        return;
+    };
+    let name = crate::environment::expand::expand_env_owned(&name);
+    e.set_cmdidx(CMD_EDIT);
+    set_modifier_flags(modifier_flags() & !CMOD_BROWSE);
+    e.with_arg(&name, |e| super::editing::edit_command(e, ptr::null_mut()));
+}
+
+pub(crate) fn reovim_ex_substitute_entry(e: &mut ExCommand<'_>) {
+    reovim_do_sub(e, crate::profile::reovim_profile_zero(), None);
+}
+
+/// Previews `:substitute` once its argument has a delimiter; the argument is left as it was.
+pub(crate) fn reovim_ex_substitute_preview_entry(
+    e: &mut ExCommand<'_>,
     namespace: i32,
     buffer: i32,
 ) -> i32 {
-    unsafe {
-        if *(*e).arg != 0 && !(*(*e).arg).is_ascii_alphanumeric() {
-            let saved = (*e).arg;
-            let result = reovim_do_sub(
-                e,
-                crate::profile::reovim_profile_setlimit(
-                    *(&raw const crate::startup::globals_retired::p_rdt).cast::<i64>(),
-                    crate::os_time::reovim_os_hrtime,
-                ),
-                namespace,
-                buffer,
-            );
-            (*e).arg = saved;
-            result
-        } else {
-            0
+    if e.arg().first().is_none_or(u8::is_ascii_alphanumeric) {
+        return 0;
+    }
+    let limit = reovim_base::option_values::REDRAWTIME.get();
+    // SAFETY: The clock takes no arguments and only returns the time.
+    let timeout = crate::profile::reovim_profile_setlimit(limit, crate::os_time::reovim_os_hrtime);
+    let target = (namespace > 0).then_some(Target { namespace, buffer });
+    e.restoring_arg(|e| reovim_do_sub(e, timeout, target))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse(text: &[u8]) -> Result<GlobalArgument, GlobalError> {
+        GlobalArgument::parse(text, true, |first| !first.is_ascii_alphanumeric())
+    }
+
+    #[test]
+    fn a_backslash_chooses_a_remembered_pattern() {
+        for (text, last) in [
+            (&b"\\/d"[..], LastPattern::Search),
+            (b"\\?d", LastPattern::Search),
+            (b"\\&d", LastPattern::Substitute),
+        ] {
+            assert_eq!(parse(text), Ok(GlobalArgument::new(b"", last, b"d")));
         }
+        assert_eq!(parse(b"\\d"), Err(GlobalError::BackslashAlone));
+        assert_eq!(parse(b"\\"), Err(GlobalError::BackslashAlone));
+    }
+
+    #[test]
+    fn a_missing_pattern_or_delimiter_is_an_error() {
+        assert_eq!(parse(b""), Err(GlobalError::NoPattern));
+        assert_eq!(parse(b"abc"), Err(GlobalError::BadDelimiter));
+    }
+
+    #[test]
+    fn no_command_prints_the_line() {
+        assert_eq!(LineCommand::new(b"").0, c"p".to_owned());
+        assert_eq!(LineCommand::new(b"\nd").0, c"p".to_owned());
+        assert_eq!(LineCommand::new(b"d").0, c"d".to_owned());
     }
 }

@@ -1,247 +1,289 @@
 //! Expand dollar-prefixed variables and home directories in filenames and option lists.
-use crate::allocation::{xfree, xmalloc};
-use crate::os_shell::argv::escape_text;
-use crate::paths::{after_pathsep, is_pathsep};
-use crate::text::{length, reovim_text_chartab, reovim_text_skipwhite};
-use core::{ffi::CStr, ptr};
+use crate::paths::is_pathsep;
+use crate::unicode::{CHARTAB, CharTable};
+use core::{cell::RefCell, ffi::CStr};
 
-const CT_ID_CHAR: u32 = 0x20;
+/// Safe Rust cached home directory replacing raw `reovim_env_homedir: SyncCell<*mut u8>`.
+#[derive(Debug, Default)]
+struct HomeDirCache {
+    path: Option<Box<[u8]>>,
+}
+
+impl HomeDirCache {
+    fn set(&mut self, bytes: &[u8]) {
+        self.path = Some(bytes.into());
+    }
+
+    fn clear(&mut self) {
+        self.path = None;
+    }
+
+    fn name(&self) -> Option<&[u8]> {
+        self.path.as_deref()
+    }
+}
+
+thread_local! {
+    static HOMEDIR_CACHE: RefCell<HomeDirCache> = RefCell::new(HomeDirCache::default());
+}
+
+pub(super) fn set_homedir(bytes: &[u8]) {
+    HOMEDIR_CACHE.with(|cell| cell.borrow_mut().set(bytes));
+}
+
+pub(super) fn clear_homedir() {
+    HOMEDIR_CACHE.with(|cell| cell.borrow_mut().clear());
+}
+
+/// Hands the home directory to `read`; it is empty when there is none.
+pub(super) fn with_homedir<R>(read: impl FnOnce(&[u8]) -> R) -> R {
+    HOMEDIR_CACHE.with(|cell| read(cell.borrow().name().unwrap_or_default()))
+}
+
+pub(super) fn homedir_bytes() -> Option<Vec<u8>> {
+    HOMEDIR_CACHE.with(|cell| cell.borrow().name().map(<[u8]>::to_vec))
+}
+
+fn vim_is_id_c(c: i32) -> bool {
+    CHARTAB.has(c, CharTable::IDENT, false)
+}
+
 #[cfg(unix)]
-const CT_FNAME_CHAR: u32 = 0x40;
-
-#[allow(non_upper_case_globals)]
-pub(super) static mut reovim_env_homedir: *mut u8 = ptr::null_mut();
-
-unsafe fn vim_is_id_c(c: i32) -> bool {
-    unsafe {
-        reovim_text_chartab(
-            c,
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            CT_ID_CHAR,
-            false,
-        )
-    }
+fn vim_is_file_c(c: i32) -> bool {
+    CHARTAB.has(c, CharTable::FNAME, true)
 }
 
-#[cfg(unix)]
-unsafe fn vim_is_file_c(c: i32) -> bool {
-    unsafe {
-        reovim_text_chartab(
-            c,
-            crate::upcalls_l4_eval::reovim_upcall_l4e_t_chartab(),
-            CT_FNAME_CHAR,
-            true,
-        )
-    }
-}
-
-// A lone tilde borrows the cached home. Lookups and adjusted/escaped copies use the editor allocator.
-struct Value {
-    text: *mut u8,
-    owned: bool,
-}
-impl Drop for Value {
-    fn drop(&mut self) {
-        if self.owned {
-            unsafe { xfree(self.text.cast()) };
+/// Pure Safe Rust backslash-escaper for spaces and tabs in expanded env values.
+fn escape_spaces_tabs(bytes: &[u8]) -> Vec<u8> {
+    let extra = bytes.iter().filter(|&&b| b == b' ' || b == b'\t').count();
+    let mut out = Vec::with_capacity(bytes.len() + extra);
+    for &b in bytes {
+        if b == b' ' || b == b'\t' {
+            out.push(b'\\');
         }
+        out.push(b);
     }
-}
-impl Value {
-    fn allocated(text: *mut u8) -> Self {
-        Self { text, owned: true }
-    }
+    out
 }
 
-unsafe fn lookup(src: &[u8], dst: *mut u8, max_name: usize) -> Option<(Value, usize)> {
-    unsafe {
-        if src[0] == b'$' {
-            let brace = cfg!(unix) && src[1] == b'{';
-            let enclosed = brace && !vim_is_id_c(i32::from(b'{'));
-            let start = if enclosed { 2 } else { 1 };
-            let len = src[start..]
-                .iter()
-                .take(max_name)
-                .take_while(|&&b| {
-                    b != 0
-                        && if enclosed {
-                            b != b'}'
-                        } else {
-                            vim_is_id_c(i32::from(b))
-                        }
-                })
-                .count();
-            ptr::copy_nonoverlapping(src.as_ptr().add(start), dst, len);
-            if brace && src[start + len] != b'}' {
-                return None;
-            }
-            *dst.add(len) = 0;
-            return Some((
-                Value::allocated(super::runtime::reovim_vim_getenv(dst)),
-                start + len + usize::from(brace),
-            ));
-        }
-        if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
-            return Some((
-                Value {
-                    text: reovim_env_homedir,
-                    owned: false,
-                },
-                1,
-            ));
-        }
-        #[cfg(unix)]
-        {
-            let len = src
-                .iter()
-                .take(max_name)
-                .take_while(|&&b| {
-                    b != 0 && vim_is_file_c(i32::from(b)) && !is_pathsep(i32::from(b))
-                })
-                .count();
-            ptr::copy_nonoverlapping(src.as_ptr(), dst, len);
-            *dst.add(len) = 0;
-            if len > 0 {
-                return Some((
-                    Value::allocated(super::users::reovim_os_get_userdir(dst.add(1))),
-                    len,
-                ));
-            }
-        }
-        None
-    }
-}
-
-unsafe fn substitute(src: &[u8], dst: *mut u8, room: usize, esc: bool) -> Option<(usize, usize)> {
-    unsafe {
-        let (mut value, mut consumed) = lookup(src, dst, room - 1)?;
-        if value.text.is_null() || *value.text == 0 {
+fn lookup(src: &[u8], dst: &mut [u8]) -> Option<(Vec<u8>, usize)> {
+    let max_name = dst.len().checked_sub(1)?;
+    if src[0] == b'$' {
+        let brace = cfg!(unix) && src[1] == b'{';
+        let enclosed = brace && !vim_is_id_c(i32::from(b'{'));
+        let start = if enclosed { 2 } else { 1 };
+        let len = src[start..]
+            .iter()
+            .take(max_name)
+            .take_while(|&&b| {
+                b != 0
+                    && if enclosed {
+                        b != b'}'
+                    } else {
+                        vim_is_id_c(i32::from(b))
+                    }
+            })
+            .count();
+        dst[..len].copy_from_slice(&src[start..start + len]);
+        if brace && src[start + len] != b'}' {
             return None;
         }
-        #[cfg(windows)]
-        {
-            if crate::autocmd::retired::p_ssl != 0
-                && !super::strchr(value.text, i32::from(b'\\')).is_null()
-            {
-                value = Value::allocated(crate::allocation::xstrdup(value.text));
-                crate::fileio::reovim_fileio_forward_slash(value.text);
-            }
-        }
-        if esc
-            && CStr::from_ptr(value.text.cast())
-                .to_bytes()
-                .iter()
-                .any(|&b| b == b' ' || b == b'\t')
-        {
-            value = Value::allocated(escape_text(
-                value.text,
-                c" \t".as_ptr().cast(),
-                b'\\' as _,
-                false,
-            ));
-        }
-        let len = length(value.text);
-        // The pinned expansion reserves an extra byte beyond the terminating NUL.
-        if len + (src.len() - consumed) >= room {
-            return None;
-        }
-        ptr::copy_nonoverlapping(value.text, dst, len + 1);
-        if after_pathsep(dst, dst.add(len))
-            && !(cfg!(windows) && *dst.add(len - 1) == b':')
-            && is_pathsep(i32::from(src[consumed]))
-        {
-            consumed += 1;
-        }
-        Some((consumed, len))
+        dst[len] = 0;
+        let name = CStr::from_bytes_until_nul(dst).ok()?;
+        let bytes = super::runtime::vim_getenv(name)?;
+        return Some((bytes, start + len + usize::from(brace)));
     }
+    if matches!(src[1], 0 | b' ' | b',' | b'\t' | b'\n') || is_pathsep(i32::from(src[1])) {
+        return homedir_bytes().map(|bytes| (bytes, 1));
+    }
+    #[cfg(unix)]
+    {
+        let len = src
+            .iter()
+            .take(max_name)
+            .take_while(|&&b| b != 0 && vim_is_file_c(i32::from(b)) && !is_pathsep(i32::from(b)))
+            .count();
+        dst[..len].copy_from_slice(&src[..len]);
+        dst[len] = 0;
+        if len > 0 {
+            let name = CStr::from_bytes_until_nul(&dst[1..=len]).ok()?;
+            let bytes = super::users::userdir(name)?.into_bytes();
+            return Some((bytes, len));
+        }
+    }
+    None
 }
 
-pub unsafe extern "C" fn reovim_expand_env_esc(
-    source: *const u8,
-    dst: *mut u8,
-    capacity: i32,
+fn substitute(src: &[u8], dst: &mut [u8], esc: bool) -> Option<(usize, usize)> {
+    let room = dst.len();
+    let (mut value, mut consumed) = lookup(src, dst)?;
+    if value.is_empty() {
+        return None;
+    }
+    #[cfg(windows)]
+    if crate::autocmd::retired::p_ssl.load(core::sync::atomic::Ordering::Relaxed) != 0 {
+        for b in &mut value {
+            if *b == b'\\' {
+                *b = b'/';
+            }
+        }
+    }
+    if esc && value.iter().any(|&b| b == b' ' || b == b'\t') {
+        value = escape_spaces_tabs(&value);
+    }
+    let len = value.len();
+    // The pinned expansion reserves an extra byte beyond the terminating NUL.
+    if len + (src.len() - consumed) >= room {
+        return None;
+    }
+    dst[..len].copy_from_slice(&value);
+    dst[len] = 0;
+    let trailing_sep = len > 0 && is_pathsep(i32::from(dst[len - 1] as std::ffi::c_char));
+    if trailing_sep
+        && !(cfg!(windows) && dst[len - 1] == b':')
+        && is_pathsep(i32::from(src[consumed]))
+    {
+        consumed += 1;
+    }
+    Some((consumed, len))
+}
+
+/// Whether [`expand_env_into`] gives `source` back as it is: no blank before it, nothing in it to
+/// expand and room for all of it in `capacity` bytes.
+pub fn expands_to_itself(source: &[u8], capacity: usize) -> bool {
+    source.len() < capacity
+        && !matches!(source, [b' ' | b'\t', ..])
+        && !source.iter().any(|byte| matches!(byte, b'$' | b'~' | b'`'))
+}
+
+/// Safe Rust expansion kernel writing into `dst` (up to `dst.len() - 1` bytes + NUL).
+/// `expand_env_esc()`: expands `source_with_nul` into `dst`, which gets a NUL; returns the length.
+pub fn expand_env_into(
+    source_with_nul: &[u8],
+    dst: &mut [u8],
     esc: bool,
     one: bool,
-    prefix: *const u8,
+    prefix: Option<&[u8]>,
 ) -> usize {
-    unsafe {
-        let source = CStr::from_ptr(source.cast()).to_bytes_with_nul();
-        let prefix = (!prefix.is_null()).then(|| CStr::from_ptr(prefix.cast()).to_bytes());
-        let mut pos = reovim_text_skipwhite(source.as_ptr()).offset_from_unsigned(source.as_ptr());
-        let mut written = 0;
-        let limit = capacity.saturating_sub(1).max(0) as usize;
-        let mut at_start = true;
-        while source[pos] != 0 && written < limit {
-            let src = &source[pos..];
-            let out = dst.add(written);
-            let room = limit - written;
-            if src.starts_with(b"`=") {
-                let mut end = src.as_ptr().add(2).cast_mut();
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_skip_expr(&mut end, ptr::null_mut());
-                let consumed = end.offset_from_unsigned(src.as_ptr()) + usize::from(*end == b'`');
-                let copied = consumed.min(room);
-                ptr::copy_nonoverlapping(src.as_ptr(), out, copied);
-                pos += consumed;
-                written += copied;
-                continue;
-            }
-            if (src[0] == b'$' || (src[0] == b'~' && at_start))
-                && let Some((consumed, copied)) = substitute(src, out, room, esc)
-            {
-                pos += consumed;
-                written += copied;
-                continue;
-            }
-            at_start = !one && (src[0] == b' ' || src[0] == b',');
-            if src[0] == b'\\' && src[1] != 0 {
-                *out = b'\\';
-                pos += 1;
-                written += 1;
-            }
-            if written < limit {
-                *dst.add(written) = source[pos];
-                pos += 1;
-                written += 1;
-                if prefix.is_some_and(|p| source[..pos].ends_with(p)) {
-                    at_start = true;
-                }
+    let limit = dst.len().saturating_sub(1);
+    let mut pos = source_with_nul
+        .iter()
+        .position(|&b| b != b' ' && b != b'\t')
+        .unwrap_or(source_with_nul.len().saturating_sub(1));
+    let mut written = 0;
+    let mut at_start = true;
+    while pos < source_with_nul.len() && source_with_nul[pos] != 0 && written < limit {
+        let src = &source_with_nul[pos..];
+        let room = limit - written;
+        if src.starts_with(b"`=") {
+            let expression = CStr::from_bytes_until_nul(&src[2..]).unwrap_or_default();
+            let end = 2 + crate::upcalls_l4_eval::reovim_upcall_l4e_e_expression_length(expression);
+            let consumed = end + usize::from(src[end] == b'`');
+            let copied = consumed.min(room);
+            dst[written..written + copied].copy_from_slice(&src[..copied]);
+            pos += consumed;
+            written += copied;
+            continue;
+        }
+        if (src[0] == b'$' || (src[0] == b'~' && at_start))
+            && let Some((consumed, copied)) =
+                substitute(src, &mut dst[written..written + room], esc)
+        {
+            pos += consumed;
+            written += copied;
+            continue;
+        }
+        at_start = !one && (src[0] == b' ' || src[0] == b',');
+        if src[0] == b'\\' && src.get(1).copied().unwrap_or(0) != 0 {
+            dst[written] = b'\\';
+            pos += 1;
+            written += 1;
+        }
+        if written < limit {
+            dst[written] = source_with_nul[pos];
+            pos += 1;
+            written += 1;
+            if prefix.is_some_and(|p| source_with_nul[..pos].ends_with(p)) {
+                at_start = true;
             }
         }
-        *dst.add(written) = 0;
-        written
     }
-}
-
-pub unsafe extern "C" fn reovim_expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
-    unsafe { reovim_expand_env_esc(src, dst, capacity, false, false, ptr::null()) }
-}
-
-unsafe fn reovim_expand_env_save_opt(src: *const u8, one: bool, capacity: i32) -> *mut u8 {
-    unsafe {
-        let dst = xmalloc(capacity as usize).cast();
-        reovim_expand_env_esc(src, dst, capacity, false, one, ptr::null());
-        dst
+    if !dst.is_empty() {
+        dst[written] = 0;
     }
+    written
 }
 
-pub(super) unsafe fn reovim_expand_env_save(src: *const u8, capacity: i32) -> *mut u8 {
-    unsafe { reovim_expand_env_save_opt(src, false, capacity) }
+pub(super) fn expand_env_bytes(src: &CStr, one: bool, capacity: usize) -> Vec<u8> {
+    if expands_to_itself(src.to_bytes(), capacity) {
+        return src.to_bytes().to_vec();
+    }
+    let mut buf = vec![0u8; capacity.max(1)];
+    let written = expand_env_into(src.to_bytes_with_nul(), &mut buf, false, one, None);
+    buf.truncate(written);
+    buf
 }
 
-const MAXPATHL: i32 = 4096;
+const MAXPATHL: usize = 4096;
 
-pub unsafe extern "C" fn expand_env_save_opt_c(src: *const u8, one: bool) -> *mut u8 {
-    unsafe { reovim_expand_env_save_opt(src, one, MAXPATHL) }
+/// Writes `src` with `~` and environment variables expanded to `dst`, cut to its size and
+/// NUL-terminated. A variable whose value does not fit stays as it is written.
+pub fn expand_env_to(src: &CStr, dst: &mut [u8]) -> usize {
+    expand_env_into(src.to_bytes_with_nul(), dst, false, false, None)
 }
 
-pub unsafe extern "C" fn expand_env_save_c(src: *const u8) -> *mut u8 {
-    unsafe { reovim_expand_env_save(src, MAXPATHL) }
+/// `src` with `~` and environment variables expanded, up to the longest path name.
+pub fn expand_env_owned(src: &CStr) -> Vec<u8> {
+    expand_env_bytes(src, false, MAXPATHL)
 }
 
-pub unsafe fn expand_env(src: *const u8, dst: *mut u8, capacity: i32) -> usize {
-    unsafe { reovim_expand_env(src, dst, capacity) }
+/// Like [`expand_env_owned`] for text that is one file name: a `~` after a space is kept.
+pub fn expand_env_file_name(src: &CStr) -> Vec<u8> {
+    expand_env_bytes(src, true, MAXPATHL)
 }
 
-pub unsafe fn expand_env_save(src: *const u8) -> *mut u8 {
-    unsafe { reovim_expand_env_save(src, MAXPATHL) }
+#[cfg(test)]
+mod tests {
+    use super::{HomeDirCache, escape_spaces_tabs, expand_env_into, expands_to_itself};
+
+    #[test]
+    fn text_without_anything_to_expand_is_given_back() {
+        for text in ["", "make -j4", "a\\ b,\\,c", "x \t", "\\", "한글 %f"] {
+            assert!(expands_to_itself(text.as_bytes(), 32));
+            let mut out = [1; 32];
+            let length = expand_env_into(
+                format!("{text}\0").as_bytes(),
+                &mut out,
+                true,
+                false,
+                Some(b"file:"),
+            );
+            assert_eq!(&out[..length], text.as_bytes());
+        }
+        for text in [" a", "\ta", "$A", "a ~", "`=1`", "0123456789"] {
+            assert!(!expands_to_itself(text.as_bytes(), 10));
+        }
+    }
+
+    #[test]
+    fn escape_spaces_tabs_escapes_only_whitespace() {
+        assert_eq!(
+            escape_spaces_tabs(b"/Users/my dir/a\tb"),
+            b"/Users/my\\ dir/a\\\tb"
+        );
+        assert_eq!(escape_spaces_tabs(b"/plain/path"), b"/plain/path");
+    }
+
+    #[test]
+    fn home_dir_cache_keeps_the_last_path_and_clears() {
+        let mut cache = HomeDirCache::default();
+        assert_eq!(cache.name(), None);
+
+        cache.set(b"/Users/example");
+        cache.set(b"/home/other");
+        assert_eq!(cache.name(), Some(b"/home/other".as_slice()));
+
+        cache.clear();
+        assert_eq!(cache.name(), None);
+    }
 }

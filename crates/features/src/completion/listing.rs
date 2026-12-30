@@ -1,231 +1,214 @@
-//! User-command list output and interrupt boundaries borrow Native message state.
-use super::registry::Command;
-use super::user::reovim_get_command_complete;
+//! `:command` without a definition: the list of the user commands.
+use super::attributes::address_name;
+use super::registry::{Callback, Command, Table};
+use super::user::completion_name;
 use super::user_context::usercmd_retired as retired;
-use super::*;
-use crate::ffi::libc_ext::strncmp;
-unsafe fn write_number(output: *mut u8, _capacity: usize, value: i64, count: bool) -> usize {
-    let mut buffer = [0u8; 20];
-    let mut end = buffer.len();
-    let mut magnitude = value.unsigned_abs();
-    loop {
-        end -= 1;
-        buffer[end] = b'0' + (magnitude % 10) as u8;
-        magnitude /= 10;
-        if magnitude == 0 {
-            break;
-        }
-    }
-    if value < 0 {
-        end -= 1;
-        buffer[end] = b'-';
-    }
-    let mut length = buffer.len() - end;
-    unsafe {
-        ptr::copy_nonoverlapping(buffer.as_ptr().add(end), output, length);
-        if count {
-            *output.add(length) = b'c';
-            length += 1;
-        }
-        *output.add(length) = 0;
-    }
-    length
-}
-unsafe fn write_text(output: *mut u8, _capacity: usize, text: *const u8) -> usize {
-    unsafe {
-        let length = bytes(text).len();
-        ptr::copy(text, output, length + 1);
-        length
+
+/// The value of `-nargs=` that the flags of a command stand for.
+pub(super) fn nargs(flags: u32) -> Option<u8> {
+    let [extra, single, required] = [4, 5, 6].map(|mask| retired::ATTRIBUTE_MASKS[mask]);
+    let arguments = flags & (extra | single | required);
+    if arguments == 0 {
+        Some(b'0')
+    } else if arguments == extra {
+        Some(b'*')
+    } else if arguments == extra | single {
+        Some(b'?')
+    } else if arguments == extra | required {
+        Some(b'+')
+    } else if arguments == extra | single | required {
+        Some(b'1')
+    } else {
+        None
     }
 }
-unsafe fn padding(buffer: *mut u8, length: &mut usize, target: i64) {
-    unsafe {
+
+/// Adds at least one space, and more up to the column `target`.
+fn pad(line: &mut Vec<u8>, target: i64) {
+    line.push(b' ');
+    while (line.len() as i64) < target {
+        line.push(b' ');
+    }
+}
+
+/// The columns between the name and the definition: arguments, default count, address and
+/// completion. `over` is what the name takes more than its column has.
+fn attribute_columns(command: &Command, over: i64) -> Vec<u8> {
+    let definition = &command.definition;
+    let has = |mask: usize| definition.flags & retired::ATTRIBUTE_MASKS[mask] != 0;
+    let mut line = Vec::new();
+    line.extend(nargs(definition.flags));
+    pad(&mut line, 5 - over);
+    if has(10) {
+        line.extend_from_slice(format!("{}c", definition.default).as_bytes());
+    } else if has(7) {
+        if has(8) {
+            line.push(b'%');
+        } else if definition.default >= 0 {
+            line.extend_from_slice(definition.default.to_string().as_bytes());
+        } else {
+            line.push(b'.');
+        }
+    }
+    pad(&mut line, 8 - over);
+    if let Some(address) = address_name(definition.address) {
+        line.extend_from_slice(address.short_name.to_bytes());
+    }
+    pad(&mut line, 13 - over);
+    if let Some(completion) = completion_name(definition.completion) {
+        line.extend_from_slice(completion.to_bytes());
+    }
+    pad(&mut line, 25 - over);
+    line
+}
+
+/// Shows one command; false when the user interrupted the list.
+fn show(command: &Command, local: bool, all: bool) -> bool {
+    let definition = &command.definition;
+    let has = |mask: usize| definition.flags & retired::ATTRIBUTE_MASKS[mask] != 0;
+    retired::msg_putchar(b'\n' as i32);
+    if reovim_base::editor_globals::got_int() {
+        return false;
+    }
+    let mut spaces = 4;
+    for (shown, byte) in [
+        (has(0), b'!'),
+        (has(1), b'"'),
+        (local, b'b'),
+        (has(3), b'|'),
+    ] {
+        if shown {
+            retired::msg_putchar(i32::from(byte));
+            spaces -= 1;
+        }
+    }
+    if spaces != 0 {
+        crate::message::msg_puts_bytes(&b"    "[4 - spaces..]);
+    }
+    let name = command.name.to_bytes();
+    crate::message::msg_outtrans_bytes(name, retired::HLF_D, false);
+    let mut length = name.len() + 4;
+    if length < 21 {
+        crate::message::msg_puts_bytes(&b"                 "[length - 4..]);
+        length = 21;
+    }
+    retired::msg_putchar(b' ' as i32);
+    let columns = attribute_columns(command, length as i64 - 21);
+    crate::message::msg_outtrans_bytes(&columns, 0, false);
+    let reference = match &definition.callback {
+        Some(Callback::Native(callback)) => {
+            let label = crate::script::ScriptEngine::Native.label(callback.reference());
+            Some(label.to_string().into_bytes())
+        }
+        Some(Callback::Lua(callback)) => {
+            let text = crate::upcalls::reovim_lua_funcref_text(callback.reference());
+            Some(text.to_bytes().to_vec())
+        }
+        None => None,
+    };
+    let replacement = command.replacement.to_bytes();
+    if let Some(reference) = reference {
+        crate::message::msg_puts_hl_bytes(&reference, retired::HLF_8, false);
+        if !replacement.is_empty() {
+            crate::message::msg_puts_bytes(b"\n                                               ");
+        }
+    }
+    let width = if all {
+        reovim_base::live_state::screen_columns() - 47
+    } else {
+        0
+    };
+    crate::message::msg_outtrans_special_bytes(replacement, false, width);
+    if reovim_base::option_values::VERBOSE.get() > 0 {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_e_last_set_msg(command.context);
+    }
+    retired::line_breakcheck();
+    !reovim_base::editor_globals::got_int()
+}
+
+/// Lists the commands that start with `prefix`: those of the buffer, then the global ones.
+///
+/// The more prompt runs autocommands, which can delete commands and buffers: the table is looked up
+/// for each command, and the command that is shown is held.
+pub(super) fn reovim_uc_list(prefix: &[u8]) {
+    let prefix = prefix.to_vec();
+    let mut found = false;
+    retired::msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    'tables: for local in [true, false] {
+        let mut index = 0;
         loop {
-            *buffer.add(*length) = b' ';
-            *length += 1;
-            if *length as i64 >= target {
+            let table = if local { Table::local() } else { Table::Global };
+            let Some(command) = table.get(index) else {
                 break;
+            };
+            index += 1;
+            if !command.name.to_bytes().starts_with(&prefix)
+                || crate::message::filtered_cstr(&command.name)
+            {
+                continue;
+            }
+            if !found {
+                retired::reovim_usercmd_native_listing_title();
+            }
+            found = true;
+            if !show(&command, local, prefix.is_empty()) {
+                break 'tables;
             }
         }
     }
+    if !found {
+        retired::reovim_usercmd_native_listing_none();
+    }
 }
-/// # Safety
-/// Prefix, ordered arrays and message storage/services obey the original uc_list contract.
-pub(crate) unsafe fn reovim_uc_list(name: *mut u8, name_length: usize) {
-    unsafe {
-        let buffer = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
-        let mut found = false;
-        retired::msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        let global = &raw mut retired::ucmds;
-        let mut array = super::registry::local_commands();
-        loop {
-            let mut i = 0;
-            while i < (*array).len {
-                let cmd = (*array).data.cast::<Command>().offset(i as isize);
-                let flags = (*cmd).flags;
-                if strncmp(name.cast(), (*cmd).name.cast(), name_length) != 0
-                    || retired::message_filtered((*cmd).name)
-                {
-                    i += 1;
-                    continue;
-                }
-                if !found {
-                    retired::reovim_usercmd_native_listing_title();
-                }
-                found = true;
-                retired::msg_putchar(b'\n' as i32);
-                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
-                    break;
-                }
-                let mut spaces = 4;
-                for (mask, byte) in [
-                    (retired::ATTRIBUTE_MASKS[0], b'!'),
-                    (retired::ATTRIBUTE_MASKS[1], b'"'),
-                ] {
-                    if flags & mask != 0 {
-                        retired::msg_putchar(byte as i32);
-                        spaces -= 1;
-                    }
-                }
-                if array != global {
-                    retired::msg_putchar(b'b' as i32);
-                    spaces -= 1;
-                }
-                if flags & retired::ATTRIBUTE_MASKS[3] != 0 {
-                    retired::msg_putchar(b'|' as i32);
-                    spaces -= 1;
-                }
-                if spaces != 0 {
-                    retired::msg_puts(c"    ".as_ptr().cast::<u8>().add(4 - spaces));
-                }
-                retired::msg_outtrans((*cmd).name, retired::HLF_D, false);
-                let mut length = bytes((*cmd).name).len() + 4;
-                if length < 21 {
-                    retired::msg_puts(c"                 ".as_ptr().cast::<u8>().add(length - 4));
-                    length = 21;
-                }
-                retired::msg_putchar(b' ' as i32);
-                length += 1;
-                let over = length as i64 - 22;
-                length = 0;
-                let extra = retired::ATTRIBUTE_MASKS[4];
-                let single = retired::ATTRIBUTE_MASKS[5];
-                let required = retired::ATTRIBUTE_MASKS[6];
-                let arguments = flags & (extra | single | required);
-                let nargs = if arguments == 0 {
-                    Some(b'0')
-                } else if arguments == extra {
-                    Some(b'*')
-                } else if arguments == extra | single {
-                    Some(b'?')
-                } else if arguments == extra | required {
-                    Some(b'+')
-                } else if arguments == extra | single | required {
-                    Some(b'1')
-                } else {
-                    None
-                };
-                if let Some(byte) = nargs {
-                    *buffer.add(length) = byte;
-                    length += 1;
-                }
-                padding(buffer, &mut length, 5 - over);
-                if flags & (retired::ATTRIBUTE_MASKS[7] | retired::ATTRIBUTE_MASKS[10]) != 0 {
-                    if flags & retired::ATTRIBUTE_MASKS[10] != 0 {
-                        length += write_number(
-                            buffer.add(length),
-                            retired::IOSIZE - length,
-                            (*cmd).default,
-                            true,
-                        );
-                    } else if flags & retired::ATTRIBUTE_MASKS[8] != 0 {
-                        *buffer.add(length) = b'%';
-                        length += 1;
-                    } else if (*cmd).default >= 0 {
-                        length += write_number(
-                            buffer.add(length),
-                            retired::IOSIZE - length,
-                            (*cmd).default,
-                            false,
-                        );
-                    } else {
-                        *buffer.add(length) = b'.';
-                        length += 1;
-                    }
-                }
-                padding(buffer, &mut length, 8 - over);
-                for j in 0..super::attributes::ADDRESS_COUNT {
-                    let candidate = &retired::addr_type_complete.0[j];
-                    if candidate.kind != retired::ATTRIBUTE_CONTEXTS[1]
-                        && candidate.kind == (*cmd).address
-                    {
-                        length += write_text(
-                            buffer.add(length),
-                            retired::IOSIZE - length,
-                            candidate.short_name,
-                        );
-                        break;
-                    }
-                }
-                padding(buffer, &mut length, 13 - over);
-                let completion = reovim_get_command_complete((*cmd).completion);
-                if !completion.is_null() {
-                    length += write_text(buffer.add(length), retired::IOSIZE - length, completion);
-                }
-                padding(buffer, &mut length, 25 - over);
-                *buffer.add(length) = 0;
-                retired::msg_outtrans(buffer, 0, false);
-                let native_reference = (*cmd).native_reference;
-                let lua_reference = (*cmd).lua_reference;
-                if native_reference != 0 {
-                    let label = format!(
-                        "{}\0",
-                        crate::script::ScriptEngine::Native.label(native_reference)
-                    );
-                    retired::msg_puts_hl(label.as_ptr(), retired::HLF_8, false);
-                } else if lua_reference != retired::LUA_NOREF {
-                    let reference = retired::nlua_funcref_str(lua_reference, ptr::null_mut());
-                    retired::msg_puts_hl(reference, retired::HLF_8, false);
-                    crate::foundations::memory_retired::reovim_allocation_host
-                        .free(reference.cast());
-                }
-                if (native_reference != 0 || lua_reference != retired::LUA_NOREF)
-                    && *(*cmd).replacement != 0
-                {
-                    retired::msg_puts(
-                        c"\n                                               "
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                retired::msg_outtrans_special(
-                    (*cmd).replacement,
-                    false,
-                    if name_length == 0 {
-                        *(&raw const crate::startup::globals_retired::Columns).cast::<i32>() - 47
-                    } else {
-                        0
-                    },
-                );
-                if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 0 {
-                    retired::last_set_msg(core::mem::transmute::<
-                        crate::value::abi_types::ScriptContext,
-                        crate::options::OptionContext,
-                    >((*cmd).context));
-                }
-                retired::line_breakcheck();
-                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
-                    break;
-                }
-                i += 1;
-            }
-            if array == global || i < (*array).len {
-                break;
-            }
-            array = global;
-        }
-        if !found {
-            retired::reovim_usercmd_native_listing_none();
-        }
+
+#[cfg(test)]
+mod tests {
+    use super::super::registry::Definition;
+    use super::*;
+    use crate::value::abi_types::ScriptContext;
+
+    fn columns(flags: u32, default: i64, address: i32, completion: i32, over: i64) -> Vec<u8> {
+        let command = Command {
+            name: c"Name".into(),
+            replacement: c"echo".into(),
+            context: ScriptContext {
+                id: 0,
+                sequence: 0,
+                line: 0,
+                channel: 0,
+            },
+            definition: Definition {
+                flags,
+                default,
+                completion,
+                address,
+                completion_argument: None,
+                completion_callback: None,
+                preview: None,
+                callback: None,
+            },
+        };
+        attribute_columns(&command, over)
+    }
+
+    #[test]
+    fn columns_of_the_attributes_are_aligned() {
+        let masks = retired::ATTRIBUTE_MASKS;
+        let lines = retired::ATTRIBUTE_CONTEXTS[1];
+        assert_eq!(columns(0, -1, lines, 0, 0), b"0                        ");
+        assert_eq!(
+            columns(masks[4] | masks[7] | masks[8], -1, lines, 2, 0),
+            b"*    %       file        "
+        );
+        assert_eq!(
+            columns(masks[4] | masks[6] | masks[7], -1, lines, 0, 0),
+            b"+    .                   "
+        );
+        assert_eq!(
+            columns(masks[7] | masks[10], 42, lines, 0, 0),
+            b"0    42c                 "
+        );
+        // A long name takes the room; one space stays between two columns.
+        assert_eq!(columns(masks[7], 12, lines, 3, 30), b"0 12  dir ");
     }
 }

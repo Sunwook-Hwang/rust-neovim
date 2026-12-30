@@ -1,277 +1,179 @@
 //! Ex file read/recovery/edit and shada controllers borrow current Native storage.
-use super::{
-    operations::{OperationHost, cursor},
-    ranges::{Exarg, RangeHost, lines, read},
+use super::ranges::{Exarg, lines, live_buffer};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
 };
-use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct FileHost(pub u8);
-impl FileHost {
-    #[inline(always)]
-    pub(crate) fn range(&self) -> *const RangeHost {
-        &raw const super::ex_docmd_retired::reovim_ex_range_host
-    }
-    #[inline(always)]
-    pub(crate) fn operations(&self) -> *const OperationHost {
-        &raw const super::ex_docmd_retired::reovim_ex_operation_host
-    }
-    #[inline(always)]
-    pub(crate) fn offsets(&self) -> *const usize {
-        super::ex_docmd_retired::reovim_ex_file_offsets.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn ids(&self) -> *const i32 {
-        super::ex_docmd_retired::reovim_ex_file_ids.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn shada(&self) -> *mut *mut u8 {
-        (&raw mut crate::startup::globals_retired::p_shada).cast::<*mut u8>()
-    }
-    #[inline(always)]
-    pub(crate) fn recovery(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn autowrite(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::p_awa).cast::<i32>()
-    }
-    #[inline(always)]
-    pub(crate) fn exmode(&self) -> *const bool {
-        (&raw const crate::startup::globals_retired::exmode_active).cast::<bool>()
-    }
-    #[inline(always)]
-    pub(crate) fn cpoptions(&self) -> *const *mut u8 {
-        (&raw const crate::startup::globals_retired::p_cpo).cast::<*mut u8>()
-    }
-    #[inline(always)]
-    pub(crate) fn alternate_read(&self) -> u8 {
-        97
-    }
-    #[inline(always)]
-    pub(crate) fn pressed_return(&self) -> *mut bool {
-        &raw mut super::ex_docmd_retired::ex_pressedreturn
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn recover(&self, checkext: bool) {
-        unsafe { crate::storage::memline::native::ml_recover(checkext) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn check_name(&self) -> i32 {
-        unsafe { crate::command::ex_cmds_retired::retired_check_fname() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn line(&self, lnum: i32) -> *mut u8 {
-        unsafe { crate::storage::memline::native::ml_get(lnum) }
+use reovim_base::option_text::OptionText;
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{buf, win};
+#[inline(always)]
+fn ids() -> *const i32 {
+    super::ex_docmd_retired::reovim_ex_file_ids.as_ptr()
+}
+const ALTERNATE_READ: u8 = 97;
+use super::ranges::cur_buffer as buffer;
+use crate::command::ex_cmds_retired::retired_check_fname as check_name;
+use crate::storage::memline::native::ml_recover as recover;
+fn id(i: usize) -> i32 {
+    super::ex_docmd_retired::reovim_ex_file_ids[i]
+}
+pub(crate) fn reovim_ex_shada(e: &mut ExCommand<'_>) {
+    let read = e.cmdidx == id(0) || e.cmdidx == id(1);
+    let _default_shada = (reovim_base::option_values::SHADA.first_byte() == 0)
+        .then(|| reovim_base::option_values::SHADA.override_with(OptionText::copy_of(b"'100")));
+    let (path, force) = (Some(e.arg_cstr()), e.forceit != 0);
+    if read {
+        crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_everything(path, force, false);
+    } else {
+        super::ex_docmd_retired::shada_write_file(path, force);
     }
 }
-unsafe fn field<T: Copy>(p: *mut c_void, i: usize, h: &FileHost) -> T {
-    unsafe { *p.cast::<u8>().add(*h.offsets().add(i)).cast::<T>() }
-}
-unsafe fn buffer(h: &FileHost) -> *mut c_void {
-    unsafe { *(*h.range()).buffer() }
-}
-unsafe fn id(h: &FileHost, i: usize) -> i32 {
-    unsafe { *h.ids().add(i) }
-}
-unsafe fn contains(mut p: *const u8, b: u8) -> bool {
-    unsafe {
-        while *p != 0 {
-            if *p == b {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
+pub(crate) fn reovim_ex_recover(e: &mut ExCommand<'_>) {
+    reovim_base::editor_globals::set_recoverymode(true);
+    let flags = i32::from(reovim_base::option_values::AUTOWRITEALL.get())
+        | 2
+        | if e.forceit != 0 { 4 } else { 0 }
+        | 16;
+    let ready = !super::ex_docmd_retired::check_changed(super::ranges::live_buffer(), flags)
+        && (e.arg().is_empty()
+            || crate::value::window::frame::direct::setfname(
+                crate::value::window::host::curbuf_live_mut(),
+                Some(e.arg_cstr()),
+                None,
+                true,
+            ) == 1);
+    if ready {
+        recover(true);
     }
+    reovim_base::editor_globals::set_recoverymode(false);
 }
-/// # Safety
-/// Shada option is restored after Native read/write callbacks using original snapshot semantics.
-pub unsafe extern "C-unwind" fn reovim_ex_shada(e: *mut Exarg, host: *const FileHost) {
-    unsafe {
-        let h = &*host;
-        let saved = *h.shada();
-        if **h.shada() == 0 {
-            *h.shada() = c"'100".as_ptr().cast_mut().cast();
-        }
-        if (*e).cmdidx == id(h, 0) || (*e).cmdidx == id(h, 1) {
-            crate::upcalls_l8_l9::reovim_upcall_l8_shada_read_everything(
-                (*e).arg,
-                (*e).forceit != 0,
-                false,
-            );
-        } else {
-            super::ex_docmd_retired::shada_write_file((*e).arg, (*e).forceit != 0);
-        }
-        *h.shada() = saved;
+pub(crate) fn reovim_ex_read(e: &mut ExCommand<'_>) {
+    let empty = live_buffer().has_no_lines();
+    if e.usefilter != 0 {
+        super::ex_docmd_retired::do_bang(1, e, false, false, true);
+        return;
     }
-}
-/// # Safety
-/// Recovery/current buffer globals are reread across change/name/recovery callbacks.
-pub unsafe extern "C-unwind" fn reovim_ex_recover(e: *mut Exarg, host: *const FileHost) {
-    unsafe {
-        let h = &*host;
-        *h.recovery() = true;
-        let flags = if *h.autowrite() != 0 { 1 } else { 0 }
-            | 2
-            | if (*e).forceit != 0 { 4 } else { 0 }
-            | 16;
-        if !super::ex_docmd_retired::check_changed(buffer(h), flags)
-            && (*(*e).arg == 0
-                || crate::value::window::frame::direct::setfname(
-                    buffer(h),
-                    (*e).arg,
-                    ptr::null_mut(),
-                    true,
-                ) == 1)
-        {
-            h.recover(true);
-        }
-        *h.recovery() = false;
+    // SAFETY: The range check kept `line2` inside the buffer.
+    if super::ex_docmd_retired::u_save(e.line2, e.line2 + 1) == 0 {
+        return;
     }
-}
-/// # Safety
-/// File/undo/line services retain Native reentry and returned buffer lifetime contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_read(e: *mut Exarg, host: *const FileHost) {
-    unsafe {
-        let h = &*host;
-        let empty = field::<i32>(buffer(h), 0, h) & id(h, 6) != 0;
-        if (*e).usefilter != 0 {
-            super::ex_docmd_retired::do_bang(1, e, false, false, true);
+    let result = if e.arg().is_empty() {
+        if check_name() == 0 {
             return;
         }
-        if super::ex_docmd_retired::u_save((*e).line2, (*e).line2 + 1) == 0 {
-            return;
+        let current = live_buffer();
+        let (full, short) = (
+            current.shared_text(buf::FULL_NAME),
+            current.shared_text(buf::FNAME),
+        );
+        crate::fileio::read::readfile(
+            full.as_deref(),
+            short.as_deref(),
+            crate::value::abi_types::LinesToRead::all(e.line2),
+            Some(e),
+            0,
+            false,
+        )
+    } else {
+        if reovim_base::option_values::CPOPTIONS.has_flag(ALTERNATE_READ) {
+            super::ex_docmd_retired::setaltfname(Some(e.arg_cstr()), Some(e.arg_cstr()), 1);
         }
-        let result = if *(*e).arg == 0 {
-            if h.check_name() == 0 {
-                return;
-            }
-            crate::fileio::read::readfile(
-                field(buffer(h), 1, h),
-                field(buffer(h), 2, h),
-                (*e).line2,
-                0,
-                i32::MAX,
-                e,
-                0,
-                false,
-            )
-        } else {
-            if contains(*h.cpoptions(), h.alternate_read()) {
-                super::ex_docmd_retired::setaltfname((*e).arg, (*e).arg, 1);
-            }
-            crate::fileio::read::readfile(
-                (*e).arg,
-                ptr::null_mut(),
-                (*e).line2,
-                0,
-                i32::MAX,
-                e,
-                0,
-                false,
-            )
-        };
-        if result != 1 {
-            if !crate::ex_eval::aborting() {
-                crate::message::semsg_fmt(
-                    c"E484: Can't open file %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str((*e).arg)],
-                );
-            }
-        } else {
-            if empty && *h.exmode() {
-                let line = if (*e).line2 == 0 {
-                    lines(&*h.range())
-                } else {
-                    1
-                };
-                if *h.line(line) == 0 && super::ex_docmd_retired::u_savedel(line, 1) == 1 {
-                    super::ex_docmd_retired::ml_delete(line);
-                    let p = cursor(&*h.operations());
-                    if (*p).line > 1 && (*p).line >= line {
-                        (*p).line -= 1;
-                    }
-                    super::ex_docmd_retired::deleted_lines_mark(line, 1);
-                }
-            }
-            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_curbuf_later(id(h, 7));
+        crate::fileio::read::readfile(
+            Some(e.arg_cstr()),
+            None,
+            crate::value::abi_types::LinesToRead::all(e.line2),
+            Some(e),
+            0,
+            false,
+        )
+    };
+    if result != 1 {
+        if !crate::ex_eval::aborting() {
+            super::services::emsg_with_arg(b"E484: Can't open file ", e.arg(), b"");
         }
+        return;
+    }
+    if empty && reovim_base::editor_globals::exmode_active() {
+        delete_former_empty_line(if e.line2 == 0 { lines() } else { 1 });
+    }
+    crate::upcalls_ui::reovim_upcall_l6s_redraw_curbuf_later(id(7));
+}
+/// Drops the one line an empty buffer had before `:read` in Ex mode, if it is still empty.
+fn delete_former_empty_line(lnum: i32) {
+    let is_empty = crate::storage::memline::with_buf_line(live_buffer(), lnum, |bytes| {
+        bytes.first().copied().unwrap_or(0) == 0
+    });
+    if is_empty && super::ex_docmd_retired::u_savedel(lnum, 1) == 1 {
+        super::ex_docmd_retired::ml_delete(lnum);
+        let mut win = crate::value::window::host::curwin_live_mut().expect("curwin is non-null");
+        let mut pos = win.read(win::CURSOR);
+        if pos.line > 1 && pos.line >= lnum {
+            pos.line -= 1;
+            win.write(win::CURSOR, pos);
+        }
+        super::ex_docmd_retired::deleted_lines_mark(lnum, 1);
     }
 }
-/// # Safety
-/// Native filename/file-id storage is borrowed without ownership transfer.
-pub unsafe extern "C" fn reovim_ex_other_file(
-    number: i32,
-    name: *mut u8,
-    host: *const FileHost,
-) -> bool {
-    unsafe {
-        let h = &*host;
-        if number != 0 {
-            return number != read::<i32>(buffer(h), 3, &*h.range());
-        }
-        if name.is_null() {
-            return true;
-        }
-        if *name == 0 {
-            return false;
-        }
-        let short = field::<*mut u8>(buffer(h), 4, h);
-        if !field::<bool>(buffer(h), 5, h) && !short.is_null() && *short != 0 {
-            return super::ex_docmd_retired::path_fnamecmp(name, short) != 0;
-        }
-        super::ex_docmd_retired::otherfile(name)
+/// Returns whether `name` refers to a file other than the current buffer.
+fn is_other_file(name: Option<&CStr>) -> bool {
+    let Some(name) = name else {
+        return true;
+    };
+    if name.to_bytes().is_empty() {
+        return false;
     }
-}
-/// # Safety
-/// Exarg and current buffer are reacquired after lock/prompt checks before editing.
-pub unsafe extern "C-unwind" fn reovim_ex_edit(e: *mut Exarg, host: *const FileHost) {
-    unsafe {
-        let h = &*host;
-        let filename = if (*e).cmdidx == id(h, 2) {
-            ptr::null_mut()
-        } else {
-            (*e).arg
-        };
-        if (*e).cmdidx != id(h, 3)
-            && (*e).cmdidx != id(h, 4)
-            && reovim_ex_other_file(0, filename, host)
-            && !super::ex_docmd_retired::check_can_set_curbuf_forceit((*e).forceit)
-        {
-            return;
-        }
-        if super::ex_docmd_retired::bt_prompt(buffer(h))
-            && (*e).cmdidx == id(h, 5)
-            && *(*e).arg == 0
-        {
-            crate::message::emsg(c"cannot :edit a prompt buffer".as_ptr().cast());
-            return;
-        }
-        super::ex_docmd_retired::do_exedit(e, ptr::null_mut());
+    let buf_ref = live_buffer();
+    if !buf_ref.read(buf::FILE_ID_VALID)
+        && let Some(short) = buf_ref
+            .read_cstr(buf::SFNAME)
+            .filter(|short| !short.is_empty())
+    {
+        return !crate::paths::native::same_name(name, &short);
     }
+    crate::value::window::otherfile_buf(
+        crate::value::window::host::curbuf_live(),
+        Some(name),
+        None,
+        false,
+    )
 }
-/// # Safety
-/// Swap storage is borrowed only for the message callback.
-pub unsafe extern "C-unwind" fn reovim_ex_swapname(_e: *mut Exarg, host: *const FileHost) {
-    unsafe {
-        let h = &*host;
-        let m = read::<*mut c_void>(buffer(h), 2, &*h.range());
-        if m.is_null() || field::<*mut u8>(m, 3, h).is_null() {
+pub(crate) fn reovim_ex_edit(e: &mut ExCommand<'_>) {
+    let filename = (e.cmdidx != id(2) && e.has_argument()).then(|| e.arg_cstr());
+    if e.cmdidx != id(3)
+        && e.cmdidx != id(4)
+        && is_other_file(filename)
+        && !super::ex_docmd_retired::check_can_set_curbuf_forceit(e.forceit)
+    {
+        return;
+    }
+    if e.cmdidx == id(5)
+        && e.arg().is_empty()
+        && live_buffer().has_type(reovim_base::typed_refs::BufferTypeKind::Prompt)
+    {
+        crate::message::emsg_cstr(c"cannot :edit a prompt buffer");
+        return;
+    }
+    super::editing::edit_command(e, ptr::null_mut());
+}
+pub(crate) fn reovim_ex_swapname(_e: &mut ExCommand<'_>) {
+    // A copy: the message may run editor code, which may close the memfile.
+    let name = crate::storage::memline::with_buffer_file(live_buffer(), |file| {
+        file.name().map(CStr::to_owned)
+    })
+    .flatten();
+    match name {
+        Some(name) => {
+            crate::message::msg_cstr(&name, 0);
+        }
+        None => {
             crate::message::smsg_bytes(0, b"No swap file");
-        } else {
-            crate::command::ex_docmd_retired::msg(field(m, 3, h), 0);
         }
     }
 }
-/// # Safety
-/// Host exposes the Native pressed-return flag.
-pub unsafe extern "C" fn reovim_get_pressedreturn(host: *const FileHost) -> bool {
-    unsafe { *(*host).pressed_return() }
+pub extern "C" fn reovim_get_pressedreturn() -> bool {
+    super::ex_docmd_retired::ex_pressedreturn()
 }
-/// # Safety
-/// Host exposes the writable Native pressed-return flag.
-pub unsafe extern "C" fn reovim_set_pressedreturn(value: bool, host: *const FileHost) {
-    unsafe {
-        *(*host).pressed_return() = value;
-    }
+pub extern "C" fn reovim_set_pressedreturn(value: bool) {
+    super::ex_docmd_retired::set_ex_pressedreturn(value);
 }

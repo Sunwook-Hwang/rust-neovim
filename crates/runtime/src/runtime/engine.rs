@@ -1,491 +1,395 @@
 //! Source files, buffer ranges and strings under a nestable script context.
 use super::{
-    ScriptContext, exestack, reovim_estack_pop, reovim_estack_push, script_items,
-    search::native_paths,
+    ScriptContext,
+    reader::{Input, RunningScript},
+    retired,
+};
+use crate::value::{
+    abi_types::Exarg,
+    execution_stack::{self, Kind, Name},
+    script_table,
 };
 use crate::{
-    allocation::{xfree, xstrdup},
-    environment::expand::expand_env_save,
-    filesystem::reovim_os_isdir,
-    garray::{GArray, ga_clear_strings},
-    options::{field, load, vimrc_found},
-    text::case_compare::strcasecmp,
-    upcalls::{nlua_exec_file, nlua_exec_ga},
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_cmd_source_getter, reovim_upcall_l4e_do_cmdline as do_cmdline,
-    },
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_x_restore_funccal as restore_funccal,
-        reovim_upcall_l4e_x_save_funccal as save_funccal,
-    },
-    value::{
-        expr_types::SavedCall,
-        mbyte::{Conversion, convert_setup, string_convert},
-    },
+    environment::expand::expand_env_owned,
+    filesystem::os_isdir,
+    upcalls::{reovim_lua_exec_file, reovim_lua_exec_lines},
 };
-use core::{
-    ffi::{CStr, c_void},
-    mem::{MaybeUninit, offset_of},
-    ptr,
-};
+use core::{ffi::CStr, ptr};
+use reovim_base::line_source::{LineSource, SourceLine};
+use reovim_command::command::commandline::run_lines;
+use std::rc::Rc;
 
-#[repr(C)]
-struct Cookie {
-    file: *mut c_void,
-    next: *mut u8,
-    line: i32,
-    finished: bool,
-    from_memory: bool,
-    buffer_line: i32,
-    lines: GArray,
-    #[cfg(windows)]
-    fileformat: i32,
-    #[cfg(windows)]
-    format_error: bool,
-    breakpoint: i32,
-    filename: *mut u8,
-    tick: i32,
-    level: i32,
-    conversion: Conversion,
+fn autocmd(event: i32, name: &CStr) -> bool {
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::current(event)
+            .named(Some(name))
+            .file(Some(name)),
+    )
 }
-
-#[repr(C)]
-pub(super) struct Layout {
-    pub(super) cookie_size: usize,
-    pub(super) conv_offset: usize,
-    pub(super) ft: usize,
-    pub(super) fname: usize,
-    pub(super) lua: usize,
-    pub(super) prof: usize,
-    pub(super) force: usize,
-    pub(super) count: usize,
-    pub(super) total: usize,
-    pub(super) own: usize,
-    pub(super) start: usize,
-    pub(super) children: usize,
-    pub(super) source_cmd: i32,
-    pub(super) source_pre: i32,
-    pub(super) source_post: i32,
-    pub(super) sequence: *mut i32,
-    pub(super) range_is_lua: unsafe extern "C-unwind" fn(*const c_void) -> bool,
-    pub(super) message: unsafe extern "C-unwind" fn(i32, *const u8),
-    pub(super) time_message: unsafe extern "C-unwind" fn(*const u8, *mut u64),
-    pub(super) check_stack: unsafe extern "C" fn(i32),
-}
-
-use crate::{
-    autocmd::retired::has_autocmd,
-    message::retired::msg::{verbose_enter, verbose_leave},
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_x_dbg_find_breakpoint as dbg_find_breakpoint,
-        reovim_upcall_l4e_x_has_profiling as has_profiling,
-    },
-};
-
-unsafe fn duplicate(name: *const u8) -> *mut u8 {
-    unsafe { xstrdup(name) }
-}
-unsafe fn free(name: *mut u8) {
-    unsafe { xfree(name.cast()) }
-}
-unsafe fn autocmd(event: i32, name: *mut u8) -> bool {
-    unsafe {
-        crate::autocmd::apply_autocmds(
-            event,
-            name,
-            name,
-            false,
-            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-        )
-    }
-}
-unsafe fn verbose(kind: i32, name: *const u8) {
-    unsafe {
-        if *(&raw mut crate::startup::globals_retired::p_verbose).cast::<i64>() > 1 {
-            verbose_enter();
-            (super::retired::engine_host().message)(kind, name);
-            verbose_leave();
-        }
-    }
-}
-unsafe fn script(id: i32) -> *mut c_void {
-    unsafe {
-        *script_items
-            .data
-            .cast::<*mut c_void>()
-            .add((id - 1) as usize)
-    }
-}
-unsafe fn script_name(item: *mut c_void) -> *mut u8 {
-    unsafe { load(item, super::retired::stack_fields().script_name) }
-}
-
-unsafe fn start_profile(item: *mut c_void) {
-    unsafe {
-        let h = super::retired::engine_host();
-        let mut force = false;
-        if !load::<bool>(item, h.prof) && has_profiling(true, script_name(item), &mut force) {
-            crate::upcalls_features::reovim_upcall_feat_prof_init(item);
-            field::<bool>(item, h.force).write(force);
-        }
-        if load::<bool>(item, h.prof) {
-            *field::<i32>(item, h.count) += 1;
-            field::<u64>(item, h.start)
-                .write(crate::upcalls_features::reovim_upcall_feat_prof_start());
-            field::<u64>(item, h.children).write(0);
-        }
-    }
-}
-unsafe fn finish_profile(item: *mut c_void, wait: u64) {
-    unsafe {
-        let h = super::retired::engine_host();
-        if load::<bool>(item, h.prof) {
-            let elapsed = crate::upcalls_features::reovim_upcall_feat_prof_sub_wait(
-                wait,
-                crate::upcalls_features::reovim_upcall_feat_prof_end(load(item, h.start)),
-            );
-            field::<u64>(item, h.start).write(elapsed);
-            field::<u64>(item, h.total).write(
-                crate::upcalls_features::reovim_upcall_feat_prof_add(load(item, h.total), elapsed),
-            );
-            field::<u64>(item, h.own).write(crate::upcalls_features::reovim_upcall_feat_prof_self(
-                load(item, h.own),
-                elapsed,
-                load(item, h.children),
-            ));
-        }
+fn verbose(kind: i32, name: Option<&CStr>) {
+    if retired::verbose_level() > 1 {
+        crate::message::reovim_verbose_enter();
+        retired::source_message(kind, name);
+        crate::message::reovim_verbose_leave();
     }
 }
 
-unsafe fn buffer_is_lua() -> bool {
-    unsafe {
-        let h = super::retired::engine_host();
-        let ft = load::<*const u8>(
-            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-            h.ft,
+fn start_profile(sid: i32) {
+    let Some(script) = script_table::find(sid) else {
+        return;
+    };
+    let mut force = false;
+    let starts = !script.profile.borrow().profiling
+        && reovim_expr::value::expression::evaluator::debugger::reovim_debug_has_profiling(
+            true,
+            script.name.as_deref().unwrap_or_default(),
+            Some(&mut force),
         );
-        let name = load::<*const u8>(
-            *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-            h.fname,
+    let mut profile = script.profile.borrow_mut();
+    if starts {
+        profile.begin();
+        profile.force = force;
+    }
+    if profile.profiling {
+        profile.count += 1;
+        profile.start = crate::upcalls_features::reovim_upcall_feat_prof_start();
+        profile.children = 0;
+    }
+}
+fn finish_profile(sid: i32, wait: u64) {
+    use crate::upcalls_features as feat;
+    let Some(script) = script_table::find(sid) else {
+        return;
+    };
+    let mut item = script.profile.borrow_mut();
+    if item.profiling {
+        item.start = feat::reovim_upcall_feat_prof_sub_wait(
+            wait,
+            feat::reovim_upcall_feat_prof_end(item.start),
         );
-        (!ft.is_null() && CStr::from_ptr(ft.cast()) == c"lua")
-            || (!name.is_null() && native_paths().path_with_extension(name, c"lua".as_ptr().cast()))
+        item.total = feat::reovim_upcall_feat_prof_add(item.total, item.start);
+        item.own = feat::reovim_upcall_feat_prof_self(item.own, item.start, item.children);
     }
 }
 
-unsafe fn source_vim(cookie: *mut Cookie) -> *mut u8 {
-    unsafe {
-        let raw = cookie.cast();
-        let mut line = super::reader::reovim_getsourceline(0, raw, 0, true);
-        if !line.is_null()
-            && CStr::from_ptr(line.cast())
-                .to_bytes()
-                .starts_with(&[0xef, 0xbb, 0xbf])
-        {
-            let conversion = &raw mut (*cookie).conversion;
-            convert_setup(
-                conversion,
-                c"utf-8".as_ptr().cast_mut().cast(),
-                *(&raw mut crate::startup::globals_retired::p_enc).cast::<*mut u8>(),
-            );
-            let text = line.add(3);
-            let converted = string_convert(conversion.cast_const(), text, ptr::null_mut());
-            let replacement = if converted.is_null() {
-                duplicate(text)
-            } else {
-                converted
-            };
-            free(line);
-            line = replacement;
-        }
-        // Nested Ex getters recognize scripts by the native callback's address.
-        do_cmdline(line, Some(source_getter_fn()), raw, 0x01 | 0x02 | 0x04);
-        line
+fn has_lua_extension_bytes(path: &[u8], ignore_case: bool) -> bool {
+    let Some(dot) = path.iter().rposition(|&c| c == b'.') else {
+        return false;
+    };
+    let ext = &path[dot + 1..];
+    if ignore_case {
+        ext.eq_ignore_ascii_case(b"lua")
+    } else {
+        ext == b"lua"
     }
 }
 
-unsafe fn alternate_rc(name: *mut u8) -> bool {
-    unsafe {
-        let tail = native_paths().tail(name);
-        if matches!(*tail, b'.' | b'_')
-            && (strcasecmp(tail.add(1), c"nvimrc".as_ptr().cast()) == 0
-                || strcasecmp(tail.add(1), c"exrc".as_ptr().cast()) == 0)
-        {
-            *tail = if *tail == b'.' { b'_' } else { b'.' };
-            return true;
-        }
-        false
+fn buffer_is_lua() -> bool {
+    let Some(curbuf) = crate::value::window::host::curbuf_live() else {
+        return false;
+    };
+    let ic = reovim_base::option_values::FILEIGNORECASE.get();
+    curbuf.read_cstr_bytes(reovim_base::typed_refs::buf::FILETYPE) == b"lua"
+        || curbuf
+            .read_cstr(reovim_base::typed_refs::buf::FNAME)
+            .is_some_and(|name| has_lua_extension_bytes(name.to_bytes(), ic))
+}
+
+/// Runs the script, and returns its first line: that one stays until the script has ended.
+fn source_vim(source: &RunningScript) -> Option<SourceLine> {
+    let mut line = source.next_line(0, 0, true);
+    let without_mark = line
+        .as_deref()
+        .and_then(|line| line.to_bytes().strip_prefix(&[0xef, 0xbb, 0xbf]))
+        .map(SourceLine::copy_of);
+    if let Some(text) = without_mark {
+        source.set_script_encoding(c"utf-8");
+        line = Some(source.converted(text));
+    }
+    run_lines(line.as_deref(), Some(source), 0x01 | 0x02 | 0x04);
+    line
+}
+
+fn alternate_rc_tail(tail: &mut [u8]) -> bool {
+    let Some((&first, rest)) = tail.split_first() else {
+        return false;
+    };
+    if matches!(first, b'.' | b'_')
+        && (rest.eq_ignore_ascii_case(b"nvimrc") || rest.eq_ignore_ascii_case(b"exrc"))
+    {
+        tail[0] = if first == b'.' { b'_' } else { b'.' };
+        return true;
+    }
+    false
+}
+
+fn name_cstr(name: &[u8]) -> &CStr {
+    CStr::from_bytes_until_nul(name).unwrap_or(c"")
+}
+
+fn alternate_rc(name: &mut [u8]) -> bool {
+    let len = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+    let tail = reovim_base::paths::tail_start_offset(
+        &name[..len],
+        reovim_base::paths::HOST_PATH_FLAGS,
+        |b| b.is_ascii_alphabetic(),
+    );
+    alternate_rc_tail(&mut name[tail..len])
+}
+
+/// Puts the full name of the user's configuration file in $MYVIMRC, unless that has a value.
+fn name_vimrc(name: &CStr) {
+    const VARIABLE: &CStr = c"MYVIMRC";
+    if crate::environment::vim_getenv(VARIABLE).is_none() {
+        let full = crate::paths::native::full_name_text(name, false);
+        crate::environment::access::os_setenv(VARIABLE, &full, true);
     }
 }
 
-pub(crate) unsafe extern "C-unwind" fn reovim_do_source_ext(
-    fname: *mut u8,
+pub(crate) fn reovim_do_source_ext(
+    fname: Option<&CStr>,
     check_other: bool,
     is_vimrc: i32,
-    ret_sid: *mut i32,
-    eap: *const c_void,
+    ret_sid: Option<&mut i32>,
+    eap: Option<&Exarg>,
     ex_lua: bool,
-    text: *const u8,
+    text: Option<&CStr>,
 ) -> i32 {
-    unsafe {
-        let h = super::retired::engine_host();
-        assert_eq!(size_of::<Cookie>(), h.cookie_size);
-        assert_eq!(offset_of!(Cookie, conversion), h.conv_offset);
-        let mut cookie: Cookie = core::mem::zeroed();
-        let saved_break_level =
-            *(&raw mut crate::startup::globals_retired::debug_break_level).cast::<i32>();
-        let mut name = if fname.is_null() {
-            debug_assert!(text.is_null());
-            super::commands::reovim_do_source_buffer_init(
-                ptr::from_mut(&mut cookie).cast(),
-                eap.cast(),
-                ex_lua,
-            )
-        } else if !text.is_null() {
-            super::lines::reovim_do_source_str_init(ptr::from_mut(&mut cookie).cast(), text);
-            duplicate(fname)
+    let saved_break_level = reovim_base::editor_globals::debug_break_level();
+    let mut input = None;
+    let mut name = if let Some(fname) = fname {
+        if let Some(text) = text {
+            input = Some(Input::Lines(super::lines::text_lines(text).into_iter()));
+            fname.to_bytes_with_nul().to_vec()
         } else {
-            let expanded = expand_env_save(fname);
-            if expanded.is_null() {
+            let expanded = std::ffi::CString::new(expand_env_owned(fname)).unwrap_or_default();
+            let resolved = crate::paths::native::fix_name_text(&expanded);
+            if os_isdir(&resolved) {
+                retired::source_message(0, Some(fname));
                 return 0;
             }
-            let name = native_paths().fix_name(expanded);
-            free(expanded);
-            if !name.is_null() && reovim_os_isdir(name) {
-                (h.message)(0, fname);
-                free(name);
-                return 0;
-            }
-            name
-        };
-        if name.is_null() {
+            resolved.into_bytes_with_nul()
+        }
+    } else {
+        debug_assert!(text.is_none());
+        let Some((name, lines)) = super::commands::reovim_do_source_buffer_init(eap, ex_lua) else {
             return 0;
-        }
-        let mut sid = if text.is_null() {
-            super::scripts::reovim_find_script_by_name(name)
-        } else {
-            -10
         };
-        if sid > 0 && !ret_sid.is_null() {
-            *ret_sid = sid;
-            free(name);
-            return 1;
-        }
-        if text.is_null() {
-            if has_autocmd(h.source_cmd, name, ptr::null_mut()) && autocmd(h.source_cmd, name) {
-                let ok = !crate::upcalls_features::reovim_upcall_feat_ex_aborting();
-                if ok {
-                    autocmd(h.source_post, name);
-                }
-                free(name);
-                return i32::from(ok);
-            }
-            autocmd(h.source_pre, name);
-        }
-        if !cookie.from_memory {
-            cookie.file = super::commands::reovim_open_script(name);
-        }
-        if cookie.file.is_null() && check_other && alternate_rc(name) {
-            cookie.file = super::commands::reovim_open_script(name);
-        }
-        if cookie.file.is_null() && !cookie.from_memory {
-            verbose(1, fname);
-            free(name);
-            return 0;
-        }
-        verbose(2, fname);
-        if is_vimrc == 1 {
-            vimrc_found(name, c"MYVIMRC".as_ptr().cast_mut().cast());
-        }
-        #[cfg(windows)]
-        {
-            let p_ffs = *(&raw mut crate::startup::globals_retired::p_ffs).cast::<*const u8>();
-            cookie.fileformat = if *p_ffs == 0 { 1 } else { -1 };
-        }
-        cookie.breakpoint = dbg_find_breakpoint(true, name, 0);
-        cookie.filename = name;
-        cookie.tick = *(&raw mut crate::startup::globals_retired::debug_tick).cast::<i32>();
-        cookie.level = *(&raw mut crate::startup::globals_retired::ex_nesting_level).cast::<i32>();
-
-        let timed =
-            !(*(&raw mut crate::startup::globals_retired::time_fd).cast::<*mut c_void>()).is_null();
-        let (mut relative, mut start, mut wait) = (0, 0, 0);
-        if timed {
-            crate::upcalls_features::reovim_upcall_feat_prof_time_push(&mut relative, &mut start);
-        }
-        let profiling =
-            *(&raw mut crate::startup::globals_retired::do_profiling).cast::<i32>() == 1;
-        if profiling {
-            crate::upcalls_features::reovim_upcall_feat_prof_child_enter(&mut wait);
-        }
-        let mut call = MaybeUninit::<SavedCall>::uninit();
-        save_funccal(call.as_mut_ptr());
-        let saved_context =
-            *(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>();
-        *h.sequence += 1;
-        (*(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>())
-            .sequence = *h.sequence;
-        let mut item = ptr::null_mut();
-        if sid > 0 {
-            item = script(sid);
-        } else if text.is_null() {
-            item = super::scripts::reovim_new_script_item(name, &mut sid);
-            field::<bool>(item, h.lua)
-                .write(native_paths().path_with_extension(name, c"lua".as_ptr().cast()));
-            // The script now owns the original name. SourcePost needs a private copy.
-            name = duplicate(script_name(item));
-            if !ret_sid.is_null() {
-                *ret_sid = sid;
-            }
-        }
-        if text.is_null()
-            || !super::scripts::reovim_script_is_lua(
-                (*(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>())
-                    .id,
-            )
-        {
-            (*(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>())
-                .id = sid;
-            (*(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>())
-                .line = 0;
-        }
-        reovim_estack_push(
-            1,
-            if item.is_null() {
-                name
-            } else {
-                script_name(item)
-            },
-            0,
-        );
-        struct SourceCleanup {
-            timed: bool,
-            relative: u64,
-            profiling: bool,
-            wait: *mut u64,
-            saved_context: ScriptContext,
-            cookie: *mut Cookie,
-            name: *mut u8,
-            armed: bool,
-        }
-        impl Drop for SourceCleanup {
-            fn drop(&mut self) {
-                if !self.armed {
-                    return;
-                }
-                // SAFETY: Unwind-only cleanup popping `exestack`, unlinking the stack-local
-                // `SavedCall` from `funccal_stack` before it leaves scope, and freeing source state.
-                unsafe {
-                    reovim_estack_pop();
-                    if self.timed {
-                        crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
-                    }
-                    *(&raw mut crate::startup::globals_retired::current_sctx)
-                        .cast::<ScriptContext>() = self.saved_context;
-                    restore_funccal();
-                    if self.profiling {
-                        crate::upcalls_features::reovim_upcall_feat_prof_child_exit(self.wait);
-                    }
-                    let cookie = &mut *self.cookie;
-                    if !cookie.file.is_null() {
-                        crate::ffi::libc_ext::fclose(cookie.file);
-                    }
-                    if cookie.from_memory {
-                        ga_clear_strings(&mut cookie.lines);
-                    }
-                    free(cookie.next);
-                    convert_setup(&mut cookie.conversion, ptr::null_mut(), ptr::null_mut());
-                    free(self.name);
-                }
-            }
-        }
-        let mut source_cleanup = SourceCleanup {
-            timed,
-            relative,
-            profiling,
-            wait: &mut wait,
-            saved_context,
-            cookie: &raw mut cookie,
-            name,
-            armed: true,
-        };
-        let stack_len = exestack.len;
-        if profiling && !item.is_null() {
-            start_profile(item);
-        }
-        let injected = fname.is_null()
-            && !eap.is_null()
-            && !ex_lua
-            && !buffer_is_lua()
-            && (h.range_is_lua)(eap);
-        let mut firstline = ptr::null_mut();
-        if fname.is_null() && (ex_lua || injected || buffer_is_lua()) {
-            nlua_exec_ga(&mut cookie.lines, name);
-        } else if !item.is_null() && load::<bool>(item, h.lua) {
-            nlua_exec_file(name);
-        } else {
-            firstline = source_vim(&raw mut cookie);
-        }
-        source_cleanup.armed = false;
-
-        if profiling && !item.is_null() {
-            // A recursive source may grow the script table.
-            finish_profile(
-                script(
-                    (*(&raw mut crate::startup::globals_retired::current_sctx)
-                        .cast::<ScriptContext>())
-                    .id,
-                ),
-                wait,
-            );
-        }
-        if *(&raw mut crate::startup::globals_retired::got_int).cast::<bool>() {
-            (h.message)(4, ptr::null());
-        }
-        (h.check_stack)(stack_len);
-        reovim_estack_pop();
-        verbose(3, fname);
-        if timed {
-            (h.time_message)(fname, &mut start);
-            crate::upcalls_features::reovim_upcall_feat_prof_time_pop(relative);
-        }
-        let post = !*(&raw mut crate::startup::globals_retired::got_int).cast::<bool>();
-        if saved_break_level
-            > *(&raw mut crate::startup::globals_retired::ex_nesting_level).cast::<i32>()
-            && *(&raw mut crate::startup::globals_retired::debug_break_level).cast::<i32>()
-                == *(&raw mut crate::startup::globals_retired::ex_nesting_level).cast::<i32>()
-        {
-            *(&raw mut crate::startup::globals_retired::debug_break_level).cast::<i32>() += 1;
-        }
-        *(&raw mut crate::startup::globals_retired::current_sctx).cast::<ScriptContext>() =
-            saved_context;
-        restore_funccal();
-        if profiling {
-            crate::upcalls_features::reovim_upcall_feat_prof_child_exit(&mut wait);
-        }
-        if !cookie.file.is_null() {
-            crate::ffi::libc_ext::fclose(cookie.file);
-        }
-        if cookie.from_memory {
-            ga_clear_strings(&mut cookie.lines);
-        }
-        free(cookie.next);
-        free(firstline);
-        convert_setup(&mut cookie.conversion, ptr::null_mut(), ptr::null_mut());
-        if text.is_null() && post {
-            autocmd(h.source_post, name);
-        }
-        free(name);
-        1
+        input = Some(Input::Lines(lines.into_iter()));
+        name
+    };
+    let mut sid = if text.is_none() {
+        script_table::find_by_name(name_cstr(&name))
+    } else {
+        -10
+    };
+    if sid > 0
+        && let Some(out) = ret_sid
+    {
+        *out = sid;
+        return 1;
     }
+    if text.is_none() {
+        let replaced =
+            crate::autocmd::retired::has_autocmd(retired::EVENT_SOURCECMD, name_cstr(&name), None);
+        if replaced && autocmd(retired::EVENT_SOURCECMD, name_cstr(&name)) {
+            let ok = !crate::upcalls_features::reovim_upcall_feat_ex_aborting();
+            if ok {
+                autocmd(retired::EVENT_SOURCEPOST, name_cstr(&name));
+            }
+            return i32::from(ok);
+        }
+        autocmd(retired::EVENT_SOURCEPRE, name_cstr(&name));
+    }
+    if input.is_none() {
+        input = super::commands::reovim_open_script(name_cstr(&name)).map(Input::File);
+    }
+    if input.is_none() && check_other && alternate_rc(&mut name) {
+        input = super::commands::reovim_open_script(name_cstr(&name)).map(Input::File);
+    }
+    let Some(input) = input else {
+        verbose(1, fname);
+        return 0;
+    };
+    verbose(2, fname);
+    if is_vimrc == 1 {
+        name_vimrc(name_cstr(&name));
+    }
+    let timed = retired::time_fd_active();
+    let (mut relative, mut start, mut wait) = (0, 0, 0);
+    if timed {
+        crate::upcalls_features::reovim_upcall_feat_prof_time_push(&mut relative, &mut start);
+    }
+    let profiling = reovim_base::editor_globals::do_profiling() == 1;
+    if profiling {
+        wait = crate::upcalls_features::reovim_upcall_feat_prof_child_enter();
+    }
+    reovim_expr::value::expression::evaluator::userfunc::reovim_user_save_funccal();
+    let saved_context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
+    let mut next_context = saved_context;
+    next_context.sequence = retired::next_current_sid_seq();
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(next_context);
+    if sid <= 0 && text.is_none() {
+        let full = name_cstr(&name);
+        let ignore_case = reovim_base::option_values::FILEIGNORECASE.get();
+        let lua = has_lua_extension_bytes(full.to_bytes(), ignore_case);
+        sid = script_table::add(Some(full), lua);
+        if let Some(out) = ret_sid {
+            *out = sid;
+        }
+    }
+    if text.is_none() || !script_table::is_lua(next_context.id) {
+        next_context.id = sid;
+        next_context.line = 0;
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(next_context);
+    }
+    let script_name = if sid > 0 {
+        script_table::name(sid)
+    } else {
+        Some(Rc::from(name_cstr(&name)))
+    };
+    execution_stack::push(Kind::Script, script_name.map(Name::Shared), 0);
+    struct SourceCleanup {
+        timed: bool,
+        relative: u64,
+        profiling: bool,
+        wait: u64,
+        saved_context: ScriptContext,
+        armed: bool,
+    }
+    impl Drop for SourceCleanup {
+        fn drop(&mut self) {
+            if !self.armed {
+                return;
+            }
+            execution_stack::pop();
+            if self.timed {
+                crate::upcalls_features::reovim_upcall_feat_prof_time_pop(self.relative);
+            }
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(self.saved_context);
+            reovim_expr::value::expression::evaluator::userfunc::reovim_user_restore_funccal();
+            if self.profiling {
+                crate::upcalls_features::reovim_upcall_feat_prof_child_exit(self.wait);
+            }
+        }
+    }
+    let mut source_cleanup = SourceCleanup {
+        timed,
+        relative,
+        profiling,
+        wait,
+        saved_context,
+        armed: true,
+    };
+    if profiling && sid > 0 {
+        start_profile(sid);
+    }
+    let injected = fname.is_none()
+        && !ex_lua
+        && !buffer_is_lua()
+        && eap.is_some_and(retired::source_range_is_lua);
+    // The first line outlives the commands, as the rest of the script does.
+    let mut ran = None;
+    match input {
+        Input::Lines(lines) if fname.is_none() && (ex_lua || injected || buffer_is_lua()) => {
+            let lines: Vec<_> = lines.collect();
+            let lines: Vec<_> = lines.iter().map(|line| line.to_bytes()).collect();
+            reovim_lua_exec_lines(&lines.join(&b'\n'), name_cstr(&name));
+        }
+        input if script_table::find(sid).is_some_and(|script| script.lua) => {
+            reovim_lua_exec_file(name_cstr(&name));
+            drop(input);
+        }
+        input => {
+            // A range of a buffer starts at the line before its first one.
+            let first = eap.filter(|_| fname.is_none()).map_or(1, |e| e.line1);
+            let script = RunningScript::new(input, name_cstr(&name), first);
+            let line = source_vim(&script);
+            ran = Some((script, line));
+        }
+    }
+    source_cleanup.armed = false;
+
+    if profiling && sid > 0 {
+        finish_profile(reovim_base::editor_globals::CURRENT_SCRIPT.id(), wait);
+    }
+    if reovim_base::editor_globals::got_int() {
+        retired::source_message(4, None);
+    }
+    execution_stack::pop();
+    verbose(3, fname);
+    if timed {
+        retired::source_time_message(fname, start);
+        crate::upcalls_features::reovim_upcall_feat_prof_time_pop(relative);
+    }
+    let post = !reovim_base::editor_globals::got_int();
+    if saved_break_level > reovim_base::editor_globals::ex_nesting_level()
+        && reovim_base::editor_globals::debug_break_level()
+            == reovim_base::editor_globals::ex_nesting_level()
+    {
+        reovim_base::editor_globals::set_debug_break_level(
+            reovim_base::editor_globals::debug_break_level() + 1,
+        );
+    }
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_context);
+    reovim_expr::value::expression::evaluator::userfunc::reovim_user_restore_funccal();
+    if profiling {
+        crate::upcalls_features::reovim_upcall_feat_prof_child_exit(wait);
+    }
+    // The file is closed before the autocommands run.
+    drop(ran);
+    if text.is_none() && post {
+        autocmd(retired::EVENT_SOURCEPOST, name_cstr(&name));
+    }
+    1
 }
 
-/// `source_getter` as the `Getter` callback it is.
-unsafe fn source_getter_fn() -> crate::upcalls_l4_eval::Getter {
-    // SAFETY: reovim-command hands out the address of its `Getter`-typed source line reader.
-    unsafe {
-        core::mem::transmute::<*const core::ffi::c_void, crate::upcalls_l4_eval::Getter>(
-            reovim_upcall_l4e_cmd_source_getter(),
-        )
+#[cfg(test)]
+mod tests {
+    use super::{alternate_rc, alternate_rc_tail, has_lua_extension_bytes};
+
+    #[test]
+    fn has_lua_extension_bytes_matches_exact_and_case_folded() {
+        assert!(has_lua_extension_bytes(b"init.lua", false));
+        assert!(has_lua_extension_bytes(b"/a/b/foo.bar.lua", false));
+        assert!(!has_lua_extension_bytes(b"init.LUA", false));
+        assert!(has_lua_extension_bytes(b"init.LUA", true));
+        assert!(has_lua_extension_bytes(b"init.LuA", true));
+        assert!(!has_lua_extension_bytes(b"lua", true));
+        assert!(!has_lua_extension_bytes(b"init.lua.bak", true));
+        assert!(!has_lua_extension_bytes(b"", true));
+    }
+
+    #[test]
+    fn alternate_rc_tail_toggles_dot_and_underscore_case_insensitively() {
+        let mut nvimrc = *b".nvimrc";
+        assert!(alternate_rc_tail(&mut nvimrc));
+        assert_eq!(&nvimrc, b"_nvimrc");
+        assert!(alternate_rc_tail(&mut nvimrc));
+        assert_eq!(&nvimrc, b".nvimrc");
+
+        let mut exrc = *b"_ExRc";
+        assert!(alternate_rc_tail(&mut exrc));
+        assert_eq!(&exrc, b".ExRc");
+
+        let mut other = *b".vimrc";
+        assert!(!alternate_rc_tail(&mut other));
+        assert_eq!(&other, b".vimrc");
+
+        let mut empty = [];
+        assert!(!alternate_rc_tail(&mut empty));
+    }
+
+    #[test]
+    fn alternate_rc_flips_leading_dot_and_underscore_in_place() {
+        let mut buf = b"/home/user/.nvimrc\0".to_vec();
+        assert!(alternate_rc(&mut buf));
+        assert_eq!(buf, b"/home/user/_nvimrc\0");
+        assert!(alternate_rc(&mut buf));
+        assert_eq!(buf, b"/home/user/.nvimrc\0");
+
+        let mut other = b"/home/user/init.vim\0".to_vec();
+        assert!(!alternate_rc(&mut other));
+        assert_eq!(other, b"/home/user/init.vim\0");
     }
 }

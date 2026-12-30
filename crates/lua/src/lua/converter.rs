@@ -1,19 +1,21 @@
 #![allow(unused_variables)]
 //! Typed Lua table classification and scalar conversion without C dispatch loops.
-use super::stack::Stack;
-use crate::allocation::{self, AllocationHost, Arena};
-use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString};
-use crate::ffi::luajit::{
-    lua_checkstack, lua_createtable, lua_getmetatable, lua_gettop, lua_newuserdata, lua_next,
-    lua_pushboolean, lua_pushcclosure, lua_pushinteger, lua_pushlstring, lua_pushnil,
-    lua_pushnumber, lua_pushstring, lua_pushvalue, lua_rawequal, lua_rawgeti, lua_rawset,
-    lua_rawseti, lua_setmetatable, lua_settop, lua_toboolean, lua_tolstring, lua_tonumber,
-    lua_touserdata, lua_type,
+use super::stack::{At, LuaStack, Slot};
+use crate::allocation::Arena;
+use crate::api::keyset::{KeyDict, KeySlot, KeyValue};
+use crate::decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString};
+use crate::script::{
+    api_build::{Slots, arena_bytes},
+    api_node::{Node, NodeStack},
+    api_object,
+    api_own::{OwnedObject, set_error},
+    api_value::{ApiObjectKind, ApiValue, ContentMut, content_mut, string_bytes, truncate_at_nul},
 };
-use crate::value::decode::{self, DecodeHost};
-use crate::value::expression::evaluator::userfunc::{self, UserFunctionHost};
-use crate::value::{self, Payload, Value};
+use crate::value::decode;
+use crate::value::expression::evaluator::userfunc;
+use crate::value::{self, TypedPayload, Value};
 use core::{ffi::c_void, ptr};
+use reovim_base::float_cast::{to_i32, to_i64};
 
 pub use crate::ffi::luajit::State;
 #[path = "api_wrappers_retired.rs"]
@@ -29,7 +31,7 @@ pub mod executor;
 #[path = "json.rs"]
 pub(crate) mod json;
 #[path = "secure.rs"]
-pub(crate) mod secure;
+pub mod secure;
 #[path = "spell.rs"]
 mod spell;
 #[path = "stdlib.rs"]
@@ -43,6 +45,8 @@ const BOOLEAN: i32 = 1;
 const NUMBER: i32 = 3;
 const STRING: i32 = 4;
 const TABLE: i32 = 5;
+const FUNCTION: i32 = 6;
+const USERDATA: i32 = 7;
 const FLOAT_OBJECT: i32 = 3;
 const ARRAY_OBJECT: i32 = 5;
 const DICT_OBJECT: i32 = 6;
@@ -74,360 +78,394 @@ pub(crate) const ERROR_EXCEPTION: i32 = 0;
 pub(crate) const ERROR_NONE: i32 = -1;
 pub(crate) const SPECIAL_NULL: i32 = 0;
 
-pub type ConverterHost = u8;
-#[inline]
-pub(super) fn allocator_host() -> *const AllocationHost {
-    &raw const crate::foundations::memory_retired::reovim_allocation_host
+/// Domain error for Safe Rust Lua-to-API scalar and table conversions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ConvError {
+    ExpectedString,
+    ExpectedNumber,
+    NotIntegral,
+    NotBoolean,
+    StackGrowthFailed,
+    ExpectedTable,
+    InvalidTable,
+    UnsupportedType,
+    UnsupportedUserdata,
+    TypeMismatch { expected_kind: i32, is_table: bool },
 }
-#[inline]
-pub(super) fn decode_host() -> *const DecodeHost {
-    &raw const crate::value::decode::json::retired::reovim_decode_host
-}
-#[inline]
-pub(super) fn user_host() -> *const UserFunctionHost {
-    &raw const crate::value::expression::evaluator::userfunc::retired::reovim_user_function_host
-}
-#[inline]
-pub(super) fn evaluator_host() -> *const crate::value::expression::evaluator::EvaluatorHost {
-    &raw const crate::value::expression::evaluator::vars::retired::reovim_evaluator_host
-}
-#[inline]
-unsafe fn pop(state: *mut State, count: i32) {
-    unsafe {
-        lua_settop(state, -count - 1);
+
+impl ConvError {
+    pub(super) const fn as_validation_cstr(self) -> Option<(i32, &'static core::ffi::CStr)> {
+        match self {
+            Self::ExpectedString => Some((ERROR_VALIDATION, c"Expected Lua string")),
+            Self::ExpectedNumber => Some((ERROR_VALIDATION, c"Expected Lua number")),
+            Self::NotIntegral => Some((ERROR_EXCEPTION, c"Number is not integral")),
+            Self::NotBoolean => Some((ERROR_VALIDATION, c"not a boolean")),
+            Self::StackGrowthFailed => Some((ERROR_EXCEPTION, c"Lua failed to grow stack")),
+            Self::ExpectedTable => Some((ERROR_VALIDATION, c"Expected Lua table")),
+            Self::InvalidTable => Some((ERROR_VALIDATION, c"Cannot convert given Lua table")),
+            Self::UnsupportedType => Some((ERROR_VALIDATION, c"Cannot convert given Lua type")),
+            Self::UnsupportedUserdata => Some((ERROR_VALIDATION, c"Cannot convert userdata")),
+            Self::TypeMismatch { .. } => None,
+        }
     }
 }
-unsafe fn traverse(state: *mut State, _host: &ConverterHost) -> TableProps {
-    unsafe {
-        let mut total = 0usize;
-        let mut value_type = 0;
-        let mut has_value = false;
-        let mut other = 0usize;
-        let mut result = TableProps::empty();
-        if lua_checkstack(state, lua_gettop(state) + 3) == 0 {
-            converter_retired::reovim_lua_stack_error(lua_gettop(state) + 2);
-            return result;
+
+/// FFI boundary helper running a Safe Rust `LuaStack` conversion and writing any `ConvError`
+/// into a caller-supplied `*mut ApiError` while returning `fallback`.
+#[inline(always)]
+pub(super) fn run_conv<T>(
+    lua: LuaStack,
+    error: &mut ApiError,
+    fallback: T,
+    f: impl FnOnce(LuaStack) -> Result<T, ConvError>,
+) -> T {
+    match f(lua) {
+        Ok(val) => val,
+        Err(err) => {
+            write_conv_error(error, err);
+            fallback
         }
-        lua_pushnil(state);
-        while lua_next(state, -2) != 0 {
-            match lua_type(state, -2) {
-                STRING => {
-                    let mut length = 0;
-                    let text = lua_tolstring(state, -2, &mut length);
-                    if core::slice::from_raw_parts(text, length).contains(&0) {
-                        result.string_with_nul = true;
-                    }
-                    result.string_keys += 1;
+    }
+}
+
+fn format_lua_type_error(kind_name: &[u8], kind: i32, table: bool) -> Vec<u8> {
+    if table {
+        let mut out =
+            Vec::with_capacity(b"Expected ".len() + kind_name.len() + b"-like Lua table".len());
+        out.extend_from_slice(b"Expected ");
+        out.extend_from_slice(kind_name);
+        out.extend_from_slice(b"-like Lua table");
+        out
+    } else {
+        let name: &[u8] = if kind == 3 { b"number" } else { b"table" };
+        let mut out = Vec::with_capacity(b"Expected Lua ".len() + name.len());
+        out.extend_from_slice(b"Expected Lua ");
+        out.extend_from_slice(name);
+        out
+    }
+}
+
+/// Safe Rust helper writing a `ConvError` into a mutable `ApiError`.
+fn write_conv_error(error: &mut ApiError, err: ConvError) {
+    match err {
+        ConvError::TypeMismatch {
+            expected_kind,
+            is_table,
+        } => {
+            let name = match is_table {
+                true => {
+                    ApiObjectKind::from_raw(expected_kind).map_or(c"", ApiObjectKind::type_name)
                 }
-                NUMBER => {
-                    let number = lua_tonumber(state, -2);
-                    // The rounded SIZE_MAX boundary can equal 2^64. Reject it
-                    // before conversion rather than reproduce C's invalid cast.
-                    if number >= usize::MAX as f64
-                        || number <= 0.0
-                        || (number as usize) as f64 != number
-                    {
-                        other += 1;
-                    } else {
-                        result.max_index = result.max_index.max(number as usize);
-                    }
+                false => c"",
+            };
+            set_error(
+                error,
+                1,
+                &format_lua_type_error(name.to_bytes(), expected_kind, is_table),
+            );
+        }
+        other => {
+            if let Some((code, msg)) = other.as_validation_cstr() {
+                set_error(error, code, msg.to_bytes());
+            }
+        }
+    }
+}
+/// Pure Safe Rust validator for positive integer Lua array keys.
+/// Rejects non-positive, fractional, NaN, and `>= usize::MAX as f64` values.
+pub fn lua_array_index_key(number: f64) -> Option<usize> {
+    if number >= usize::MAX as f64 || number <= 0.0 || (number as usize) as f64 != number {
+        None
+    } else {
+        Some(number as usize)
+    }
+}
+
+/// Pure Safe Rust validator converting a Lua `f64` number to an exact `i64`.
+/// Rejects fractional, NaN, infinite, and out-of-range values.
+/// 2^63 passes the check when the cast gives 2^63 - 1, on ARM, and not when it gives -2^63, on x86-64.
+pub fn lua_number_to_i64(number: f64) -> Option<i64> {
+    let integer = to_i64(number);
+    let in_range = number <= i64::MAX as f64 && number >= i64::MIN as f64;
+    (in_range && integer as f64 == number).then_some(integer)
+}
+
+/// Pure Safe Rust validator for Neovim's `vim.type_idx` table tag values.
+pub fn lua_typed_table_kind(number: f64) -> Option<i32> {
+    if number == f64::from(FLOAT_OBJECT)
+        || number == f64::from(ARRAY_OBJECT)
+        || number == f64::from(DICT_OBJECT)
+    {
+        Some(number as i32)
+    } else {
+        None
+    }
+}
+
+/// Pure Safe Rust classifier for an untyped Lua table's API kind (`ARRAY_OBJECT`, `DICT_OBJECT`, or `NIL`).
+pub const fn classify_untyped_table_kind(
+    total: usize,
+    max_index: usize,
+    other: usize,
+    string_keys: usize,
+) -> i32 {
+    if total == 0 || (total <= max_index && other == 0 && string_keys == 0) {
+        ARRAY_OBJECT
+    } else if string_keys == total {
+        DICT_OBJECT
+    } else {
+        NIL
+    }
+}
+
+fn traverse(lua: LuaStack, table: Slot) -> TableProps {
+    let mut total = 0usize;
+    let mut value_type = 0;
+    let mut has_value = false;
+    let mut other = 0usize;
+    let mut result = TableProps::empty();
+    if !lua.check_stack(lua.get_top() + 3) {
+        converter_retired::reovim_lua_stack_error(lua.get_top() + 2);
+        return result;
+    }
+    let (key, value) = (table.above(1), table.above(2));
+    lua.push_nil();
+    while lua.next(table) {
+        match lua.type_at(key) {
+            STRING => {
+                if lua.bytes_at(key).contains(&0) {
+                    result.string_with_nul = true;
                 }
-                BOOLEAN => {
-                    if lua_toboolean(state, -2) != 0 {
-                        if lua_type(state, -1) == NUMBER {
-                            let number = lua_tonumber(state, -1);
-                            if number == f64::from(FLOAT_OBJECT)
-                                || number == f64::from(ARRAY_OBJECT)
-                                || number == f64::from(DICT_OBJECT)
-                            {
-                                result.has_type = true;
-                                result.kind = number as i32;
-                            } else {
-                                other += 1;
-                            }
+                result.string_keys += 1;
+            }
+            NUMBER => {
+                let number = lua.to_number(key);
+                if let Some(idx) = lua_array_index_key(number) {
+                    result.max_index = result.max_index.max(idx);
+                } else {
+                    other += 1;
+                }
+            }
+            BOOLEAN => {
+                if lua.to_bool(key) {
+                    if lua.type_at(value) == NUMBER {
+                        if let Some(kind) = lua_typed_table_kind(lua.to_number(value)) {
+                            result.has_type = true;
+                            result.kind = kind;
                         } else {
                             other += 1;
                         }
                     } else {
-                        has_value = true;
-                        value_type = lua_type(state, -1);
-                        if value_type == NUMBER {
-                            result.value = lua_tonumber(state, -1);
-                        }
+                        other += 1;
+                    }
+                } else {
+                    has_value = true;
+                    value_type = lua.type_at(value);
+                    if value_type == NUMBER {
+                        result.value = lua.to_number(value);
                     }
                 }
-                _ => {
-                    other += 1;
-                }
             }
-            total += 1;
-            pop(state, 1);
-        }
-        if result.has_type {
-            if result.kind == FLOAT_OBJECT && (!has_value || value_type != NUMBER) {
-                result.kind = NIL;
-            } else if result.kind == ARRAY_OBJECT
-                && result.max_index != 0
-                && result.max_index
-                    != total - 1 - other - usize::from(has_value) - result.string_keys
-            {
-                result.max_index = 0;
-                loop {
-                    lua_rawgeti(state, -1, (result.max_index as i32).wrapping_add(1));
-                    let empty = lua_type(state, -1) == NIL;
-                    pop(state, 1);
-                    if empty {
-                        break;
-                    }
-                    result.max_index += 1;
-                }
-            }
-        } else if total == 0 || (total <= result.max_index && other == 0 && result.string_keys == 0)
-        {
-            result.kind = ARRAY_OBJECT;
-            if total == 0 && lua_getmetatable(state, -1) != 0 {
-                executor::retired::nlua_pushref(
-                    state,
-                    converter_retired::reovim_lua_empty_dictionary(),
-                );
-                if lua_rawequal(state, -2, -1) != 0 {
-                    result.kind = DICT_OBJECT;
-                }
-                pop(state, 2);
-            }
-        } else if result.string_keys == total {
-            result.kind = DICT_OBJECT;
-        }
-        result
-    }
-}
-macro_rules! convert {
-    ($symbol:ident,($state:ident $(,$arg:ident:$ty:ty)*;$host:ident)->$ret:ty,$body:block) => {
-        /// # Safety
-        /// Lua stack, Native allocator and error/reference services are live.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $symbol($state:*mut State,$($arg:$ty,)*$host:*const ConverterHost)->$ret {
-            let _ = $host;
-            $body
-        }
-    };
-}
-convert!(reovim_lua_traverse,(state;host)->TableProps,{
-    unsafe { traverse(state, &*host) }
-});
-convert!(reovim_lua_push_type_index,(state;host)->(),{
-    unsafe { lua_pushboolean(state, 1) }
-});
-convert!(reovim_lua_push_value_index,(state;host)->(),{
-    unsafe { lua_pushboolean(state, 0) }
-});
-convert!(reovim_lua_push_type,(state,kind:i32;host)->(),{
-    unsafe { lua_pushnumber(state, f64::from(kind)) }
-});
-unsafe fn typed_table(state: *mut State, array: usize, record: usize, kind: i32) {
-    unsafe {
-        lua_createtable(state, array as i32, record.wrapping_add(1) as i32);
-        lua_pushboolean(state, 1);
-        lua_pushnumber(state, f64::from(kind));
-        lua_rawset(state, -3);
-    }
-}
-convert!(reovim_lua_create_typed_table,(state,array:usize,record:usize,kind:i32;host)->(),{
-    unsafe { typed_table(state, array, record, kind) }
-});
-convert!(reovim_lua_push_string,(state,text:ApiString,flags:i32;host)->(),{
-    unsafe {
-        let _ = flags;
-        lua_pushlstring(
-            state,
-            if text.size == 0 {
-                c"".as_ptr().cast()
-            } else {
-                text.data
-            },
-            text.size,
-        )
-    }
-});
-convert!(reovim_lua_push_integer,(state,number:i64,flags:i32;host)->(),{
-    unsafe {
-        let _ = flags;
-        lua_pushnumber(state, number as f64)
-    }
-});
-convert!(reovim_lua_push_boolean,(state,value:bool,flags:i32;host)->(),{
-    unsafe {
-        let _ = flags;
-        lua_pushboolean(state, i32::from(value))
-    }
-});
-convert!(reovim_lua_push_float,(state,number:f64,flags:i32;host)->(),{
-    unsafe {
-        if flags & 1 != 0 {
-            typed_table(state, 0, 1, FLOAT_OBJECT);
-            lua_pushboolean(state, 0);
-            lua_pushnumber(state, number);
-            lua_rawset(state, -3);
-        } else {
-            lua_pushnumber(state, number);
-        }
-    }
-});
-convert!(reovim_lua_push_handle,(state,number:i32,flags:i32;host)->(),{
-    unsafe {
-        let _ = flags;
-        lua_pushnumber(state, f64::from(number))
-    }
-});
-unsafe fn check_type(
-    state: *mut State,
-    error: *mut ApiError,
-    kind: i32,
-    host: &ConverterHost,
-) -> TableProps {
-    unsafe {
-        if lua_type(state, -1) != TABLE {
-            if !error.is_null() {
-                crate::api::incoming::reovim_api_indirect_reovim_lua_type_error(error, kind, false);
-            }
-            return TableProps::empty();
-        }
-        let mut props = traverse(state, host);
-        if kind == DICT_OBJECT
-            && props.kind == ARRAY_OBJECT
-            && props.max_index == 0
-            && !props.has_type
-        {
-            props.kind = DICT_OBJECT;
-        }
-        if props.kind != kind && !error.is_null() {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_type_error(error, kind, true);
-        }
-        props
-    }
-}
-convert!(reovim_lua_check_type,(state,error:*mut ApiError,kind:i32;host)->TableProps,{
-    unsafe { check_type(state, error, kind, &*host) }
-});
-convert!(reovim_lua_pop_string,(state,arena:*mut Arena,error:*mut ApiError;host)->ApiString,{
-    unsafe {
-        let h = &*host;
-        if lua_type(state, -1) != STRING {
-            pop(state, 1);
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua string".as_ptr().cast());
-            return ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            };
-        }
-        let mut size = 0;
-        let text = lua_tolstring(state, -1, &mut size);
-        let data = allocation::reovim_arena_memdupz(arena, text, size, allocator_host());
-        pop(state, 1);
-        ApiString { data, size }
-    }
-});
-unsafe fn integer_with_type(
-    state: *mut State,
-    kind: i32,
-    error: *mut ApiError,
-    _h: &ConverterHost,
-) -> i64 {
-    unsafe {
-        if kind != NUMBER {
-            pop(state, 1);
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                error,
-                ERROR_VALIDATION,
-                c"Expected Lua number".as_ptr().cast(),
-            );
-            return 0;
-        }
-        let number = lua_tonumber(state, -1);
-        pop(state, 1);
-        if number > i64::MAX as f64
-            || number < (i64::MIN as f64)
-            || (number as i64) as f64 != number
-        {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                error,
-                ERROR_EXCEPTION,
-                c"Number is not integral".as_ptr().cast(),
-            );
-            0
-        } else {
-            number as i64
-        }
-    }
-}
-convert!(reovim_lua_pop_integer,(state,arena:*mut Arena,error:*mut ApiError;host)->i64,{
-    unsafe {
-        let _ = arena;
-        integer_with_type(state, lua_type(state, -1), error, &*host)
-    }
-});
-convert!(reovim_lua_pop_boolean,(state,arena:*mut Arena,error:*mut ApiError;host)->bool,{
-    unsafe {
-        let _ = (arena, error);
-        let value = lua_toboolean(state, -1) != 0;
-        pop(state, 1);
-        value
-    }
-});
-convert!(reovim_lua_pop_boolean_strict,(state,error:*mut ApiError;host)->bool,{
-    unsafe {
-        let _ = host;
-        let value = match lua_type(state, -1) {
-            BOOLEAN => lua_toboolean(state, -1) != 0,
-            NUMBER => lua_tonumber(state, -1) != 0.0,
-            NIL => false,
             _ => {
-                crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"not a boolean".as_ptr().cast());
-                false
+                other += 1;
             }
-        };
-        pop(state, 1);
-        value
-    }
-});
-convert!(reovim_lua_pop_float,(state,arena:*mut Arena,error:*mut ApiError;host)->f64,{
-    unsafe {
-        let _ = arena;
-        if lua_type(state, -1) == NUMBER {
-            let value = lua_tonumber(state, -1);
-            pop(state, 1);
-            return value;
         }
-        let props = check_type(state, error, FLOAT_OBJECT, &*host);
-        pop(state, 1);
-        if props.kind == FLOAT_OBJECT {
-            props.value
-        } else {
-            0.0
+        total += 1;
+        lua.cut(value);
+    }
+    if result.has_type {
+        if result.kind == FLOAT_OBJECT && (!has_value || value_type != NUMBER) {
+            result.kind = NIL;
+        } else if result.kind == ARRAY_OBJECT
+            && result.max_index != 0
+            && result.max_index != total - 1 - other - usize::from(has_value) - result.string_keys
+        {
+            result.max_index = 0;
+            loop {
+                lua.raw_geti(table, (result.max_index as i32).wrapping_add(1));
+                let empty = lua.type_at(key) == NIL;
+                lua.cut(key);
+                if empty {
+                    break;
+                }
+                result.max_index += 1;
+            }
+        }
+    } else {
+        result.kind =
+            classify_untyped_table_kind(total, result.max_index, other, result.string_keys);
+        if result.kind == ARRAY_OBJECT && total == 0 && lua.get_metatable(table) {
+            lua.push_empty_dict_ref();
+            if lua.raw_equal(key, value) {
+                result.kind = DICT_OBJECT;
+            }
+            lua.cut(key);
         }
     }
-});
-convert!(reovim_lua_pop_ref,(state,arena:*mut Arena,error:*mut ApiError;host)->i32,{
-    unsafe {
-        let _ = (arena, error);
-        let reference = executor::retired::nlua_ref_global(state, -1);
-        pop(state, 1);
-        reference
+    result
+}
+pub(super) fn push_typed_table(lua: LuaStack, array: usize, record: usize, kind: i32) {
+    lua.create_table(array as i32, record.wrapping_add(1) as i32);
+    lua.push_bool(true);
+    lua.push_number(f64::from(kind));
+    lua.raw_set(-3);
+}
+
+pub(crate) fn push_string(lua: LuaStack, text: ApiString, _flags: i32) {
+    lua.push_bytes(string_bytes(&text));
+}
+
+pub(super) fn push_integer(lua: LuaStack, number: i64, _flags: i32) {
+    lua.push_number(number as f64);
+}
+
+pub(super) fn push_boolean(lua: LuaStack, value: bool, _flags: i32) {
+    lua.push_bool(value);
+}
+
+pub(super) fn push_float(lua: LuaStack, number: f64, flags: i32) {
+    if flags & 1 != 0 {
+        push_typed_table(lua, 0, 1, FLOAT_OBJECT);
+        lua.push_bool(false);
+        lua.push_number(number);
+        lua.raw_set(-3);
+    } else {
+        lua.push_number(number);
     }
-});
-convert!(reovim_lua_pop_handle,(state,arena:*mut Arena,error:*mut ApiError;host)->i32,{
-    unsafe {
-        let _ = (arena, host);
-        let value = if lua_type(state, -1) != NUMBER {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua number".as_ptr().cast());
-            -1
-        } else {
-            lua_tonumber(state, -1) as i32
+}
+
+pub(super) fn push_handle(lua: LuaStack, number: i32, _flags: i32) {
+    lua.push_number(f64::from(number));
+}
+
+pub(super) fn check_table_type(
+    lua: LuaStack,
+    table: Slot,
+    kind: i32,
+) -> Result<TableProps, ConvError> {
+    if lua.type_at(table) != TABLE {
+        return Err(ConvError::TypeMismatch {
+            expected_kind: kind,
+            is_table: false,
+        });
+    }
+    let mut props = traverse(lua, table);
+    if kind == DICT_OBJECT && props.kind == ARRAY_OBJECT && props.max_index == 0 && !props.has_type
+    {
+        props.kind = DICT_OBJECT;
+    }
+    if props.kind != kind {
+        return Err(ConvError::TypeMismatch {
+            expected_kind: kind,
+            is_table: true,
+        });
+    }
+    Ok(props)
+}
+
+pub(crate) fn pop_string(
+    lua: LuaStack,
+    arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> ApiString {
+    {
+        let empty = ApiString {
+            data: ptr::null_mut(),
+            size: 0,
         };
-        pop(state, 1);
-        value
+        run_conv(lua, error, empty, |lua| {
+            if lua.type_at(-1) != STRING {
+                lua.pop(1);
+                return Err(ConvError::ExpectedString);
+            }
+            let text = arena_bytes(arena, lua.bytes_at(-1));
+            lua.pop(1);
+            Ok(text)
+        })
     }
-});
+}
+
+pub(super) fn pop_integer_val(lua: LuaStack) -> Result<i64, ConvError> {
+    let at = lua.top_slot();
+    let value = read_integer_at(lua, at);
+    lua.cut(at);
+    value
+}
+
+pub(super) fn pop_boolean(lua: LuaStack) -> bool {
+    let value = lua.to_bool(-1);
+    lua.pop(1);
+    value
+}
+
+/// The value at `idx` as a boolean option: a number stands for whether it is not 0.
+pub(super) fn read_boolean_at(lua: LuaStack, idx: impl At) -> Result<bool, ConvError> {
+    match lua.type_at(idx) {
+        BOOLEAN => Ok(lua.to_bool(idx)),
+        NUMBER => Ok(lua.to_number(idx) != 0.0),
+        NIL => Ok(false),
+        _ => Err(ConvError::NotBoolean),
+    }
+}
+
+pub(super) fn pop_float_val(lua: LuaStack) -> Result<f64, ConvError> {
+    if lua.type_at(-1) == NUMBER {
+        let value = lua.to_number(-1);
+        lua.pop(1);
+        return Ok(value);
+    }
+    let res = read_float_at(lua, lua.top_slot());
+    lua.pop(1);
+    res
+}
+
+pub(super) fn pop_handle_val(lua: LuaStack) -> Result<i32, ConvError> {
+    let at = lua.top_slot();
+    let value = read_handle_at(lua, at);
+    lua.cut(at);
+    value
+}
+
+/// Pure Safe Rust stack-index scalar readers for `nlua_api_*` wrappers (zero pop, zero arena copy).
+#[inline(always)]
+pub(super) fn read_handle_at(lua: LuaStack, idx: impl At) -> Result<i32, ConvError> {
+    if lua.type_at(idx) != NUMBER {
+        return Err(ConvError::ExpectedNumber);
+    }
+    Ok(to_i32(lua.to_number(idx)))
+}
+
+#[inline(always)]
+pub(super) fn read_integer_at(lua: LuaStack, idx: impl At) -> Result<i64, ConvError> {
+    if lua.type_at(idx) != NUMBER {
+        return Err(ConvError::ExpectedNumber);
+    }
+    lua_number_to_i64(lua.to_number(idx)).ok_or(ConvError::NotIntegral)
+}
+
+#[inline(always)]
+pub(super) fn read_float_at(lua: LuaStack, idx: impl At) -> Result<f64, ConvError> {
+    if lua.type_at(idx) != NUMBER {
+        return check_table_type(lua, idx.slot(lua), FLOAT_OBJECT).map(|props| props.value);
+    }
+    Ok(lua.to_number(idx))
+}
+
+#[inline(always)]
+pub(super) fn read_string_at(lua: LuaStack, idx: i32) -> Result<ApiString, ConvError> {
+    if lua.type_at(idx) != STRING {
+        return Err(ConvError::ExpectedString);
+    }
+    let bytes = lua.bytes_at(idx);
+    Ok(ApiString {
+        data: if bytes.is_empty() {
+            c"".as_ptr().cast::<u8>().cast_mut()
+        } else {
+            bytes.as_ptr().cast_mut()
+        },
+        size: bytes.len(),
+    })
+}
 crate::foundations::layout!(
     reovim_lua_converter_layout,
     TableProps {
@@ -440,84 +478,83 @@ crate::foundations::layout!(
     }
 );
 
-unsafe fn push_array(state: *mut State, array: ApiArray, flags: i32, host: &ConverterHost) {
-    unsafe {
-        lua_createtable(state, array.size as i32, 0);
-        for index in 0..array.size {
-            push_object(state, array.items.add(index), flags, host);
-            lua_rawseti(state, -2, (index as i32).wrapping_add(1));
+pub(crate) fn push_array(lua: LuaStack, array: ApiArray, flags: i32) {
+    push_container(lua, &mut array.into(), flags);
+}
+
+pub(crate) fn push_dict(lua: LuaStack, dict: ApiDict, flags: i32) {
+    push_container(lua, &mut dict.into(), flags);
+}
+
+fn push_container(lua: LuaStack, container: &mut ApiObject, flags: i32) {
+    match content_mut(container) {
+        ContentMut::Elements(elements) => {
+            lua.create_table(elements.len() as i32, 0);
+            for (index, element) in elements.iter_mut().enumerate() {
+                push_object(lua, element, flags);
+                lua.raw_seti(-2, (index as i32).wrapping_add(1));
+            }
         }
+        ContentMut::Pairs(pairs) => {
+            lua.create_table(0, pairs.len() as i32);
+            if pairs.is_empty() {
+                lua.push_empty_dict_ref();
+                lua.set_metatable(-2);
+            }
+            for pair in pairs {
+                push_string(lua, pair.key, flags);
+                push_object(lua, &mut pair.value, flags);
+                lua.raw_set(-3);
+            }
+        }
+        ContentMut::Scalar(_) => {}
     }
 }
-unsafe fn push_dict(state: *mut State, dict: ApiDict, flags: i32, host: &ConverterHost) {
-    unsafe {
-        lua_createtable(state, 0, dict.size as i32);
-        if dict.size == 0 {
-            executor::retired::nlua_pushref(
-                state,
-                converter_retired::reovim_lua_empty_dictionary(),
-            );
-            lua_setmetatable(state, -2);
+
+/// Pushes `object`. With flag 1 nil is `nil` and not `vim.NIL`; with flag 2 the references in it
+/// belong to Lua afterwards.
+pub(crate) fn push_object(lua: LuaStack, object: &mut ApiObject, flags: i32) {
+    match ApiValue::decode(object) {
+        Some(ApiValue::Nil) if flags & 1 != 0 => lua.push_nil(),
+        Some(ApiValue::Nil) => lua.push_nil_ref(),
+        Some(ApiValue::Boolean(value)) => lua.push_bool(value),
+        Some(ApiValue::Integer(value)) => lua.push_number(value as f64),
+        Some(ApiValue::Float(value)) => push_float(lua, value, flags),
+        Some(ApiValue::String(value)) => push_string(lua, *value, flags),
+        Some(ApiValue::Array(_) | ApiValue::Dict(_)) => push_container(lua, object, flags),
+        Some(ApiValue::LuaRef(reference)) => {
+            lua.push_ref(reference);
+            if flags & 2 != 0 {
+                executor::retired::api_free_luaref(reference);
+                object.data.lua_ref = -2;
+            }
         }
-        for index in 0..dict.size {
-            let pair = dict.items.add(index);
-            reovim_lua_push_string(state, (*pair).key, flags, host);
-            push_object(state, ptr::addr_of_mut!((*pair).value), flags, host);
-            lua_rawset(state, -3);
+        Some(ApiValue::Buffer(id) | ApiValue::Window(id) | ApiValue::Tabpage(id)) => {
+            lua.push_number(f64::from(id as i32));
         }
-    }
-}
-unsafe fn push_object(state: *mut State, object: *mut ApiObject, flags: i32, host: &ConverterHost) {
-    unsafe {
-        match (*object).kind {
-            0 => {
-                if flags & 1 != 0 {
-                    lua_pushnil(state);
+        Some(ApiValue::ScriptRef(parts)) => {
+            if let Some((engine, id)) = parts {
+                let owned_id = if flags & 2 != 0 {
+                    object.kind = 0;
+                    id
                 } else {
-                    executor::retired::nlua_pushref(
-                        state,
-                        converter_retired::reovim_lua_nil_reference(),
-                    );
-                }
+                    crate::script::copy_ref(engine, id)
+                };
+                push_script_ref_closure(lua, engine, owned_id);
+            } else {
+                lua.push_nil();
             }
-            1 => lua_pushboolean(state, i32::from((*object).data.boolean)),
-            2 => lua_pushnumber(state, (*object).data.integer as f64),
-            3 => reovim_lua_push_float(state, (*object).data.floating, flags, host),
-            4 => reovim_lua_push_string(state, (*object).data.string, flags, host),
-            5 => push_array(state, (*object).data.array, flags, host),
-            6 => push_dict(state, (*object).data.dict, flags, host),
-            7 => {
-                executor::retired::nlua_pushref(state, (*object).data.lua_ref);
-                if flags & 2 != 0 {
-                    executor::retired::api_free_luaref((*object).data.lua_ref);
-                    (*object).data.lua_ref = -2;
-                }
-            }
-            8..=10 => lua_pushnumber(state, f64::from((*object).data.integer as i32)),
-            crate::script::api_object::SCRIPT_REF => {
-                if let Some((engine, id)) = crate::script::api_object::script_ref_parts(&*object) {
-                    let owned_id = if flags & 2 != 0 {
-                        (*object).kind = 0;
-                        id
-                    } else {
-                        crate::script::copy_ref(engine, id)
-                    };
-                    push_script_ref_closure(state, engine, owned_id);
-                } else {
-                    lua_pushnil(state);
-                }
-            }
-            _ => {}
         }
+        None => {}
     }
 }
-#[repr(C)]
 struct LuaScriptRef {
     engine: u8,
     id: i32,
 }
 
 const LUA_UPVALUEINDEX_1: i32 = -10003;
+const SCRIPT_REF_META: &core::ffi::CStr = c"reovim_script_ref";
 
 fn script_engine_from_u8(raw: u8) -> Option<crate::script::ScriptEngine> {
     match raw {
@@ -527,913 +564,1113 @@ fn script_engine_from_u8(raw: u8) -> Option<crate::script::ScriptEngine> {
     }
 }
 
-unsafe extern "C-unwind" fn lua_gc_script_ref(state: *mut State) -> i32 {
-    unsafe {
-        let ud = lua_touserdata(state, 1).cast::<LuaScriptRef>();
-        if !ud.is_null() && (*ud).id >= 0 {
-            if let Some(engine) = script_engine_from_u8((*ud).engine) {
-                crate::script::free_ref(engine, (*ud).id);
-            }
-            (*ud).id = -1;
-        }
-        0
+extern "C-unwind" fn lua_gc_script_ref(lua: LuaStack) -> i32 {
+    if let Some(slot) = lua.take_boxed::<LuaScriptRef>(1, SCRIPT_REF_META)
+        && slot.id >= 0
+        && let Some(engine) = script_engine_from_u8(slot.engine)
+    {
+        crate::script::free_ref(engine, slot.id);
     }
+    0
 }
 
-unsafe extern "C-unwind" fn lua_call_script_ref(state: *mut State) -> i32 {
-    unsafe {
-        let ud = lua_touserdata(state, LUA_UPVALUEINDEX_1).cast::<LuaScriptRef>();
-        if ud.is_null() || (*ud).id < 0 {
-            lua_pushnil(state);
-            return 1;
-        }
-        let Some(engine) = script_engine_from_u8((*ud).engine) else {
-            lua_pushnil(state);
-            return 1;
-        };
-        let _ = crate::script::call_scalar_reported(engine, (*ud).id, &[]);
-        lua_pushnil(state);
-        1
+extern "C-unwind" fn lua_call_script_ref(lua: LuaStack) -> i32 {
+    let maybe_target =
+        lua.with_boxed_mut::<LuaScriptRef, _>(LUA_UPVALUEINDEX_1, SCRIPT_REF_META, |slot| {
+            (slot.engine, slot.id)
+        });
+    let Some((engine_raw, id)) = maybe_target else {
+        lua.push_nil();
+        return 1;
+    };
+    if id < 0 {
+        lua.push_nil();
+        return 1;
     }
+    let Some(engine) = script_engine_from_u8(engine_raw) else {
+        lua.push_nil();
+        return 1;
+    };
+    let _ = crate::script::call_scalar_reported(engine, id, &[]);
+    lua.push_nil();
+    1
 }
 
-unsafe fn push_script_ref_closure(state: *mut State, engine: crate::script::ScriptEngine, id: i32) {
-    unsafe {
-        let ud =
-            lua_newuserdata(state, core::mem::size_of::<LuaScriptRef>()).cast::<LuaScriptRef>();
-        ud.write(LuaScriptRef {
+fn push_script_ref_closure(lua: LuaStack, engine: crate::script::ScriptEngine, id: i32) {
+    if lua.new_metatable(SCRIPT_REF_META) {
+        lua.push_cstr(c"__gc");
+        lua.push_cclosure(lua_gc_script_ref, 0);
+        lua.raw_set(-3);
+    }
+    lua.pop(1);
+    lua.push_boxed(
+        LuaScriptRef {
             engine: engine as u8,
             id,
-        });
-        lua_createtable(state, 0, 1);
-        lua_pushstring(state, c"__gc".as_ptr().cast());
-        lua_pushcclosure(state, lua_gc_script_ref, 0);
-        lua_rawset(state, -3);
-        lua_setmetatable(state, -2);
-        lua_pushcclosure(state, lua_call_script_ref, 1);
+        },
+        SCRIPT_REF_META,
+    );
+    lua.push_cclosure(super::stack::entry!(lua_call_script_ref), 1);
+}
+
+pub(crate) use push_array as reovim_lua_push_array;
+pub(crate) use push_object as reovim_lua_push_object;
+fn empty_api_array() -> ApiArray {
+    ApiArray {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
     }
 }
 
-convert!(reovim_lua_push_array,(state,array:ApiArray,flags:i32;host)->(),{
-    unsafe { push_array(state, array, flags, &*host) }
-});
-convert!(reovim_lua_push_dict,(state,dict:ApiDict,flags:i32;host)->(),{
-    unsafe { push_dict(state, dict, flags, &*host) }
-});
-convert!(reovim_lua_push_object,(state,object:*mut ApiObject,flags:i32;host)->(),{
-    unsafe { push_object(state, object, flags, &*host) }
-});
+fn empty_api_dict() -> ApiDict {
+    ApiDict {
+        size: 0,
+        capacity: 0,
+        items: ptr::null_mut(),
+    }
+}
+
 fn nil_object() -> ApiObject {
     ApiObject {
         kind: 0,
         data: ApiData {
-            array: ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            },
+            array: empty_api_array(),
         },
     }
 }
-unsafe fn array(arena: *mut Arena, length: usize, host: &ConverterHost) -> ApiArray {
-    unsafe {
-        ApiArray {
-            size: 0,
-            capacity: length,
-            items: allocation::reovim_arena_alloc(
-                arena,
-                length * core::mem::size_of::<ApiObject>(),
-                true,
-                allocator_host(),
-            )
-            .cast(),
-        }
-    }
-}
-unsafe fn dict(arena: *mut Arena, length: usize, host: &ConverterHost) -> ApiDict {
-    unsafe {
-        ApiDict {
-            size: 0,
-            capacity: length,
-            items: allocation::reovim_arena_alloc(
-                arena,
-                length * core::mem::size_of::<ApiPair>(),
-                true,
-                allocator_host(),
-            )
-            .cast(),
-        }
-    }
-}
-#[derive(Clone, Copy)]
-struct ObjectItem {
-    object: *mut ApiObject,
-    container: bool,
-}
-unsafe fn pop_object_mode<const REFERENCE: bool>(
-    state: *mut State,
-    arena: *mut Arena,
-    error: *mut ApiError,
-    host: &ConverterHost,
-) -> ApiObject {
-    unsafe {
-        let mut result = nil_object();
-        let initial = lua_gettop(state);
-        let mut stack = Stack::new();
-        stack.push(
-            ObjectItem {
-                object: &mut result,
-                container: false,
-            },
-            allocator_host(),
-        );
-        while (*error).kind == ERROR_NONE && stack.len() != 0 {
-            let mut current = stack.pop();
-            if current.container {
-                if lua_checkstack(state, lua_gettop(state) + 3) == 0 {
-                    crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                        error,
-                        ERROR_EXCEPTION,
-                        c"Lua failed to grow stack".as_ptr().cast(),
-                    );
-                    break;
-                }
-                if (*current.object).kind == DICT_OBJECT {
-                    let container = ptr::addr_of_mut!((*current.object).data.dict);
-                    if (*container).size == (*container).capacity {
-                        pop(state, 2);
-                        continue;
-                    }
-                    let mut found = false;
-                    while lua_next(state, -2) != 0 {
-                        if lua_type(state, -2) == STRING {
-                            found = true;
-                            break;
-                        }
-                        pop(state, 1);
-                    }
-                    if found {
-                        let mut length = 0;
-                        let text = lua_tolstring(state, -2, &mut length);
-                        let index = (*container).size;
-                        (*container).size += 1;
-                        let pair = (*container).items.add(index);
-                        (*pair).key = ApiString {
-                            data: allocation::reovim_arena_memdupz(
-                                arena,
-                                text,
-                                length,
-                                allocator_host(),
-                            ),
-                            size: length,
-                        };
-                        stack.push(current, allocator_host());
-                        current = ObjectItem {
-                            object: ptr::addr_of_mut!((*pair).value),
-                            container: false,
-                        };
-                    } else {
-                        pop(state, 1);
-                        continue;
-                    }
-                } else {
-                    let container = ptr::addr_of_mut!((*current.object).data.array);
-                    if (*container).size == (*container).capacity {
-                        pop(state, 1);
-                        continue;
-                    }
-                    let index = (*container).size;
-                    (*container).size += 1;
-                    lua_rawgeti(state, -1, (index as i32).wrapping_add(1));
-                    stack.push(current, allocator_host());
-                    current = ObjectItem {
-                        object: (*container).items.add(index),
-                        container: false,
-                    };
-                }
-            }
-            *current.object = nil_object();
-            match lua_type(state, -1) {
-                NIL => {}
-                BOOLEAN => {
-                    (*current.object).kind = 1;
-                    (*current.object).data.boolean = lua_toboolean(state, -1) != 0;
-                }
-                STRING => {
-                    let mut length = 0;
-                    let text = lua_tolstring(state, -1, &mut length);
-                    (*current.object).kind = 4;
-                    (*current.object).data.string = ApiString {
-                        data: allocation::reovim_arena_memdupz(
-                            arena,
-                            text,
-                            length,
-                            allocator_host(),
-                        ),
-                        size: length,
-                    };
-                }
-                NUMBER => {
-                    let number = lua_tonumber(state, -1);
-                    if number > i64::MAX as f64
-                        || number < (i64::MIN as f64)
-                        || (number as i64) as f64 != number
-                    {
-                        (*current.object).kind = 3;
-                        (*current.object).data.floating = number;
-                    } else {
-                        (*current.object).kind = 2;
-                        (*current.object).data.integer = number as i64;
-                    }
-                }
-                TABLE => {
-                    let props = traverse(state, host);
-                    match props.kind {
-                        ARRAY_OBJECT => {
-                            (*current.object).kind = ARRAY_OBJECT;
-                            (*current.object).data.array = ApiArray {
-                                size: 0,
-                                capacity: 0,
-                                items: ptr::null_mut(),
-                            };
-                            if props.max_index != 0 {
-                                (*current.object).data.array = array(arena, props.max_index, host);
-                                current.container = true;
-                                stack.push(current, allocator_host());
-                            }
-                        }
-                        DICT_OBJECT => {
-                            (*current.object).kind = DICT_OBJECT;
-                            (*current.object).data.dict = ApiDict {
-                                size: 0,
-                                capacity: 0,
-                                items: ptr::null_mut(),
-                            };
-                            if props.string_keys != 0 {
-                                (*current.object).data.dict = dict(arena, props.string_keys, host);
-                                current.container = true;
-                                stack.push(current, allocator_host());
-                                lua_pushnil(state);
-                            }
-                        }
-                        FLOAT_OBJECT => {
-                            (*current.object).kind = FLOAT_OBJECT;
-                            (*current.object).data.floating = props.value;
-                        }
-                        NIL => {
-                            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                                error,
-                                ERROR_VALIDATION,
-                                c"Cannot convert given Lua table".as_ptr().cast(),
-                            )
-                        }
-                        _ => std::process::abort(),
-                    }
-                }
-                6 => {
-                    if REFERENCE {
-                        (*current.object).kind = 7;
-                        (*current.object).data.lua_ref =
-                            executor::retired::nlua_ref_global(state, -1);
-                    } else {
-                        crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                            error,
-                            ERROR_VALIDATION,
-                            c"Cannot convert given Lua type".as_ptr().cast(),
-                        );
-                    }
-                }
-                7 => {
-                    executor::retired::nlua_pushref(
-                        state,
-                        converter_retired::reovim_lua_nil_reference(),
-                    );
-                    let nil = lua_rawequal(state, -2, -1) != 0;
-                    pop(state, 1);
-                    if !nil {
-                        crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                            error,
-                            ERROR_VALIDATION,
-                            c"Cannot convert userdata".as_ptr().cast(),
-                        );
-                    }
-                }
-                _ => crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(
-                    error,
-                    ERROR_VALIDATION,
-                    c"Cannot convert given Lua type".as_ptr().cast(),
-                ),
-            }
-            if !current.container {
-                pop(state, 1);
-            }
-        }
-        stack.destroy(allocator_host());
-        if (*error).kind != ERROR_NONE {
-            if arena.is_null() {
-                crate::api::incoming::reovim_api_direct_api_free_object(result);
-            }
-            result = nil_object();
-            pop(state, lua_gettop(state) - initial + 1);
-        }
-        debug_assert_eq!(lua_gettop(state), initial - 1);
-        result
-    }
-}
-unsafe fn pop_object(
-    state: *mut State,
-    reference: bool,
-    arena: *mut Arena,
-    error: *mut ApiError,
-    host: &ConverterHost,
-) -> ApiObject {
-    unsafe {
-        if reference {
-            pop_object_mode::<true>(state, arena, error, host)
-        } else {
-            pop_object_mode::<false>(state, arena, error, host)
-        }
-    }
-}
-convert!(reovim_lua_pop_object,(state,reference:bool,arena:*mut Arena,error:*mut ApiError;host)->ApiObject,{
-    unsafe { pop_object(state, reference, arena, error, &*host) }
-});
-unsafe fn pop_array_unchecked(
-    state: *mut State,
-    props: TableProps,
-    arena: *mut Arena,
-    error: *mut ApiError,
-    host: &ConverterHost,
-) -> ApiArray {
-    unsafe {
-        let mut result = array(arena, props.max_index, host);
-        if props.max_index == 0 {
-            pop(state, 1);
-            return result;
-        }
-        for index in 1..=props.max_index {
-            lua_rawgeti(state, -1, index as i32);
-            let value = pop_object_mode::<false>(state, arena, error, host);
-            if (*error).kind != ERROR_NONE {
-                pop(state, 1);
-                if arena.is_null() {
-                    crate::api::incoming::reovim_api_direct_api_free_array(result);
-                }
-                return ApiArray {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                };
-            }
-            ptr::write(result.items.add(result.size), value);
-            result.size += 1;
-        }
-        pop(state, 1);
-        result
-    }
-}
-convert!(reovim_lua_pop_array_unchecked,(state,props:TableProps,arena:*mut Arena,error:*mut ApiError;host)->ApiArray,{
-    unsafe { pop_array_unchecked(state, props, arena, error, &*host) }
-});
-convert!(reovim_lua_pop_array,(state,arena:*mut Arena,error:*mut ApiError;host)->ApiArray,{
-    unsafe {
-        let h = &*host;
-        let props = check_type(state, error, ARRAY_OBJECT, h);
-        if props.kind != ARRAY_OBJECT {
-            return ApiArray {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
-        }
-        pop_array_unchecked(state, props, arena, error, h)
-    }
-});
-unsafe fn pop_dict_unchecked_mode<const REFERENCE: bool>(
-    state: *mut State,
-    props: TableProps,
-    arena: *mut Arena,
-    error: *mut ApiError,
-    host: &ConverterHost,
-) -> ApiDict {
-    unsafe {
-        let mut result = dict(arena, props.string_keys, host);
-        if props.string_keys == 0 {
-            pop(state, 1);
-            return result;
-        }
-        lua_pushnil(state);
-        let mut index = 0;
-        while lua_next(state, -2) != 0 && index < props.string_keys {
-            if lua_type(state, -2) == STRING {
-                lua_pushvalue(state, -2);
-                let key = reovim_lua_pop_string(state, arena, error, host);
-                if (*error).kind == ERROR_NONE {
-                    let value = pop_object_mode::<REFERENCE>(state, arena, error, host);
-                    ptr::write(result.items.add(result.size), ApiPair { key, value });
-                    result.size += 1;
-                } else {
-                    pop(state, 1);
-                }
-                if (*error).kind != ERROR_NONE {
-                    if arena.is_null() {
-                        crate::api::incoming::reovim_api_direct_api_free_dict(result);
-                    }
-                    pop(state, 2);
-                    return ApiDict {
-                        size: 0,
-                        capacity: 0,
-                        items: ptr::null_mut(),
-                    };
-                }
-                index += 1;
-            } else {
-                pop(state, 1);
-            }
-        }
-        pop(state, 1);
-        result
-    }
-}
-unsafe fn pop_dict_unchecked(
-    state: *mut State,
-    props: TableProps,
-    reference: bool,
-    arena: *mut Arena,
-    error: *mut ApiError,
-    host: &ConverterHost,
-) -> ApiDict {
-    unsafe {
-        if reference {
-            pop_dict_unchecked_mode::<true>(state, props, arena, error, host)
-        } else {
-            pop_dict_unchecked_mode::<false>(state, props, arena, error, host)
-        }
-    }
-}
-convert!(reovim_lua_pop_dict_unchecked,(state,props:TableProps,reference:bool,arena:*mut Arena,error:*mut ApiError;host)->ApiDict,{
-    unsafe { pop_dict_unchecked(state, props, reference, arena, error, &*host) }
-});
-convert!(reovim_lua_pop_dict,(state,reference:bool,arena:*mut Arena,error:*mut ApiError;host)->ApiDict,{
-    unsafe {
-        let h = &*host;
-        let props = check_type(state, error, DICT_OBJECT, h);
-        if props.kind != DICT_OBJECT {
-            pop(state, 1);
-            return ApiDict {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
-        }
-        pop_dict_unchecked(state, props, reference, arena, error, h)
-    }
-});
-convert!(reovim_lua_init_types,(state;host)->(),{
-    unsafe {
-        lua_pushlstring(state, b"type_idx".as_ptr(), 8);
-        lua_pushboolean(state, 1);
-        lua_rawset(state, -3);
-        lua_pushlstring(state, b"val_idx".as_ptr(), 7);
-        lua_pushboolean(state, 0);
-        lua_rawset(state, -3);
-        lua_pushlstring(state, b"types".as_ptr(), 5);
-        lua_createtable(state, 0, 3);
-        for (name, kind) in [
-            (b"float".as_slice(), FLOAT_OBJECT),
-            (b"array".as_slice(), ARRAY_OBJECT),
-            (b"dictionary".as_slice(), DICT_OBJECT),
-        ] {
-            lua_pushlstring(state, name.as_ptr(), name.len());
-            lua_pushnumber(state, f64::from(kind));
-            lua_rawset(state, -3);
-            lua_pushnumber(state, f64::from(kind));
-            lua_pushlstring(state, name.as_ptr(), name.len());
-            lua_rawset(state, -3);
-        }
-        lua_rawset(state, -3);
-    }
-});
 
-#[derive(Clone, Copy)]
-struct ValueItem {
-    value: *mut Value,
-    length: usize,
-    container: bool,
-    special: bool,
+/// Goes from the key above `table` to the next one that is a String, and pushes its value.
+fn next_string_key(lua: LuaStack, table: Slot) -> bool {
+    let key = table.above(1);
+    while lua.next(table) {
+        if lua.type_at(key) == STRING {
+            return true;
+        }
+        lua.cut(key.above(1));
+    }
+    false
+}
+
+/// Whether the value in `value`, the top of the stack, is `vim.NIL`.
+fn is_lua_nil_userdata(lua: LuaStack, value: Slot) -> bool {
+    lua.push_nil_ref();
+    let nil = lua.raw_equal(value, value.above(1));
+    lua.cut(value.above(1));
+    nil
+}
+
+/// Pure Safe Rust scalar Lua-to-`ApiObject` conversion for `NIL`, `BOOLEAN`, and `NUMBER`.
+fn pop_scalar_api_object(lua: LuaStack, value: Slot, lua_type: i32) -> Option<ApiObject> {
+    match lua_type {
+        NIL => Some(nil_object()),
+        BOOLEAN => Some(ApiObject {
+            kind: 1,
+            data: ApiData {
+                boolean: lua.to_bool(value),
+            },
+        }),
+        NUMBER => {
+            let number = lua.to_number(value);
+            if let Some(int_val) = lua_number_to_i64(number) {
+                Some(ApiObject {
+                    kind: 2,
+                    data: ApiData { integer: int_val },
+                })
+            } else {
+                Some(ApiObject {
+                    kind: 3,
+                    data: ApiData { floating: number },
+                })
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Reads `value`, the top of the stack. A container stays there, and [`fill`] reads what it holds;
+/// everything else is popped, unless it is an error.
+fn begin(
+    lua: LuaStack,
+    value: Slot,
+    reference: bool,
+    arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> Node {
+    let lua_type = lua.type_at(value);
+    let object = match lua_type {
+        STRING => api_object::string(arena_bytes(arena, lua.bytes_at(value))),
+        TABLE => {
+            let props = traverse(lua, value);
+            match props.kind {
+                ARRAY_OBJECT if props.max_index != 0 => {
+                    return Node::Array(Slots::objects(arena, props.max_index));
+                }
+                DICT_OBJECT if props.string_keys != 0 => {
+                    lua.push_nil();
+                    return Node::Dict(Slots::pairs(arena, props.string_keys));
+                }
+                ARRAY_OBJECT => Node::EMPTY_ARRAY.finish(),
+                DICT_OBJECT => Node::EMPTY_DICT.finish(),
+                FLOAT_OBJECT => ApiObject {
+                    kind: FLOAT_OBJECT,
+                    data: ApiData {
+                        floating: props.value,
+                    },
+                },
+                NIL => {
+                    write_conv_error(error, ConvError::InvalidTable);
+                    return Node::NIL;
+                }
+                _ => std::process::abort(),
+            }
+        }
+        FUNCTION if reference => ApiObject {
+            kind: 7,
+            data: ApiData {
+                lua_ref: executor::hold(lua, value),
+            },
+        },
+        USERDATA if is_lua_nil_userdata(lua, value) => nil_object(),
+        _ => {
+            let Some(scalar) = pop_scalar_api_object(lua, value, lua_type) else {
+                let wrong = match lua_type {
+                    USERDATA => ConvError::UnsupportedUserdata,
+                    _ => ConvError::UnsupportedType,
+                };
+                write_conv_error(error, wrong);
+                return Node::NIL;
+            };
+            scalar
+        }
+    };
+    lua.cut(value);
+    Node::Value(object)
+}
+
+fn pop_node(nodes: &mut Option<NodeStack>) -> Option<Node> {
+    let nodes = nodes.as_mut()?;
+    (nodes.depth() > 0).then(|| nodes.pop())
+}
+
+/// Fills the container `node`, whose table [`begin`] left in `table`, and pops the table. `None` after
+/// an error.
+fn fill(
+    lua: LuaStack,
+    mut table: Slot,
+    mut node: Node,
+    reference: bool,
+    mut arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> Option<ApiObject> {
+    // An element of a list is above its table; of a dict it is the key, and the value above that.
+    let outermost = table;
+    let gap = |node: &Node| if matches!(node, Node::Dict(_)) { 2 } else { 1 };
+    // Most tables have no table inside: they do not pay for the place of the others.
+    let mut outer: Option<NodeStack> = None;
+    let mut deeper = true;
+    while error.kind == ERROR_NONE {
+        if core::mem::take(&mut deeper) && !lua.check_stack(lua.get_top() + 3) {
+            write_conv_error(error, ConvError::StackGrowthFailed);
+            break;
+        }
+        let more = match &mut node {
+            Node::Value(_) => false,
+            Node::Array(items) if items.is_full() => {
+                lua.cut(table);
+                false
+            }
+            Node::Array(items) => {
+                lua.raw_geti(table, (items.count() as i32).wrapping_add(1));
+                true
+            }
+            Node::Dict(pairs) if pairs.is_full() => {
+                lua.cut(table);
+                false
+            }
+            Node::Dict(_) if next_string_key(lua, table) => {
+                node.push_key(arena_bytes(
+                    arena.as_deref_mut(),
+                    lua.bytes_at(table.above(1)),
+                ));
+                true
+            }
+            Node::Dict(_) => {
+                lua.cut(table);
+                false
+            }
+        };
+        if more {
+            let value = table.above(gap(&node));
+            match begin(lua, value, reference, arena.as_deref_mut(), error) {
+                Node::Value(value) => node.add(value),
+                inner => {
+                    let around = core::mem::replace(&mut node, inner);
+                    outer.get_or_insert_default().push(around);
+                    table = value;
+                    deeper = true;
+                }
+            }
+        } else if let Some(around) = pop_node(&mut outer) {
+            table = table.below(gap(&around));
+            let full = core::mem::replace(&mut node, around).finish();
+            node.add(full);
+        } else {
+            return Some(node.finish());
+        }
+    }
+    if arena.is_none() {
+        loop {
+            // SAFETY: without an arena each container is a block of the heap, with strings of the heap,
+            // and the containers around it do not have it yet.
+            drop(unsafe { OwnedObject::from_raw(node.finish()) });
+            let Some(around) = pop_node(&mut outer) else {
+                break;
+            };
+            node = around;
+        }
+    }
+    lua.cut(outermost);
+    None
+}
+
+pub(crate) fn pop_object(
+    lua: LuaStack,
+    reference: bool,
+    mut arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> ApiObject {
+    if error.kind != ERROR_NONE {
+        lua.pop(1);
+        return nil_object();
+    }
+    let value = lua.top_slot();
+    match begin(lua, value, reference, arena.as_deref_mut(), error) {
+        Node::Value(value) => {
+            if error.kind != ERROR_NONE {
+                lua.pop(1);
+            }
+            value
+        }
+        node => fill(lua, value, node, reference, arena, error).unwrap_or_else(nil_object),
+    }
+}
+pub(crate) use pop_object as reovim_lua_pop_object;
+pub(crate) fn pop_array(
+    lua: LuaStack,
+    mut arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> ApiArray {
+    let table = lua.top_slot();
+    let items = match check_table_type(lua, table, ARRAY_OBJECT) {
+        Ok(props) => props.max_index,
+        Err(err) => {
+            write_conv_error(error, err);
+            return empty_api_array();
+        }
+    };
+    if items == 0 {
+        lua.pop(1);
+        return empty_api_array();
+    }
+    let node = Node::Array(Slots::objects(arena.as_deref_mut(), items));
+    match ApiValue::decode(&fill(lua, table, node, false, arena, error).unwrap_or_else(nil_object))
+    {
+        Some(ApiValue::Array(array)) => *array,
+        _ => empty_api_array(),
+    }
+}
+pub(crate) use pop_array as reovim_lua_pop_array;
+
+pub(crate) fn pop_dict(
+    lua: LuaStack,
+    reference: bool,
+    mut arena: Option<&mut Arena>,
+    error: &mut ApiError,
+) -> ApiDict {
+    let table = lua.top_slot();
+    let pairs = match check_table_type(lua, table, DICT_OBJECT) {
+        Ok(props) => props.string_keys,
+        Err(err) => {
+            write_conv_error(error, err);
+            lua.pop(1);
+            return empty_api_dict();
+        }
+    };
+    if pairs == 0 {
+        lua.pop(1);
+        return empty_api_dict();
+    }
+    lua.push_nil();
+    let node = Node::Dict(Slots::pairs(arena.as_deref_mut(), pairs));
+    match ApiValue::decode(
+        &fill(lua, table, node, reference, arena, error).unwrap_or_else(nil_object),
+    ) {
+        Some(ApiValue::Dict(dict)) => *dict,
+        _ => empty_api_dict(),
+    }
+}
+
+pub(super) fn init_types(lua: LuaStack) {
+    lua.push_bytes(b"type_idx");
+    lua.push_bool(true);
+    lua.raw_set(-3);
+    lua.push_bytes(b"val_idx");
+    lua.push_bool(false);
+    lua.raw_set(-3);
+    lua.push_bytes(b"types");
+    lua.create_table(0, 3);
+    for (name, kind) in [
+        (b"float".as_slice(), FLOAT_OBJECT),
+        (b"array".as_slice(), ARRAY_OBJECT),
+        (b"dictionary".as_slice(), DICT_OBJECT),
+    ] {
+        lua.push_bytes(name);
+        lua.push_number(f64::from(kind));
+        lua.raw_set(-3);
+        lua.push_number(f64::from(kind));
+        lua.push_bytes(name);
+        lua.raw_set(-3);
+    }
+    lua.raw_set(-3);
+}
+
+enum PopContainer {
+    Array {
+        list: value::owned::OwnedList,
+        length: usize,
+    },
+    Dict {
+        dict: value::owned::OwnedDict,
+    },
+    SpecialMap {
+        outer: value::owned::OwnedDict,
+        val_list: value::owned::OwnedList,
+    },
+}
+
+struct PopFrame {
+    container: PopContainer,
     index: i32,
 }
-impl ValueItem {
-    fn leaf(value: *mut Value) -> Self {
+
+/// Inline-first stack holding up to `N` frames without heap allocation before spilling to a `Vec`.
+struct InlineStack<T, const N: usize> {
+    inline: [Option<T>; N],
+    inline_len: usize,
+    overflow: Vec<T>,
+}
+
+impl<T, const N: usize> InlineStack<T, N> {
+    const fn new() -> Self {
         Self {
-            value,
-            length: 0,
-            container: false,
-            special: false,
-            index: 0,
+            inline: [const { None }; N],
+            inline_len: 0,
+            overflow: Vec::new(),
         }
     }
+
+    fn push(&mut self, value: T) {
+        if self.inline_len < N {
+            self.inline[self.inline_len] = Some(value);
+            self.inline_len += 1;
+        } else {
+            self.overflow.push(value);
+        }
+    }
+
+    fn pop(&mut self) -> Option<T> {
+        if let Some(value) = self.overflow.pop() {
+            return Some(value);
+        }
+        if self.inline_len > 0 {
+            self.inline_len -= 1;
+            return self.inline[self.inline_len].take();
+        }
+        None
+    }
+
+    fn last_mut(&mut self) -> Option<&mut T> {
+        if let Some(value) = self.overflow.last_mut() {
+            return Some(value);
+        }
+        if self.inline_len > 0 {
+            return self.inline[self.inline_len - 1].as_mut();
+        }
+        None
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &T> {
+        self.inline[..self.inline_len]
+            .iter()
+            .flatten()
+            .chain(self.overflow.iter())
+    }
 }
-unsafe fn pop_value(state: *mut State, output: *mut Value, host: &ConverterHost) -> bool {
-    unsafe {
-        let v = crate::value::decode::value_host();
-        let mut success = true;
-        let initial = lua_gettop(state);
-        let mut stack = Stack::new();
-        stack.push(ValueItem::leaf(output), allocator_host());
-        while success && stack.len() != 0 {
-            if lua_checkstack(state, lua_gettop(state) + 3) == 0 {
-                converter_retired::reovim_lua_stack_error(lua_gettop(state) + 3);
-                success = false;
-                break;
+
+/// Pure Safe Rust scalar Lua-to-`Value` conversion for `NIL`, `BOOLEAN`, and `NUMBER`.
+fn pop_scalar_value(lua: LuaStack, lua_type: i32) -> Option<Value> {
+    match lua_type {
+        NIL => Some(Value::new(TypedPayload::Special(SPECIAL_NULL))),
+        BOOLEAN => Some(Value::new(TypedPayload::Bool(i32::from(lua.to_bool(-1))))),
+        NUMBER => {
+            let number = lua.to_number(-1);
+            if let Some(int_val) = lua_number_to_i64(number) {
+                Some(Value::new(TypedPayload::Number(int_val)))
+            } else {
+                Some(Value::new(TypedPayload::Float(number)))
             }
-            let mut current = stack.pop();
-            if current.container {
-                if current.special || (*current.value).kind == 5 {
-                    let mut found = false;
-                    while lua_next(state, -2) != 0 {
-                        if lua_type(state, -2) == STRING {
-                            found = true;
-                            break;
-                        }
-                        pop(state, 1);
-                    }
-                    if found {
-                        let mut length = 0;
-                        let text = lua_tolstring(state, -2, &mut length);
-                        if current.special {
-                            let pair = value::reovim_tv_list_alloc(v, 2);
-                            let key = decode::reovim_decode_string(
-                                decode_host(),
-                                text,
-                                length,
-                                true,
-                                false,
-                            );
-                            value::reovim_tv_list_append_owned_tv(v, pair, key);
-                            let slot = value::reovim_tv_list_append_owned_tv(
-                                v,
-                                pair,
-                                Value {
-                                    kind: 0,
-                                    lock: 0,
-                                    data: Payload { number: 0 },
-                                },
-                            );
-                            stack.push(current, allocator_host());
-                            value::reovim_tv_list_append_list(v, (*current.value).data.list, pair);
-                            current = ValueItem::leaf(slot);
-                        } else {
-                            let item = value::reovim_tv_dict_item_alloc_len(v, text, length);
-                            if value::reovim_tv_dict_add(v, (*current.value).data.dict, item) == 0 {
-                                std::process::abort();
-                            }
-                            stack.push(current, allocator_host());
-                            current = ValueItem::leaf(ptr::addr_of_mut!((*item).value));
-                        }
-                    } else {
-                        pop(state, 1);
-                        continue;
-                    }
-                } else {
-                    let list = (*current.value).data.list;
-                    if (*list).len as usize == current.length {
-                        pop(state, 1);
-                        continue;
-                    }
-                    lua_rawgeti(state, -1, (*list).len + 1);
-                    let slot = value::reovim_tv_list_append_owned_tv(
-                        v,
-                        list,
-                        Value {
-                            kind: 0,
-                            lock: 0,
-                            data: Payload { number: 0 },
-                        },
-                    );
-                    stack.push(current, allocator_host());
-                    current = ValueItem::leaf(slot);
+        }
+        _ => None,
+    }
+}
+
+/// Pure Safe Rust parent-table cycle check for `pop_value`.
+fn find_recursive_parent(lua: LuaStack, frames: &InlineStack<PopFrame, 8>) -> Option<Value> {
+    for frame in frames.iter() {
+        if lua.raw_equal(-1, frame.index) {
+            return Some(match &frame.container {
+                PopContainer::Array { list, .. } => Value::from(list.clone()),
+                PopContainer::Dict { dict } => Value::from(dict.clone()),
+                PopContainer::SpecialMap { val_list, .. } => Value::from(val_list.clone()),
+            });
+        }
+    }
+    None
+}
+
+/// Pure Safe Rust diagnostic message selector for unsupported Lua values in `pop_value`.
+const fn value_error_cstr(lua_type: i32) -> &'static core::ffi::CStr {
+    match lua_type {
+        TABLE => c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys",
+        _ => c"E5101: Cannot convert given Lua type",
+    }
+}
+
+fn attach_popped_value(
+    lua: LuaStack,
+    frames: &mut InlineStack<PopFrame, 8>,
+    output: &mut Value,
+    val: Value,
+) {
+    match frames.last_mut() {
+        None => *output = val,
+        Some(frame) => match &mut frame.container {
+            PopContainer::Array { list, .. } => {
+                list.append_owned(val);
+            }
+            PopContainer::Dict { dict } => {
+                let key = lua.bytes_at(-1);
+                let name = value::dict_item::item_name(key);
+                if dict.add_item(name, val, 0).is_err() {
+                    std::process::abort();
                 }
             }
-            *current.value = Value {
-                kind: 1,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
-            match lua_type(state, -1) {
-                NIL => {
-                    (*current.value).kind = 8;
-                    (*current.value).data.small = SPECIAL_NULL;
-                }
-                BOOLEAN => {
-                    (*current.value).kind = 7;
-                    (*current.value).data.small = i32::from(lua_toboolean(state, -1) != 0);
-                }
+            PopContainer::SpecialMap { val_list, .. } => {
+                let key = lua.bytes_at(-1);
+                let mut pair = value::owned::OwnedList::with_capacity(2);
+                pair.append_owned(decode::decode_bytes(Some(key), true));
+                pair.append_owned(val);
+                val_list.append_owned(pair.into());
+            }
+        },
+    }
+}
+
+/// Takes the value at the top of the stack into `output`; false when it has no Vim value.
+pub(crate) fn pop_value(lua: LuaStack, output: &mut Value) -> bool {
+    enum Step {
+        Leaf(Value),
+        Container(PopFrame),
+    }
+
+    let mut success = true;
+    let initial = lua.get_top();
+    *output = Value::new(TypedPayload::Number(0));
+    if !lua.check_stack(initial + 3) {
+        converter_retired::reovim_lua_stack_error(initial + 3);
+        lua.pop(1);
+        debug_assert_eq!(lua.get_top(), initial - 1);
+        return false;
+    }
+    let mut frames: InlineStack<PopFrame, 8> = InlineStack::new();
+
+    loop {
+        let lua_type = lua.type_at(-1);
+        let step = if let Some(scalar) = pop_scalar_value(lua, lua_type) {
+            Step::Leaf(scalar)
+        } else {
+            match lua_type {
                 STRING => {
-                    let mut length = 0;
-                    let text = lua_tolstring(state, -1, &mut length);
-                    *current.value =
-                        decode::reovim_decode_string(decode_host(), text, length, false, false);
-                }
-                NUMBER => {
-                    let number = lua_tonumber(state, -1);
-                    if number > i64::MAX as f64
-                        || number < (i64::MIN as f64)
-                        || (number as i64) as f64 != number
-                    {
-                        (*current.value).kind = 6;
-                        (*current.value).data.float = number;
-                    } else {
-                        (*current.value).data.number = number as i64;
-                    }
+                    let bytes = lua.bytes_at(-1);
+                    Step::Leaf(decode::decode_bytes(Some(bytes), false))
                 }
                 TABLE => {
                     let mut reference = crate::value::typval_retired::LUA_NOREF;
-                    if lua_getmetatable(state, -1) != 0 {
-                        pop(state, 1);
-                        reference = executor::retired::nlua_ref_global(state, -1);
+                    if lua.get_metatable(-1) {
+                        lua.pop(1);
+                        reference = lua.global_ref_of_top();
                     }
-                    let props = traverse(state, host);
-                    let mut recursive = false;
-                    for index in 0..stack.len() {
-                        let parent = stack.item(index);
-                        if parent.container && lua_rawequal(state, -1, parent.index) != 0 {
-                            value::reovim_tv_copy(v, parent.value, current.value);
-                            current.container = false;
-                            recursive = true;
-                            break;
-                        }
-                    }
-                    if !recursive {
+                    let props = traverse(lua, lua.top_slot());
+                    if let Some(parent_value) = find_recursive_parent(lua, &frames) {
+                        Step::Leaf(parent_value)
+                    } else {
                         match props.kind {
                             ARRAY_OBJECT => {
-                                let list = value::reovim_tv_list_alloc(v, props.max_index as isize);
-                                (*list).lua_ref = reference;
-                                (*list).refs += 1;
-                                *current.value = Value {
-                                    kind: 4,
-                                    lock: 0,
-                                    data: Payload { list },
-                                };
-                                current.length = props.max_index;
-                                if props.max_index != 0 {
-                                    current.container = true;
-                                    current.index = lua_gettop(state);
-                                    stack.push(current, allocator_host());
+                                let mut list = value::owned::OwnedList::with_capacity(
+                                    props.max_index as isize,
+                                );
+                                list.lua_ref = reference;
+                                if props.max_index == 0 {
+                                    Step::Leaf(list.into())
+                                } else {
+                                    Step::Container(PopFrame {
+                                        container: PopContainer::Array {
+                                            list,
+                                            length: props.max_index,
+                                        },
+                                        index: lua.get_top(),
+                                    })
                                 }
                             }
                             DICT_OBJECT => {
                                 if props.string_keys == 0 {
-                                    let dict = value::reovim_tv_dict_alloc(v);
-                                    (*dict).refs += 1;
-                                    (*dict).lua_ref = reference;
-                                    *current.value = Value {
-                                        kind: 5,
-                                        lock: 0,
-                                        data: Payload { dict },
-                                    };
+                                    let mut dict = value::owned::OwnedDict::new();
+                                    dict.lua_ref = reference;
+                                    Step::Leaf(dict.into())
+                                } else if props.string_with_nul {
+                                    let mut dict_val = Value::unknown();
+                                    decode::decode_map(&mut dict_val, props.string_keys as isize);
+                                    let outer =
+                                        dict_val.share_dict().expect("decode_map creates a dict");
+                                    let mut val_list = outer
+                                        .find_value(b"_VAL")
+                                        .and_then(Value::share_list)
+                                        .expect("a special dictionary has a _VAL");
+                                    dict_val.clear();
+                                    val_list.lua_ref = reference;
+                                    let table_index = lua.get_top();
+                                    lua.push_nil();
+                                    Step::Container(PopFrame {
+                                        container: PopContainer::SpecialMap { outer, val_list },
+                                        index: table_index,
+                                    })
                                 } else {
-                                    current.special = props.string_with_nul;
-                                    if current.special {
-                                        decode::reovim_decode_map(
-                                            decode_host(),
-                                            current.value,
-                                            props.string_keys as isize,
-                                        );
-                                        let item = value::reovim_tv_dict_find(
-                                            v,
-                                            (*current.value).data.dict,
-                                            c"_VAL".as_ptr().cast(),
-                                            4,
-                                        );
-                                        current.value = ptr::addr_of_mut!((*item).value);
-                                        (*(*current.value).data.list).lua_ref = reference;
-                                        current.length = props.string_keys;
-                                    } else {
-                                        let dict = value::reovim_tv_dict_alloc(v);
-                                        (*dict).refs += 1;
-                                        (*dict).lua_ref = reference;
-                                        *current.value = Value {
-                                            kind: 5,
-                                            lock: 0,
-                                            data: Payload { dict },
-                                        };
-                                    }
-                                    current.container = true;
-                                    current.index = lua_gettop(state);
-                                    stack.push(current, allocator_host());
-                                    lua_pushnil(state);
+                                    let mut dict = value::owned::OwnedDict::new();
+                                    dict.lua_ref = reference;
+                                    let table_index = lua.get_top();
+                                    lua.push_nil();
+                                    Step::Container(PopFrame {
+                                        container: PopContainer::Dict { dict },
+                                        index: table_index,
+                                    })
                                 }
                             }
                             FLOAT_OBJECT => {
-                                (*current.value).kind = 6;
-                                (*current.value).data.float = props.value;
+                                Step::Leaf(Value::new(TypedPayload::Float(props.value)))
                             }
                             NIL => {
-                                (crate::value::typval_retired::reovim_value_message)(crate::value::typval_retired::reovim_value_translate(c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys".as_ptr().cast()));
+                                crate::message::emsg_cstr(value_error_cstr(TABLE));
                                 success = false;
+                                break;
                             }
                             _ => std::process::abort(),
                         }
                     }
                 }
-                6 => {
-                    let reference = executor::retired::nlua_ref_global(state, -1);
-                    let name = userfunc::reovim_user_register_luafunc(user_host(), reference);
-                    let size = crate::garray::string_len(name) + 1;
-                    let copy = crate::allocation::xmalloc(size).cast::<u8>();
-                    ptr::copy_nonoverlapping(name, copy, size);
-                    (*current.value).kind = 3;
-                    (*current.value).data.string = copy;
+                FUNCTION => {
+                    let reference = lua.global_ref_of_top();
+                    let engine = crate::script::ScriptEngine::Lua;
+                    let name = userfunc::register_script_ref(engine, reference);
+                    let copy = crate::value::duplicate_bytes(name.to_bytes());
+                    Step::Leaf(Value::new(TypedPayload::Func(copy)))
                 }
-                7 => {
-                    executor::retired::nlua_pushref(
-                        state,
-                        converter_retired::reovim_lua_nil_reference(),
-                    );
-                    let nil = lua_rawequal(state, -2, -1) != 0;
-                    pop(state, 1);
-                    if nil {
-                        (*current.value).kind = 8;
-                        (*current.value).data.small = SPECIAL_NULL;
+                USERDATA => {
+                    if is_lua_nil_userdata(lua, lua.top_slot()) {
+                        Step::Leaf(Value::new(TypedPayload::Special(SPECIAL_NULL)))
                     } else {
-                        (crate::value::typval_retired::reovim_value_message)(
-                            crate::value::typval_retired::reovim_value_translate(
-                                c"E5101: Cannot convert given Lua type".as_ptr().cast(),
-                            ),
-                        );
+                        crate::message::emsg_cstr(value_error_cstr(USERDATA));
                         success = false;
+                        break;
                     }
                 }
                 _ => {
-                    (crate::value::typval_retired::reovim_value_message)(
-                        crate::value::typval_retired::reovim_value_translate(
-                            c"E5101: Cannot convert given Lua type".as_ptr().cast(),
-                        ),
-                    );
+                    crate::message::emsg_cstr(value_error_cstr(lua_type));
                     success = false;
+                    break;
                 }
             }
-            if !current.container {
-                pop(state, 1);
+        };
+
+        match step {
+            Step::Leaf(val) => {
+                lua.pop(1);
+                attach_popped_value(lua, &mut frames, output, val);
+            }
+            Step::Container(frame) => {
+                frames.push(frame);
             }
         }
-        stack.destroy(allocator_host());
-        if !success {
-            crate::value::typval_retired::entry_tv_clear(output);
-            *output = Value {
-                kind: 1,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
-            pop(state, lua_gettop(state) - initial + 1);
-        }
-        debug_assert_eq!(lua_gettop(state), initial - 1);
-        success
-    }
-}
-convert!(reovim_lua_pop_value,(state,output:*mut Value;host)->bool,{
-    unsafe { pop_value(state, output, &*host) }
-});
 
-#[repr(C)]
-pub struct KeyField {
-    name: *mut u8,
-    offset: usize,
-    kind: i32,
-    optional: i32,
-    highlight: bool,
+        let has_next_child = loop {
+            let Some(top) = frames.last_mut() else {
+                break false;
+            };
+            if !lua.check_stack(lua.get_top() + 3) {
+                converter_retired::reovim_lua_stack_error(lua.get_top() + 3);
+                success = false;
+                break false;
+            }
+            match &mut top.container {
+                PopContainer::Array { list, length } => {
+                    if list.items.len() < *length {
+                        lua.raw_geti(-1, list.len() + 1);
+                        break true;
+                    }
+                }
+                PopContainer::Dict { .. } | PopContainer::SpecialMap { .. } => {
+                    if next_string_key(lua, lua.top_slot().below(1)) {
+                        break true;
+                    }
+                }
+            }
+            lua.pop(1);
+            let done = frames.pop().expect("non-empty frames");
+            let finished = match done.container {
+                PopContainer::Array { list, .. } => Value::from(list),
+                PopContainer::Dict { dict } => Value::from(dict),
+                PopContainer::SpecialMap { outer, .. } => Value::from(outer),
+            };
+            attach_popped_value(lua, &mut frames, output, finished);
+        };
+        if !has_next_child {
+            break;
+        }
+    }
+
+    drop(frames);
+    if !success {
+        output.clear();
+        *output = Value::new(TypedPayload::Number(0));
+        lua.pop(lua.get_top() - initial + 1);
+    }
+    debug_assert_eq!(lua.get_top(), initial - 1);
+    success
 }
-pub type FieldLookup = unsafe extern "C-unwind" fn(*const u8, usize) -> *mut KeyField;
-convert!(reovim_lua_pop_keydict,(state,output:*mut c_void,lookup:FieldLookup,error_option:*mut *mut u8,arena:*mut Arena,error:*mut ApiError;host)->(),{
-    unsafe {
-        let h = &*host;
-        if lua_type(state, -1) != TABLE {
-            crate::api::incoming::reovim_api_indirect_reovim_lua_conversion_error(error, ERROR_VALIDATION, c"Expected Lua table".as_ptr().cast());
-            pop(state, -1);
+pub(crate) use pop_value as reovim_lua_pop_value;
+
+/// The value of a highlight group: its name or its number.
+fn read_highlight_at(lua: LuaStack, at: Slot) -> Result<i64, ConvError> {
+    if lua.type_at(at) != STRING {
+        return read_integer_at(lua, at);
+    }
+    let name = lua.bytes_at(at);
+    if name.is_empty() {
+        return Ok(0);
+    }
+    Ok(i64::from(
+        reovim_state::upcalls_l4_display::reovim_upcall_l4d_hg_check_group(name),
+    ))
+}
+
+/// Takes the value in `at`, the top of the stack, off into `field`. `false`, with the value still there,
+/// when the field holds a type that only the arena converters of `pop_keydict` read.
+fn pop_keydict_scalar(lua: LuaStack, at: Slot, field: &mut KeySlot<'_>) -> Result<bool, ConvError> {
+    let read = match field {
+        KeySlot::Boolean(field) => read_boolean_at(lua, at).map(|value| **field = value),
+        KeySlot::Integer(field) => read_integer_at(lua, at).map(|value| **field = value),
+        KeySlot::Highlight(field) => read_highlight_at(lua, at).map(|value| **field = value),
+        KeySlot::Float(field) => {
+            return pop_float_val(lua)
+                .map(|value| **field = value)
+                .map(|()| true);
+        }
+        KeySlot::Buffer(field) | KeySlot::Window(field) | KeySlot::Tabpage(field) => {
+            read_handle_at(lua, at).map(|value| **field = value)
+        }
+        _ => return Ok(false),
+    };
+    lua.cut(at);
+    read.map(|()| true)
+}
+
+/// Fills `options` from the table on the top of the stack and pops the table. On an error in a
+/// value, `error_option` is the name of its key.
+pub(crate) fn pop_keydict(
+    lua: LuaStack,
+    options: &mut dyn KeyDict,
+    error_option: &mut Option<&'static core::ffi::CStr>,
+    arena: &mut Arena,
+    error: &mut ApiError,
+) {
+    {
+        let table = lua.top_slot();
+        if lua.type_at(table) != TABLE {
+            write_conv_error(error, ConvError::ExpectedTable);
+            lua.set_top(0);
             return;
         }
-        lua_pushnil(state);
-        while lua_next(state, -2) != 0 {
-            let mut length = 0;
-            let raw = lua_tolstring(state, -2, &mut length);
-            let text = if raw.is_null() {
-                c"".as_ptr().cast()
-            } else {
-                raw
-            };
-            let field = lookup(text, length);
-            if field.is_null() {
-                crate::api::incoming::reovim_api_indirect_reovim_lua_key_error(error, text, length);
-                pop(state, 3);
+        let (key_at, value_at) = (table.above(1), table.above(2));
+        lua.push_nil();
+        while lua.next(table) {
+            let key = lua.bytes_at(key_at);
+            let Some((name, mut slot)) = options.open(key) else {
+                set_error(error, 1, &[b"invalid key: ", truncate_at_nul(key)].concat());
+                lua.cut(table);
                 return;
+            };
+            match pop_keydict_scalar(lua, value_at, &mut slot) {
+                Ok(true) => {}
+                Err(wrong) => write_conv_error(error, wrong),
+                Ok(false) => match slot {
+                    KeySlot::Object(field) => *field = pop_object(lua, true, Some(arena), error),
+                    KeySlot::String(field) => *field = pop_string(lua, Some(arena), error),
+                    KeySlot::Array(field) => *field = pop_array(lua, Some(arena), error),
+                    KeySlot::Dict(field) => *field = pop_dict(lua, false, Some(arena), error),
+                    KeySlot::LuaRef(field) => *field = lua.pop_global_ref(),
+                    _ => {}
+                },
             }
-            if (*field).optional >= 0 {
-                *output.cast::<u64>() |= 1u64 << (*field).optional;
-            }
-            let destination = output.cast::<u8>().add((*field).offset);
-            match (*field).kind {
-                0 => ptr::write(
-                    destination.cast::<ApiObject>(),
-                    pop_object_mode::<true>(state, arena, error, h),
-                ),
-                1 => ptr::write(
-                    destination.cast::<bool>(),
-                    reovim_lua_pop_boolean_strict(state, error, h),
-                ),
-                2 => {
-                    let number = if (*field).highlight {
-                        let kind = lua_type(state, -1);
-                        if kind == STRING {
-                            let mut length = 0;
-                            let name = lua_tolstring(state, -1, &mut length);
-                            pop(state, 1);
-                            if length > 0 {
-                                i64::from(converter_retired::syn_check_group(name, length))
-                            } else {
-                                0
-                            }
-                        } else {
-                            integer_with_type(state, kind, error, h)
-                        }
-                    } else {
-                        reovim_lua_pop_integer(state, arena, error, h)
-                    };
-                    ptr::write(destination.cast::<i64>(), number);
-                }
-                3 => ptr::write(
-                    destination.cast::<f64>(),
-                    reovim_lua_pop_float(state, arena, error, h),
-                ),
-                4 => ptr::write(
-                    destination.cast::<ApiString>(),
-                    reovim_lua_pop_string(state, arena, error, h),
-                ),
-                5 => ptr::write(
-                    destination.cast::<ApiArray>(),
-                    reovim_lua_pop_array(state, arena, error, h),
-                ),
-                6 => ptr::write(
-                    destination.cast::<ApiDict>(),
-                    reovim_lua_pop_dict(state, false, arena, error, h),
-                ),
-                7 => ptr::write(
-                    destination.cast::<i32>(),
-                    reovim_lua_pop_ref(state, arena, error, h),
-                ),
-                8..=10 => ptr::write(
-                    destination.cast::<i32>(),
-                    reovim_lua_pop_handle(state, arena, error, h),
-                ),
-                _ => std::process::abort(),
-            }
-            if (*error).kind != ERROR_NONE {
-                *error_option = (*field).name;
+            if error.kind != ERROR_NONE {
+                *error_option = Some(name);
                 break;
             }
         }
-        pop(state, 1);
+        lua.cut(table);
     }
-});
-convert!(reovim_lua_push_keydict,(state,output:*mut c_void,fields:*mut KeyField;host)->(),{
-    unsafe {
-        let h = &*host;
-        lua_createtable(state, 0, 0);
-        let mut index = 0;
-        loop {
-            let field = fields.add(index);
-            if (*field).name.is_null() {
-                break;
+}
+
+/// Pushes a table of the keys that are set in `options`.
+pub(crate) fn push_keydict(lua: LuaStack, options: &dyn KeyDict) {
+    lua.create_table(0, 0);
+    options.visit_set(&mut |name, value| {
+        lua.push_cstr(name);
+        match value {
+            KeyValue::Object(mut object) => push_object(lua, &mut object, 0),
+            KeyValue::Boolean(value) => lua.push_bool(value),
+            KeyValue::Integer(value) | KeyValue::Highlight(value) => {
+                lua.push_integer(value as isize);
             }
-            index += 1;
-            if (*field).optional >= 0 && *output.cast::<u64>() & (1u64 << (*field).optional) == 0 {
-                continue;
+            KeyValue::Float(value) => lua.push_number(value),
+            KeyValue::String(value) => push_string(lua, value, 0),
+            KeyValue::Array(value) => push_array(lua, value, 0),
+            KeyValue::Dict(value) => push_dict(lua, value, 0),
+            KeyValue::LuaRef(id) => lua.push_ref(id),
+            KeyValue::Buffer(id) | KeyValue::Window(id) | KeyValue::Tabpage(id) => {
+                lua.push_integer(id as isize);
             }
-            let source = output.cast::<u8>().add((*field).offset);
-            lua_pushstring(state, (*field).name);
-            match (*field).kind {
-                0 => push_object(state, source.cast(), 0, h),
-                1 => lua_pushboolean(state, i32::from(*source.cast::<bool>())),
-                2 => lua_pushinteger(state, *source.cast::<i64>() as isize),
-                3 => lua_pushnumber(state, *source.cast::<f64>()),
-                4 => reovim_lua_push_string(state, *source.cast::<ApiString>(), 0, h),
-                5 => push_array(state, *source.cast::<ApiArray>(), 0, h),
-                6 => push_dict(state, *source.cast::<ApiDict>(), 0, h),
-                7 => executor::retired::nlua_pushref(state, *source.cast::<i32>()),
-                8..=10 => lua_pushinteger(state, *source.cast::<i32>() as isize),
-                _ => std::process::abort(),
-            }
-            lua_rawset(state, -3);
         }
+        lua.raw_set(-3);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lua_array_index_key_accepts_positive_integers_only() {
+        assert_eq!(lua_array_index_key(1.0), Some(1));
+        assert_eq!(lua_array_index_key(42.0), Some(42));
+        assert_eq!(lua_array_index_key(0.0), None);
+        assert_eq!(lua_array_index_key(-1.0), None);
+        assert_eq!(lua_array_index_key(1.5), None);
+        assert_eq!(lua_array_index_key(f64::NAN), None);
+        assert_eq!(lua_array_index_key(f64::INFINITY), None);
     }
-});
-crate::foundations::layout!(
-    reovim_lua_keyfield_layout,
-    KeyField {
-        name,
-        offset,
-        kind,
-        optional,
-        highlight
+
+    #[test]
+    fn lua_typed_table_kind_matches_api_tags() {
+        assert_eq!(
+            lua_typed_table_kind(f64::from(FLOAT_OBJECT)),
+            Some(FLOAT_OBJECT)
+        );
+        assert_eq!(
+            lua_typed_table_kind(f64::from(ARRAY_OBJECT)),
+            Some(ARRAY_OBJECT)
+        );
+        assert_eq!(
+            lua_typed_table_kind(f64::from(DICT_OBJECT)),
+            Some(DICT_OBJECT)
+        );
+        assert_eq!(lua_typed_table_kind(999.0), None);
     }
-);
+
+    #[test]
+    fn classify_untyped_table_kind_distinguishes_array_dict_and_mixed() {
+        assert_eq!(classify_untyped_table_kind(0, 0, 0, 0), ARRAY_OBJECT);
+        assert_eq!(classify_untyped_table_kind(3, 3, 0, 0), ARRAY_OBJECT);
+        assert_eq!(classify_untyped_table_kind(2, 0, 0, 2), DICT_OBJECT);
+        assert_eq!(classify_untyped_table_kind(2, 1, 0, 1), NIL);
+        assert_eq!(classify_untyped_table_kind(1, 0, 1, 0), NIL);
+    }
+
+    #[test]
+    fn lua_number_to_i64_validates_integral_bounds() {
+        assert_eq!(lua_number_to_i64(0.0), Some(0));
+        assert_eq!(lua_number_to_i64(-42.0), Some(-42));
+        assert_eq!(lua_number_to_i64(1_000_000.0), Some(1_000_000));
+        assert_eq!(lua_number_to_i64(1.5), None);
+        assert_eq!(lua_number_to_i64(-0.25), None);
+        assert_eq!(lua_number_to_i64(f64::NAN), None);
+        assert_eq!(lua_number_to_i64(f64::INFINITY), None);
+        assert_eq!(lua_number_to_i64(f64::NEG_INFINITY), None);
+    }
+
+    #[test]
+    fn script_engine_from_u8_maps_known_discriminants() {
+        assert!(matches!(
+            script_engine_from_u8(0),
+            Some(crate::script::ScriptEngine::Lua)
+        ));
+        assert!(matches!(
+            script_engine_from_u8(2),
+            Some(crate::script::ScriptEngine::Native)
+        ));
+        assert!(script_engine_from_u8(1).is_none());
+        assert!(script_engine_from_u8(255).is_none());
+    }
+
+    #[test]
+    fn conv_error_maps_validation_messages_and_type_mismatch() {
+        assert_eq!(
+            ConvError::ExpectedString.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Expected Lua string"))
+        );
+        assert_eq!(
+            ConvError::ExpectedNumber.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Expected Lua number"))
+        );
+        assert_eq!(
+            ConvError::NotIntegral.as_validation_cstr(),
+            Some((ERROR_EXCEPTION, c"Number is not integral"))
+        );
+        assert_eq!(
+            ConvError::NotBoolean.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"not a boolean"))
+        );
+        assert_eq!(
+            ConvError::TypeMismatch {
+                expected_kind: ARRAY_OBJECT,
+                is_table: true,
+            }
+            .as_validation_cstr(),
+            None
+        );
+    }
+
+    #[test]
+    fn read_scalar_at_validates_and_extracts_types() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+        lua.push_number(42.0);
+        lua.push_number(3.5);
+        lua.push_bytes(b"hello");
+        lua.push_bytes(b"");
+
+        assert_eq!(read_handle_at(lua, 1), Ok(42));
+        assert_eq!(read_handle_at(lua, 3), Err(ConvError::ExpectedNumber));
+
+        assert_eq!(read_integer_at(lua, 1), Ok(42));
+        assert_eq!(read_integer_at(lua, 2), Err(ConvError::NotIntegral));
+        assert_eq!(read_integer_at(lua, 3), Err(ConvError::ExpectedNumber));
+
+        assert_eq!(read_float_at(lua, 2), Ok(3.5));
+        assert!(matches!(
+            read_float_at(lua, 3),
+            Err(ConvError::TypeMismatch {
+                expected_kind: FLOAT_OBJECT,
+                is_table: false
+            })
+        ));
+
+        let s = read_string_at(lua, 3).expect("valid string");
+        assert_eq!(s.size, 5);
+        assert!(!s.data.is_null());
+        let empty = read_string_at(lua, 4).expect("valid empty string");
+        assert_eq!(empty.size, 0);
+        assert!(!empty.data.is_null());
+        assert_eq!(
+            read_string_at(lua, 1).err(),
+            Some(ConvError::ExpectedString)
+        );
+    }
+
+    #[test]
+    fn conv_error_covers_table_and_stack_variants() {
+        assert_eq!(
+            ConvError::StackGrowthFailed.as_validation_cstr(),
+            Some((ERROR_EXCEPTION, c"Lua failed to grow stack"))
+        );
+        assert_eq!(
+            ConvError::ExpectedTable.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Expected Lua table"))
+        );
+        assert_eq!(
+            ConvError::InvalidTable.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Cannot convert given Lua table"))
+        );
+        assert_eq!(
+            ConvError::UnsupportedType.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Cannot convert given Lua type"))
+        );
+        assert_eq!(
+            ConvError::UnsupportedUserdata.as_validation_cstr(),
+            Some((ERROR_VALIDATION, c"Cannot convert userdata"))
+        );
+    }
+
+    #[test]
+    fn value_error_cstr_distinguishes_table_and_other_types() {
+        assert_eq!(
+            value_error_cstr(TABLE),
+            c"E5100: Cannot convert given Lua table: table should contain either only integer keys or only string keys"
+        );
+        assert_eq!(
+            value_error_cstr(USERDATA),
+            c"E5101: Cannot convert given Lua type"
+        );
+        assert_eq!(
+            value_error_cstr(FUNCTION),
+            c"E5101: Cannot convert given Lua type"
+        );
+    }
+
+    #[test]
+    fn pop_scalar_helpers_classify_lua_scalars() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+
+        lua.push_nil();
+        assert_eq!(
+            pop_scalar_api_object(lua, lua.top_slot(), NIL).map(|o| o.kind),
+            Some(0)
+        );
+        assert_eq!(pop_scalar_value(lua, NIL).map(|v| v.kind), Some(8));
+        lua.pop(1);
+
+        lua.push_bool(true);
+        assert_eq!(
+            pop_scalar_api_object(lua, lua.top_slot(), BOOLEAN).map(|o| o.kind),
+            Some(1)
+        );
+        assert_eq!(pop_scalar_value(lua, BOOLEAN).map(|v| v.kind), Some(7));
+        lua.pop(1);
+
+        lua.push_number(12.0);
+        assert_eq!(
+            pop_scalar_api_object(lua, lua.top_slot(), NUMBER).map(|o| o.kind),
+            Some(2)
+        );
+        assert_eq!(pop_scalar_value(lua, NUMBER).map(|v| v.kind), Some(1));
+        lua.pop(1);
+
+        lua.push_number(12.5);
+        assert_eq!(
+            pop_scalar_api_object(lua, lua.top_slot(), NUMBER).map(|o| o.kind),
+            Some(3)
+        );
+        assert_eq!(pop_scalar_value(lua, NUMBER).map(|v| v.kind), Some(6));
+        lua.pop(1);
+
+        lua.push_bytes(b"str");
+        assert!(pop_scalar_api_object(lua, lua.top_slot(), STRING).is_none());
+        assert!(pop_scalar_value(lua, STRING).is_none());
+        lua.pop(1);
+    }
+
+    #[test]
+    fn a_type_error_names_what_was_expected() {
+        assert_eq!(
+            format_lua_type_error(b"Array", 5, true),
+            b"Expected Array-like Lua table"
+        );
+        assert_eq!(format_lua_type_error(b"", 3, false), b"Expected Lua number");
+        assert_eq!(format_lua_type_error(b"", 6, false), b"Expected Lua table");
+    }
+
+    #[test]
+    fn next_string_key_skips_non_string_keys() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+        lua.create_table(1, 1);
+        lua.push_integer(1);
+        lua.push_integer(10);
+        lua.raw_set(-3);
+        lua.push_bytes(b"alpha");
+        lua.push_integer(20);
+        lua.raw_set(-3);
+
+        // `next_string_key` expects the table at -2 and the previous key at -1.
+        lua.push_nil();
+        assert!(next_string_key(lua, lua.top_slot().below(1)));
+        assert_eq!(lua.bytes_at(-2), b"alpha");
+        lua.pop(1);
+        assert!(!next_string_key(lua, lua.top_slot().below(1)));
+        lua.pop(1);
+    }
+
+    #[test]
+    fn pop_keydict_scalar_stores_values_and_reports_errors() {
+        let vm = crate::lua::stack::OwnedLuaState::new();
+        let lua = vm.stack();
+        let (mut flag, mut number, mut float, mut handle) = (false, 0, 0.0, 0);
+
+        lua.push_bool(true);
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Boolean(&mut flag));
+        assert_eq!((popped, flag), (Ok(true), true));
+
+        lua.push_number(42.0);
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Integer(&mut number));
+        assert_eq!((popped, number), (Ok(true), 42));
+
+        lua.push_bytes(b"");
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Highlight(&mut number));
+        assert_eq!((popped, number), (Ok(true), 0));
+
+        lua.push_number(3.5);
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Float(&mut float));
+        assert_eq!((popped, float), (Ok(true), 3.5));
+
+        lua.push_number(7.0);
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Window(&mut handle));
+        assert_eq!((popped, handle), (Ok(true), 7));
+
+        lua.push_bytes(b"bad");
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::Boolean(&mut flag));
+        assert_eq!((popped, flag), (Err(ConvError::NotBoolean), true));
+
+        let popped = pop_keydict_scalar(lua, lua.top_slot(), &mut KeySlot::LuaRef(&mut handle));
+        assert_eq!((popped, handle), (Ok(false), 7));
+    }
+
+    #[test]
+    fn inline_stack_stays_inline_up_to_capacity_and_spills() {
+        let mut stack: InlineStack<i32, 8> = InlineStack::new();
+        for i in 0..8 {
+            stack.push(i);
+        }
+        assert!(stack.overflow.is_empty());
+        assert_eq!(stack.last_mut().copied(), Some(7));
+        assert_eq!(
+            stack.iter().copied().collect::<Vec<_>>(),
+            (0..8).collect::<Vec<_>>()
+        );
+
+        for i in 8..12 {
+            stack.push(i);
+        }
+        assert_eq!(stack.overflow.len(), 4);
+        assert_eq!(stack.last_mut().copied(), Some(11));
+        assert_eq!(
+            stack.iter().copied().collect::<Vec<_>>(),
+            (0..12).collect::<Vec<_>>()
+        );
+
+        for expected in (0..12).rev() {
+            assert_eq!(stack.pop(), Some(expected));
+        }
+        assert_eq!(stack.pop(), None);
+        assert!(stack.last_mut().is_none());
+    }
+}

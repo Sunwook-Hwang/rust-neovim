@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::ffi::c_int;
 
-use crate::ffi::luajit::State;
 use crate::lua::rvim_explorer::{LUA_TNUMBER, LUA_TTABLE, LuaStack};
 use reovim_ui::primitives::whichkey as prim;
 
@@ -41,7 +40,7 @@ fn collect_str_array(lua: LuaStack, idx: c_int) -> Vec<String> {
     out
 }
 
-fn collect_mappings_impl(lua: LuaStack) -> c_int {
+extern "C-unwind" fn l_collect_mappings(lua: LuaStack) -> c_int {
     let buf = lua.int(1);
     let leader_raw = lua.str(2).unwrap_or_else(|| "<leader>".to_owned());
     let leader = prim::replace_termcodes(&leader_raw);
@@ -59,7 +58,7 @@ fn collect_mappings_impl(lua: LuaStack) -> c_int {
     1
 }
 
-fn choices_impl(lua: LuaStack) -> c_int {
+extern "C-unwind" fn l_choices(lua: LuaStack) -> c_int {
     let buf = lua.int(1);
     let suffix = lua.str(2).unwrap_or_default();
     let groups = collect_groups(lua, 3);
@@ -76,7 +75,7 @@ fn choices_impl(lua: LuaStack) -> c_int {
     1
 }
 
-fn layout_grid_impl(lua: LuaStack) -> c_int {
+extern "C-unwind" fn l_layout_grid(lua: LuaStack) -> c_int {
     let entries = collect_str_array(lua, 1);
     let width = lua.int(2).max(1) as usize;
     let max_h = if lua.ty(3) == LUA_TNUMBER {
@@ -93,7 +92,7 @@ fn layout_grid_impl(lua: LuaStack) -> c_int {
     1
 }
 
-fn render_popup_impl(lua: LuaStack) -> c_int {
+extern "C-unwind" fn l_render_popup(lua: LuaStack) -> c_int {
     let mut popup = if lua.ty(1) == LUA_TNUMBER {
         let w = lua.int(1);
         (w > 0).then_some(w)
@@ -119,7 +118,7 @@ fn render_popup_impl(lua: LuaStack) -> c_int {
     1
 }
 
-fn close_popup_impl(lua: LuaStack) -> c_int {
+extern "C-unwind" fn l_close_popup(lua: LuaStack) -> c_int {
     if lua.ty(1) == LUA_TNUMBER {
         let w = lua.int(1);
         prim::close_win((w > 0).then_some(w));
@@ -127,32 +126,11 @@ fn close_popup_impl(lua: LuaStack) -> c_int {
     0
 }
 
-macro_rules! lua_entry {
-    ($name:ident, $body:ident) => {
-        unsafe extern "C-unwind" fn $name(state: *mut State) -> c_int {
-            // SAFETY: LuaJIT invokes C-unwind callbacks with a valid non-null `lua_State`.
-            let lua = unsafe { LuaStack::from_raw(state) };
-            $body(lua)
-        }
-    };
-}
-
-lua_entry!(l_collect_mappings, collect_mappings_impl);
-lua_entry!(l_choices, choices_impl);
-lua_entry!(l_layout_grid, layout_grid_impl);
-lua_entry!(l_render_popup, render_popup_impl);
-lua_entry!(l_close_popup, close_popup_impl);
-
 /// Registers `vim.rvim.whichkey` on the `vim` table at the top of the Lua stack.
-///
-/// # Safety
-/// `state` must be a valid non-null LuaJIT `lua_State` with the `vim` table at stack top.
-pub(crate) unsafe fn register_on_vim(state: *mut State) {
-    // SAFETY: Caller guarantees `state` is a valid LuaJIT state with `vim` at top.
-    let lua = unsafe { LuaStack::from_raw(state) };
-    lua.register_rvim_subtable(
+pub(crate) fn register_on_vim(lua: LuaStack) {
+    lua.register_rvim_safe_subtable(
         c"whichkey",
-        &[
+        &super::stack::entries![
             (c"collect_mappings", l_collect_mappings),
             (c"choices", l_choices),
             (c"layout_grid", l_layout_grid),

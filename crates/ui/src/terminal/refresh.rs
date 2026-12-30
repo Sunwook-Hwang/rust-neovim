@@ -1,68 +1,56 @@
 //! Schedule terminal damage and synchronize window dimensions, cursors and scrollback.
-use super::cells::{
-    reovim_terminal_refresh_screen, reovim_terminal_refresh_scrollback,
-    reovim_terminal_row_to_linenr,
+use super::{
+    cells::{
+        reovim_terminal_refresh_screen, reovim_terminal_refresh_scrollback,
+        reovim_terminal_row_to_linenr,
+    },
+    record::TermData,
+    requests::MainWork,
+    retired::{SHAPE_BLOCK, SHAPE_HOR, SHAPE_IDX_TERM, SHAPE_VER},
+    *,
 };
-use super::*;
 use crate::{
     autocmd::context::is_aucmd_win,
     cursor::{
         shape::Entry,
-        viewport::{scroll::curs_columns, set_topline, win_col_off},
+        viewport::{col_off, scroll::curs_columns, set_topline},
     },
     event::{
-        multiqueue as q,
-        watchers::{time_watcher_close, time_watcher_init, time_watcher_start, time_watcher_stop},
+        loop_state::main_events,
+        multiqueue::{Queue, put_or_run},
     },
-    garray::array_host,
-    maps::{Set, reovim_set_destroy},
+    runtime_rs::uv::timer::{TimerId, timer_close, timer_new, timer_start, timer_stop},
     screen::redraw_buf_line_later,
     ui::{ui_busy_start, ui_busy_stop, ui_mode_info_set},
-    value::mbyte::direct::mb_check_adjust_col,
+    value::{mbyte::mb_check_adjust_col, window::host},
 };
-#[repr(C)]
-pub(super) struct Refresh {
-    pub(super) row: usize,
-    pub(super) col: usize,
-    pub(super) visible: usize,
-    pub(super) blink: usize,
-    pub(super) shape: usize,
-    pub(super) want_cursor: usize,
-    pub(super) resize: usize,
-    pub(super) resize_cb: usize,
-    pub(super) sync: usize,
-    pub(super) events: usize,
-    pub(super) buf_lines: usize,
-    pub(super) buf_last: usize,
-    pub(super) buf_win_count: usize,
-    pub(super) buf_win_items: usize,
-    pub(super) info_line: usize,
-    pub(super) tp_first: usize,
-    pub(super) tp_next: usize,
-    pub(super) win_next: usize,
-    pub(super) win_buf: usize,
-    pub(super) view_height: usize,
-    pub(super) view_width: usize,
-    pub(super) leftcol: usize,
-    pub(super) topline: usize,
-    pub(super) cursor: usize,
-    pub(super) win_rl: usize,
-    pub(super) timer: Terminal,
-    pub(super) timer_events: *mut *mut Queue,
-    pub(super) main_loop: Terminal,
-    pub(super) waiting: *mut bool,
-    pub(super) dirty: *mut Set,
-    pub(super) shape_entry: *mut Entry,
-    pub(super) block: i32,
-    pub(super) hor: i32,
-    pub(super) ver: i32,
-}
-use crate::cursor::retired::entry_coladvance as coladvance;
+use reovim_base::buffer_marks::BufferMark;
+use reovim_base::terminal_id::TerminalId;
+use reovim_base::{
+    Position,
+    buffer_store::BufferNumber,
+    typed_refs::{LiveBuffer, buf, win},
+};
+use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::time::Instant;
 
+thread_local! {
+    /// The timer of the refresh, from `reovim_terminal_init` to `reovim_terminal_teardown`.
+    static REFRESH_TIMER: Cell<Option<TimerId>> = const { Cell::new(None) };
+    /// The child of the main queue that holds the events of the timer.
+    static TIMER_EVENTS: Cell<Option<Queue>> = const { Cell::new(None) };
+}
+
+/// Changes the look of the cursor in terminal mode.
+pub(super) fn with_shape<R>(access: impl FnOnce(&mut Entry) -> R) -> R {
+    crate::cursor::shape::change_mode_shape(SHAPE_IDX_TERM, access).expect("terminal mode is a row")
+}
+
 const REFRESH_DELAY_MS: u64 = 10;
+static REFRESH_PENDING: AtomicBool = AtomicBool::new(false);
 /// Number of consecutive damage flushes allowed at `0 ms` after an idle period
 /// (`>= REFRESH_DELAY_MS`). Allows multi-chunk shell startup sequences (e.g. macOS zsh
 /// `PROMPT_SP` marker/padding/CR followed immediately by the prompt) to flush immediately while
@@ -111,373 +99,347 @@ fn next_damage_burst_state(now_ms: u64, last_ms: u64, burst_count: u8) -> (u64, 
     (now_ms, next_count)
 }
 
-unsafe fn windows(mut action: impl FnMut(Terminal)) {
-    unsafe {
-        let h = retired::refresh_host();
-        let mut tab = *(&raw mut crate::startup::globals_retired::first_tabpage).cast::<Terminal>();
-        while !tab.is_null() {
-            let mut win =
-                if tab == *(&raw mut crate::startup::globals_retired::curtab).cast::<Terminal>() {
-                    *(&raw mut crate::startup::globals_retired::firstwin).cast::<Terminal>()
-                } else {
-                    read(tab, h.tp_first)
-                };
-            while !win.is_null() {
-                action(win);
-                win = read(win, h.win_next);
-            }
-            tab = read(tab, h.tp_next);
-        }
-    }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TimerAction {
+    Start(u64),
+    PromoteImmediate,
 }
-pub(crate) unsafe extern "C" fn reovim_terminal_init() {
-    unsafe {
-        let h = retired::refresh_host();
-        time_watcher_init(h.main_loop, h.timer, ptr::null_mut());
-        *h.timer_events =
-            q::reovim_multiqueue_new_child(*retired::transport().events, crate::allocation::host());
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_terminal_teardown() {
-    unsafe {
-        let h = retired::refresh_host();
-        time_watcher_stop(h.timer);
-        q::reovim_multiqueue_free(*h.timer_events, crate::allocation::host());
-        time_watcher_close(h.timer, None);
-        reovim_set_destroy(h.dirty, array_host());
-        h.dirty.write(core::mem::zeroed());
-    }
-}
-pub(super) unsafe extern "C" fn reovim_terminal_invalidate_terminal(
-    term: Terminal,
-    start: i32,
-    end: i32,
-) {
-    unsafe {
-        let h = retired::refresh_host();
-        let t = retired::transport();
-        if start != -1 && end != -1 {
-            write(term, t.start, read::<i32>(term, t.start).min(start));
-            write(term, t.end, read::<i32>(term, t.end).max(end));
-        }
-        if read::<bool>(term, h.sync) {
-            return;
-        }
-        super::cells::mark_dirty(term);
-        let is_damage = start >= 0 && end > start;
-        if !*h.waiting {
-            let delay = if is_damage {
-                leading_edge_refresh_delay_ms(
-                    monotonic_ms(),
-                    LAST_DAMAGE_REFRESH_MS.load(Ordering::Relaxed),
-                    LEADING_EDGE_BURST_COUNT.load(Ordering::Relaxed),
-                )
-            } else {
-                REFRESH_DELAY_MS
-            };
-            WAITING_ON_NON_DAMAGE.store(!is_damage && delay > 0, Ordering::Relaxed);
-            time_watcher_start(h.timer, reovim_terminal_refresh_timer_cb, delay, 0);
-            *h.waiting = true;
-        } else if is_damage
-            && WAITING_ON_NON_DAMAGE.load(Ordering::Relaxed)
-            && leading_edge_refresh_delay_ms(
-                monotonic_ms(),
-                LAST_DAMAGE_REFRESH_MS.load(Ordering::Relaxed),
-                LEADING_EDGE_BURST_COUNT.load(Ordering::Relaxed),
-            ) == 0
-        {
-            WAITING_ON_NON_DAMAGE.store(false, Ordering::Relaxed);
-            time_watcher_stop(h.timer);
-            time_watcher_start(h.timer, reovim_terminal_refresh_timer_cb, 0, 0);
-        }
-    }
-}
-pub(super) unsafe fn reovim_term_movecursor(term: Terminal, row: i32, col: i32) {
-    unsafe {
-        let h = retired::refresh_host();
-        write(term, h.row, row);
-        write(term, h.col, col);
-        reovim_terminal_invalidate_terminal(term, -1, -1);
-    }
-}
-pub(super) unsafe extern "C" fn reovim_terminal_check_refresh() {
-    unsafe {
-        q::reovim_multiqueue_process_events(
-            *retired::refresh_host().timer_events,
-            crate::allocation::host(),
-        );
-    }
-}
-unsafe extern "C" fn reovim_terminal_refresh_timer_cb(_timer: Terminal, _data: Terminal) {
-    unsafe {
-        let h = retired::refresh_host();
-        *h.waiting = false;
-        WAITING_ON_NON_DAMAGE.store(false, Ordering::Relaxed);
-        if *EXITING {
-            return;
-        }
-        block_autocmds();
-        // Buffer callbacks may deliver new damage while this batch is refreshing.
-        let mut dirty = ptr::replace(h.dirty, core::mem::zeroed());
-        let t = retired::transport();
-        let mut flushed_damage = false;
-        for i in 0..dirty.hash.keys as usize {
-            let term = *dirty.keys.cast::<Terminal>().add(i);
-            if !read::<bool>(term, h.sync) {
-                if read::<i32>(term, t.start) < read::<i32>(term, t.end) {
-                    flushed_damage = true;
-                }
-                reovim_terminal_refresh_terminal(term);
-            }
-        }
-        if flushed_damage {
-            let (next_ms, next_count) = next_damage_burst_state(
-                monotonic_ms(),
-                LAST_DAMAGE_REFRESH_MS.load(Ordering::Relaxed),
-                LEADING_EDGE_BURST_COUNT.load(Ordering::Relaxed),
-            );
-            LAST_DAMAGE_REFRESH_MS.store(next_ms, Ordering::Relaxed);
-            LEADING_EDGE_BURST_COUNT.store(next_count, Ordering::Relaxed);
-        }
-        reovim_set_destroy(&raw mut dirty, array_host());
-        unblock_autocmds();
-    }
-}
-unsafe extern "C" fn reovim_terminal_state_change_event(argv: *mut Terminal) {
-    unsafe {
-        let h = retired::refresh_host();
-        let buf = reovim_api_helpers_host.find_buffer(*argv as isize as i32);
-        if !buf.is_null() && !read::<Terminal>(buf, retired::transport().buf_term).is_null() {
-            redraw_buf_line_later(buf, read(buf, h.buf_lines), false);
-        }
-    }
-}
-pub(crate) unsafe extern "C" fn reovim_terminal_set_state(term: Terminal, suspended: bool) {
-    unsafe {
-        if reovim_terminal_suspended(term) != suspended {
-            let mut argv = [ptr::null_mut(); 10];
-            argv[0] = reovim_terminal_buf(term) as isize as Terminal;
-            q::reovim_multiqueue_put_event(
-                *retired::refresh_host().timer_events,
-                Event {
-                    handler: Some(reovim_terminal_state_change_event),
-                    argv,
-                },
-                crate::allocation::host(),
-            );
-        }
-        write(term, retired::transport().suspended, suspended);
-    }
-}
-pub(super) unsafe extern "C" fn reovim_terminal_check_size(term: Terminal) {
-    unsafe {
-        if !reovim_terminal_running(term) {
-            return;
-        }
-        let h = retired::refresh_host();
-        let t = retired::transport();
-        let Some((curh, curw)) = emulator::size(term) else {
-            return;
-        };
-        let (mut w, mut height) = (0u16, 0u16);
-        windows(|win| {
-            if !is_aucmd_win(win) {
-                let buf: Terminal = read(win, h.win_buf);
-                if !buf.is_null() && read::<Terminal>(buf, t.buf_term) == term {
-                    w = w.max((read::<i32>(win, h.view_width) - win_col_off(win)).max(0) as u16);
-                    height = i32::from(height).max(read(win, h.view_height)) as u16;
-                }
-            }
-        });
-        if w == 0 || height == 0 || (curw == i32::from(w) && curh == i32::from(height)) {
-            return;
-        }
-        emulator::with(term, |vt, host| {
-            vt.set_size(i32::from(height), i32::from(w), host);
-            vt.screen.flush_damage(host);
-        });
-        write(term, h.resize, true);
-        reovim_terminal_invalidate_terminal(term, -1, -1);
-    }
-}
-unsafe extern "C" fn reovim_terminal_refresh_size(term: Terminal, _buf: Terminal) -> bool {
-    unsafe {
-        let h = retired::refresh_host();
-        let t = retired::transport();
-        if !read::<bool>(term, h.resize) || !reovim_terminal_running(term) {
-            return false;
-        }
-        write(term, h.resize, false);
-        let (height, width) = emulator::size(term).unwrap_or_default();
-        write(term, t.start, 0i32);
-        write(term, t.end, height);
-        read::<unsafe extern "C" fn(u16, u16, Terminal)>(term, h.resize_cb)(
-            width as u16,
-            height as u16,
-            read(term, t.data),
-        );
-        true
-    }
-}
-pub(super) unsafe extern "C" fn reovim_terminal_check_cursor() {
-    unsafe {
-        let h = retired::refresh_host();
-        let term = current();
-        let n: i32 = read(*CURBUF, h.buf_lines);
-        write(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
-            h.cursor,
-            n.min(reovim_terminal_row_to_linenr(term, read(term, h.row))),
-        );
-        let top = (n - read::<i32>(
-            *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
-            h.view_height,
-        ) + 1)
-            .max(1);
-        if top
-            != read::<i32>(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
-                h.topline,
-            )
-        {
-            set_topline(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
-                top,
-            );
-        }
-        if reovim_terminal_suspended(term) && *STATE & 0x80 != 0 {
-            write(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
-                h.cursor,
-                [n, 0, 0],
-            );
+
+/// Decides whether the coalescing timer needs to start or be promoted to `0 ms`, returning
+/// `(action, next_pending, next_waiting_on_non_damage)`.
+fn decide_refresh_timer_action(
+    pending: bool,
+    waiting_on_non_damage: bool,
+    is_damage: bool,
+    now_ms: u64,
+    last_damage_ms: u64,
+    burst_count: u8,
+) -> (Option<TimerAction>, bool, bool) {
+    if !pending {
+        let delay = if is_damage {
+            leading_edge_refresh_delay_ms(now_ms, last_damage_ms, burst_count)
         } else {
-            let off = if *STATE & 0x80 != 0 {
-                0
-            } else if read::<i32>(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
-                h.win_rl,
-            ) != 0
-            {
-                1
-            } else {
-                -1
-            };
-            coladvance(
-                *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>(),
-                (read::<i32>(term, h.col) + off).max(0),
-            );
+            REFRESH_DELAY_MS
+        };
+        return (
+            Some(TimerAction::Start(delay)),
+            true,
+            !is_damage && delay > 0,
+        );
+    }
+    if is_damage
+        && waiting_on_non_damage
+        && leading_edge_refresh_delay_ms(now_ms, last_damage_ms, burst_count) == 0
+    {
+        return (Some(TimerAction::PromoteImmediate), true, false);
+    }
+    (None, pending, waiting_on_non_damage)
+}
+
+pub(crate) fn reovim_terminal_init() {
+    TIMER_EVENTS.set(main_events().map(Queue::child));
+    REFRESH_TIMER.set(timer_new().ok());
+}
+pub(crate) fn reovim_terminal_teardown() {
+    if let Some(events) = TIMER_EVENTS.take() {
+        events.free();
+    }
+    if let Some(timer) = REFRESH_TIMER.take() {
+        timer_close(timer);
+    }
+    record::clear_dirty();
+}
+fn start_timer(delay: u64) {
+    if let Some(timer) = REFRESH_TIMER.get() {
+        let _ = timer_start(timer, delay, 0, || {
+            put_or_run(TIMER_EVENTS.get(), refresh_due)
+        });
+    }
+}
+pub(super) fn reovim_terminal_invalidate_terminal(term: &TermData, start: i32, end: i32) {
+    let is_damage = start >= 0 && end > start;
+    if start != -1 && end != -1 {
+        term.set_invalid(
+            term.invalid_start.get().min(start),
+            term.invalid_end.get().max(end),
+        );
+    }
+    if term.synchronized_output.get() {
+        return;
+    }
+    term.mark_dirty();
+    let (action, next_pending, next_waiting) = decide_refresh_timer_action(
+        REFRESH_PENDING.load(Ordering::Relaxed),
+        WAITING_ON_NON_DAMAGE.load(Ordering::Relaxed),
+        is_damage,
+        monotonic_ms(),
+        LAST_DAMAGE_REFRESH_MS.load(Ordering::Relaxed),
+        LEADING_EDGE_BURST_COUNT.load(Ordering::Relaxed),
+    );
+    REFRESH_PENDING.store(next_pending, Ordering::Relaxed);
+    WAITING_ON_NON_DAMAGE.store(next_waiting, Ordering::Relaxed);
+    match action {
+        Some(TimerAction::Start(delay)) => start_timer(delay),
+        Some(TimerAction::PromoteImmediate) => {
+            if let Some(timer) = REFRESH_TIMER.get() {
+                let _ = timer_stop(timer);
+            }
+            start_timer(0);
+        }
+        None => {}
+    }
+}
+pub(super) fn reovim_term_movecursor(term: &TermData, row: i32, col: i32) {
+    term.update_cursor(|cursor| (cursor.row, cursor.col) = (row, col));
+    reovim_terminal_invalidate_terminal(term, -1, -1);
+}
+pub fn reovim_terminal_check_refresh() {
+    crate::event::loop_state::run_waiting(TIMER_EVENTS.get());
+}
+/// [`reovim_terminal_refresh_terminal`] without autocommands.
+pub(super) fn refresh_silently(term: &TermData) {
+    block_autocmds();
+    reovim_terminal_refresh_terminal(term);
+    unblock_autocmds();
+}
+fn refresh_due() {
+    REFRESH_PENDING.store(false, Ordering::Relaxed);
+    WAITING_ON_NON_DAMAGE.store(false, Ordering::Relaxed);
+    let mut flushed_damage = false;
+    if reovim_base::editor_globals::exiting() {
+        return;
+    }
+    block_autocmds();
+    // Buffer callbacks may deliver new damage while this batch is refreshing.
+    for term in record::take_dirty() {
+        if !term.synchronized_output.get() {
+            flushed_damage |= term.invalid_start.get() < term.invalid_end.get();
+            reovim_terminal_refresh_terminal(&term);
+        }
+    }
+    unblock_autocmds();
+    if flushed_damage {
+        let (next_ms, next_count) = next_damage_burst_state(
+            monotonic_ms(),
+            LAST_DAMAGE_REFRESH_MS.load(Ordering::Relaxed),
+            LEADING_EDGE_BURST_COUNT.load(Ordering::Relaxed),
+        );
+        LAST_DAMAGE_REFRESH_MS.store(next_ms, Ordering::Relaxed);
+        LEADING_EDGE_BURST_COUNT.store(next_count, Ordering::Relaxed);
+    }
+}
+/// Refreshes the terminal of buffer `buf_handle` at the end of a synchronized update.
+pub(super) fn flush_sync(buf_handle: i32) {
+    if reovim_base::editor_globals::exiting() {
+        return;
+    }
+    if let Some(buffer) = BufferNumber::from(buf_handle).get()
+        && let Some(term) = buffer.read(buf::TERMINAL).and_then(record::find)
+    {
+        refresh_silently(&term);
+    }
+}
+fn run_state_change(buf_handle: i32) {
+    if let Some(buffer) = BufferNumber::from(buf_handle).get()
+        && buffer.read(buf::TERMINAL).is_some()
+    {
+        redraw_buf_line_later(buffer, buffer.line_count(), false);
+    }
+}
+pub(crate) fn reovim_terminal_set_state(term: TerminalId, suspended: bool) {
+    if let Some(term) = record::find(term) {
+        set_suspended(&term, suspended);
+    }
+}
+pub(super) fn set_suspended(term: &TermData, suspended: bool) {
+    if term.suspended.replace(suspended) != suspended {
+        let buf_handle = term.buf_handle.get();
+        if let Some(events) = TIMER_EVENTS.get() {
+            events.put(move || run_state_change(buf_handle));
         }
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_adjust_topline_cursor(
-    term: Terminal,
-    buf: Terminal,
+pub fn reovim_terminal_check_size(term: TerminalId) {
+    if let Some(term) = record::find(term) {
+        check_size(&term);
+    }
+}
+/// Fits the terminal to the largest window that shows it.
+pub(super) fn check_size(term: &TermData) {
+    if !term.running() {
+        return;
+    }
+    let Some((curh, curw)) = emulator::size(term) else {
+        return;
+    };
+    let (mut w, mut height) = (0u16, 0u16);
+    reovim_base::live_state::all_windows().for_each(|win| {
+        if !is_aucmd_win(win.as_ptr())
+            && let Some(buf) = win.buffer()
+            && buf.read(buf::TERMINAL) == Some(term.id())
+        {
+            let avail_w = (win.view_width() - col_off(win)).max(0) as u16;
+            w = w.max(avail_w);
+            height = i32::from(height).max(win.view_height()) as u16;
+        }
+    });
+    if w == 0 || height == 0 || (curw == i32::from(w) && curh == i32::from(height)) {
+        return;
+    }
+    emulator::with(term, |vt, host| {
+        vt.set_size(i32::from(height), i32::from(w), host);
+        vt.screen.flush_damage(host);
+    });
+    term.pending_resize.set(true);
+    reovim_terminal_invalidate_terminal(term, -1, -1);
+}
+fn reovim_terminal_refresh_size(term: &TermData) -> bool {
+    if !term.pending_resize.get() || !term.running() {
+        return false;
+    }
+    term.pending_resize.set(false);
+    let (height, width) = emulator::size(term).unwrap_or_default();
+    term.set_invalid(0, height);
+    term.resize_job(width as u16, height as u16);
+    true
+}
+/// Puts the cursor of the current window, which shows `term`, where the terminal has it.
+pub(super) fn reovim_terminal_check_cursor(term: &TermData) {
+    let Some(curbuf) = host::curbuf_live() else {
+        return;
+    };
+    let Some(mut curwin) = host::curwin_live_mut() else {
+        return;
+    };
+    let n = curbuf.line_count();
+    let cursor = term.cursor.get();
+    let mut pos = curwin.as_ref().read(win::CURSOR);
+    pos.line = n.min(reovim_terminal_row_to_linenr(term, cursor.row));
+    curwin.write(win::CURSOR, pos);
+    let top = (n - curwin.as_ref().view_height() + 1).max(1);
+    if top != curwin.as_ref().topline() {
+        set_topline(curwin.as_ref(), top);
+    }
+    let in_terminal_mode = in_terminal_mode();
+    if term.suspended.get() && in_terminal_mode {
+        curwin.write(
+            win::CURSOR,
+            Position {
+                line: n,
+                col: 0,
+                extra: 0,
+            },
+        );
+    } else {
+        let off = if in_terminal_mode {
+            0
+        } else if curwin.as_ref().read(win::RIGHTLEFT) != 0 {
+            1
+        } else {
+            -1
+        };
+        crate::cursor::reovim_coladvance(curwin.as_ref(), (cursor.col + off).max(0));
+    }
+}
+pub(super) fn reovim_terminal_adjust_topline_cursor(
+    term: &TermData,
+    buffer: LiveBuffer<'_>,
     added: i32,
 ) {
-    unsafe {
-        let h = retired::refresh_host();
-        let n: i32 = read(buf, h.buf_lines);
-        windows(|win| {
-            if read::<Terminal>(win, h.win_buf) == buf {
-                if win == *(&raw mut crate::startup::globals_retired::curwin).cast::<Terminal>()
-                    && reovim_terminal_is_focused(term)
-                {
-                    reovim_terminal_check_cursor();
-                } else {
-                    let line: i32 = read(win, h.cursor);
-                    if n == line + added {
-                        write(win, h.cursor, n);
-                        set_topline(win, (n - read::<i32>(win, h.view_height) + 1).max(1));
-                    } else {
-                        write(win, h.cursor, line.min(n));
-                    }
-                    mb_check_adjust_col(win);
-                }
+    let n = buffer.line_count();
+    for mut win in buffer.windows_mut() {
+        if host::curwin_live().is_some_and(|cw| cw.raw() == win.raw())
+            && reovim_terminal_is_focused(term)
+        {
+            reovim_terminal_check_cursor(term);
+        } else {
+            let mut pos = win.as_ref().read(win::CURSOR);
+            if n == pos.line + added {
+                pos.line = n;
+                win.write(win::CURSOR, pos);
+                let top = (n - win.as_ref().view_height() + 1).max(1);
+                set_topline(win.as_ref(), top);
+            } else {
+                pos.line = pos.line.min(n);
+                win.write(win::CURSOR, pos);
+            }
+            mb_check_adjust_col(win.as_ref());
+        }
+    }
+    if let Some(mut buffer) = BufferNumber::of(buffer).get_mut() {
+        buffer.with_marks(|marks| {
+            let last_cursor = marks.position_mut(BufferMark::LAST_CURSOR);
+            if n == last_cursor.line + added {
+                last_cursor.line = n;
             }
         });
-        if n == read::<i32>(buf, h.buf_last) + added {
-            write(buf, h.buf_last, n);
+    }
+    buffer.with_win_infos(|infos| {
+        for info in infos {
+            if n == info.position.line + added {
+                info.position.line = n;
+            }
         }
-        let items = read::<*mut Terminal>(buf, h.buf_win_items);
-        for i in 0..read::<usize>(buf, h.buf_win_count) {
-            let info = *items.add(i);
-            if n == read::<i32>(info, h.info_line) + added {
-                write(info, h.info_line, n);
+    });
+}
+pub(super) fn reovim_terminal_refresh_terminal(term: &TermData) {
+    let number = BufferNumber::from(term.buf_handle.get());
+    let Some(mut buffer) = number.get_mut() else {
+        return;
+    };
+    let n = buffer.as_ref().line_count();
+    let resized = reovim_terminal_refresh_size(term);
+    reovim_terminal_refresh_scrollback(term, &mut buffer);
+    reovim_terminal_refresh_screen(term, &mut buffer);
+    let buffer = buffer.as_ref();
+    reovim_terminal_adjust_topline_cursor(term, buffer, buffer.line_count() - n);
+    if resized {
+        for mut win in buffer.windows_mut() {
+            if win.as_ref().leftcol() != 0 {
+                win.write(win::LEFTCOL, 0i32);
+                curs_columns(win.as_ref(), true);
             }
         }
     }
-}
-pub(super) unsafe extern "C" fn reovim_terminal_refresh_terminal(term: Terminal) {
-    unsafe {
-        let h = retired::refresh_host();
-        let t = retired::transport();
-        let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
-        if buf.is_null() {
-            return;
-        }
-        if emulator::busy(term) {
-            // Reached from editor code run by an emulator callback: retry later.
-            reovim_terminal_invalidate_terminal(term, -1, -1);
-            return;
-        }
-        let n: i32 = read(buf, h.buf_lines);
-        let resized = reovim_terminal_refresh_size(term, buf);
-        reovim_terminal_refresh_scrollback(term, buf);
-        reovim_terminal_refresh_screen(term, buf);
-        reovim_terminal_adjust_topline_cursor(term, buf, read::<i32>(buf, h.buf_lines) - n);
-        if resized {
-            windows(|win| {
-                if read::<Terminal>(win, h.win_buf) == buf && read::<i32>(win, h.leftcol) != 0 {
-                    write(win, h.leftcol, 0i32);
-                    curs_columns(win, 1);
-                }
-            });
-        }
-        q::reovim_multiqueue_move_events(
-            *t.events,
-            read(term, h.events),
-            crate::allocation::host(),
-        );
+    for request in term.pending_requests.take() {
+        requests::post(MainWork::Request(request));
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_refresh_cursor(term: Terminal, visible: *mut bool) {
-    unsafe {
-        if !reovim_terminal_is_focused(term) {
-            return;
+/// Shows the cursor of the terminal as the job wants it. `visible` is what the UI has now.
+pub(super) fn reovim_terminal_refresh_cursor(term: &TermData, visible: &mut bool) {
+    if !reovim_terminal_is_focused(term) {
+        return;
+    }
+    let cursor = term.cursor.get();
+    if *visible != cursor.visible {
+        *visible = cursor.visible;
+        if cursor.visible {
+            ui_busy_stop();
+        } else {
+            ui_busy_start();
         }
-        let h = retired::refresh_host();
-        let desired = read::<bool>(term, h.visible);
-        if *visible != desired {
-            *visible = desired;
-            if desired {
-                ui_busy_stop()
-            } else {
-                ui_busy_start()
-            }
-        }
-        if !read::<bool>(term, h.want_cursor) {
-            return;
-        }
-        write(term, h.want_cursor, false);
-        let shape = h.shape_entry;
-        let blink = if read::<bool>(term, h.blink) { 500 } else { 0 };
-        (*shape).blinkon = blink;
-        (*shape).blinkoff = blink;
-        match read::<i32>(term, h.shape) {
-            1 => (*shape).shape = h.block,
+    }
+    if !term.pending_cursor.replace(false) {
+        return;
+    }
+    with_shape(|entry| {
+        let blink = if cursor.blink { 500 } else { 0 };
+        entry.blinkon = blink;
+        entry.blinkoff = blink;
+        match cursor.shape {
+            1 => entry.shape = SHAPE_BLOCK,
             2 => {
-                (*shape).shape = h.hor;
-                (*shape).percentage = 20;
+                entry.shape = SHAPE_HOR;
+                entry.percentage = 20;
             }
             3 => {
-                (*shape).shape = h.ver;
-                (*shape).percentage = 25;
+                entry.shape = SHAPE_VER;
+                entry.percentage = 25;
             }
             _ => {}
         }
-        ui_mode_info_set();
-    }
+    });
+    ui_mode_info_set();
 }
 
 #[cfg(test)]
@@ -508,5 +470,25 @@ mod tests {
         let (last_idle, cnt_idle) = next_damage_burst_state(250, last, cnt);
         assert_eq!((last_idle, cnt_idle), (250, 1));
         assert_eq!(leading_edge_refresh_delay_ms(252, last_idle, cnt_idle), 0);
+    }
+
+    #[test]
+    fn timer_action_promotes_non_damage_wait_only_on_zero_delay_damage() {
+        assert_eq!(
+            decide_refresh_timer_action(false, false, false, 100, 0, 0),
+            (Some(TimerAction::Start(REFRESH_DELAY_MS)), true, true)
+        );
+        assert_eq!(
+            decide_refresh_timer_action(true, true, true, 100, 0, 0),
+            (Some(TimerAction::PromoteImmediate), true, false)
+        );
+        assert_eq!(
+            decide_refresh_timer_action(true, true, true, 105, 100, LEADING_EDGE_BURST_BUDGET),
+            (None, true, true)
+        );
+        assert_eq!(
+            decide_refresh_timer_action(true, false, true, 100, 0, 0),
+            (None, true, false)
+        );
     }
 }

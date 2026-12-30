@@ -1,420 +1,357 @@
 //! Command selection and public value validation call canonical Quickfix owners.
-use super::{List, Stack, buffer, control, lifecycle, properties, retired};
-use crate::{
-    value::abi_types::Exarg,
-    value::{self, Value, window},
+use super::stacks;
+use super::{
+    List, Stack,
+    adjacent::{EntryNode, count_valid_entries, count_valid_index},
+    buffer, control,
+    input::Source,
+    lifecycle, properties, retired,
+    setters::SetAction,
 };
-use core::{ffi::c_void, ptr};
+use crate::{
+    ex_command::ExCommand,
+    safe_facade::{DictRef, TypvalKind, TypvalRef},
+    value::{Value, ValueRef, window},
+};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use reovim_base::arena::WindowId;
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow, win};
+use std::ffi::CString;
+use std::rc::Rc;
 const IDS: [i32; 4] = [62, 228, 66, 234];
-unsafe fn command_error(code: i32, p: *const u8) {
-    unsafe {
-        match code {
-            0 => {
-                crate::message::emsg(c"E776: No location list".as_ptr().cast());
-            }
-            1 => {
-                crate::message::emsg(c"E715: Dictionary required".as_ptr().cast());
-            }
-            2 => {
-                crate::message::emsg(c"E714: List required".as_ptr().cast());
-            }
-            3 => {
-                crate::message::emsg(
-                    c"E952: Autocommand caused recursive behavior"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            4 => {
-                crate::message::emsg(c"E928: String required".as_ptr().cast());
-            }
-            5 => {
-                crate::message::semsg_fmt(
-                    c"E927: Invalid action: '%s'".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(p)],
-                );
-            }
-            _ => {}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QfCommandError {
+    NoLoclist,
+    DictRequired,
+    ListRequired,
+    Recursive,
+    StringRequired,
+}
+
+impl QfCommandError {
+    const fn message(self) -> &'static core::ffi::CStr {
+        match self {
+            Self::NoLoclist => c"E776: No location list",
+            Self::DictRequired => c"E715: Dictionary required",
+            Self::ListRequired => c"E714: List required",
+            Self::Recursive => c"E952: Autocommand caused recursive behavior",
+            Self::StringRequired => c"E928: String required",
         }
     }
 }
-unsafe fn owner() -> &'static super::Host {
-    &retired::reovim_quickfix_host
+
+fn emit_error(err: QfCommandError) {
+    crate::message::emsg_cstr(err.message());
 }
-unsafe fn current_list(s: *mut Stack) -> *mut List {
-    unsafe { (*s).lists.add((*s).current as usize) }
+
+fn format_invalid_action_msg(act: &[u8]) -> Option<std::ffi::CString> {
+    let mut msg = Vec::with_capacity(25 + act.len());
+    msg.extend_from_slice(b"E927: Invalid action: '");
+    msg.extend_from_slice(act);
+    msg.push(b'\'');
+    std::ffi::CString::new(msg).ok()
 }
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
+
+/// The stack that a command works on; `report` says that there is none.
+pub(super) fn selected_stack(cmdidx: i32, report: bool) -> Option<Rc<Stack>> {
+    if !crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(cmdidx) {
+        return Some(stacks::global());
+    }
+    let stack = window::host::curwin_live().and_then(properties::window_stack);
+    if stack.is_none() && report {
+        emit_error(QfCommandError::NoLoclist);
+    }
+    stack
 }
-unsafe fn stack(e: *const Exarg, print: bool) -> *mut Stack {
-    unsafe {
-        let o = owner();
-        let mut s = *o.global();
-        assert!(!s.is_null());
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            let w = *retired::window_host().current_win();
-            s = *field(
-                w,
-                if properties::ll_window(w) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                },
-            );
-            if s.is_null() {
-                if print {
-                    command_error(0, ptr::null());
-                }
-                return ptr::null_mut();
-            }
-        }
-        s
+
+/// The stack that a command fills, and the window that it belongs to if it is a location stack.
+pub(super) fn allocated_stack(cmdidx: i32) -> (Rc<Stack>, Option<WindowId>) {
+    let window = crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist(cmdidx)
+        .then(window::host::curwin_id)
+        .flatten();
+    (stack_to_fill(window), window)
+}
+
+/// The stack that a command has filled: none when the window is gone or its stack was freed.
+pub(super) fn filled_stack(window: Option<WindowId>) -> Option<Rc<Stack>> {
+    match window {
+        Some(window) => window.live().and_then(properties::window_stack),
+        None => Some(stacks::global()),
     }
 }
-unsafe fn allocate(e: *const Exarg, w: *mut *mut c_void) -> *mut Stack {
-    unsafe {
-        let mut s = *owner().global();
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_is_loclist((*e).cmdidx) {
-            let wh = retired::window_host();
-            s = lifecycle::reovim_qf_location(*wh.current_win());
-            *w = *wh.current_win();
-        }
-        s
-    }
+
+/// The location stack of `window`, made when it has none, or without a window the global stack.
+pub(super) fn stack_to_fill(window: Option<WindowId>) -> Rc<Stack> {
+    window.map_or_else(stacks::global, lifecycle::reovim_qf_location)
 }
-unsafe fn size(e: *const Exarg) -> usize {
-    unsafe {
-        let s = stack(e, false);
-        if s.is_null() {
-            0
-        } else {
-            (*current_list(s)).count as usize
-        }
-    }
+
+/// Reads the current list of the stack that command `cmdidx` works on.
+fn current_list<R>(cmdidx: i32, read: impl FnOnce(&List) -> R) -> Option<R> {
+    selected_stack(cmdidx, false)?.with_current(|list| read(list))
 }
-unsafe fn valid_size(e: *const Exarg) -> usize {
-    unsafe {
-        let s = stack(e, false);
-        if s.is_null() {
-            return 0;
-        }
-        let l = current_list(s);
-        assert!((*l).count >= 0);
-        let mut previous = 0;
-        let mut total = 0;
-        let mut eidx = 1;
-        let mut item = (*l).first;
-        while !*retired::got_int_ptr() && eidx <= (*l).count && !item.is_null() {
-            if (*item).valid != 0 {
-                if (*e).cmdidx == IDS[0] || (*e).cmdidx == IDS[1] {
-                    total += 1;
-                } else if (*item).buffer > 0 && (*item).buffer != previous {
-                    total += 1;
-                    previous = (*item).buffer;
-                }
-            }
-            eidx += 1;
-            item = (*item).next;
-        }
-        total
-    }
+
+pub(crate) fn reovim_qf_command_size(cmdidx: i32) -> usize {
+    current_list(cmdidx, |l| l.entries().len()).unwrap_or(0)
 }
-unsafe fn index(e: *const Exarg) -> usize {
-    unsafe {
-        let s = stack(e, false);
-        if s.is_null() {
-            return 0;
-        }
-        let l = current_list(s);
-        assert!((*l).index >= 0);
-        (*l).index as usize
-    }
+
+pub(crate) fn reovim_qf_command_valid_size(cmdidx: i32) -> usize {
+    let by_file = !(cmdidx == IDS[0] || cmdidx == IDS[1]);
+    current_list(cmdidx, |l| {
+        count_valid_entries(l.entries(), by_file, reovim_base::editor_globals::got_int)
+    })
+    .unwrap_or(0)
 }
-unsafe fn valid_index(e: *const Exarg) -> i32 {
-    unsafe {
-        let s = stack(e, false);
-        if s.is_null() {
+
+pub(crate) fn reovim_qf_command_index(cmdidx: i32) -> usize {
+    current_list(cmdidx, |l| {
+        assert!(l.index >= 0);
+        l.index as usize
+    })
+    .unwrap_or(0)
+}
+
+pub(crate) fn reovim_qf_command_valid_index(cmdidx: i32) -> i32 {
+    let by_file = cmdidx == IDS[2] || cmdidx == IDS[3];
+    current_list(cmdidx, |l| {
+        if !l.is_valid() {
             return 1;
         }
-        let l = current_list(s);
-        if !super::reovim_qf_list_valid(l) {
-            return 1;
+        assert!(l.index >= 0);
+        count_valid_index(l.entries(), l.index as usize, by_file)
+    })
+    .unwrap_or(1)
+}
+
+fn get(quick: bool, w: Option<LiveWindow<'_>>, what: Option<&Value>, ret: &mut Value) {
+    let Some(what) = what else {
+        if let Some(list) = ret.alloc_list(-3)
+            && (quick || w.is_some())
+            && let Some(stack) = properties::stack_for_window(w)
+        {
+            properties::reovim_qf_export_errors(&stack, -1, 0, list);
         }
-        assert!((*l).index >= 0);
-        let mut previous = 0;
-        let mut total = 0;
-        let mut i = 1usize;
-        let mut item = (*l).first;
-        // Unlike valid_size, the original index loop does not check got_int or count.
-        while i <= (*l).index as usize && !item.is_null() {
-            if (*item).valid != 0 {
-                if (*e).cmdidx == IDS[2] || (*e).cmdidx == IDS[3] {
-                    if (*item).buffer > 0 && (*item).buffer != previous {
-                        total += 1;
-                        previous = (*item).buffer;
-                    }
-                } else {
-                    total += 1;
-                }
-            }
-            i += 1;
-            item = (*item).next;
-        }
-        if total == 0 { 1 } else { total }
+        return;
+    };
+    let result = ret.alloc_dict();
+    if !quick && w.is_none() {
+        return;
+    }
+    if TypvalRef::from_ref(what).kind() != TypvalKind::Dict {
+        emit_error(QfCommandError::DictRequired);
+    } else if let Some(what) = what.as_dict().cloned()
+        && let Some(out) = result
+    {
+        properties::reovim_qf_query_properties(w, &DictRef::from_ref(&what), out);
     }
 }
-unsafe fn get(quick: bool, w: *mut c_void, what: *const Value, ret: *mut Value) {
-    unsafe {
-        let v = &retired::reovim_value_host;
-        if (*what).kind == 0 {
-            let list = value::reovim_tv_list_alloc_ret(v, ret, -3);
-            if quick || !w.is_null() {
-                properties::reovim_qf_export_errors(ptr::null_mut(), w, -1, 0, list);
-            }
-        } else {
-            value::reovim_tv_dict_alloc_ret(v, ret);
-            if quick || !w.is_null() {
-                if (*what).kind == 5 {
-                    let d = (*what).data.dict;
-                    if !d.is_null() {
-                        properties::reovim_qf_query_properties(w, d, (*ret).data.dict);
-                    }
-                } else {
-                    command_error(1, ptr::null());
-                }
-            }
-        }
+
+/// `setqflist({list} [, {action} [, {what}]])` on the location stack of `w` or on the global one.
+fn set(w: Option<WindowId>, args: &[Value], ret: &mut Value) {
+    ret.set_number(-1);
+    let args = |at: usize| args.get(at).map(TypvalRef::from_ref);
+    let Some(items) = args(0).filter(|items| items.kind() == TypvalKind::List) else {
+        emit_error(QfCommandError::ListRequired);
+        return;
+    };
+    if retired::command_recursive_depth() != 0 {
+        emit_error(QfCommandError::Recursive);
+        return;
     }
-}
-unsafe fn set(w: *mut c_void, args: *mut Value, ret: *mut Value) {
-    unsafe {
-        (*ret).data.number = -1;
-        if (*args).kind != 4 {
-            command_error(2, ptr::null());
+    let mut action = SetAction::New;
+    let mut title = if w.is_none() {
+        c":setqflist()"
+    } else {
+        c":setloclist()"
+    };
+    let mut what = None;
+    if let Some(given) = args(1) {
+        let Some(given) = given.as_str_bytes() else {
+            emit_error(QfCommandError::StringRequired);
             return;
-        }
-        if retired::reovim_qf_command_recursive != 0 {
-            command_error(3, ptr::null());
-            return;
-        }
-        let mut action = b' ';
-        let mut title = ptr::null();
-        let mut what = ptr::null_mut();
-        let a = args.add(1);
-        if (*a).kind != 0 {
-            if (*a).kind != 2 {
-                command_error(4, ptr::null());
-                return;
+        };
+        let Some(given) = SetAction::parse(given) else {
+            if let Some(msg) = format_invalid_action_msg(given) {
+                crate::message::emsg_cstr(&msg);
             }
-            let act = retired::tv_get_string_chk(a);
-            if matches!(*act, b'a' | b'r' | b'u' | b' ' | b'f') && *act.add(1) == 0 {
-                action = *act;
+            return;
+        };
+        action = given;
+        if let Some(given) = args(2) {
+            if given.kind() == TypvalKind::String {
+                title = given.as_raw().as_text().unwrap_or_default();
             } else {
-                command_error(5, act);
-                return;
-            }
-            let q = args.add(2);
-            if (*q).kind != 0 {
-                if (*q).kind == 2 {
-                    title = retired::tv_get_string_chk(q);
-                    if title.is_null() {
-                        return;
-                    }
-                } else if (*q).kind == 5 && !(*q).data.dict.is_null() {
-                    what = (*q).data.dict;
-                } else {
-                    command_error(1, ptr::null());
+                what = given.as_raw().as_dict().cloned();
+                if what.is_none() {
+                    emit_error(QfCommandError::DictRequired);
                     return;
                 }
             }
         }
-        if title.is_null() {
-            title = if w.is_null() {
-                c":setqflist()".as_ptr().cast()
-            } else {
-                c":setloclist()".as_ptr().cast()
-            };
-        }
-        retired::reovim_qf_command_recursive += 1;
-        if lifecycle::reovim_qf_set_errors(
-            w,
-            (*args).data.list,
-            i32::from(action),
-            title.cast_mut(),
-            what,
-        ) == 1
-        {
-            (*ret).data.number = 0;
-        }
-        retired::reovim_qf_command_recursive -= 1;
+    }
+    let _recursive_guard = retired::QfCommandRecursiveGuard::enter();
+    if lifecycle::reovim_qf_set_errors(w, items.as_raw(), action, title, what.as_ref()) {
+        ret.set_number(0);
     }
 }
-unsafe fn get_location(args: *mut Value, ret: *mut Value) {
-    unsafe {
-        let w = window::reovim_find_win_by_nr_or_id(args, retired::window_host() as *const _);
-        get(false, w, args.add(1), ret);
+
+/// `getloclist({nr} [, {what}])`
+pub fn f_getloclist(args: &[Value], ret: &mut Value) {
+    let w = window::find_win_by_nr_or_id_live(args.first().map(ValueRef::from_value));
+    get(false, w, args.get(1), ret);
+}
+
+/// `getqflist([{what}])`
+pub fn f_getqflist(args: &[Value], ret: &mut Value) {
+    get(true, None, args.first(), ret);
+}
+
+/// `setloclist({nr}, {list} [, {action} [, {what}]])`
+pub fn f_setloclist(args: &[Value], ret: &mut Value) {
+    ret.set_number(-1);
+    let w = window::find_win_by_nr_or_id_live(args.first().map(ValueRef::from_value));
+    if let Some(w) = w.and_then(LiveWindow::id) {
+        set(Some(w), args.get(1..).unwrap_or_default(), ret);
     }
 }
-unsafe fn get_quick(args: *mut Value, ret: *mut Value) {
-    unsafe { get(true, ptr::null_mut(), args, ret) }
+
+/// `setqflist({list} [, {action} [, {what}]])`
+pub fn f_setqflist(args: &[Value], ret: &mut Value) {
+    set(None, args, ret);
 }
-unsafe fn set_location(args: *mut Value, ret: *mut Value) {
-    unsafe {
-        (*ret).data.number = -1;
-        let w = window::reovim_find_win_by_nr_or_id(args, retired::window_host() as *const _);
-        if !w.is_null() {
-            set(w, args.add(1), ret);
-        }
-    }
-}
-unsafe fn set_quick(args: *mut Value, ret: *mut Value) {
-    unsafe { set(ptr::null_mut(), args, ret) }
-}
-unsafe fn busy() {
-    unsafe {
-        let o = owner();
-        if *o.busy() != 0 {
-            let n = i64::from(*o.busy());
-            crate::message::semsg_bytes(format!("quickfix_busy not zero on exit: {n}").as_bytes());
-            if o.abort_on_internal() {
-                std::process::abort();
-            }
+
+/// Asserts that `quickfix_busy` returned to zero on exit.
+pub extern "C" fn reovim_qf_command_busy() {
+    let busy = stacks::busy();
+    if busy != 0 {
+        let n = i64::from(busy);
+        if let Ok(msg) = std::ffi::CString::new(format!("quickfix_busy not zero on exit: {n}")) {
+            crate::message::emsg_cstr(&msg);
         }
     }
 }
-unsafe fn option(_args: *mut c_void) -> *const u8 {
-    unsafe {
-        if crate::options::reovim_option_set_callback_func(
-            *retired::p_qftf_ptr(),
-            (&raw mut retired::qftf_cb).cast(),
-            retired::option_host() as *const _,
-        ) == 0
-        {
-            c"E474: Invalid argument".as_ptr().cast()
-        } else {
-            ptr::null()
-        }
-    }
+
+/// # Safety
+/// Native arguments and owner state obey the corresponding Quickfix command contract.
+pub(crate) fn reovim_qf_command_option() -> Option<reovim_base::options_consts::OptionError> {
+    use crate::option_callbacks::{CallbackOwner, CallbackUse, set_named};
+    let text = reovim_base::option_values::QUICKFIXTEXTFUNC.read();
+    let set = set_named(CallbackOwner::Global, CallbackUse::QuickfixText, &text);
+    (!set).then(crate::options::host::invalid_argument)
 }
-#[allow(clippy::too_many_arguments)]
-unsafe fn initialize(
-    w: *mut c_void,
-    file: *const u8,
-    format: *mut u8,
-    new: i32,
-    title: *const u8,
-    encoding: *mut u8,
+
+/// Reads the file `file` into the stack of the window `w`, or into the global one.
+pub(crate) fn reovim_qf_command_initialize(
+    w: Option<WindowId>,
+    file: &CStr,
+    format: Option<&CStr>,
+    new: bool,
+    title: &CStr,
+    encoding: &CStr,
 ) -> i32 {
-    unsafe {
-        let s = if w.is_null() {
-            *owner().global()
-        } else {
-            lifecycle::reovim_qf_location(w)
-        };
-        assert!(!s.is_null());
-        control::reovim_qf_initialize(
-            s,
-            (*s).current,
-            file,
-            *retired::window_host().current_buf(),
-            ptr::null_mut(),
-            format,
-            new != 0,
-            0,
-            0,
-            title,
-            encoding,
-        )
-    }
+    let s = stack_to_fill(w);
+    let from = control::Intake {
+        source: Source::File(file),
+        format,
+        title: Some(title),
+        encoding: Some(encoding),
+    };
+    control::reovim_qf_initialize(&s, s.current.get(), new, &from)
 }
-unsafe fn title(cmd: *const u8) -> *mut u8 {
-    unsafe {
-        let buf = (&raw mut retired::reovim_qf_command_title_buffer).cast::<u8>();
-        let n = retired::IOSIZE;
-        if n != 0 {
-            *buf = b':';
-            let mut i = 1;
-            while i + 1 < n && *cmd.add(i - 1) != 0 {
-                *buf.add(i) = *cmd.add(i - 1);
-                i += 1;
-            }
-            *buf.add(i.min(n - 1)) = 0;
-        }
-        buf
-    }
+
+/// Reads 'errorfile' into a new quickfix list at startup; negative after an error.
+pub(crate) fn read_errorfile() -> i32 {
+    let errorfile = reovim_base::option_values::ERRORFILE.read();
+    let makeencoding = reovim_base::option_values::MAKEENCODING.read();
+    let mut title = [0u8; retired::IOSIZE];
+    let message = [b"cfile ", errorfile.to_bytes()].concat();
+    crate::message::copy_fixed_message(&mut title, &message);
+    reovim_qf_command_initialize(
+        None,
+        &errorfile,
+        None,
+        true,
+        CStr::from_bytes_until_nul(&title).unwrap_or_default(),
+        &makeencoding,
+    )
 }
-unsafe fn bottom(e: *mut Exarg) {
-    unsafe {
-        let s = stack(e, true);
-        if s.is_null() {
-            return;
-        }
-        let w = properties::reovim_qf_find_window(s);
-        if !w.is_null() {
-            let wh = retired::window_host();
-            let b = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-            let n = (*field::<crate::storage::memline::Lines>(
-                b,
-                crate::storage::memline::LINES_OFFSET,
-            ))
-            .count;
-            if (*field::<value::mbyte::Position>(w, wh.win_cursor())).line != n {
-                buffer::reovim_qf_buffer_goto(w, n);
-            }
+
+/// The title of a list made by the command line `line`: `:<line>`, at most `IOSIZE` with its NUL.
+/// `:helpgrep` cuts its line at the language, `pat@en`, with a NUL: the title ends there.
+pub(super) fn title_of(line: &[u8]) -> CString {
+    let end = line
+        .iter()
+        .position(|&byte| byte == 0)
+        .unwrap_or(line.len());
+    let line = &line[..end.min(retired::IOSIZE - 2)];
+    let mut title = Vec::with_capacity(line.len() + 2);
+    title.push(b':');
+    title.extend_from_slice(line);
+    CString::new(title).expect("the title is cut at the first NUL")
+}
+
+pub fn reovim_qf_command_bottom(e: &mut ExCommand<'_>) {
+    let Some(s) = selected_stack(e.cmdidx, true) else {
+        return;
+    };
+    if let Some(w) = properties::find_window(&s)
+        && let Some(b) = w.buffer()
+    {
+        let n = b.line_count();
+        if w.read(win::CURSOR).line != n {
+            buffer::reovim_qf_buffer_goto(w, n);
         }
     }
 }
-unsafe fn close(e: *mut Exarg) {
-    unsafe {
-        let s = stack(e, false);
-        if s.is_null() {
-            return;
-        }
-        let w = properties::reovim_qf_find_window(s);
-        if !w.is_null() {
-            window::reovim_win_close(w, false, false, retired::window_host() as *const _);
-        }
+
+pub fn reovim_qf_command_close(e: &mut ExCommand<'_>) {
+    let Some(s) = selected_stack(e.cmdidx, false) else {
+        return;
+    };
+    if let Some(w) = properties::find_window(&s) {
+        window::frame::win_close(Some(w), false, false);
     }
 }
-unsafe fn cwindow(e: *mut Exarg) {
-    unsafe {
-        let s = stack(e, true);
-        if s.is_null() {
-            return;
-        }
-        let l = current_list(s);
-        let w = properties::reovim_qf_find_window(s);
-        if super::reovim_qf_stack_empty(s) || (*l).none_valid || super::reovim_qf_list_empty(l) {
-            if !w.is_null() {
-                close(e);
-            }
-        } else if w.is_null() {
-            super::open::reovim_qf_open_native(e);
-        }
+
+pub fn reovim_qf_command_window(e: &mut ExCommand<'_>) {
+    let Some(s) = selected_stack(e.cmdidx, true) else {
+        return;
+    };
+    let shown = properties::find_window(&s).is_some();
+    let nothing_to_show = s.is_empty() || !s.with_current(|list| list.is_valid()).unwrap_or(false);
+    match (nothing_to_show, shown) {
+        (true, true) => reovim_qf_command_close(e),
+        (false, false) => super::open::reovim_qf_open(e),
+        _ => {}
     }
 }
-macro_rules! export{($name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$func:ident)=>{
- /// # Safety
- /// Native arguments and owner state obey the corresponding Quickfix command contract.
- #[allow(clippy::too_many_arguments)]pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$func($($arg),*)}}
-};}
-export!(reovim_qf_command_stack,(e:*const Exarg,print:bool)->*mut Stack,stack);
-export!(reovim_qf_command_allocate,(e:*const Exarg,w:*mut *mut c_void)->*mut Stack,allocate);
-export!(reovim_qf_command_size,(e:*const Exarg)->usize,size);
-export!(reovim_qf_command_valid_size,(e:*const Exarg)->usize,valid_size);
-export!(reovim_qf_command_index,(e:*const Exarg)->usize,index);
-export!(reovim_qf_command_valid_index,(e:*const Exarg)->i32,valid_index);
-export!(reovim_qf_command_get,(quick:bool,w:*mut c_void,what:*const Value,ret:*mut Value)->(),get);
-export!(reovim_qf_command_set,(w:*mut c_void,args:*mut Value,ret:*mut Value)->(),set);
-export!(reovim_qf_command_get_location,(args:*mut Value,ret:*mut Value)->(),get_location);
-export!(reovim_qf_command_get_quick,(args:*mut Value,ret:*mut Value)->(),get_quick);
-export!(reovim_qf_command_set_location,(args:*mut Value,ret:*mut Value)->(),set_location);
-export!(reovim_qf_command_set_quick,(args:*mut Value,ret:*mut Value)->(),set_quick);
-export!(reovim_qf_command_busy,()->(),busy);
-export!(reovim_qf_command_option,(args:*mut c_void)->*const u8,option);
-export!(reovim_qf_command_initialize,(w:*mut c_void,file:*const u8,format:*mut u8,new:i32,title:*const u8,encoding:*mut u8)->i32,initialize);
-export!(reovim_qf_command_title,(cmd:*const u8)->*mut u8,title);
-export!(reovim_qf_command_bottom,(e:*mut Exarg)->(),bottom);
-export!(reovim_qf_command_close,(e:*mut Exarg)->(),close);
-export!(reovim_qf_command_window,(e:*mut Exarg)->(),cwindow);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn title_prefixes_a_colon_and_fits_iosize() {
+        assert_eq!(title_of(b"make").as_c_str(), c":make");
+        assert_eq!(title_of(b"").as_c_str(), c":");
+        assert_eq!(title_of(b"helpgrep a\0en").as_c_str(), c":helpgrep a");
+        let long = [b'x'; 2 * retired::IOSIZE];
+        assert_eq!(title_of(&long).as_bytes_with_nul().len(), retired::IOSIZE);
+    }
+
+    #[test]
+    fn format_invalid_action_msg_formats_and_rejects_interior_nul() {
+        assert_eq!(
+            format_invalid_action_msg(b"z").as_deref(),
+            Some(c"E927: Invalid action: 'z'")
+        );
+        assert_eq!(
+            format_invalid_action_msg(b"").as_deref(),
+            Some(c"E927: Invalid action: ''")
+        );
+        assert!(format_invalid_action_msg(b"a\0b").is_none());
+    }
+}

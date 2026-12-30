@@ -3,222 +3,49 @@
 //! callbacks those tables named now live here. Every scalar is the value of the original
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/deco_retired_decoration_verify.py`).
-use crate::allocation::xrealloc;
-use crate::decoration::{
-    self, ApiData, ApiDict, ApiObject, ApiPair, ApiString, DecorRange, DecorState,
-    InlineDecoration, InlineHighlight, MarkPos, NativeVec, RangeSlot, SignHighlight, SignTextAttrs,
-    VirtChunk, VirtLine, VirtText,
-};
+use crate::decoration::{self, ApiData};
 use crate::decoration_lifecycle as lifecycle;
 use crate::startup::globals_retired;
-use core::{ffi::c_void, mem, ptr};
-
-use crate::foundations::garray_retired::reovim_array_host;
-use crate::upcalls_features::reovim_upcall_feat_fold_has_folding as hasFolding;
+use core::{
+    ffi::c_void,
+    mem,
+    sync::atomic::{AtomicI32, Ordering},
+};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow};
 
 // Globals of the retired file.
-/// `uint32_t decor_freelist = UINT32_MAX;`
-#[allow(non_upper_case_globals)]
-pub static mut decor_freelist: u32 = u32::MAX;
-/// `DecorVirtText *to_free_virt = NULL;`
-#[allow(non_upper_case_globals)]
-pub static mut to_free_virt: *mut VirtText = ptr::null_mut();
-/// `uint32_t to_free_sh = UINT32_MAX;`
-#[allow(non_upper_case_globals)]
-pub static mut to_free_sh: u32 = u32::MAX;
 /// `static int sign_add_id = 0;`
-pub(crate) static mut SIGN_ADD_ID: i32 = 0;
+pub(crate) static SIGN_ADD_ID: AtomicI32 = AtomicI32::new(0);
+
+#[inline]
+pub(crate) fn next_sign_add_id() -> i32 {
+    SIGN_ADD_ID.fetch_add(1, Ordering::Relaxed)
+}
 
 // Values of the C enums the ported callbacks used.
 const K_MT_META_SIGN_TEXT: usize = 3;
-/// `offsetof(win_T, w_ns_set)`.
-const WIN_NS_SET: usize = 48;
 
-/// `kv_pushp(v)`: grow to `capacity ? capacity << 1 : 8` when full, return the new slot.
-unsafe fn push_slot<T>(v: *mut NativeVec<T>) -> *mut T {
-    unsafe {
-        if (*v).size == (*v).capacity {
-            (*v).capacity = if (*v).capacity != 0 {
-                (*v).capacity << 1
-            } else {
-                8
-            };
-            (*v).items = xrealloc((*v).items.cast(), mem::size_of::<T>() * (*v).capacity).cast();
-        }
-        let slot = (*v).items.add((*v).size);
-        (*v).size += 1;
-        slot
-    }
-}
-/// `buf_meta_total(buf, index)`: `b_marktree` is an inline `MarkTree[1]`.
-unsafe fn meta(buffer: *mut c_void, index: usize) -> u32 {
-    unsafe {
-        let tree = buffer
-            .cast::<u8>()
-            .add(12504)
-            .cast::<crate::marktree::Tree>();
-        (*tree).meta[index]
-    }
+/// `buf_meta_total(buf, index)`.
+fn meta(buffer: LiveBuffer<'_>, index: usize) -> u32 {
+    buffer.extmark_meta()[index]
 }
 
 // `static` callbacks of the retired file, ported one to one.
-pub(crate) unsafe extern "C" fn reserve_sign() -> *mut SignHighlight {
-    unsafe { push_slot((&raw mut globals_retired::decor_items).cast()) }
+pub(crate) fn sign_meta(buffer: LiveBuffer<'_>) -> u32 {
+    meta(buffer, K_MT_META_SIGN_TEXT)
 }
-pub(crate) unsafe extern "C" fn sign_meta(buffer: *mut c_void) -> u32 {
-    unsafe { meta(buffer, K_MT_META_SIGN_TEXT) }
+/// Safe Rust check for whether `namespace` is visible in `window` (`ns_in_win`).
+pub fn is_namespace_visible(namespace: u32, window: LiveWindow<'_>) -> bool {
+    window.shows_namespace(namespace)
 }
-pub(crate) unsafe extern "C" fn reserve_slot(state: *mut DecorState) -> *mut RangeSlot {
-    unsafe { push_slot(&raw mut (*state).slots) }
-}
-pub(crate) unsafe extern "C" fn reserve_index(state: *mut DecorState) {
-    unsafe {
-        push_slot(&raw mut (*state).indices);
-    }
-}
-pub unsafe extern "C" fn meta_total(buffer: *mut c_void, index: i32) -> u32 {
-    unsafe { meta(buffer, index as usize) }
-}
-/// `ns_in_win` (static inline in `api/extmark.h`).
-pub unsafe extern "C" fn visible_namespace(namespace: u32, window: *mut c_void) -> bool {
-    unsafe {
-        let has = |set: *mut u8| {
-            crate::maps::reovim_set_has(
-                set.cast(),
-                (&raw const namespace).cast(),
-                mem::size_of::<u32>(),
-                0,
-                &raw const reovim_array_host,
-            )
-        };
-        !has((&raw mut globals_retired::namespace_localscope).cast())
-            || has(window.cast::<u8>().add(WIN_NS_SET))
-    }
-}
-pub(crate) unsafe extern "C" fn has_folding(window: *mut c_void, line: i32) -> bool {
-    unsafe { hasFolding(window, line, ptr::null_mut(), ptr::null_mut()) }
-}
-/// `kv_splice(*destination, lines)`.
-pub(crate) unsafe extern "C" fn splice_lines(
-    destination: *mut NativeVec<VirtLine>,
-    lines: NativeVec<VirtLine>,
-) {
-    unsafe {
-        let v = &mut *destination;
-        let len = lines.size;
-        if len > 0 {
-            if v.capacity < v.size + len {
-                // kv_roundup32
-                let mut capacity = v.size + len;
-                capacity -= 1;
-                for shift in [1, 2, 4, 8, 16] {
-                    capacity |= capacity >> shift;
-                }
-                capacity += 1;
-                v.capacity = capacity;
-                v.items = xrealloc(v.items.cast(), mem::size_of::<VirtLine>() * v.capacity).cast();
-            }
-            ptr::copy_nonoverlapping(lines.items, v.items.add(v.size), len);
-            v.size += len;
-        }
-    }
-}
-/// `PUT_C(*dict, key, value)`.
-pub(crate) unsafe extern "C" fn put_dict(dict: *mut ApiDict, key: *const u8, value: ApiObject) {
-    unsafe {
-        let slot = (*dict).items.add((*dict).size);
-        (*dict).size += 1;
-        slot.write(ApiPair {
-            key: cstr_as_string(key),
-            value,
-        });
-    }
-}
-/// `CSTR_TO_ARENA_OBJ(arena, text)`.
-pub unsafe extern "C" fn arena_text(arena: *mut c_void, text: *const u8) -> ApiObject {
-    unsafe {
-        ApiObject {
-            kind: 4,
-            data: ApiData {
-                string: crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
-                    arena.cast(),
-                    cstr_as_string(text),
-                ),
-            },
-        }
-    }
-}
-unsafe fn cstr_as_string(text: *const u8) -> ApiString {
-    unsafe {
-        if text.is_null() {
-            ApiString {
-                data: ptr::null_mut(),
-                size: 0,
-            }
-        } else {
-            ApiString {
-                data: text.cast_mut(),
-                size: core::ffi::CStr::from_ptr(text.cast()).count_bytes(),
-            }
-        }
-    }
+pub(crate) fn has_folding(window: LiveWindow<'_>, line: i32) -> bool {
+    crate::fold::closed_fold(window, line).is_some()
 }
 
-// C entry points of the retired `decoration.c`, calling the Rust kernels directly.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `decoration.c`; Native editor state is live.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
+// C entry points of the retired `decoration.c`.
+macro_rules! safe_entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
+ /// Retains the C entry point of the retired `decoration.c`.
+ #[unsafe(export_name = $c)] pub extern "C" fn $name($($arg:$ty),*)$(->$ret)?{$body}
 }}
-entry!("bufhl_add_hl_pos_offset",bufhl_add_hl_pos_offset,(buf:*mut c_void,src_id:i32,hl_id:i32,pos_start:MarkPos,pos_end:MarkPos,offset:i32),decoration::reovim_bufhl_add_hl_pos_offset(buf,src_id,hl_id,pos_start,pos_end,offset));
-entry!("decor_redraw",decor_redraw,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration),decoration::reovim_decor_redraw(buf,row1,row2,col1,decor));
-entry!("decor_redraw_sh",decor_redraw_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:SignHighlight),decoration::reovim_decor_redraw_sh(buf,row1,row2,sh));
-entry!("decor_put_sh",decor_put_sh,(item:SignHighlight)->u32,decoration::reovim_decor_put_sh(item));
-entry!("decor_put_vt",decor_put_vt,(vt:VirtText,next:*mut VirtText)->*mut VirtText,lifecycle::reovim_decor_put_vt(vt,next));
-entry!("decor_sh_from_inline",decor_sh_from_inline,(item:InlineHighlight)->SignHighlight,decoration::reovim_decor_sh_from_inline(item));
-entry!("buf_put_decor",buf_put_decor,(buf:*mut c_void,decor:InlineDecoration,row:i32,row2:i32),decoration::reovim_buf_put_decor(buf,decor,row,row2));
-entry!("buf_put_decor_sh",buf_put_decor_sh,(buf:*mut c_void,sh:*mut SignHighlight,row1:i32,row2:i32),decoration::reovim_buf_put_decor_sh(buf,sh,row1,row2));
-entry!("buf_decor_remove",buf_decor_remove,(buf:*mut c_void,row1:i32,row2:i32,col1:i32,decor:InlineDecoration,free:bool),decoration::reovim_buf_decor_remove(buf,row1,row2,col1,decor,free));
-entry!("buf_remove_decor_sh",buf_remove_decor_sh,(buf:*mut c_void,row1:i32,row2:i32,sh:*mut SignHighlight),decoration::reovim_buf_remove_decor_sh(buf,row1,row2,sh));
-entry!("decor_free",decor_free,(decor:InlineDecoration),decoration::reovim_decor_free(decor));
-entry!("decor_state_invalidate",decor_state_invalidate,(buf:*mut c_void),lifecycle::reovim_decor_state_invalidate(buf));
-entry!(
-    "decor_check_to_be_deleted",
-    decor_check_to_be_deleted,
-    (),
-    decoration::reovim_decor_check_to_be_deleted()
-);
-entry!("decor_state_free",decor_state_free,(state:*mut DecorState),lifecycle::reovim_decor_state_free(state));
-entry!("clear_virttext",clear_virttext,(text:*mut NativeVec<VirtChunk>),decoration::reovim_clear_virttext(text));
-entry!("clear_virtlines",clear_virtlines,(lines:*mut NativeVec<VirtLine>),decoration::reovim_clear_virtlines(lines));
-entry!(
-    "decor_check_invalid_glyphs",
-    decor_check_invalid_glyphs,
-    (),
-    decoration::reovim_decor_check_invalid_glyphs()
-);
-entry!("next_virt_text_chunk",next_virt_text_chunk,(vt:NativeVec<VirtChunk>,pos:*mut usize,attr:*mut i32)->*mut u8,decoration::reovim_next_virt_text_chunk(vt,pos,attr));
-entry!("decor_find_virttext",decor_find_virttext,(buf:*mut c_void,row:i32,ns_id:u64)->*mut VirtText,decoration::reovim_decor_find_virttext(buf,row,ns_id));
-entry!("decor_redraw_reset",decor_redraw_reset,(wp:*mut c_void,state:*mut DecorState)->bool,decoration::reovim_decor_redraw_reset(wp,state));
-entry!("decor_virt_pos",decor_virt_pos,(decor:*const DecorRange)->bool,lifecycle::reovim_decor_virt_pos(decor));
-entry!("decor_virt_pos_kind",decor_virt_pos_kind,(decor:*const DecorRange)->i32,lifecycle::reovim_decor_virt_pos_kind(decor));
-entry!("decor_redraw_start",decor_redraw_start,(wp:*mut c_void,top_row:i32,state:*mut DecorState)->bool,decoration::reovim_decor_redraw_start(wp,top_row,state));
-entry!("decor_redraw_line",decor_redraw_line,(wp:*mut c_void,row:i32,state:*mut DecorState),decoration::reovim_decor_redraw_line(wp,row,state));
-entry!("decor_has_more_decorations",decor_has_more_decorations,(state:*mut DecorState,row:i32)->bool,decoration::reovim_decor_has_more_decorations(state,row));
-entry!("decor_range_add_virt",decor_range_add_virt,(state:*mut DecorState,start_row:i32,start_col:i32,end_row:i32,end_col:i32,vt:*mut VirtText,owned:bool),decoration::reovim_decor_range_add_virt(state,start_row,start_col,end_row,end_col,vt,owned));
-entry!("decor_range_add_sh",decor_range_add_sh,(state:*mut DecorState,start_row:i32,start_col:i32,end_row:i32,end_col:i32,sh:*mut SignHighlight,owned:bool,ns:u32,mark_id:u32,subpriority:u16),decoration::reovim_decor_range_add_sh(state,start_row,start_col,end_row,end_col,sh,owned,ns,mark_id,subpriority));
-entry!("decor_init_draw_col",decor_init_draw_col,(win_col:i32,hidden:bool,item:*mut DecorRange),decoration::reovim_decor_init_draw_col(win_col,hidden,item));
-entry!("decor_recheck_draw_col",decor_recheck_draw_col,(win_col:i32,hidden:bool,state:*mut DecorState),decoration::reovim_decor_recheck_draw_col(win_col,hidden,state));
-entry!("decor_redraw_col_impl",decor_redraw_col_impl,(wp:*mut c_void,col:i32,win_col:i32,hidden:bool,state:*mut DecorState,max_col_last:i32)->i32,decoration::reovim_decor_redraw_col_impl(wp,col,win_col,hidden,state,max_col_last));
-entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(wp,row,check_cursor));
-entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::reovim_win_lines_concealed(wp));
-entry!("sign_item_cmp",sign_item_cmp,(p1:*const c_void,p2:*const c_void)->i32,decoration::reovim_sign_item_cmp(p1,p2));
-entry!("decor_redraw_signs",decor_redraw_signs,(wp:*mut c_void,buf:*mut c_void,row:i32,sattrs:*mut SignTextAttrs,line_id:*mut i32,cul_id:*mut i32,num_id:*mut i32),decoration::reovim_decor_redraw_signs(wp,buf,row,sattrs,line_id,cul_id,num_id));
-entry!("decor_find_sign",decor_find_sign,(decor:InlineDecoration)->*mut SignHighlight,decoration::reovim_decor_find_sign(decor));
-entry!("buf_signcols_count_range",buf_signcols_count_range,(buf:*mut c_void,row1:i32,row2:i32,add:i32,clear:i32),decoration::reovim_buf_signcols_count_range(buf,row1,row2,add,clear));
-entry!("decor_redraw_end",decor_redraw_end,(state:*mut DecorState),lifecycle::reovim_decor_redraw_end(state));
-entry!("decor_redraw_eol",decor_redraw_eol,(wp:*mut c_void,state:*mut DecorState,eol_attr:*mut i32,eol_col:i32)->bool,decoration::reovim_decor_redraw_eol(wp,state,eol_attr,eol_col));
-entry!("decor_virt_lines",decor_virt_lines,(wp:*mut c_void,start_row:i32,end_row:i32,num_below:*mut i32,lines:*mut NativeVec<VirtLine>,apply_folds:bool)->i32,decoration::reovim_decor_virt_lines(wp,start_row,end_row,num_below,lines,apply_folds));
-entry!("decor_to_dict_legacy",decor_to_dict_legacy,(dict:*mut ApiDict,decor:InlineDecoration,hl_name:bool,arena:*mut c_void),decoration::reovim_decor_to_dict_legacy(dict,decor,hl_name,arena));
-entry!("decor_type_flags",decor_type_flags,(decor:InlineDecoration)->u16,decoration::reovim_decor_type_flags(decor));
-entry!("hl_group_name",hl_group_name,(hl_id:i32,hl_name:bool)->ApiObject,lifecycle::reovim_hl_group_name(hl_id,hl_name));
+safe_entry!("decor_conceal_line",decor_conceal_line,(wp:*mut c_void,row:i32,check_cursor:bool)->bool,decoration::reovim_decor_conceal_line(LiveWindow::from_raw(wp).expect("live window"),row,check_cursor));
+safe_entry!("win_lines_concealed",win_lines_concealed,(wp:*mut c_void)->bool,lifecycle::lines_concealed(LiveWindow::from_raw(wp).expect("live window")));

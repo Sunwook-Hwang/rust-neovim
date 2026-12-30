@@ -1,96 +1,102 @@
 //! Buffer file input, filesystem utilities and binary stream formats.
+pub(crate) use reovim_storage::fileio_encoding;
 mod encoding {
-    use crate::{
-        allocation::{AllocationHost, reovim_xfree},
-        text::length,
-        value::mbyte::reovim_enc_canonize,
-    };
-    use core::ptr;
-    pub use reovim_storage::fileio_encoding::*;
+    use reovim_storage::fileio_encoding::canonical;
 
-    pub(crate) unsafe extern "C" fn reovim_fileio_prep_exarg(
-        e: *mut crate::value::abi_types::Exarg,
-        enc: *const u8,
-        format: u8,
-        bad: i32,
-        binary: bool,
-        alloc: *const AllocationHost,
+    fn build_enc_cmd(enc: &[u8]) -> Vec<u8> {
+        let mut cmd = Vec::with_capacity(8 + enc.len());
+        cmd.extend_from_slice(b"e ++enc=");
+        cmd.extend_from_slice(enc);
+        cmd
+    }
+
+    pub(super) fn prep_exarg(
+        e: &mut crate::value::abi_types::Exarg,
+        buf: reovim_base::typed_refs::LiveBuffer<'_>,
     ) {
-        unsafe {
-            let n = length(enc);
-            let cmd = crate::allocation::reovim_xmalloc(n + 15, alloc).cast::<u8>();
-            (*e).cmd = cmd;
-            ptr::copy_nonoverlapping(b"e ++enc=".as_ptr(), cmd, 8);
-            ptr::copy_nonoverlapping(enc, cmd.add(8), n + 1);
-            (*e).force_enc = 8;
-            (*e).bad_char = bad;
-            (*e).force_ff = i32::from(format);
-            (*e).force_bin = if binary { 1 } else { 2 };
-            (*e).read_edit = 0;
-            (*e).forceit = 0;
+        use reovim_base::typed_refs::buf as bf;
+        let enc_bytes = buf.read_cstr_bytes(bf::FILEENCODING);
+        let format = buf
+            .read_cstr_bytes(bf::FORMAT)
+            .first()
+            .copied()
+            .unwrap_or(0);
+        let built = build_enc_cmd(&enc_bytes);
+        e.set_line(built, 0, None);
+        e.force_enc = 8;
+        e.bad_char = buf.read(bf::BAD_CHAR);
+        e.force_ff = i32::from(format);
+        e.force_bin = if buf.read(bf::BINARY) != 0 { 1 } else { 2 };
+        e.read_edit = 0;
+        e.forceit = 0;
+    }
+
+    /// Converts an explicit `++ff=` character (`'u'`, `'m'`, `'d'`) to the fileformat index.
+    #[inline]
+    fn forced_fileformat_index(force_ff: i32) -> i32 {
+        if force_ff == i32::from(b'u') {
+            0
+        } else if force_ff == i32::from(b'm') {
+            2
+        } else {
+            1
         }
     }
 
-    pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_options(
-        set: bool,
-        e: *mut crate::value::abi_types::Exarg,
-        h: &crate::options::OptionHost,
-    ) {
+    /// Sets 'fileformat' and 'binary' of the current buffer as `e` or the options want them.
+    pub fn reovim_fileio_set_options(set: bool, e: Option<&crate::value::abi_types::Exarg>) {
         use crate::options::{
-            field, reovim_default_fileformat, reovim_get_fileformat_force, reovim_set_fileformat,
-            reovim_set_options_bin,
+            reovim_default_fileformat, reovim_set_fileformat, reovim_set_options_bin,
         };
-        // SAFETY: Caller passes valid `OptionHost` and nullable `Exarg` pointer.
-        unsafe {
-            let w = &*h.windows();
-            if set {
-                if !e.is_null() && (*e).force_ff != 0 {
-                    reovim_set_fileformat(
-                        reovim_get_fileformat_force(*w.current_buf(), e.cast(), h),
-                        2,
-                        h,
-                    );
-                } else if **h.fileformats() != 0 {
-                    reovim_set_fileformat(reovim_default_fileformat(h), 2, h);
-                }
+        if set {
+            if let Some(e) = e.filter(|e| e.force_ff != 0) {
+                reovim_set_fileformat(forced_fileformat_index(e.force_ff), 2);
+            } else if reovim_base::option_values::FILEFORMATS.first_byte() != 0 {
+                reovim_set_fileformat(reovim_default_fileformat(), 2);
             }
-            if !e.is_null() && (*e).force_bin != 0 {
-                let option = field::<i32>(*w.current_buf(), crate::options::BUFFER_BINARY);
-                let old = *option;
-                *option = i32::from((*e).force_bin == 1);
-                reovim_set_options_bin(old, *option, 2, h);
-            }
+        }
+        if let Some(e) = e
+            && e.force_bin != 0
+            && let Some(mut cur) = reovim_base::live_state::current_buffer_mut()
+        {
+            let old = cur.read(reovim_base::typed_refs::buf::BINARY);
+            let new = i32::from(e.force_bin == 1);
+            cur.write(reovim_base::typed_refs::buf::BINARY, new);
+            reovim_set_options_bin(old, new, 2);
         }
     }
 
-    pub(super) unsafe extern "C-unwind" fn reovim_fileio_set_encoding(
-        e: *mut crate::value::abi_types::Exarg,
-        id: i32,
-        h: &crate::options::OptionHost,
-        alloc: *const AllocationHost,
-    ) {
-        use crate::options::{OptionData, OptionString, OptionValue, reovim_set_option_direct};
-        unsafe {
-            if (*e).force_enc == 0 {
-                return;
-            }
-            let name = reovim_enc_canonize((*e).cmd.add((*e).force_enc as usize), h.mbyte());
-            let val = OptionValue {
-                kind: 2,
-                data: OptionData {
-                    string: OptionString {
-                        data: name,
-                        size: length(name),
-                    },
-                },
-            };
-            reovim_set_option_direct(id, val, 2, 0, h);
-            reovim_xfree(name.cast(), alloc);
+    /// Sets the option `id` to the encoding that `++enc` gave to `e`, if any.
+    pub(super) fn reovim_fileio_set_encoding(e: &crate::value::abi_types::Exarg, id: i32) {
+        use crate::options::{GivenValue, set_direct};
+        let Some(name) = e.forced_encoding() else {
+            return;
+        };
+        let name = canonical(name.to_bytes());
+        set_direct(id, GivenValue::Text(&name), 2, 0);
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::{build_enc_cmd, forced_fileformat_index};
+
+        #[test]
+        fn build_enc_cmd_prefixes_encoding() {
+            assert_eq!(build_enc_cmd(b"utf-8"), b"e ++enc=utf-8");
+            assert_eq!(build_enc_cmd(b""), b"e ++enc=");
+        }
+
+        #[test]
+        fn forced_fileformat_index_maps_unix_mac_dos() {
+            assert_eq!(forced_fileformat_index(i32::from(b'u')), 0);
+            assert_eq!(forced_fileformat_index(i32::from(b'd')), 1);
+            assert_eq!(forced_fileformat_index(i32::from(b'm')), 2);
         }
     }
 }
-mod messages;
-mod names;
+pub(crate) mod messages;
+pub(crate) mod names;
+pub use names::modname_bytes;
 #[cfg(windows)]
 pub(crate) use names::reovim_fileio_forward_slash;
 pub use reovim_storage::fileio_patterns as patterns;
@@ -103,12 +109,9 @@ pub(crate) mod read_support;
 mod reload;
 pub mod retired;
 pub use reovim_storage::fileio_stdio as stdio;
-pub use retired::{c_modname, c_vim_rename};
+pub use retired::rename;
 mod timestamps;
 pub(crate) mod upcall_exports;
-
-pub(crate) use read::lifecycle_host;
-pub use stdio::vim_fgets;
 
 extern "C" fn reovim_fileio_time_differs(
     sec: i64,
@@ -120,28 +123,17 @@ extern "C" fn reovim_fileio_time_differs(
     ns != mtime_ns || sec.abs_diff(mtime) > slop
 }
 
-unsafe extern "C" fn reovim_fileio_store_metadata(
-    sec: *mut i64,
-    ns: *mut i64,
-    size: *mut u64,
-    mode: *mut i32,
+/// Pure Safe Rust metadata writer storing file mtime, size, and mode onto a live buffer.
+pub(super) fn store_buffer_metadata(
+    buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     time: i64,
     nsec: i64,
     length: u64,
     permissions: u64,
 ) {
-    unsafe {
-        *sec = time;
-        *ns = nsec;
-        *size = length;
-        *mode = permissions as i32;
-    }
-}
-
-unsafe extern "C" fn reovim_fileio_adjust_write_line(line: *mut i32, offset: i32) {
-    unsafe {
-        if *line != 0 {
-            *line += offset;
-        }
-    }
+    use reovim_base::typed_refs::buf as bf;
+    buf.write(bf::MTIME, time);
+    buf.write(bf::MTIME_NS, nsec);
+    buf.write(bf::ORIG_SIZE, length);
+    buf.write(bf::ORIG_MODE, permissions as i32);
 }

@@ -1,869 +1,224 @@
-//! Swap block ownership, free-list reuse, disk retry and number translation.
+//! What the memfile of a buffer needs the editor for: writing it out, closing it, giving memory back.
+//! The file itself is [`reovim_base::memfile`].
 use crate::{
-    allocation::{AllocationHost, reovim_xfree, reovim_xmalloc},
-    garray::ArrayHost,
-    maps::{
-        Map, reovim_map_del, reovim_map_destroy, reovim_map_get, reovim_map_put_ref, reovim_mh_get,
+    memline::{lines, with_buf_line},
+    upcalls::{
+        reovim_upcall_l2_mf_full_name_save as full_name_save,
+        reovim_upcall_l2s_storage_open_file as ml_open_file,
+        reovim_upcall_l5i_os_breakcheck as os_breakcheck,
+        reovim_upcall_l5i_os_char_avail as os_char_avail,
     },
 };
-use core::{ffi::c_void, mem, ptr};
-const DIRTY: u32 = 1;
-const LOCKED: u32 = 2;
-/// With `4` (fsync): order the swap writes before later writes instead of flushing the device
-/// (`RS-180`). `:w` uses it because the target file's own full fsync follows and makes both durable.
-pub const MFS_BARRIER: i32 = 0x20;
+pub use reovim_base::memfile::*;
+use reovim_base::{
+    buffer_store::BufferNumber,
+    editor_globals::{got_int, set_got_int},
+    typed_refs::{LiveBuffer, LiveBufferMut, buf},
+};
+use std::{ffi::CString, fs::File};
 
-/// Orders `fd`'s writes before any later write without a full device flush (APFS
-/// `F_BARRIERFSYNC`). Falls back to `os_fsync` where the barrier is missing or refused.
-unsafe fn barrier_fsync(fd: i32) -> i32 {
+/// `name` with its full path.
+pub fn swap_names(name: CString) -> SwapNames {
+    let full = full_name_save(&name, false);
+    SwapNames::new(name, full)
+}
+
+/// Closes the swap file but keeps its names and all blocks.
+pub fn close_descriptor(file: &mut MemFile) -> Result<(), SwapError> {
+    file.take_descriptor().map_or(Ok(()), close_swap)
+}
+
+/// Frees all blocks; `delete` also removes the swap file.
+pub fn close(mut file: MemFile, delete: bool) -> Result<(), SwapError> {
+    let closed = close_descriptor(&mut file);
+    if delete {
+        file.remove_file();
+    }
+    closed
+}
+
+/// Closes `file` and tells whether that worked, which dropping it does not.
+#[cfg(unix)]
+fn close_swap(file: File) -> Result<(), SwapError> {
+    use std::os::fd::IntoRawFd;
+    if crate::upcalls::reovim_upcall_l2_fs_uv_close(file.into_raw_fd()) < 0 {
+        return Err(SwapError::Close);
+    }
+    Ok(())
+}
+#[cfg(not(unix))]
+fn close_swap(file: File) -> Result<(), SwapError> {
+    drop(file);
+    Ok(())
+}
+
+/// Flushes `file` to the device.
+#[cfg(unix)]
+fn full_fsync(file: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    crate::upcalls::reovim_upcall_l2_mf_os_fsync(file.as_raw_fd()) == 0
+}
+#[cfg(not(unix))]
+fn full_fsync(file: &File) -> bool {
+    file.sync_all().is_ok()
+}
+
+/// Orders the writes to `file` before any later write without a full device flush (APFS
+/// `F_BARRIERFSYNC`). Falls back to [`full_fsync`] where the barrier is missing or refused.
+fn barrier_fsync(file: &File) -> bool {
     #[cfg(target_os = "macos")]
     {
-        const F_BARRIERFSYNC: i32 = 85;
-        // SAFETY: `fd` is the memfile's open descriptor; F_BARRIERFSYNC takes no argument.
-        if unsafe { crate::ffi::libc_ext::fcntl(fd, F_BARRIERFSYNC) } != -1 {
-            return 0;
+        use reovim_base::libc_ext::{DescriptorCommand, control_descriptor};
+        use std::os::fd::AsRawFd;
+        if control_descriptor(file.as_raw_fd(), DescriptorCommand::WriteBarrier) != -1 {
+            return true;
         }
     }
-    // SAFETY: `fd` is the memfile's open descriptor.
-    unsafe { os_fsync(fd) }
+    full_fsync(file)
 }
-#[repr(C)]
-pub struct Block {
-    pub number: i64,
-    pub data: *mut c_void,
-    pub pages: u32,
-    pub flags: u32,
-}
-#[repr(C)]
-pub struct MemFile {
-    pub name: *mut u8,
-    pub fullname: *mut u8,
-    pub fd: i32,
-    pub open_flags: i32,
-    pub reopen: bool,
-    pub free: *mut Block,
-    pub blocks: Map,
-    pub translations: Map,
-    pub maximum: i64,
-    pub minimum: i64,
-    pub negative: i64,
-    pub infile: i64,
-    pub page_size: u32,
-    pub dirty: i32,
-}
-const MEMFILE_HOST_BUFFER_LINES: usize = 8;
-const MEMFILE_HOST_BUFFER_MAY_SWAP: usize = 11168;
-/// `offsetof(buf_T, b_next)`.
-pub const BUFFER_NEXT: usize = 120;
-/// `offsetof(buf_T, b_ml.ml_mfp)`.
-pub const BUFFER_MEMFILE: usize = 16;
-#[repr(C)]
-pub struct Host(pub u8);
 
-impl Host {
-    #[inline(always)]
-    pub fn arrays(&self) -> *const ArrayHost {
-        &raw const reovim_array_host
-    }
-    #[inline(always)]
-    pub fn allocation(&self) -> *const AllocationHost {
-        &raw const crate::foundations::memory_retired::reovim_allocation_host
-    }
-    #[inline(always)]
-    pub fn interrupt(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::got_int).cast()
-    }
-    #[inline(always)]
-    pub fn write_error(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::did_swapwrite_msg).cast()
-    }
-    #[inline(always)]
-    pub fn recursive(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::main_loop)
-            .cast::<u8>()
-            .wrapping_add(1920)
-            .cast()
-    }
-    #[inline(always)]
-    pub fn first_buffer(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::firstbuf).cast()
-    }
-    #[inline(always)]
-    pub const fn flags(&self) -> [i32; 5] {
-        OPEN_FLAGS
-    }
+/// Whether the main loop is already processing events.
+fn main_loop_is_recursive() -> bool {
+    reovim_base::editor_globals::running_polls() != 0
 }
-unsafe fn field<T>(base: *mut c_void, offset: usize) -> *mut T {
-    unsafe { base.cast::<u8>().add(offset).cast() }
-}
-pub unsafe fn lookup(m: *mut Map, key: i64, h: &Host) -> *mut Block {
-    unsafe {
-        let empty: *mut Block = ptr::null_mut();
-        *reovim_map_get(
-            m,
-            (&raw const key).cast(),
-            8,
-            1,
-            mem::size_of::<*mut Block>(),
-            (&raw const empty).cast(),
-            h.arrays(),
-        )
-        .cast::<*mut Block>()
-    }
-}
-unsafe fn insert(m: *mut Map, key: i64, b: *mut Block, h: &Host) {
-    unsafe {
-        let empty: *mut Block = ptr::null_mut();
-        reovim_map_put_ref(
-            m,
-            (&raw const key).cast(),
-            8,
-            1,
-            mem::size_of::<*mut Block>(),
-            (&raw const empty).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            h.arrays(),
-        )
-        .cast::<*mut Block>()
-        .write(b);
-    }
-}
-unsafe fn remove(m: *mut Map, mut key: i64, h: &Host) {
-    unsafe {
-        let mut old: *mut Block = ptr::null_mut();
-        reovim_map_del(
-            m,
-            (&raw mut key).cast(),
-            8,
-            1,
-            mem::size_of::<*mut Block>(),
-            (&raw mut old).cast(),
-            ptr::null_mut(),
-            h.arrays(),
-        );
-    }
-}
-/// # Safety
-/// Native supplies live storage, allocator and filesystem services; fname ownership is consumed.
-pub unsafe extern "C-unwind" fn reovim_mf_open(
-    name: *mut u8,
-    flags: i32,
-    host: *const Host,
-) -> *mut MemFile {
-    unsafe {
-        let h = &*host;
-        let m = reovim_xmalloc(mem::size_of::<MemFile>(), h.allocation()).cast::<MemFile>();
-        // This allocation is not zeroed. Define the retry state before it can be read.
-        (*m).reopen = false;
-        (*m).open_flags = 0;
-        if name.is_null() {
-            (*m).name = ptr::null_mut();
-            (*m).fullname = ptr::null_mut();
-            (*m).fd = -1;
-        } else if !reovim_mf_do_open(m, name, flags, h) {
-            reovim_xfree(m.cast(), h.allocation());
-            return ptr::null_mut();
+
+/// Writes the changed blocks of `buf` to its swap file and returns whether that worked.
+///
+/// `flags`: 1 also negative blocks, 2 stop when a character was typed, 4 fsync (with
+/// [`MFS_BARRIER`] only a barrier), 8 only block 0.
+pub fn sync(buf: &mut LiveBufferMut<'_>, flags: i32) -> bool {
+    let lines = lines(buf);
+    let Some(is_empty) = lines.with_file(|file| {
+        if !file.is_open() {
+            file.set_dirty(Dirty::No);
+            return None;
         }
-        (*m).free = ptr::null_mut();
-        (*m).dirty = 0;
-        ptr::write_bytes(&raw mut (*m).blocks, 0, 1);
-        ptr::write_bytes(&raw mut (*m).translations, 0, 1);
-        (*m).page_size = 4096;
-        if (*m).fd >= 0 {
-            let size = block_size((*m).fd);
-            if (1048..=50000).contains(&size) {
-                (*m).page_size = size as u32;
-            }
-        }
-        let size = if (*m).fd < 0 || flags & (h.flags()[0] | h.flags()[1]) != 0 {
-            0
-        } else {
-            lseek((*m).fd, 0, 2)
-        };
-        if size <= 0 {
-            (*m).maximum = 0;
-        } else {
-            assert!(size <= i64::MAX - i64::from((*m).page_size - 1));
-            (*m).maximum = (size + i64::from((*m).page_size) - 1) / i64::from((*m).page_size);
-        }
-        (*m).minimum = -1;
-        (*m).negative = 0;
-        (*m).infile = (*m).maximum;
-        m
-    }
-}
-/// # Safety
-/// m is live and name is an allocated filename consumed by open.
-pub unsafe extern "C-unwind" fn reovim_mf_open_file(
-    m: *mut MemFile,
-    name: *mut u8,
-    host: *const Host,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        if reovim_mf_do_open(m, name, h.flags()[2] | h.flags()[3] | h.flags()[1], h) {
-            (*m).dirty = 1;
-            1
-        } else {
-            0
-        }
-    }
-}
-/// # Safety
-/// m owns both maps, block allocations and filenames; no outside block borrow survives closing.
-pub unsafe extern "C-unwind" fn reovim_mf_close(m: *mut MemFile, delete: bool, host: *const Host) {
-    unsafe {
-        if m.is_null() {
-            return;
-        }
-        let h = &*host;
-        if (*m).fd >= 0 && close((*m).fd) < 0 {
-            error(0);
-        }
-        if delete && !(*m).name.is_null() {
-            os_remove((*m).name);
-        }
-        let mut i = 0;
-        while i < (*m).blocks.set.hash.keys {
-            let b = *(*m).blocks.values.cast::<*mut Block>().add(i as usize);
-            reovim_mf_free_block(b, h);
-            i += 1;
-        }
-        while !(*m).free.is_null() {
-            reovim_xfree(reovim_mf_remove_free(m).cast(), h.allocation());
-        }
-        reovim_map_destroy(&raw mut (*m).blocks, h.arrays());
-        reovim_map_destroy(&raw mut (*m).translations, h.arrays());
-        reovim_mf_free_names(m, h);
-        reovim_xfree(m.cast(), h.allocation());
-    }
-}
-/// # Safety
-/// Buffer fields use the Native offsets; get_line may load blocks but leaves the buffer live.
-pub unsafe extern "C-unwind" fn reovim_mf_close_file(
-    buf: *mut c_void,
-    getlines: bool,
-    host: *const Host,
-) {
-    unsafe {
-        let h = &*host;
-        let m = *field::<*mut MemFile>(buf, BUFFER_MEMFILE);
-        if m.is_null() || (*m).fd < 0 {
-            return;
-        }
-        if getlines {
-            let mut line = 1;
-            while line <= *field::<i32>(buf, MEMFILE_HOST_BUFFER_LINES) {
-                ml_get_buf(buf, line);
-                line += 1;
-            }
-        }
-        if close((*m).fd) < 0 {
-            error(0);
-        }
-        (*m).fd = -1;
-        if !(*m).name.is_null() {
-            os_remove((*m).name);
-            reovim_mf_free_names(m, h);
-        }
-    }
-}
-/// # Safety
-/// m is live; size is the validated recovered page size.
-pub unsafe extern "C" fn reovim_mf_page_size(m: *mut MemFile, size: u32) {
-    unsafe {
-        (*m).page_size = size;
-    }
-}
-/// # Safety
-/// m owns the free list; page multiplication satisfies the Native allocation bounds.
-pub unsafe extern "C" fn reovim_mf_new(
-    m: *mut MemFile,
-    negative: bool,
-    pages: u32,
-    host: *const Host,
-) -> *mut Block {
-    unsafe {
-        let h = &*host;
-        let free = (*m).free;
-        let b;
-        if !negative && !free.is_null() && (*free).pages >= pages {
-            if (*free).pages > pages {
-                b = reovim_mf_alloc_block(m, pages, h);
-                (*b).number = (*free).number;
-                (*free).number += i64::from(pages);
-                (*free).pages -= pages;
-            } else {
-                let data = reovim_xmalloc((*m).page_size as usize * pages as usize, h.allocation());
-                b = reovim_mf_remove_free(m);
-                (*b).data = data;
-            }
-        } else {
-            b = reovim_mf_alloc_block(m, pages, h);
-            if negative {
-                (*b).number = (*m).minimum;
-                (*m).minimum -= 1;
-                (*m).negative += 1;
-            } else {
-                (*b).number = (*m).maximum;
-                (*m).maximum += i64::from(pages);
-            }
-        }
-        (*b).flags = LOCKED | DIRTY;
-        (*m).dirty = 1;
-        (*b).pages = pages;
-        insert(&raw mut (*m).blocks, (*b).number, b, h);
-        (*b).data
-            .cast::<u8>()
-            .write_bytes(0, (*m).page_size as usize * pages as usize);
-        b
-    }
-}
-/// # Safety
-/// nr is a translated block number and the requested page count matches its disk block.
-pub unsafe extern "C-unwind" fn reovim_mf_get(
-    m: *mut MemFile,
-    nr: i64,
-    pages: u32,
-    host: *const Host,
-) -> *mut Block {
-    unsafe {
-        let h = &*host;
-        if nr >= (*m).maximum || nr <= (*m).minimum {
-            return ptr::null_mut();
-        }
-        let mut b = lookup(&raw mut (*m).blocks, nr, h);
-        if b.is_null() {
-            if nr < 0 || nr >= (*m).infile {
-                return ptr::null_mut();
-            }
-            if pages > 0 {
-                b = reovim_mf_alloc_block(m, pages, h);
-            }
-            if b.is_null() {
-                return b;
-            }
-            (*b).number = nr;
-            (*b).flags = 0;
-            (*b).pages = pages;
-            if reovim_mf_read(m, b, h) == 0 {
-                reovim_mf_free_block(b, h);
-                return ptr::null_mut();
-            }
-        } else {
-            remove(&raw mut (*m).blocks, (*b).number, h);
-        }
-        (*b).flags |= LOCKED;
-        insert(&raw mut (*m).blocks, (*b).number, b, h);
-        b
-    }
-}
-/// # Safety
-/// b belongs to m and is normally locked; callbacks preserve Native error behavior.
-pub unsafe extern "C-unwind" fn reovim_mf_put(
-    m: *mut MemFile,
-    b: *mut Block,
-    dirty: bool,
-    infile: bool,
-    host: *const Host,
-) {
-    unsafe {
-        let h = &*host;
-        let mut flags = (*b).flags;
-        if flags & LOCKED == 0 {
-            error(1);
-        }
-        flags &= !LOCKED;
-        if dirty {
-            flags |= DIRTY;
-            if (*m).dirty != 2 {
-                (*m).dirty = 1;
-            }
-        }
-        (*b).flags = flags;
-        if infile {
-            reovim_mf_translate_add(m, b, h);
-        }
-    }
-}
-/// # Safety
-/// b's data is owned and no longer borrowed; the header becomes a free-list node or is freed.
-pub unsafe extern "C" fn reovim_mf_free(m: *mut MemFile, b: *mut Block, host: *const Host) {
-    unsafe {
-        let h = &*host;
-        reovim_xfree((*b).data, h.allocation());
-        remove(&raw mut (*m).blocks, (*b).number, &*host);
-        if (*b).number < 0 {
-            reovim_xfree(b.cast(), h.allocation());
-            (*m).negative -= 1;
-        } else {
-            reovim_mf_insert_free(m, b);
-        }
-    }
-}
-/// # Safety
-/// m is live; input polling follows Native recursion and interrupt contracts.
-pub unsafe extern "C-unwind" fn reovim_mf_sync(
-    m: *mut MemFile,
-    flags: i32,
-    host: *const Host,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let saved = *h.interrupt();
-        if (*m).fd < 0 {
-            (*m).dirty = 0;
-            return 0;
-        }
-        *h.interrupt() = false;
-        let mut status = 1;
-        let mut b: *mut Block = ptr::null_mut();
-        let mut i = 0;
-        while i < (*m).blocks.set.hash.keys {
-            b = *(*m).blocks.values.cast::<*mut Block>().add(i as usize);
-            i += 1;
-            if (flags & 1 != 0 || (*b).number >= 0)
-                && (*b).flags & DIRTY != 0
-                && (status == 1 || ((*b).number >= 0 && (*b).number < (*m).infile))
-            {
-                if flags & 8 != 0 && (*b).number != 0 {
-                    continue;
-                }
-                if reovim_mf_write(m, b, h) == 0 {
-                    if status == 0 {
-                        break;
-                    }
-                    status = 0;
-                }
-                if flags & 2 != 0 {
-                    if os_char_avail() {
-                        break;
-                    }
-                } else if *h.recursive() == 0 {
-                    os_breakcheck();
-                }
-                if *h.interrupt() {
-                    break;
-                }
-            }
-        }
-        // Native's iteration retains the last value; only an empty list leaves b NULL.
-        if b.is_null() || status == 0 {
-            (*m).dirty = 0;
-        }
-        if flags & 4 != 0
-            && (if flags & MFS_BARRIER != 0 {
-                barrier_fsync((*m).fd)
-            } else {
-                os_fsync((*m).fd)
-            }) != 0
-        {
-            status = 0;
-        }
-        *h.interrupt() |= saved;
-        status
-    }
-}
-/// # Safety
-/// m's active map slots contain live block pointers.
-pub unsafe extern "C" fn reovim_mf_set_dirty(m: *mut MemFile) {
-    unsafe {
-        let mut i = 0;
-        while i < (*m).blocks.set.hash.keys {
-            let b = *(*m).blocks.values.cast::<*mut Block>().add(i as usize);
-            if (*b).number > 0 {
-                (*b).flags |= DIRTY;
-            }
-            i += 1;
-        }
-        (*m).dirty = 1;
-    }
-}
-/// # Safety
-/// Native buffer traversal and swap opening obey the same OOM/reentry restrictions as mf_release_all.
-pub unsafe extern "C-unwind" fn reovim_mf_release_all(host: *const Host) -> bool {
-    unsafe {
-        let h = &*host;
-        let mut released = false;
-        let mut buf = *h.first_buffer();
-        while !buf.is_null() {
-            let m = *field::<*mut MemFile>(buf, BUFFER_MEMFILE);
-            if !m.is_null() {
-                if (*m).fd < 0 && *field::<bool>(buf, MEMFILE_HOST_BUFFER_MAY_SWAP) {
-                    ml_open_file(buf);
-                }
-                if (*m).fd >= 0 {
-                    let mut i = 0;
-                    while i < (*m).blocks.set.hash.size as i32 {
-                        let b = *(*m).blocks.values.cast::<*mut Block>().add(i as usize);
-                        if (*b).flags & LOCKED == 0
-                            && ((*b).flags & DIRTY == 0 || reovim_mf_write(m, b, h) != 0)
-                        {
-                            remove(&raw mut (*m).blocks, (*b).number, h);
-                            reovim_mf_free_block(b, h);
-                            released = true;
-                        } else {
-                            i += 1;
-                        }
-                    }
-                }
-            }
-            buf = *field::<*mut c_void>(buf, BUFFER_NEXT);
-        }
-        released
-    }
-}
-/// # Safety
-/// pages and page size satisfy Native allocation bounds; inactive header fields stay uninitialized.
-pub unsafe extern "C" fn reovim_mf_alloc_block(
-    m: *const MemFile,
-    pages: u32,
-    host: *const Host,
-) -> *mut Block {
-    unsafe {
-        let h = &*host;
-        let b = reovim_xmalloc(mem::size_of::<Block>(), h.allocation()).cast::<Block>();
-        (*b).data = reovim_xmalloc((*m).page_size as usize * pages as usize, h.allocation());
-        (*b).pages = pages;
-        b
-    }
-}
-/// # Safety
-/// b owns its data allocation and both allocations are released exactly once.
-pub unsafe extern "C" fn reovim_mf_free_block(b: *mut Block, host: *const Host) {
-    unsafe {
-        let h = &*host;
-        reovim_xfree((*b).data, h.allocation());
-        reovim_xfree(b.cast(), h.allocation());
-    }
-}
-/// # Safety
-/// b is an unowned free header, and m's free list contains headers without data allocations.
-pub unsafe extern "C" fn reovim_mf_insert_free(m: *mut MemFile, b: *mut Block) {
-    unsafe {
-        (*b).data = (*m).free.cast();
-        (*m).free = b;
-    }
-}
-/// # Safety
-/// m's free list is nonempty.
-pub unsafe extern "C" fn reovim_mf_remove_free(m: *mut MemFile) -> *mut Block {
-    unsafe {
-        let b = (*m).free;
-        (*m).free = (*b).data.cast();
-        b
-    }
-}
-/// # Safety
-/// b's writable data allocation holds pages times the page size.
-pub unsafe extern "C-unwind" fn reovim_mf_read(
-    m: *const MemFile,
-    b: *mut Block,
-    _host: *const Host,
-) -> i32 {
-    unsafe {
-        if (*m).fd < 0 {
-            return 0;
-        }
-        let page = (*m).page_size;
-        let offset = (*b).number.wrapping_mul(i64::from(page));
-        if lseek((*m).fd, offset, 0) != offset {
-            error(2);
-            return 0;
-        }
-        assert!(page > 0 && (*b).pages <= u32::MAX / page);
-        let size = page * (*b).pages;
-        if read_eintr((*m).fd, (*b).data, size as usize) as u32 != size {
-            error(3);
-            return 0;
-        }
-        1
-    }
-}
-/// # Safety
-/// m and b are live; each write retry retains Native error, reopen and padding-block order.
-pub unsafe extern "C-unwind" fn reovim_mf_write(
-    m: *mut MemFile,
-    b: *mut Block,
-    host: *const Host,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        if (*m).fd < 0 && !(*m).reopen {
-            return 0;
-        }
-        if (*b).number < 0 && reovim_mf_translate_add(m, b, h) == 0 {
-            return 0;
-        }
-        let page = (*m).page_size;
-        loop {
-            let mut nr = (*b).number;
-            let other = if nr > (*m).infile {
-                nr = (*m).infile;
-                lookup(&raw mut (*m).blocks, nr, h)
-            } else {
-                b
-            };
-            let offset = nr.wrapping_mul(i64::from(page));
-            let pages = if other.is_null() { 1 } else { (*other).pages };
-            let size = page.wrapping_mul(pages);
-            for attempt in 1..=2 {
-                if (*m).fd >= 0 {
-                    if lseek((*m).fd, offset, 0) != offset {
-                        error(4);
-                        return 0;
-                    }
-                    let data = if other.is_null() {
-                        (*b).data
-                    } else {
-                        (*other).data
-                    };
-                    if write_eintr((*m).fd, data, size as usize) as u32 == size {
-                        break;
-                    }
-                }
-                if attempt == 1 {
-                    if (*m).fd >= 0 {
-                        close((*m).fd);
-                    }
-                    (*m).fd = os_open((*m).name, (*m).open_flags, 0o600);
-                    (*m).reopen = (*m).fd < 0;
-                }
-                if attempt == 2 || (*m).fd < 0 {
-                    if !*h.write_error() {
-                        error(5);
-                    }
-                    *h.write_error() = true;
-                    return 0;
-                }
-            }
-            *h.write_error() = false;
-            if !other.is_null() {
-                (*other).flags &= !DIRTY;
-            }
-            if nr + i64::from(pages) > (*m).infile {
-                (*m).infile = nr + i64::from(pages);
-            }
-            if nr == (*b).number {
+        Some(!file.has_blocks())
+    }) else {
+        return false;
+    };
+    let Some(is_empty) = is_empty else {
+        return false;
+    };
+    let interrupted = got_int();
+    set_got_int(false);
+    let mut ok = true;
+    let mut next = 0;
+    // Each block is written in a borrow of its own: the calls behind it can reach the editor.
+    while let Some(Some(written)) = lines.with_file(|file| {
+        let id = file.next_to_sync(&mut next, flags, ok)?;
+        Some(file.write(id))
+    }) {
+        if let Err(error) = written {
+            error.report();
+            if !ok {
                 break;
             }
+            ok = false;
         }
-        1
-    }
-}
-/// # Safety
-/// b belongs to m's map; free-list allocation and key translation preserve pointer identity.
-pub unsafe extern "C" fn reovim_mf_translate_add(
-    m: *mut MemFile,
-    b: *mut Block,
-    host: *const Host,
-) -> i32 {
-    unsafe {
-        if (*b).number >= 0 {
-            return 1;
-        }
-        let h = &*host;
-        let free = (*m).free;
-        let pages = (*b).pages;
-        let number;
-        if !free.is_null() && (*free).pages >= pages {
-            number = (*free).number;
-            if (*free).pages > pages {
-                (*free).number += i64::from(pages);
-                (*free).pages -= pages;
-            } else {
-                reovim_xfree(reovim_mf_remove_free(m).cast(), h.allocation());
+        if flags & 2 != 0 {
+            if os_char_avail() {
+                break;
             }
-        } else {
-            number = (*m).maximum;
-            (*m).maximum += i64::from(pages);
+        } else if !main_loop_is_recursive() {
+            os_breakcheck();
         }
-        let old = (*b).number;
-        remove(&raw mut (*m).blocks, old, h);
-        (*b).number = number;
-        insert(&raw mut (*m).blocks, number, b, h);
-        let initial = 0i64;
-        reovim_map_put_ref(
-            &raw mut (*m).translations,
-            (&raw const old).cast(),
-            8,
-            1,
-            8,
-            (&raw const initial).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            h.arrays(),
-        )
-        .cast::<i64>()
-        .write(number);
-        1
-    }
-}
-/// # Safety
-/// m owns a translation map; deleting a found entry decrements negative count exactly once.
-pub unsafe extern "C" fn reovim_mf_translate_delete(
-    m: *mut MemFile,
-    mut old: i64,
-    host: *const Host,
-) -> i64 {
-    unsafe {
-        let h = &*host;
-        let map = &raw mut (*m).translations;
-        let index = reovim_mh_get(
-            &raw mut (*map).set,
-            (&raw const old).cast(),
-            8,
-            1,
-            h.arrays(),
-        );
-        if index == u32::MAX {
-            return old;
+        if got_int() {
+            break;
         }
-        (*m).negative -= 1;
-        let number = *(*map).values.cast::<i64>().add(index as usize);
-        let mut result = 0i64;
-        reovim_map_del(
-            map,
-            (&raw mut old).cast(),
-            8,
-            1,
-            8,
-            (&raw mut result).cast(),
-            ptr::null_mut(),
-            h.arrays(),
-        );
-        number
     }
+    ok = lines
+        .with_file(|file| {
+            if is_empty || !ok {
+                file.set_dirty(Dirty::No);
+            }
+            if flags & 4 == 0 {
+                return ok;
+            }
+            let synced = file.descriptor().is_some_and(|file| {
+                if flags & MFS_BARRIER != 0 {
+                    barrier_fsync(file)
+                } else {
+                    full_fsync(file)
+                }
+            });
+            ok && synced
+        })
+        .unwrap_or(false);
+    set_got_int(got_int() | interrupted);
+    ok
 }
-/// # Safety
-/// m owns both filename allocations; they may be NULL.
-pub unsafe extern "C" fn reovim_mf_free_names(m: *mut MemFile, host: *const Host) {
-    unsafe {
-        let h = &*host;
-        reovim_xfree((*m).name.cast(), h.allocation());
-        (*m).name = ptr::null_mut();
-        reovim_xfree((*m).fullname.cast(), h.allocation());
-        (*m).fullname = ptr::null_mut();
+
+/// Closes and removes the swap file of `buf`; its blocks stay in memory. `getlines` first loads all
+/// lines.
+pub fn close_file(buf: &mut LiveBufferMut<'_>, getlines: bool) {
+    if !has_open_file(buf) {
+        return;
     }
-}
-/// # Safety
-/// name ownership transfers to m; Native full-name allocation follows original ordering.
-pub unsafe extern "C" fn reovim_mf_set_names(m: *mut MemFile, name: *mut u8, _host: *const Host) {
-    unsafe {
-        (*m).name = name;
-        (*m).fullname = FullName_save(name, false);
-    }
-}
-/// # Safety
-/// m may be NULL; its allocated full filename becomes the simple filename.
-pub unsafe extern "C" fn reovim_mf_fullname(m: *mut MemFile, host: *const Host) {
-    unsafe {
-        let h = &*host;
-        if m.is_null() || (*m).name.is_null() || (*m).fullname.is_null() {
-            return;
+    if getlines {
+        for line in 1..=buf.read(buf::LINES) {
+            with_buf_line(buf.as_ref(), line, |_| {});
         }
-        reovim_xfree((*m).name.cast(), h.allocation());
-        (*m).name = (*m).fullname;
-        (*m).fullname = ptr::null_mut();
     }
-}
-/// # Safety
-/// m is a live memfile.
-pub unsafe extern "C" fn reovim_mf_need_translation(m: *const MemFile) -> bool {
-    unsafe { !(*m).name.is_null() && (*m).negative > 0 }
-}
-/// # Safety
-/// name is allocated and consumed even on failure; flags use Native platform values.
-pub unsafe extern "C-unwind" fn reovim_mf_do_open(
-    m: *mut MemFile,
-    name: *mut u8,
-    mut flags: i32,
-    host: *const Host,
-) -> bool {
-    unsafe {
-        let h = &*host;
-        reovim_mf_set_names(m, name, h);
-        assert!(!(*m).name.is_null());
-        if flags & h.flags()[3] != 0 && link_exists((*m).name) {
-            (*m).fd = -1;
-            error(6);
-        } else {
-            flags |= h.flags()[4];
-            (*m).open_flags = flags;
-            (*m).fd = os_open((*m).name, flags, 0o600);
+    let closed = lines(buf).with_file(|file| {
+        if !file.is_open() {
+            return Ok(());
         }
-        if (*m).fd < 0 {
-            reovim_mf_free_names(m, h);
-            return false;
-        }
-        cloexec((*m).fd);
-        true
+        let closed = close_descriptor(file);
+        file.remove_file();
+        file.clear_names();
+        closed
+    });
+    if let Some(Err(error)) = closed {
+        error.report();
     }
 }
 
-// The retired memfile.c: its host table and C entry points now live here.
-// `REOVIM_RUST_CORE` has no libintl (`_()` is the identity), so messages are the C literals.
-use crate::ffi::libc_ext::{close, lseek};
-use crate::filesystem_descriptors::reovim_os_open as os_open;
-use crate::foundations::garray_retired::reovim_array_host;
-use crate::upcalls::{
-    reovim_upcall_l2_mf_block_size as block_size, reovim_upcall_l2_mf_cloexec as cloexec,
-    reovim_upcall_l2_mf_error as error, reovim_upcall_l2_mf_full_name_save as FullName_save,
-    reovim_upcall_l2_mf_link_exists as link_exists, reovim_upcall_l2_mf_ml_get_buf as ml_get_buf,
-    reovim_upcall_l2_mf_ml_open_file as ml_open_file,
-    reovim_upcall_l2_mf_os_breakcheck as os_breakcheck,
-    reovim_upcall_l2_mf_os_char_avail as os_char_avail, reovim_upcall_l2_mf_os_fsync as os_fsync,
-    reovim_upcall_l2_mf_os_remove as os_remove, reovim_upcall_l2_mf_read_eintr as read_eintr,
-    reovim_upcall_l2_mf_write_eintr as write_eintr,
-};
-/// `{O_TRUNC, O_EXCL, O_RDWR, O_CREAT, O_NOFOLLOW}` of the target C library.
-#[cfg(any(target_os = "macos", target_os = "ios", target_os = "freebsd"))]
-const OPEN_FLAGS: [i32; 5] = [0x400, 0x800, 2, 0x200, 0x100];
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    any(target_arch = "aarch64", target_arch = "arm")
-))]
-const OPEN_FLAGS: [i32; 5] = [0o1000, 0o200, 2, 0o100, 0o100000];
-#[cfg(all(
-    any(target_os = "linux", target_os = "android"),
-    not(any(target_arch = "aarch64", target_arch = "arm"))
-))]
-const OPEN_FLAGS: [i32; 5] = [0o1000, 0o200, 2, 0o100, 0o400000];
-// win_defs.h defines O_NOFOLLOW as 0.
-#[cfg(windows)]
-const OPEN_FLAGS: [i32; 5] = [0x200, 0x400, 2, 0x100, 0];
-unsafe impl Sync for Host {}
-/// Every value equals the retired C initializer (checked by `tests/storage_retired_memfile_updates_verify.py`).
-#[allow(non_upper_case_globals)]
-pub static reovim_memfile_host: Host = Host(0);
-macro_rules! native {
-    ($(fn $name:ident($($arg:ident: $ty:ty),*) $(-> $ret:ty)? = $inner:ident($($call:expr),*);)*) => {$(
-        /// # Safety
-        /// Same contract as the retired memfile.c entry point of this name.
-        #[unsafe(no_mangle)]
-        pub unsafe extern "C-unwind" fn $name($($arg: $ty),*) $(-> $ret)? {
-            unsafe { $inner($($call),*) }
-        }
-    )*};
+fn has_open_file(buf: &LiveBufferMut<'_>) -> bool {
+    lines(buf).with_file(|file| file.is_open()).unwrap_or(false)
 }
-const H: *const Host = &raw const reovim_memfile_host;
-native! {
-    fn mf_open(name: *mut u8, flags: i32) -> *mut MemFile = reovim_mf_open(name, flags, H);
-    fn mf_open_file(m: *mut MemFile, name: *mut u8) -> i32 = reovim_mf_open_file(m, name, H);
-    fn mf_close(m: *mut MemFile, delete: bool) = reovim_mf_close(m, delete, H);
-    fn mf_close_file(buf: *mut c_void, getlines: bool) = reovim_mf_close_file(buf, getlines, H);
-    fn mf_new_page_size(m: *mut MemFile, size: u32) = reovim_mf_page_size(m, size);
-    fn mf_new(m: *mut MemFile, negative: bool, pages: u32) -> *mut Block = reovim_mf_new(m, negative, pages, H);
-    fn mf_get(m: *mut MemFile, nr: i64, pages: u32) -> *mut Block = reovim_mf_get(m, nr, pages, H);
-    fn mf_put(m: *mut MemFile, b: *mut Block, dirty: bool, infile: bool) = reovim_mf_put(m, b, dirty, infile, H);
-    fn mf_free(m: *mut MemFile, b: *mut Block) = reovim_mf_free(m, b, H);
-    fn mf_sync(m: *mut MemFile, flags: i32) -> i32 = reovim_mf_sync(m, flags, H);
-    fn mf_set_dirty(m: *mut MemFile) = reovim_mf_set_dirty(m);
-    fn mf_release_all() -> bool = reovim_mf_release_all(H);
-    fn mf_trans_del(m: *mut MemFile, old: i64) -> i64 = reovim_mf_translate_delete(m, old, H);
-    fn mf_free_fnames(m: *mut MemFile) = reovim_mf_free_names(m, H);
-    fn mf_set_fnames(m: *mut MemFile, name: *mut u8) = reovim_mf_set_names(m, name, H);
-    fn mf_fullname(m: *mut MemFile) = reovim_mf_fullname(m, H);
-    fn mf_need_trans(m: *const MemFile) -> bool = reovim_mf_need_translation(m);
+
+/// Frees the memory of all blocks that are not in use, writing the changed ones to their swap file.
+/// Returns whether there were any. The allocator calls it when it runs out of memory.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn mf_release_all() -> bool {
+    let mut released = false;
+    let mut current = BufferNumber::of_opt(reovim_base::live_state::buffers().next());
+    while let Some(mut buf) = current.get_mut() {
+        released |= release_blocks(&mut buf);
+        // The rest has to wait for the next call if this buffer was wiped out.
+        current = BufferNumber::of_opt(current.get().and_then(LiveBuffer::next));
+    }
+    released
+}
+
+fn release_blocks(buf: &mut LiveBufferMut<'_>) -> bool {
+    let lines = lines(buf);
+    if !lines.is_open() {
+        return false;
+    }
+    if !has_open_file(buf) && buf.read(buf::MAY_SWAP) {
+        let number = BufferNumber::of(buf.as_ref());
+        ml_open_file(buf);
+        // The prompt about another swap file can wipe the buffer out.
+        if !number.is_live() {
+            return false;
+        }
+    }
+    if !has_open_file(buf) {
+        return false;
+    }
+    let mut released = false;
+    let mut place = 0;
+    while let Some(Some(result)) = lines.with_file(|file| file.release(place)) {
+        match result {
+            Ok(true) => released = true,
+            Ok(false) => place += 1,
+            Err(error) => {
+                error.report();
+                place += 1;
+            }
+        }
+    }
+    released
 }

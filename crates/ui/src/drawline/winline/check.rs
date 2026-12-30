@@ -1,30 +1,22 @@
 //! Per-character syntax/spelling application and linebreak/listchar transforms.
-use super::{
-    LINE_DECO_MASK, LIST_OFFSETS, NO_PLAIN_SPELL, SPELL_COUNT, SYNTAX_ERROR, SYNTAX_OPTIONS,
-    SYNTAX_SLOW, WHITESPACE_ATTRIBUTE, WINDOW_LINEBREAK, WINDOW_SYNTAX, attribute, combine, field,
-    memline_host, spell_attributes, syntax_host,
-};
-use crate::drawline::{
-    BUFFER_TABSTOP, BUFFER_VARIABLE_TABSTOPS, LineVars, cursor_host, decoration_state, grid_host,
-    highlight_host, windows_host,
-};
+use super::{LINE_DECO_MASK, NO_PLAIN_SPELL, SPELL_COUNT, attribute, combine, text::LineText};
+use crate::drawline::LineVars;
 use crate::startup::globals_retired as globals;
-use core::{ffi::c_void, ptr};
+use reovim_state::typed_refs::{LiveWindow, synblock, win};
 
 #[repr(C)]
 pub struct State {
-    pub text: *mut u8,
-    pub position: *mut u8,
-    pub previous: *const u8,
+    pub position: i32,
+    pub previous: i32,
     pub code: i32,
     pub length: i32,
     pub cell: u32,
     pub first_byte: i32,
-    pub in_multispace: bool,
-    pub multispace_position: i32,
     pub has_syntax: bool,
     pub syntax_flags: i32,
     pub syntax_sequence: i32,
+    /// The look at the syntax that `decoration` is from.
+    pub syntax_visit: Option<u64>,
     pub decoration: i32,
     pub conceal: i32,
     pub base: i32,
@@ -40,309 +32,274 @@ pub struct State {
     pub saved_decoration: i32,
 }
 
-unsafe fn break_at(byte: i32) -> bool {
-    unsafe {
-        *(*(*grid_host()).options())
-            .breakat_flags()
-            .add(byte as u8 as usize)
-            != 0
-    }
-}
-unsafe fn list_cell(w: *mut c_void, index: usize) -> u32 {
-    unsafe { *field::<u32>(w, LIST_OFFSETS[index]) }
-}
-unsafe fn multispace(w: *mut c_void, index: usize, state: *mut State) -> u32 {
-    unsafe {
-        let chars = *field::<*const u32>(w, LIST_OFFSETS[index]);
-        let cell = *chars.add((*state).multispace_position as usize);
-        (*state).multispace_position += 1;
-        if *chars.add((*state).multispace_position as usize) == 0 {
-            (*state).multispace_position = 0;
-        }
-        cell
-    }
+use reovim_base::editor_globals::is_breakat;
+
+/// A blank character and where it stands in the line.
+pub(super) struct Blank {
+    /// A no-break space; otherwise a space.
+    pub is_nbsp: bool,
+    /// Whether a space is next to it.
+    pub in_run: bool,
+    pub is_leading: bool,
+    pub is_trailing: bool,
+    /// Whether the line has an indent that 'listchars' shows.
+    pub has_indent: bool,
 }
 
-/// # Safety
-/// State follows the Native per-character contract. Syntax may invalidate line pointers;
-/// the exact original byte offsets are reacquired before subsequent uses. The next-line
-/// spelling buffer is only read when spelling preparation initialized its active region.
+/// The cell 'listchars' shows for `blank`, which is `cell` without it. `None` when the blank is not
+/// highlighted either. `run_position` is the position in the "multispace" characters.
+#[inline(always)]
+pub(super) fn list_blank(
+    window: LiveWindow<'_>,
+    blank: &Blank,
+    cell: u32,
+    run_position: &mut usize,
+) -> Option<u32> {
+    let is_outer = !blank.is_nbsp && (blank.is_leading || blank.is_trailing);
+    if blank.in_run && (blank.is_leading || !blank.is_trailing) {
+        let run = window.read(if blank.is_leading {
+            win::LIST_LEADMULTISPACE
+        } else {
+            win::LIST_MULTISPACE
+        });
+        if let Some(run) = run {
+            return Some(run.next_glyph(run_position));
+        }
+    }
+    if !is_outer {
+        let shown = window.read(if blank.is_nbsp {
+            win::LIST_NBSP
+        } else {
+            win::LIST_SPACE
+        });
+        return (shown != 0).then_some(shown);
+    }
+    let own = [
+        (blank.is_trailing, win::LIST_TRAIL),
+        (blank.is_leading, win::LIST_LEAD),
+        // Like in nvim, only when the line has an indent that is drawn.
+        (blank.has_indent, win::LIST_SPACE),
+    ];
+    let shown = own
+        .into_iter()
+        .filter(|&(applies, _)| applies)
+        .map(|(_, field)| window.read(field))
+        .find(|&shown| shown != 0);
+    Some(shown.unwrap_or(cell))
+}
+
+/// Cells of the character at byte `at` of line `n`, the drawn one, after which 'linebreak' may wrap,
+/// at screen column `column`. The context is built at the first such character of the line. Out of
+/// line: most drawn characters do not come here.
+#[inline(never)]
+fn break_cells<'w>(
+    context: &mut Option<(crate::decoration::CharacterSizeContext<'w>, bool)>,
+    win: reovim_state::typed_refs::LiveWindow<'w>,
+    text: &LineText<'_>,
+    at: i32,
+    column: i32,
+) -> i32 {
+    let text = text.held();
+    let character = crate::render::LineChar::decode(text, usize::try_from(at).unwrap_or(0));
+    let (context, fast) = context.get_or_insert_with(|| {
+        let mut context = crate::input::empty_character_size_context(win);
+        let fast = crate::cursor::plines::init(&mut context, 0);
+        (context, fast)
+    });
+    crate::cursor::plines::size_decoded(context, *fast, text, character, column).width
+}
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) unsafe fn kernel_check(
-    w: *mut c_void,
+pub(super) fn kernel_check<'w>(
+    w: LiveWindow<'w>,
     line: &mut LineVars,
-    spell: *mut crate::screen::SpellVars,
+    text: &LineText<'_>,
+    spell: &mut crate::screen::SpellVars,
+    spell_checker: Option<&crate::spell::lookup::LineChecker<'w>>,
     has_decor: bool,
     extmark: i32,
-    next_line: *mut u8,
+    next_line: &[u8],
     next_column: i32,
     next_index: i32,
-    leading: i32,
-    trailing: i32,
     width: i32,
-    terminal_attrs: *const i32,
-    size_context: *mut c_void,
+    terminal_attrs: &[i32],
+    size_context: &mut Option<(crate::decoration::CharacterSizeContext<'w>, bool)>,
     state: &mut State,
 ) {
-    unsafe {
-        let windows = &*windows_host();
-        let cursor = &*cursor_host();
-        let grid = &*grid_host();
-        let block = *field::<*mut c_void>(w, WINDOW_SYNTAX);
-        let mut can_spell = *field::<u32>(block, SYNTAX_OPTIONS) & NO_PLAIN_SPELL == 0;
-        let column = state.position.offset_from(state.text) as i32;
-        let previous_column = state.previous.offset_from(state.text);
-        if state.has_syntax && column > 0 {
-            let saved_error = *(&raw const globals::did_emsg).cast::<i32>();
-            *(&raw mut globals::did_emsg).cast::<i32>() = 0;
-            state.decoration = crate::syntax::reovim_get_syntax_attr(
-                column - 1,
-                if (*spell).has_spell {
-                    &mut can_spell
-                } else {
-                    ptr::null_mut()
-                },
-                false,
-                syntax_host(),
-            );
-            if *(&raw const globals::did_emsg).cast::<i32>() != 0 {
-                *field::<bool>(*field::<*mut c_void>(w, WINDOW_SYNTAX), SYNTAX_ERROR) = true;
-                state.has_syntax = false;
-            } else {
-                *(&raw mut globals::did_emsg).cast::<i32>() = saved_error;
-            }
-            if *field::<bool>(*field::<*mut c_void>(w, WINDOW_SYNTAX), SYNTAX_SLOW) {
-                state.has_syntax = false;
-            }
-            state.text = crate::storage::memline::reovim_ml_get_impl(
-                *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
-                line.line,
-                false,
-                memline_host(),
-            );
-            state.position = state.text.offset(column as isize);
-            state.previous = state.text.offset(previous_column);
-            state.syntax_flags = if state.cell == 0 {
-                0
-            } else {
-                crate::syntax::reovim_get_syntax_info(&mut state.syntax_sequence, syntax_host())
-            };
+    let mut can_spell = spell.has_spell
+        && w.read_linked(win::SYNTAX)
+            .is_none_or(|block| block.read(synblock::SPELL_OPTIONS) & NO_PLAIN_SPELL == 0);
+    let column = state.position;
+    if state.has_syntax && column > 0 {
+        let saved_error = reovim_base::editor_globals::did_emsg();
+        reovim_base::editor_globals::set_did_emsg(0);
+        state.decoration = crate::syntax::get_syntax_attr(
+            column - 1,
+            spell.has_spell.then_some(&mut can_spell),
+            false,
+        );
+        state.syntax_visit = crate::syntax::last_visit();
+        if reovim_base::editor_globals::did_emsg() != 0 {
+            crate::syntax::stop_after_error(w);
+            state.has_syntax = false;
+        } else {
+            reovim_base::editor_globals::set_did_emsg(saved_error);
         }
-        if has_decor && column > 0 {
-            state.decoration = combine(state.decoration, extmark);
-            state.conceal = (*decoration_state()).conceal;
-            can_spell = match (*decoration_state()).spell {
-                1 => true,
-                0 => false,
-                _ => can_spell,
-            };
+        if crate::syntax::is_too_slow(w) {
+            state.has_syntax = false;
         }
-        state.base = combine(state.folded, state.decoration);
-        line.character_attribute = combine(state.base, state.primary);
-        let mut v = state.position.offset_from(state.text) as i32;
-        if (*spell).has_spell && v >= state.word_end && v > state.checked_column {
-            state.spell_attribute = 0;
-            let mut white = state.previous;
-            if state.cell != 0 {
-                while *white == b' ' || *white == b'\t' {
-                    white = white.add(1);
+        state.syntax_flags = if state.cell == 0 {
+            0
+        } else {
+            crate::syntax::get_syntax_info(&mut state.syntax_sequence)
+        };
+    }
+    if has_decor && column > 0 {
+        state.decoration = combine(state.decoration, extmark);
+        let (conceal, spell) =
+            crate::decoration::with_decor_state(|decor| (decor.conceal, decor.spell));
+        state.conceal = conceal;
+        can_spell = match spell {
+            1 => true,
+            0 => false,
+            _ => can_spell,
+        };
+    }
+    state.base = combine(state.folded, state.decoration);
+    line.character_attribute = combine(state.base, state.primary);
+    let mut v = state.position;
+    if spell.has_spell && v >= state.word_end && v > state.checked_column {
+        state.spell_attribute = 0;
+        let mut white = state.previous;
+        if state.cell != 0 {
+            while matches!(text.byte(white), b' ' | b'\t') {
+                white += 1;
+            }
+        }
+        if state.cell != 0 && text.byte(white) != 0 && can_spell {
+            v -= state.length - 1;
+            // Where the word is in the joined end of this line and start of the next one.
+            let previous_column = state.previous;
+            let joined = usize::try_from(previous_column.wrapping_sub(next_column))
+                .ok()
+                .filter(|_| previous_column >= next_column);
+            let word = match joined {
+                Some(at) => next_line
+                    .get(at..)
+                    .filter(|rest| !rest.is_empty())
+                    .unwrap_or(&[0]),
+                None => text.tail(previous_column),
+            };
+            spell.capital_column -= previous_column;
+            let checked = match spell_checker {
+                Some(checker) => {
+                    checker.check(word, Some(&mut spell.capital_column), spell.unchanged)
                 }
-            }
-            if state.cell != 0 && *white != 0 && can_spell {
-                let mut kind = SPELL_COUNT;
-                v -= state.length - 1;
-                let previous_column = state.previous.offset_from(state.text);
-                let word = if previous_column - next_column as isize >= 0 {
-                    next_line.offset(previous_column - next_column as isize)
-                } else {
-                    state.previous.cast_mut()
-                };
-                (*spell).capital_column -= previous_column as i32;
-                let length = crate::spell::incoming::reovim_spell_lookup_check_direct(
+                None => crate::spell::lookup::check(
                     w,
                     word,
-                    &mut kind,
-                    &mut (*spell).capital_column,
-                    (*spell).unchanged,
-                );
-                debug_assert!(length <= i32::MAX as usize);
-                let length = length as i32;
-                state.word_end = v + length;
-                let position = field::<crate::value::mbyte::Position>(w, windows.win_cursor());
-                if kind != SPELL_COUNT
-                    && *(&raw const crate::startup::globals_retired::State).cast::<i32>() & 0x10
-                        != 0
-                    && (*position).line == line.line
-                    && (*position).col >= state.previous.offset_from(state.text) as i32
-                    && (*position).col < state.word_end
-                {
-                    kind = SPELL_COUNT;
-                    *(&raw mut globals::spell_redraw_lnum).cast::<i32>() = line.line;
-                }
-                if kind == SPELL_COUNT
-                    && word.cast_const() != state.previous
-                    && word.offset_from(next_line) + length as isize > next_index as isize
-                {
-                    (*spell).checked_line = line.line + 1;
-                    (*spell).checked_column = (word.offset_from(next_line) + length as isize
-                        - next_index as isize) as i32;
-                }
-                if kind != SPELL_COUNT {
-                    state.spell_attribute = *spell_attributes().offset(kind as isize);
-                }
-                if (*spell).capital_column > 0 {
-                    if word.cast_const() != state.previous
-                        && word.offset_from(next_line) + (*spell).capital_column as isize
-                            >= next_index as isize
-                    {
-                        (*spell).capital_line = line.line + 1;
-                        (*spell).capital_column =
-                            (word.offset_from(next_line) + (*spell).capital_column as isize
-                                - next_index as isize) as i32;
-                    } else {
-                        (*spell).capital_column += state.previous.offset_from(state.text) as i32;
-                    }
-                }
-            }
-        }
-        if state.spell_attribute != 0 {
-            state.base = combine(state.base, state.spell_attribute);
-            line.character_attribute = combine(state.base, state.primary);
-        }
-        if !(*field::<*mut c_void>(
-            *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
-            crate::value::window::BUF_TERMINAL,
-        ))
-        .is_null()
-        {
-            let attr = if line.virtual_column < 1024 {
-                *terminal_attrs.offset(line.virtual_column as isize)
-            } else {
-                0
+                    Some(&mut spell.capital_column),
+                    spell.unchanged,
+                ),
             };
-            line.character_attribute = combine(attr, line.character_attribute);
-        }
-        state.saved_decoration = state.decoration;
-        if *field::<i32>(w, WINDOW_LINEBREAK) != 0
-            && !line.need_linebreak
-            && state.cell != 0
-            && !break_at(*state.position as i32)
-        {
-            line.need_linebreak = true;
-        }
-        if *field::<i32>(w, WINDOW_LINEBREAK) != 0
-            && state.first_byte == state.code
-            && state.code < 128
-            && line.need_linebreak
-            && break_at(state.code)
-            && !break_at(*state.position as i32)
-        {
-            let offset = crate::value::mbyte::reovim_utf_head_off(
-                state.text,
-                state.position.sub(1),
-                crate::host_tables::mbyte(),
-            );
-            let character = state.position.sub(offset as usize + 1);
-            let kind = cursor.init_size(size_context, w, 0, state.text);
-            line.extra_count = cursor
-                .char_size(
-                    kind,
-                    line.virtual_column,
-                    character,
-                    crate::render::char_info(character).chr.value,
-                    size_context,
-                )
-                .width
-                - 1;
-            if state.code != 9 {
-                let hl = highlight_host();
-                if state.last_column
-                    || super::super::reovim_attr_has_line_deco(state.search, LINE_DECO_MASK, hl)
-                {
-                    state.search = 0;
-                }
-                if super::super::reovim_attr_has_line_deco(state.decoration, LINE_DECO_MASK, hl) {
-                    state.decoration = 0;
-                }
-                if super::super::reovim_attr_has_line_deco(state.area, LINE_DECO_MASK, hl) {
-                    state.area = 0;
-                }
-            }
-            if state.code == 9 && line.extra_count + line.column > width {
-                let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-                line.extra_count = crate::render::reovim_tabstop_padding(
-                    line.virtual_column,
-                    *field::<i64>(buffer, BUFFER_TABSTOP),
-                    *field::<*const i32>(buffer, BUFFER_VARIABLE_TABSTOPS),
-                ) - 1;
-            }
-            line.extra_cell = super::super::ascii_cell(if offset > 0 { b'<' } else { b' ' });
-            line.final_cell = 0;
-            if state.code < 128 && (state.code == 32 || state.code == 9) {
-                if state.code == 9 {
-                    super::super::reovim_fix_for_boguscols(line);
-                }
-                if *field::<i32>(w, crate::value::window::WIN_LIST) == 0 {
-                    state.code = 32;
-                    state.cell = super::super::ascii_cell(b' ');
-                }
-            }
-        }
-        if *field::<i32>(w, crate::value::window::WIN_LIST) != 0 {
-            state.in_multispace = state.code == 32
-                && (*state.position == b' '
-                    || (state.previous > state.text && *state.previous.sub(1) == b' '));
-            if !state.in_multispace {
-                state.multispace_position = 0;
-            }
-        }
-        let column = state.position.offset_from(state.text);
-        if *field::<i32>(w, crate::value::window::WIN_LIST) != 0
-            && ((((state.code == 160 && state.length == 2)
-                || (state.code == 0x202f && state.length == 3))
-                && list_cell(w, 5) != 0)
-                || (state.code == 32
-                    && state.length == 1
-                    && (list_cell(w, 0) != 0
-                        || (state.in_multispace
-                            && !(*field::<*const u32>(w, LIST_OFFSETS[1])).is_null()))
-                    && column >= leading as isize
-                    && column <= trailing as isize))
-        {
-            state.cell =
-                if state.in_multispace && !(*field::<*const u32>(w, LIST_OFFSETS[1])).is_null() {
-                    multispace(w, 1, state)
-                } else {
-                    list_cell(w, if state.code == 32 { 0 } else { 5 })
-                };
-            line.attribute_count = 1;
-            line.extra_attribute = attribute(w, WHITESPACE_ATTRIBUTE);
-            state.saved_attribute = line.character_attribute;
-            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
-        }
-        if state.code == 32
-            && state.length == 1
-            && ((trailing != i32::MAX && column > trailing as isize)
-                || (leading != 0 && column < leading as isize))
-        {
-            if leading != 0
-                && state.in_multispace
-                && column < leading as isize
-                && !(*field::<*const u32>(w, LIST_OFFSETS[2])).is_null()
+            let (length, mut kind) = (checked.len, checked.bad.unwrap_or(SPELL_COUNT));
+            debug_assert!(length <= i32::MAX as usize);
+            let length = length as i32;
+            state.word_end = v + length;
+            let cursor = w.read(win::CURSOR);
+            if kind != SPELL_COUNT
+                && reovim_base::live_state::mode_state() & 0x10 != 0
+                && cursor.line == line.line
+                && cursor.col >= previous_column
+                && cursor.col < state.word_end
             {
-                state.cell = multispace(w, 2, state);
-            } else if column > trailing as isize && list_cell(w, 3) != 0 {
-                state.cell = list_cell(w, 3);
-            } else if column < leading as isize && list_cell(w, 4) != 0 {
-                state.cell = list_cell(w, 4);
-            } else if leading != 0 && list_cell(w, 0) != 0 {
-                state.cell = list_cell(w, 0);
+                kind = SPELL_COUNT;
+                reovim_base::editor_globals::set_spell_redraw_lnum(line.line);
             }
-            line.attribute_count = 1;
-            line.extra_attribute = attribute(w, WHITESPACE_ATTRIBUTE);
-            state.saved_attribute = line.character_attribute;
-            state.code = crate::grid::controller::schar_get_first_codepoint(state.cell, grid);
+            if kind == SPELL_COUNT
+                && let Some(at) = joined
+                && at as i32 + length > next_index
+            {
+                spell.checked_line = line.line + 1;
+                spell.checked_column = at as i32 + length - next_index;
+            }
+            if kind != SPELL_COUNT {
+                state.spell_attribute = reovim_base::group_attributes::GLOBAL.get(kind);
+            }
+            if spell.capital_column > 0 {
+                if let Some(at) = joined
+                    && at as i32 + spell.capital_column >= next_index
+                {
+                    spell.capital_line = line.line + 1;
+                    spell.capital_column = at as i32 + spell.capital_column - next_index;
+                } else {
+                    spell.capital_column += previous_column;
+                }
+            }
+        }
+    }
+    if state.spell_attribute != 0 {
+        state.base = combine(state.base, state.spell_attribute);
+        line.character_attribute = combine(state.base, state.primary);
+    }
+    if w.buffer().is_some_and(|buffer| {
+        buffer
+            .read(reovim_state::typed_refs::buf::TERMINAL)
+            .is_some()
+    }) {
+        let attr = usize::try_from(line.virtual_column)
+            .ok()
+            .and_then(|column| terminal_attrs.get(column))
+            .copied()
+            .unwrap_or(0);
+        line.character_attribute = combine(attr, line.character_attribute);
+    }
+    state.saved_decoration = state.decoration;
+    if w.read(reovim_state::typed_refs::win::LINEBREAK) != 0
+        && !line.need_linebreak
+        && state.cell != 0
+        && !is_breakat(text.byte(state.position))
+    {
+        line.need_linebreak = true;
+    }
+    if w.read(reovim_state::typed_refs::win::LINEBREAK) != 0
+        && state.first_byte == state.code
+        && state.code < 128
+        && line.need_linebreak
+        && is_breakat(state.code as u8)
+        && !is_breakat(text.byte(state.position))
+    {
+        let last = state.position - 1;
+        let offset = reovim_base::mbyte::head_off(text.held(), last as usize) as i32;
+        line.extra_count =
+            break_cells(size_context, w, text, last - offset, line.virtual_column) - 1;
+        if state.code != 9 {
+            if state.last_column
+                || super::super::reovim_attr_has_line_deco(state.search, LINE_DECO_MASK)
+            {
+                state.search = 0;
+            }
+            if super::super::reovim_attr_has_line_deco(state.decoration, LINE_DECO_MASK) {
+                state.decoration = 0;
+            }
+            if super::super::reovim_attr_has_line_deco(state.area, LINE_DECO_MASK) {
+                state.area = 0;
+            }
+        }
+        if state.code == 9 && line.extra_count + line.column > width {
+            let buffer = w.buffer().expect("live w_buffer");
+            line.extra_count = buffer.tab_cells(line.virtual_column) - 1;
+        }
+        line.extra_cell = super::super::ascii_cell(if offset > 0 { b'<' } else { b' ' });
+        line.final_cell = 0;
+        if state.code < 128 && (state.code == 32 || state.code == 9) {
+            if state.code == 9 {
+                super::super::reovim_fix_for_boguscols(line);
+            }
+            if w.read(reovim_state::typed_refs::win::LIST) == 0 {
+                state.code = 32;
+                state.cell = super::super::ascii_cell(b' ');
+            }
         }
     }
 }

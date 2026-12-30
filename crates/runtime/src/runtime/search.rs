@@ -1,16 +1,13 @@
 //! Match runtime files in the current path, cached path and package directories.
 use super::{
-    cache::{reovim_runtime_search_path_get_cached, reovim_runtime_search_path_unref},
-    source::{AFTER, ALL, Callback},
+    cache::reovim_runtime_search_path_get_cached,
+    retired,
+    source::{AFTER, ALL},
 };
-use crate::{
-    allocation::{xfree, xmalloc, xstrdup},
-    options::reovim_copy_option_part,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use crate::paths::native::is_after_pathsep_slice;
+use core::ffi::CStr;
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
+use reovim_features::completion::expand_files;
 
 const DIRECTORY: i32 = 0x02;
 const REPORT_ERROR: i32 = 0x04;
@@ -19,62 +16,56 @@ const DIRECTORY_OR_FILE: i32 = 0x200;
 const EW_DIR: i32 = 1;
 const EW_FILE: i32 = 2;
 const EW_NOBREAK: i32 = 0x40000;
-#[repr(C)]
-pub(super) struct Search {
-    pub(super) limit: usize,
-    pub(super) runtime_option: i32,
-    pub(super) message: unsafe extern "C" fn(i32, *const u8, *const u8, *const u8),
-}
-use crate::options::retired::REOVIM_OPTION_HOST;
-
-pub fn native_paths() -> &'static crate::paths::NativePathHost {
-    crate::paths::native_paths()
-}
 
 pub(super) fn runtime_option() -> i32 {
-    super::retired::search_host().runtime_option
+    retired::K_OPT_RUNTIMEPATH
 }
 
 pub(super) fn path_limit() -> usize {
-    super::retired::search_host().limit
+    retired::MAXPATHL
 }
 
-unsafe fn len(text: *const u8) -> usize {
-    unsafe { CStr::from_ptr(text.cast()).count_bytes() }
-}
-unsafe fn message(kind: i32, a: *const u8, b: *const u8, c: *const u8) {
-    unsafe {
-        (super::retired::search_host().message)(kind, a, b, c);
-    }
+fn message(kind: i32, a: Option<&CStr>, b: Option<&CStr>, c: Option<&CStr>) {
+    retired::runtime_path_message(kind, a, b, c);
 }
 
-pub(super) unsafe extern "C" fn reovim_path_is_after(path: *const u8, length: usize) -> bool {
-    unsafe {
-        length >= 5
-            && (length == 5 || native_paths().is_separator(*path.add(length - 6)))
-            && CStr::from_ptr(path.add(length - 5).cast()).to_bytes() == b"after"
-    }
+fn path_is_after_bytes(path: &[u8], is_sep: impl Fn(u8) -> bool) -> bool {
+    let Some(prefix) = path.strip_suffix(b"after") else {
+        return false;
+    };
+    prefix.last().is_none_or(|&b| is_sep(b))
 }
 
-pub(super) unsafe extern "C" fn reovim_gen_expand_wildcards_and_cb(
-    count: i32,
-    patterns: *mut *mut u8,
-    flags: i32,
-    all: bool,
-    callback: Callback,
-    cookie: *mut c_void,
-) -> i32 {
-    unsafe {
-        let mut total = 0;
-        let mut files = ptr::null_mut();
-        if native_paths().gen_expand_wildcards(count, patterns, &mut total, &mut files, flags) != 1
-        {
-            return 0;
-        }
-        callback(total, files, all, cookie);
-        native_paths().free_wild(total, files);
-        1
+fn wild_flags(flags: i32, cached: bool) -> i32 {
+    let mut wild = if flags & DIRECTORY != 0 {
+        EW_DIR
+    } else {
+        EW_FILE
+    };
+    if flags & DIRECTORY_OR_FILE != 0 {
+        wild |= EW_DIR | EW_FILE;
     }
+    if cached {
+        wild |= EW_NOBREAK;
+    }
+    wild
+}
+
+pub(super) fn reovim_path_is_after(bytes: &[u8]) -> bool {
+    bytes.len() >= 5 && path_is_after_bytes(bytes, crate::paths::native::is_separator)
+}
+
+/// Takes files that a search found: the slice of their names, and whether all of them are wanted.
+pub(super) type Visit<'a> = dyn FnMut(&[&CStr], bool) + 'a;
+
+/// Calls `visit` with the files that `pattern` matches. False when the search fails.
+pub(super) fn visit_files(pattern: &CStr, flags: i32, all: bool, visit: &mut Visit<'_>) -> bool {
+    let Some(files) = expand_files(pattern, flags) else {
+        return false;
+    };
+    let names: Vec<&CStr> = files.names().collect();
+    visit(&names, all);
+    true
 }
 
 fn allowed(after: bool, flags: i32) -> bool {
@@ -85,189 +76,201 @@ fn allowed(after: bool, flags: i32) -> bool {
     }
 }
 
-struct Match {
-    name: *mut u8,
+struct Match<'a, 'v> {
+    name: Option<&'a CStr>,
     flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
+    visit: &'a mut Visit<'v>,
     found: bool,
 }
-impl Match {
+impl Match<'_, '_> {
     fn keep_searching(&self) -> bool {
         self.flags & ALL != 0 || !self.found
     }
 
-    unsafe fn patterns(&mut self, buf: *mut u8, cached: bool) {
-        unsafe {
-            let base = len(buf);
-            let tail = buf.add(base);
-            let limit = super::retired::search_host().limit - base;
-            let mut name = self.name;
-            let mut wild = if self.flags & DIRECTORY != 0 {
-                EW_DIR
-            } else {
-                EW_FILE
-            };
-            if self.flags & DIRECTORY_OR_FILE != 0 {
-                wild |= EW_DIR | EW_FILE;
-            }
-            if cached {
-                wild |= EW_NOBREAK;
-            }
-            while *name != 0 && self.keep_searching() {
-                reovim_copy_option_part(
-                    &mut name,
-                    tail,
-                    limit,
-                    c"\t ".as_ptr().cast_mut().cast(),
-                    &raw const REOVIM_OPTION_HOST.0,
-                );
-                if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10 {
-                    message(2, buf, ptr::null(), ptr::null());
-                }
-                let mut pattern = buf;
-                self.found |= reovim_gen_expand_wildcards_and_cb(
-                    1,
-                    &mut pattern,
-                    wild,
-                    self.flags & ALL != 0,
-                    self.callback,
-                    self.cookie,
-                ) == 1;
-            }
-        }
-    }
-
-    unsafe fn missing(&self, base: *const u8) {
-        unsafe {
-            if !self.found && !self.name.is_null() {
-                if self.flags & REPORT_ERROR != 0 {
-                    message(3, base, self.name, ptr::null());
-                } else if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 1
-                {
-                    message(
-                        if base.is_null() { 5 } else { 4 },
-                        base,
-                        self.name,
-                        ptr::null(),
-                    );
-                }
-            }
-        }
-    }
-}
-
-pub(super) unsafe extern "C" fn reovim_do_in_path(
-    path: *const u8,
-    prefix: *const u8,
-    name: *mut u8,
-    flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
-) -> i32 {
-    unsafe {
-        let limit = super::retired::search_host().limit;
-        let mut query = Match {
-            name,
-            flags,
-            callback,
-            cookie,
-            found: false,
+    fn patterns(&mut self, buf: &mut [u8], cached: bool) {
+        let Some(name_cstr) = self.name else {
+            return;
         };
-        let owner = xstrdup(path);
-        let mut cursor = owner;
-        let mut buf = xmalloc(limit + 1).cast::<u8>();
-        *buf.add(limit) = 0;
-        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10
-            && !name.is_null()
-        {
-            message(0, name, prefix, path);
-        }
-        while *cursor != 0 && query.keep_searching() {
-            let length = reovim_copy_option_part(
-                &mut cursor,
-                buf,
-                limit,
-                c",".as_ptr().cast_mut().cast(),
-                &raw const REOVIM_OPTION_HOST.0,
-            );
-            if flags & (NO_AFTER | AFTER) != 0 && !allowed(reovim_path_is_after(buf, length), flags)
+        let base = CStr::from_bytes_until_nul(buf).map_or(0, CStr::count_bytes);
+        let tail_cap = path_limit().saturating_sub(base).min(buf.len() - base);
+        let mut rest = name_cstr.to_bytes();
+        let wild = wild_flags(self.flags, cached);
+        while !rest.is_empty() && self.keep_searching() {
+            let (_, consumed) =
+                copy_option_part_bytes(rest, b"\t ", &mut buf[base..base + tail_cap]);
+            let skip = skip_to_option_part_offset(&rest[consumed..]);
+            rest = &rest[consumed + skip..];
+            if retired::verbose_level() > 10
+                && let Ok(msg_pat) = CStr::from_bytes_until_nul(buf)
             {
-                continue;
+                message(2, Some(msg_pat), None, None);
             }
-            if name.is_null() {
-                callback(1, &mut buf, flags & ALL != 0, cookie);
-                query.found = true;
-            } else if length + 2 + len(prefix) + len(name) < limit {
-                native_paths().add_pathsep(buf);
-                ptr::copy_nonoverlapping(prefix, buf.add(len(buf)), len(prefix) + 1);
-                query.patterns(buf, false);
-            }
+            let pattern = CStr::from_bytes_until_nul(buf).unwrap_or(c"");
+            let all = self.flags & ALL != 0;
+            self.found |= visit_files(pattern, wild, all, self.visit);
         }
-        xfree(buf.cast());
-        xfree(owner.cast());
-        let base =
-            if path == *(&raw const crate::startup::globals_retired::p_rtp).cast::<*const u8>() {
-                c"runtimepath"
-            } else {
-                c"packpath"
-            };
-        query.missing(base.as_ptr().cast());
-        i32::from(query.found)
+    }
+
+    fn missing(&self, base: Option<&CStr>) {
+        if self.found || self.name.is_none() {
+            return;
+        }
+        if self.flags & REPORT_ERROR != 0 {
+            message(3, base, self.name, None);
+        } else if retired::verbose_level() > 1 {
+            message(if base.is_none() { 5 } else { 4 }, base, self.name, None);
+        }
     }
 }
 
-pub(super) unsafe extern "C" fn reovim_do_in_cached_path(
-    name: *mut u8,
+/// `buf` holds a path of `len` bytes: puts a separator and a NUL behind it, and returns the new length.
+fn end_with_separator(buf: &mut [u8], len: usize) -> usize {
+    if len == 0 || is_after_pathsep_slice(&buf[..len], len) {
+        return len;
+    }
+    buf[len] = std::path::MAIN_SEPARATOR as u8;
+    buf[len + 1] = 0;
+    len + 1
+}
+
+/// Calls `visit` with the files `prefix` + `name` in the entries of `path`, or with the entries when
+/// there is no name. `option` is the option with that path, for the messages. Returns whether there are any.
+pub(super) fn search_path(
+    option: &CStr,
+    path: &CStr,
+    prefix: &CStr,
+    name: Option<&CStr>,
     flags: i32,
-    callback: Callback,
-    cookie: *mut c_void,
+    visit: &mut Visit<'_>,
+) -> bool {
+    let limit = path_limit();
+    let all = flags & ALL != 0;
+    let mut query = Match {
+        name,
+        flags,
+        visit,
+        found: false,
+    };
+    let mut path_rest = path.to_bytes();
+    let mut buf = vec![0u8; limit + 1];
+    if retired::verbose_level() > 10 && name.is_some() {
+        message(0, name, Some(prefix), Some(path));
+    }
+    while !path_rest.is_empty() && query.keep_searching() {
+        let (length, consumed) = copy_option_part_bytes(path_rest, b",", &mut buf[..limit]);
+        let skip = skip_to_option_part_offset(&path_rest[consumed..]);
+        path_rest = &path_rest[consumed + skip..];
+        if flags & (NO_AFTER | AFTER) != 0 && !allowed(reovim_path_is_after(&buf[..length]), flags)
+        {
+            continue;
+        }
+        if let Some(name) = name {
+            if length + 2 + prefix.count_bytes() + name.count_bytes() < limit {
+                let end = end_with_separator(&mut buf, length);
+                let prefix = prefix.to_bytes_with_nul();
+                buf[end..end + prefix.len()].copy_from_slice(prefix);
+                query.patterns(&mut buf, false);
+            }
+        } else {
+            let entry = CStr::from_bytes_until_nul(&buf[..=length]).unwrap_or(c"");
+            (query.visit)(&[entry], all);
+            query.found = true;
+        }
+    }
+    query.missing(Some(option));
+    query.found
+}
+
+/// Calls `visit` with every directory `name` in the entries of 'runtimepath'.
+pub(crate) fn visit_directories(name: &CStr, visit: &mut dyn FnMut(&CStr)) {
+    let runtimepath = reovim_base::option_values::RUNTIMEPATH.read();
+    let flags = ALL | DIRECTORY;
+    let mut visit = |found: &[&CStr], _| {
+        for &directory in found {
+            visit(directory);
+        }
+    };
+    search_path(
+        c"runtimepath",
+        &runtimepath,
+        c"",
+        Some(name),
+        flags,
+        &mut visit,
+    );
+}
+
+pub(super) fn reovim_do_in_cached_path(
+    name: Option<&CStr>,
+    flags: i32,
+    visit: &mut Visit<'_>,
 ) -> i32 {
-    // SAFETY: Main-thread cached runtimepath traversal with valid callback/cookie.
-    unsafe {
-        if name.is_null() {
-            let mut reference = 0;
-            let path = reovim_runtime_search_path_get_cached(&mut reference);
-            let all = flags & ALL != 0;
-            for i in 0..path.size {
-                let item = *path.items.add(i);
-                if !allowed(item.after, flags) {
-                    continue;
-                }
-                let mut directory = item.path;
-                callback(1, &mut directory, all, cookie);
-            }
-            reovim_runtime_search_path_unref(path, &reference);
-            return 0;
+    let path = reovim_runtime_search_path_get_cached();
+    let Some(name) = name else {
+        for item in path.iter().filter(|item| allowed(item.after, flags)) {
+            visit(&[item.as_c_str()], flags & ALL != 0);
         }
-        let mut query = Match {
-            name,
-            flags,
-            callback,
-            cookie,
-            found: false,
-        };
-        let limit = super::retired::search_host().limit;
-        let mut scratch = vec![0u8; limit];
-        if *(&raw const crate::startup::globals_retired::p_verbose).cast::<i64>() > 10 {
-            message(1, name, ptr::null(), ptr::null());
+        return 0;
+    };
+    let mut query = Match {
+        name: Some(name),
+        flags,
+        visit,
+        found: false,
+    };
+    let limit = path_limit();
+    let mut scratch = vec![0u8; limit];
+    if retired::verbose_level() > 10 {
+        message(1, Some(name), None, None);
+    }
+    for item in path.iter().filter(|item| allowed(item.after, flags)) {
+        let length = item.path_bytes().len();
+        if length + name.count_bytes() + 2 < limit {
+            scratch[..length].copy_from_slice(item.path_bytes());
+            scratch[length] = 0;
+            end_with_separator(&mut scratch, length);
+            query.patterns(&mut scratch, true);
         }
-        let mut reference = 0;
-        let path = reovim_runtime_search_path_get_cached(&mut reference);
-        for i in 0..path.size {
-            let item = *path.items.add(i);
-            let length = len(item.path);
-            if !allowed(item.after, flags) {
-                continue;
-            }
-            if length + len(name) + 2 < limit {
-                ptr::copy_nonoverlapping(item.path, scratch.as_mut_ptr(), length + 1);
-                native_paths().add_pathsep(scratch.as_mut_ptr());
-                query.patterns(scratch.as_mut_ptr(), true);
-            }
-        }
-        query.missing(ptr::null());
-        reovim_runtime_search_path_unref(path, &reference);
-        i32::from(query.found)
+    }
+    query.missing(None);
+    i32::from(query.found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn path_is_after_bytes_requires_exact_component() {
+        let is_sep = |b: u8| b == b'/' || b == b'\\';
+        assert!(path_is_after_bytes(b"after", is_sep));
+        assert!(path_is_after_bytes(b"/usr/share/nvim/after", is_sep));
+        assert!(path_is_after_bytes(b"C:\\nvim\\after", is_sep));
+        assert!(!path_is_after_bytes(b"before_after", is_sep));
+        assert!(!path_is_after_bytes(b"/after/", is_sep));
+        assert!(!path_is_after_bytes(b"aft", is_sep));
+        assert!(!path_is_after_bytes(b"", is_sep));
+    }
+
+    #[test]
+    fn allowed_filters_after_and_no_after_flags() {
+        assert!(allowed(false, 0));
+        assert!(allowed(true, 0));
+        assert!(!allowed(true, NO_AFTER));
+        assert!(allowed(false, NO_AFTER));
+        assert!(allowed(true, AFTER));
+        assert!(!allowed(false, AFTER));
+    }
+
+    #[test]
+    fn wild_flags_combines_directory_file_and_cached_bits() {
+        assert_eq!(wild_flags(0, false), EW_FILE);
+        assert_eq!(wild_flags(0, true), EW_FILE | EW_NOBREAK);
+        assert_eq!(wild_flags(DIRECTORY, false), EW_DIR);
+        assert_eq!(wild_flags(DIRECTORY_OR_FILE, false), EW_DIR | EW_FILE);
+        assert_eq!(
+            wild_flags(DIRECTORY_OR_FILE, true),
+            EW_DIR | EW_FILE | EW_NOBREAK
+        );
     }
 }

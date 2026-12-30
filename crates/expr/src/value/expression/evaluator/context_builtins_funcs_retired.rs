@@ -2,27 +2,12 @@
 //! callback, and the `ctx*()` table wrappers.
 #![allow(non_upper_case_globals)]
 pub(super) use super::*;
-pub(super) use crate::message::FormatArg;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
 
 /// `semsg(_(e_invargNval), "index", "out of bounds")`.
-pub unsafe extern "C" fn reovim_context_invalid_index() {
-    unsafe {
-        crate::message::semsg_fmt(
-            (&raw const e_invargNval).cast(),
-            &[
-                FormatArg::Str(c"index".as_ptr().cast()),
-                FormatArg::Str(c"out of bounds".as_ptr().cast()),
-            ],
-        );
-    }
+pub(super) fn context_invalid_index() {
+    crate::value::expression::safe_tv::emit_error(
+        c"E475: Invalid value for argument index: out of bounds",
+    );
 }
-
-funcs_retired::builtin_wrappers!(@nohost;
-    f_ctxget => super::reovim_f_ctxget,
-    f_ctxpop => super::reovim_f_ctxpop,
-    f_ctxpush => super::reovim_f_ctxpush,
-    f_ctxset => super::reovim_f_ctxset,
-    f_ctxsize => super::reovim_f_ctxsize,
-);

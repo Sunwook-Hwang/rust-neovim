@@ -1,5 +1,4 @@
 //! CreateProcessW command-line quoting, including runs of backslashes before quotes.
-use core::{ffi::CStr, ptr};
 
 fn append(line: &mut Vec<u8>, arg: &[u8], cmdexe: bool) {
     if cmdexe || (!arg.is_empty() && !arg.iter().any(|&c| matches!(c, b' ' | b'\t' | b'"'))) {
@@ -23,32 +22,38 @@ fn append(line: &mut Vec<u8>, arg: &[u8], cmdexe: bool) {
     line.extend(core::iter::repeat_n(b'\\', 2 * slashes));
     line.push(b'"');
 }
-#[allow(dead_code)]
-unsafe extern "C" fn reovim_quote_cmd_arg(dest: *mut u8, cap: usize, src: *const u8) {
-    unsafe {
-        if cap == 0 {
-            return;
+
+/// Formats `args` as a NUL-terminated Windows `CreateProcessW` command line.
+pub fn quote_command<'a>(args: impl IntoIterator<Item = &'a [u8]>, cmdexe: bool) -> Vec<u8> {
+    let mut line = Vec::new();
+    let mut first = true;
+    for arg in args {
+        if !first {
+            line.push(b' ');
         }
-        let mut line = Vec::new();
-        append(&mut line, CStr::from_ptr(src.cast()).to_bytes(), false);
-        let len = line.len().min(cap - 1);
-        ptr::copy_nonoverlapping(line.as_ptr(), dest, len);
-        *dest.add(len) = 0;
+        first = false;
+        append(&mut line, arg, cmdexe);
     }
+    line.push(0);
+    line
 }
-/// # Safety
-/// `argv` must point to a non-null, NUL-terminated array of valid NUL-terminated C strings.
-pub unsafe fn command(mut argv: *mut *mut u8, cmdexe: bool) -> Vec<u8> {
-    unsafe {
-        let mut line = Vec::new();
-        while !(*argv).is_null() {
-            append(&mut line, CStr::from_ptr((*argv).cast()).to_bytes(), cmdexe);
-            argv = argv.add(1);
-            if !(*argv).is_null() {
-                line.push(b' ');
-            }
-        }
-        line.push(0);
-        line
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quote_command_handles_spaces_quotes_backslashes_and_cmdexe() {
+        assert_eq!(
+            quote_command(
+                [&b"prog"[..], &b"a b"[..], &b"c\\\"d\\"[..], &b""[..]],
+                false
+            ),
+            b"prog \"a b\" \"c\\\\\\\"d\\\\\" \"\"\0"
+        );
+        assert_eq!(
+            quote_command([&b"cmd"[..], &b"/c"[..], &b"echo a b"[..]], true),
+            b"cmd /c echo a b\0"
+        );
     }
 }

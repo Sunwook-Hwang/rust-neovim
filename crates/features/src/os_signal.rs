@@ -1,26 +1,33 @@
 //! Editor signal watchers, autocommands and ordered swap preservation.
 #![allow(dead_code)]
 use crate::event::{
-    lifecycle::leave::reovim_preserve_exit,
-    runtime::native_host,
-    watchers::{
-        reovim_event_signal_signal_watcher_close as close,
-        reovim_event_signal_signal_watcher_init as init,
-        reovim_event_signal_signal_watcher_start as start,
-        reovim_event_signal_signal_watcher_stop as stop,
-    },
+    lifecycle::leave::reovim_preserve_exit, loop_state::fast_events, multiqueue::put_or_run,
 };
+use crate::runtime_rs::uv::signal::{self as uv, SignalId};
 use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_autowrite_all;
 use core::{
-    ffi::{CStr, c_void},
-    ptr,
+    cell::Cell,
+    ffi::CStr,
     sync::atomic::{AtomicBool, Ordering},
 };
 
-#[repr(C, align(8))]
-struct WatcherSlot([u8; 256]);
+/// A signal that the loop listens to.
+struct Watcher {
+    uv: Cell<Option<SignalId>>,
+    /// Whether it is started. A signal that came before the stop has no number any more when its turn comes.
+    started: Cell<bool>,
+}
 
-static mut WATCHERS: [WatcherSlot; 9] = [const { WatcherSlot([0; 256]) }; 9];
+thread_local! {
+    static WATCHERS: [Watcher; 9] = const {
+        [const {
+            Watcher {
+                uv: Cell::new(None),
+                started: Cell::new(false),
+            }
+        }; 9]
+    };
+}
 
 const PIPE: usize = 0;
 const HUP: usize = 1;
@@ -46,7 +53,6 @@ const SIGNAL_NUMBERS: [i32; 9] = [13, 1, 2, 3, 15, 20, 30, 10, 28];
 const SIGNAL_NUMBERS: [i32; 9] = [-1, 1, 2, -1, 15, -1, -1, -1, -1];
 
 const IOSIZE: usize = 1025;
-const BUF_FNAME_OFFSET: usize = 176;
 const VV_DYING: i32 = 29;
 const EVENT_SIGNAL: i32 = 102;
 
@@ -64,116 +70,120 @@ const NAMES: [&CStr; 9] = [
 
 static REJECT_DEADLY: AtomicBool = AtomicBool::new(false);
 
-use crate::ffi::libc_ext::snprintf;
+/// Pure Safe Rust formatter for `"Nvim: Caught deadly signal '<name>'\n\0"` into `dst`.
+fn format_deadly_signal_msg(dst: &mut [u8], name: &[u8]) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    for part in [
+        b"Nvim: Caught deadly signal '".as_slice(),
+        name,
+        b"'\n".as_slice(),
+    ] {
+        let take = part.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
+    }
+    dst[pos] = 0;
+    pos
+}
 
 #[cfg(not(windows))]
-use crate::ffi::libc_ext::{pthread_sigmask, sigemptyset};
+use crate::ffi::libc_ext::{SigSet, pthread_sigmask, sigemptyset};
 #[cfg(windows)]
 use crate::os_win_console_retired::os_clear_hwnd;
 
-unsafe fn watcher_ptr(index: usize) -> *mut c_void {
-    unsafe { (&raw mut WATCHERS).cast::<WatcherSlot>().add(index).cast() }
+fn for_each_watcher(mut visit: impl FnMut(usize, i32, &Watcher)) {
+    WATCHERS.with(|watchers| {
+        for (kind, (watcher, &number)) in watchers.iter().zip(&SIGNAL_NUMBERS).enumerate() {
+            visit(kind, number, watcher);
+        }
+    });
 }
 
-unsafe fn unblock_signals() -> i32 {
+/// The turn of a signal that came.
+fn received(kind: usize, signum: i32) {
+    let started = WATCHERS.with(|watchers| watchers[kind].started.get());
+    on_signal(if started { signum } else { 0 });
+}
+
+#[cfg(any(
+    target_vendor = "apple",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+    target_os = "dragonfly"
+))]
+const SIG_SETMASK: i32 = 3;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const SIG_SETMASK: i32 = 2;
+
+fn unblock_signals() -> i32 {
     #[cfg(windows)]
     {
         0
     }
-    #[cfg(any(
-        target_vendor = "apple",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd",
-        target_os = "dragonfly"
-    ))]
-    // SAFETY: the mask is a local array larger than sigset_t, and pthread_sigmask with a null old-set pointer only reads it.
-    unsafe {
-        let mut mask = [0u64; 16];
-        sigemptyset(mask.as_mut_ptr().cast());
-        pthread_sigmask(3, mask.as_ptr().cast(), ptr::null_mut())
-    }
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    // SAFETY: the mask is a local array larger than sigset_t, and pthread_sigmask with a null old-set pointer only reads it.
-    unsafe {
-        let mut mask = [0u64; 16];
-        sigemptyset(mask.as_mut_ptr().cast());
-        pthread_sigmask(2, mask.as_ptr().cast(), ptr::null_mut())
+    #[cfg(not(windows))]
+    {
+        let mut mask = SigSet::zeroed();
+        sigemptyset(&mut mask);
+        pthread_sigmask(SIG_SETMASK, Some(&mask), None)
     }
 }
 
-pub(crate) unsafe fn reovim_signal_init() {
-    unsafe {
-        if unblock_signals() != 0 {
-            crate::logging::log_cstr(
-                4,
-                ptr::null(),
-                c"signal_init",
-                line!(),
-                true,
-                c"Could not unblock signals, nvim might behave strangely.",
-            );
+pub extern "C" fn reovim_signal_init() {
+    if unblock_signals() != 0 {
+        crate::logging::log_line(
+            4,
+            c"signal_init",
+            line!(),
+            true,
+            format_args!("Could not unblock signals, nvim might behave strangely."),
+        );
+    }
+    for_each_watcher(|_, number, watcher| {
+        if number >= 0 {
+            watcher.uv.set(uv::signal_new().ok());
         }
-        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
-            if num >= 0 || i <= TSTP {
-                init(
-                    (&raw mut crate::startup::globals_retired::main_loop).cast(),
-                    watcher_ptr(i),
-                    ptr::null_mut(),
-                    native_host(),
-                );
-            }
+    });
+    signal_start();
+}
+
+pub use reovim_signal_init as signal_init;
+
+pub extern "C" fn reovim_signal_teardown() {
+    signal_stop();
+    for_each_watcher(|_, _, watcher| {
+        watcher.started.set(false);
+        if let Some(signal) = watcher.uv.take() {
+            uv::signal_close(signal);
         }
-        signal_start();
-    }
+    });
 }
 
-/// # Safety
-/// Initializes Neovim's global signal watchers on `main_loop`.
-pub unsafe extern "C" fn signal_init() {
-    unsafe { reovim_signal_init() }
-}
+pub use reovim_signal_teardown as signal_teardown;
 
-pub(crate) unsafe fn reovim_signal_teardown() {
-    unsafe {
-        signal_stop();
-        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
-            if num >= 0 || i <= TSTP {
-                close(watcher_ptr(i), None, native_host());
-            }
+pub extern "C" fn signal_start() {
+    for_each_watcher(|kind, number, watcher| {
+        if let Some(signal) = watcher.uv.get() {
+            let started = uv::signal_start(signal, number, move |signum| {
+                put_or_run(fast_events(), move || received(kind, signum));
+            });
+            watcher.started.set(started.is_ok());
         }
-    }
+    });
 }
 
-/// # Safety
-/// Tears down Neovim's global signal watchers.
-pub unsafe extern "C" fn signal_teardown() {
-    unsafe { reovim_signal_teardown() }
-}
-
-/// # Safety
-/// Starts Neovim's global signal watchers.
-pub unsafe extern "C" fn signal_start() {
-    unsafe {
-        for (i, &num) in SIGNAL_NUMBERS.iter().enumerate() {
-            if num >= 0 {
-                start(watcher_ptr(i), on_signal, num, native_host());
-            }
+pub extern "C" fn signal_stop() {
+    for_each_watcher(|kind, _, watcher| {
+        // The suspend watcher stays active until it is closed by teardown.
+        if let Some(signal) = watcher.uv.get().filter(|_| kind != TSTP) {
+            let _ = uv::signal_stop(signal);
+            watcher.started.set(false);
         }
-    }
-}
-
-/// # Safety
-/// Stops Neovim's global signal watchers (leaving `SIGTSTP` until teardown).
-pub unsafe extern "C" fn signal_stop() {
-    unsafe {
-        for (kind, &num) in SIGNAL_NUMBERS.iter().enumerate() {
-            // The suspend watcher stays active until it is closed by teardown.
-            if kind != TSTP && num >= 0 {
-                stop(watcher_ptr(kind), native_host());
-            }
-        }
-    }
+    });
 }
 
 pub fn reovim_signal_reject_deadly() {
@@ -200,82 +210,102 @@ fn signal_name(signum: i32) -> &'static CStr {
     kind(signum).map_or(c"Unknown", |i| NAMES[i])
 }
 
-unsafe fn deadly_signal(signum: i32) -> ! {
-    unsafe {
-        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
-        *(&raw mut crate::startup::globals_retired::v_dying).cast::<i32>() = 1;
-        let name = signal_name(signum);
-        crate::logging::log_fmt(
-            2,
-            ptr::null(),
-            c"deadly_signal",
-            line!(),
-            true,
-            format_args!("got signal {signum} ({})", name.to_string_lossy()),
-        );
-        let io_buf = (&raw mut crate::startup::globals_retired::IObuff).cast::<u8>();
-        snprintf(
-            io_buf,
-            IOSIZE,
-            c"Nvim: Caught deadly signal '%s'\n".as_ptr().cast(),
-            name.as_ptr(),
-        );
-        if *(&raw const crate::startup::globals_retired::p_awa).cast::<i32>() != 0
-            && signum != SIGNAL_NUMBERS[INT]
-            && signum != SIGNAL_NUMBERS[TERM]
-        {
-            reovim_upcall_l4e_cmd_autowrite_all();
+fn deadly_signal(signum: i32) -> ! {
+    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_nr(VV_DYING, 1);
+    reovim_base::editor_globals::set_v_dying(1);
+    let name = signal_name(signum);
+    crate::logging::log_line(
+        2,
+        c"deadly_signal",
+        line!(),
+        true,
+        format_args!("got signal {signum} ({})", name.to_string_lossy()),
+    );
+    let mut message = [0; IOSIZE];
+    let len = format_deadly_signal_msg(&mut message, name.to_bytes());
+    if reovim_base::option_values::AUTOWRITEALL.get()
+        && signum != SIGNAL_NUMBERS[INT]
+        && signum != SIGNAL_NUMBERS[TERM]
+    {
+        reovim_upcall_l4e_cmd_autowrite_all();
+    }
+    let msg = CStr::from_bytes_with_nul(&message[..=len])
+        .expect("format_deadly_signal_msg terminates with NUL");
+    reovim_preserve_exit(Some(reovim_base::cstr_arg::CStrArg::new(msg)))
+}
+
+fn on_signal(signum: i32) {
+    debug_assert!(signum >= 0);
+    match kind(signum) {
+        Some(PWR) => {
+            #[cfg(any(target_os = "linux", target_os = "android"))]
+            crate::storage::memline::native::ml_sync_all(0, 0, true);
         }
-        reovim_preserve_exit(io_buf.cast())
+        Some(PIPE) => {}
+        Some(TSTP) => {
+            if reovim_base::option_values::AUTOWRITEALL.get() {
+                reovim_upcall_l4e_cmd_autowrite_all();
+            }
+        }
+        Some(k @ (HUP | INT | TERM | QUIT)) => {
+            #[cfg(windows)]
+            if k == HUP {
+                os_clear_hwnd();
+            }
+            let _ = k;
+            if !REJECT_DEADLY.load(Ordering::Relaxed) {
+                deadly_signal(signum);
+            }
+        }
+        Some(k @ (USR1 | WINCH)) => {
+            if let Some(curbuf) = crate::value::window::host::curbuf_live() {
+                crate::autocmd::fire(
+                    crate::autocmd::AutoEvent::new(
+                        EVENT_SIGNAL,
+                        reovim_base::buffer_store::BufferNumber::of(curbuf),
+                    )
+                    .named(Some(NAMES[k]))
+                    .file(crate::autocmd::AutoText::BufferName)
+                    .forced(),
+                );
+            }
+        }
+        _ => {
+            crate::logging::log_line(
+                4,
+                c"on_signal",
+                line!(),
+                true,
+                format_args!("invalid signal: {signum}"),
+            );
+        }
     }
 }
 
-unsafe extern "C" fn on_signal(_watcher: *mut c_void, signum: i32, _data: *mut c_void) {
-    unsafe {
-        debug_assert!(signum >= 0);
-        match kind(signum) {
-            Some(PWR) => {
-                #[cfg(any(target_os = "linux", target_os = "android"))]
-                crate::storage::memline::native::ml_sync_all(0, 0, true);
-            }
-            Some(PIPE) => {}
-            Some(TSTP) => {
-                if *(&raw const crate::startup::globals_retired::p_awa).cast::<i32>() != 0 {
-                    reovim_upcall_l4e_cmd_autowrite_all();
-                }
-            }
-            Some(k @ (HUP | INT | TERM | QUIT)) => {
-                #[cfg(windows)]
-                if k == HUP {
-                    os_clear_hwnd();
-                }
-                let _ = k;
-                if !REJECT_DEADLY.load(Ordering::Relaxed) {
-                    deadly_signal(signum);
-                }
-            }
-            Some(k @ (USR1 | WINCH)) => {
-                let curbuf =
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>();
-                let fname = curbuf.byte_add(BUF_FNAME_OFFSET).cast::<*const u8>().read();
-                crate::autocmd::apply_autocmds(
-                    EVENT_SIGNAL,
-                    NAMES[k].as_ptr().cast(),
-                    fname,
-                    true,
-                    curbuf,
-                );
-            }
-            _ => {
-                crate::logging::log_fmt(
-                    4,
-                    ptr::null(),
-                    c"on_signal",
-                    line!(),
-                    true,
-                    format_args!("invalid signal: {signum}"),
-                );
-            }
-        }
+#[cfg(test)]
+mod tests {
+    use super::format_deadly_signal_msg;
+
+    #[test]
+    fn format_deadly_signal_msg_formats_and_truncates() {
+        let mut buf = [0xffu8; 64];
+        let n = format_deadly_signal_msg(&mut buf, b"SIGTERM");
+        assert_eq!(&buf[..n + 1], b"Nvim: Caught deadly signal 'SIGTERM'\n\0");
+
+        let mut tiny = [0xffu8; 10];
+        let n = format_deadly_signal_msg(&mut tiny, b"SIGHUP");
+        assert_eq!(&tiny[..n + 1], b"Nvim: Cau\0");
+    }
+
+    #[test]
+    fn deadly_signal_toggle_and_watcher_slots_are_safe() {
+        super::reovim_signal_reject_deadly();
+        assert!(super::REJECT_DEADLY.load(super::Ordering::Relaxed));
+        super::reovim_signal_accept_deadly();
+        assert!(!super::REJECT_DEADLY.load(super::Ordering::Relaxed));
+
+        super::for_each_watcher(|_, _, watcher| {
+            assert!(watcher.uv.get().is_none() && !watcher.started.get());
+        });
     }
 }

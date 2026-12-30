@@ -1,16 +1,14 @@
 //! Build the ordered runtime search path, inserting packages before explicit after directories.
 use super::{
     cache::{Item, SearchPath},
-    search::{native_paths, path_limit, reovim_path_is_after},
+    search::{path_limit, reovim_path_is_after},
 };
-use crate::{
-    allocation::{xmalloc, xstrdup},
-    options::reovim_copy_option_part,
+use core::{ffi::CStr, ptr};
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
 };
-use core::{ffi::CStr, ptr, slice};
-use std::collections::{HashMap, HashSet};
-
-use crate::options::retired::REOVIM_OPTION_HOST;
 
 struct Builder {
     seen: HashSet<Vec<u8>>,
@@ -19,52 +17,39 @@ struct Builder {
 }
 
 impl Builder {
-    unsafe fn push_path(&mut self, dir: &CStr, after: bool, position: usize) {
+    fn push_path(&mut self, dir: &CStr, after: bool, position: usize) {
         if self.seen.contains(dir.to_bytes()) {
             return;
         }
         self.seen.insert(dir.to_bytes().to_vec());
-        self.items.push(Item {
-            path: unsafe { xstrdup(dir.as_ptr().cast()) },
-            after,
-            pack_inserted: false,
-            has_lua: -1,
-            position,
-        });
+        self.items
+            .push(Item::new(dir.to_bytes(), after, false, position));
     }
 
-    unsafe fn expand_rtp_entry(&mut self, dir: &CStr, after: bool, position: usize) {
-        unsafe {
-            if self.seen.contains(dir.to_bytes()) {
-                return;
-            }
-            if dir.to_bytes().is_empty() {
-                self.push_path(dir, after, position);
-            }
-            let mut num = 0;
-            let mut files = ptr::null_mut();
-            let mut pattern = dir.as_ptr().cast_mut().cast();
-            let paths = native_paths();
-            // Expand directories without running the editor break check while rebuilding the cache.
-            if paths.gen_expand_wildcards(1, &mut pattern, &mut num, &mut files, 0x40001) == 1 {
-                for i in 0..num {
-                    let value = CStr::from_ptr((*files.add(i as usize)).cast());
-                    self.push_path(value, after, position);
-                }
-                paths.free_wild(num, files);
+    fn expand_rtp_entry(&mut self, dir: &CStr, after: bool, position: usize) {
+        if self.seen.contains(dir.to_bytes()) {
+            return;
+        }
+        if dir.to_bytes().is_empty() {
+            self.push_path(dir, after, position);
+        }
+        // Expand directories without running the editor break check while rebuilding the cache.
+        if let Some(directories) = reovim_features::completion::expand_files(dir, 0x40001) {
+            for directory in directories.names() {
+                self.push_path(directory, after, position);
             }
         }
     }
 
-    unsafe fn expand_pack_entry(&mut self, base: &[u8], position: usize) {
+    fn expand_pack_entry(&mut self, base: &[u8], position: usize) {
         for suffix in [b"/pack/*/start/*".as_slice(), b"/start/*"] {
             if base.len() + suffix.len() + 1 > path_limit() {
                 continue;
             }
             let mut name = [base, suffix].concat();
             name.push(0);
-            unsafe {
-                self.expand_rtp_entry(CStr::from_bytes_with_nul_unchecked(&name), false, position);
+            if let Ok(cstr) = CStr::from_bytes_until_nul(&name) {
+                self.expand_rtp_entry(cstr, false, position);
             }
             name.pop();
             name.extend_from_slice(b"/after\0");
@@ -72,74 +57,51 @@ impl Builder {
         }
     }
 
-    unsafe fn finish(self) -> SearchPath {
-        let n = self.items.len();
-        let cap = if n == 0 {
-            0
-        } else {
-            n.next_power_of_two().max(8)
-        };
-        let items = if cap == 0 {
-            ptr::null_mut()
-        } else {
-            unsafe {
-                let storage = xmalloc(cap * size_of::<Item>()).cast();
-                ptr::copy_nonoverlapping(self.items.as_ptr(), storage, n);
-                storage
-            }
-        };
-        SearchPath {
-            items,
-            size: n,
-            capacity: cap,
-        }
+    fn finish(self) -> SearchPath {
+        Arc::new(self.items)
     }
 }
 
-unsafe fn next_option(cursor: &mut *mut u8, buf: &mut [u8]) -> usize {
-    unsafe {
-        reovim_copy_option_part(
-            cursor,
-            buf.as_mut_ptr(),
-            buf.len(),
-            c",".as_ptr().cast_mut().cast(),
-            &raw const REOVIM_OPTION_HOST.0,
-        )
-    }
+fn next_option(rest: &mut &[u8], buf: &mut [u8]) -> usize {
+    let (len, consumed) = copy_option_part_bytes(rest, b",", buf);
+    let skip = skip_to_option_part_offset(&rest[consumed..]);
+    *rest = &rest[consumed + skip..];
+    len
 }
 
-pub(super) unsafe extern "C" fn reovim_runtime_search_path_build() -> SearchPath {
-    unsafe {
-        let mut work = Builder {
-            seen: HashSet::new(),
-            items: Vec::new(),
-            after: Vec::new(),
-        };
-        let mut buf = vec![0; path_limit()];
-        let mut packages = Vec::new();
-        let mut pack_used = HashMap::new();
-        let mut cursor = *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>();
-        while *cursor != 0 {
-            let start = cursor;
-            let length = next_option(&mut cursor, &mut buf);
+pub(super) fn reovim_runtime_search_path_build() -> SearchPath {
+    let mut work = Builder {
+        seen: HashSet::new(),
+        items: Vec::new(),
+        after: Vec::new(),
+    };
+    let mut buf = vec![0; path_limit()];
+    let mut packages = Vec::new();
+    let mut pack_used = HashMap::new();
+    super::retired::with_pp(|pp| {
+        let mut pp_rest = pp.to_bytes();
+        while !pp_rest.is_empty() {
+            let start = pp_rest;
+            let length = next_option(&mut pp_rest, &mut buf);
             // packpath keys use the original option bytes with the decoded entry length.
-            let key = slice::from_raw_parts(start, length).to_vec();
+            let key = start[..length].to_vec();
             pack_used.insert(key.clone(), false);
             packages.push(key);
         }
-        let mut cursor = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
-        while *cursor != 0 {
-            let start = cursor;
-            let length = next_option(&mut cursor, &mut buf);
-            let position = start
-                .offset_from(*(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>())
-                as usize;
-            let is_after = reovim_path_is_after(buf.as_ptr(), length);
-            if is_after {
-                cursor = start;
-                break;
-            }
-            let dir = CStr::from_ptr(buf.as_ptr().cast());
+    });
+    let rtp_copy = super::retired::rtp_cstring();
+    let rtp_bytes = rtp_copy.as_bytes();
+    let mut rtp_rest = rtp_bytes;
+    while !rtp_rest.is_empty() {
+        let start = rtp_rest;
+        let position = rtp_bytes.len() - start.len();
+        let length = next_option(&mut rtp_rest, &mut buf);
+        let is_after = reovim_path_is_after(&buf[..length]);
+        if is_after {
+            rtp_rest = start;
+            break;
+        }
+        if let Ok(dir) = CStr::from_bytes_until_nul(&buf) {
             work.expand_rtp_entry(dir, false, position);
             // Duplicate runtime entries still expand packages at each explicit position.
             if let Some(used) = pack_used.get_mut(dir.to_bytes()) {
@@ -147,29 +109,48 @@ pub(super) unsafe extern "C" fn reovim_runtime_search_path_build() -> SearchPath
                 work.expand_pack_entry(dir.to_bytes(), position);
             }
         }
-        let sentinel = (cursor
-            .offset_from(*(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>())
-            as usize)
-            .saturating_sub(1);
-        for package in packages {
-            if !pack_used[&package] {
-                work.expand_pack_entry(&package, sentinel);
-            }
+    }
+    let sentinel = (rtp_bytes.len() - rtp_rest.len()).saturating_sub(1);
+    for package in packages {
+        if !pack_used[&package] {
+            work.expand_pack_entry(&package, sentinel);
         }
-        for after in std::mem::take(&mut work.after) {
-            work.expand_rtp_entry(CStr::from_bytes_with_nul_unchecked(&after), true, sentinel);
+    }
+    for after in std::mem::take(&mut work.after) {
+        if let Ok(cstr) = CStr::from_bytes_with_nul(&after) {
+            work.expand_rtp_entry(cstr, true, sentinel);
         }
-        while *cursor != 0 {
-            let start = cursor;
-            let length = next_option(&mut cursor, &mut buf);
-            work.expand_rtp_entry(
-                CStr::from_ptr(buf.as_ptr().cast()),
-                reovim_path_is_after(buf.as_ptr(), length),
-                start.offset_from(
-                    *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>(),
-                ) as usize,
-            );
+    }
+    while !rtp_rest.is_empty() {
+        let position = rtp_bytes.len() - rtp_rest.len();
+        let length = next_option(&mut rtp_rest, &mut buf);
+        if let Ok(dir) = CStr::from_bytes_until_nul(&buf) {
+            work.expand_rtp_entry(dir, reovim_path_is_after(&buf[..length]), position);
         }
-        work.finish()
+    }
+    work.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_option_splits_comma_and_escaped_entries() {
+        let mut rest = b"foo\\,bar,  baz,qux".as_slice();
+        let mut buf = [0u8; 64];
+
+        let n1 = next_option(&mut rest, &mut buf);
+        assert_eq!(&buf[..n1], b"foo,bar");
+        assert_eq!(buf[n1], 0);
+        assert_eq!(rest, b"baz,qux");
+
+        let n2 = next_option(&mut rest, &mut buf);
+        assert_eq!(&buf[..n2], b"baz");
+        assert_eq!(rest, b"qux");
+
+        let n3 = next_option(&mut rest, &mut buf);
+        assert_eq!(&buf[..n3], b"qux");
+        assert!(rest.is_empty());
     }
 }

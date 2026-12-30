@@ -69,7 +69,14 @@ if(CYGWIN)
 	    )
 
 elseif(UNIX)
-  BuildLuajit(INSTALL_COMMAND ${BUILDCMD_UNIX}
+  # The default package.path and package.cpath of the library name this folder. A package names one
+  # that no machine has instead of the folder it was built in.
+  set(LUAJIT_ROOT ${DEPS_INSTALL_DIR} CACHE STRING "Folder in the default search path of LuaJIT")
+  BuildLuajit(BUILD_COMMAND ${BUILDCMD_UNIX}
+    CC=${DEPS_C_COMPILER} PREFIX=${LUAJIT_ROOT}
+    BUILDMODE=static
+    ${DEPLOYMENT_TARGET}
+              INSTALL_COMMAND ${BUILDCMD_UNIX}
     CC=${DEPS_C_COMPILER} PREFIX=${DEPS_INSTALL_DIR}
     BUILDMODE=static
     ${DEPLOYMENT_TARGET} install)

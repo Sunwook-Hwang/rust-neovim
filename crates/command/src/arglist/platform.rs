@@ -1,77 +1,32 @@
 //! Non-Unix startup expansion and Windows shellslash option changes.
-use super::{Host, entry, list_of, reovim_arglist_set};
-use crate::{
-    allocation::{reovim_xmalloc, reovim_xstrdup},
-    options::load,
-};
-use core::{ffi::c_void, ptr};
+use super::retired;
+use core::ffi::CStr;
+use reovim_base::arglist::Args;
+use std::ffi::CString;
 
-pub(crate) unsafe fn reovim_arglist_expand_startup(
-    numbers: *const i32,
-    number_count: i32,
-    suffixes: *mut *mut u8,
-    empty: *mut u8,
-    h: &Host,
-) {
-    unsafe {
-        let saved = *suffixes;
-        let global = h.global;
-        let old = reovim_xmalloc(
-            size_of::<*mut u8>() * (*global).entries.len as usize,
-            h.allocation,
-        )
-        .cast::<*mut u8>();
-        *suffixes = empty;
-        for i in 0..(*global).entries.len {
-            *old.add(i as usize) = reovim_xstrdup((*entry(global, i)).name, h.allocation);
-        }
-        let count = (*global).entries.len;
-        let mut expanded = ptr::null_mut();
-        let mut n = 0;
-        let paths = &*h.paths;
-        if paths.expand_wildcards(count, old, &mut n, &mut expanded, 2 | 4 | 8 | 0x200) != 0
-            && n > 0
-        {
-            reovim_arglist_set(global, n, expanded, 1, numbers, number_count, h);
-            paths.free_wild(count, old);
-        }
-        *suffixes = saved;
+/// Expands the wildcards in the files of the command line. The buffers `numbers` were made for them.
+pub fn reovim_arglist_expand_startup(numbers: &[i32]) {
+    let _suffixes = reovim_base::option_values::SUFFIXES.blank();
+    let args = Args::global();
+    let names: Vec<CString> = args
+        .arguments()
+        .iter()
+        .map(|argument| argument.given_name().to_owned())
+        .collect();
+    let patterns: Vec<&CStr> = names.iter().map(CString::as_c_str).collect();
+    if let Some(files) = crate::paths::native::expand_wildcards(&patterns, 2 | 4 | 8 | 0x200)
+        .filter(|files| !files.is_empty())
+    {
+        retired::set(&args, &files, true, numbers);
     }
 }
 
-unsafe fn adjust_list(list: *mut super::ArgList, adjust: unsafe extern "C" fn(*mut u8)) {
-    unsafe {
-        for i in 0..(*list).entries.len {
-            let name = (*entry(list, i)).name;
-            if !name.is_null() {
-                adjust(name);
-            }
-        }
-    }
-}
-
-pub(crate) unsafe fn reovim_arglist_adjust_slashes(h: &Host) {
-    unsafe {
-        let Some(adjust) = h.adjust_slashes else {
-            return;
-        };
-        adjust_list(h.global, adjust);
-        let w = &*h.windows;
-        let mut tab = *w.first_tab();
-        while !tab.is_null() {
-            let mut win: *mut c_void = if tab == *w.current_tab() {
-                *w.first_win()
-            } else {
-                load(tab, crate::value::window::TAB_FIRST)
-            };
-            while !win.is_null() {
-                let list = list_of(win, h);
-                if list != h.global {
-                    adjust_list(list, adjust);
-                }
-                win = load(win, crate::value::window::WIN_NEXT);
-            }
-            tab = load(tab, crate::value::window::TAB_NEXT);
+pub fn reovim_arglist_adjust_slashes() {
+    let global = Args::global();
+    global.rename(retired::adjusted_name);
+    for args in reovim_base::live_state::all_windows().filter_map(|window| window.args()) {
+        if args != global {
+            args.rename(retired::adjusted_name);
         }
     }
 }

@@ -1,9 +1,10 @@
 //! Digraph lookup, editing and list construction share Rust kernels directly.
-use super::HistoryFunctionData;
-use crate::garray::GArray;
-use crate::value::{List, Value};
+use crate::value::ValueView;
+use crate::value::{List, Value, ValueRef};
+use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
 use core::ptr;
+use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveBufferMut, LiveWindow, buf};
 pub mod retired;
 
 #[repr(C)]
@@ -19,713 +20,1182 @@ pub struct Header {
     pub text: *const u8,
 }
 
+use super::buffer::host::error;
+pub(crate) use crate::completion::reovim_putcmdline as put_command;
+pub(crate) use crate::message::reovim_msg_advance as advance_message;
+pub(crate) use crate::value::expression::text::reovim_char2cells as cells;
 #[inline]
-pub(crate) unsafe fn cells(character: i32) -> i32 {
-    unsafe {
-        crate::value::expression::text::reovim_char2cells(
-            (&raw const crate::value::expression::text::retired::reovim_text_host),
-            character,
-        )
+fn composing(character: i32) -> bool {
+    crate::grapheme::utf_iscomposing_first(character)
+}
+#[inline]
+fn is_interrupted() -> bool {
+    reovim_base::editor_globals::got_int()
+}
+#[inline]
+fn output_msg(text: &CStr, hl: i32) {
+    crate::input::msg_outtrans(text, hl, false);
+}
+/// Format a digraph codepoint as `" %3d"` (NUL-terminated, truncated to `out.len() - 1`).
+fn format_digraph_number(out: &mut [u8], number: i32) {
+    use core::fmt::Write;
+    struct SliceWriter<'a> {
+        buf: &'a mut [u8],
+        pos: usize,
     }
-}
-#[inline]
-pub(crate) unsafe fn put_command(character: i8, shift: bool) {
-    unsafe {
-        crate::completion::reovim_putcmdline(
-            character,
-            shift,
-            retired::reovim_mapping_host.options(),
-        )
+    impl Write for SliceWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let limit = self.buf.len().saturating_sub(1);
+            let avail = limit.saturating_sub(self.pos);
+            let n = s.len().min(avail);
+            self.buf[self.pos..self.pos + n].copy_from_slice(&s.as_bytes()[..n]);
+            self.pos += n;
+            Ok(())
+        }
     }
-}
-#[inline]
-pub(crate) unsafe fn error(text: *const u8) -> bool {
-    unsafe {
-        let m = crate::input::input_hf::messages();
-        crate::message::reovim_emsg(retired::reovim_digraph_translate(text), m)
+    if out.is_empty() {
+        return;
     }
+    let mut w = SliceWriter { buf: out, pos: 0 };
+    let _ = write!(w, " {number:3}");
+    let pos = w.pos;
+    out[pos] = 0;
 }
 #[inline]
-pub(crate) unsafe fn digits(text: *mut *mut u8, strict: bool, default: i32) -> i32 {
-    unsafe {
-        crate::value::expression::text::reovim_getdigits_int32(
-            (&raw const crate::value::expression::text::retired::reovim_text_host),
-            text,
-            strict,
-            default,
-        )
-    }
-}
-#[inline]
-pub(crate) unsafe fn advance_message(column: i32) {
-    unsafe { crate::message::reovim_msg_advance(column, crate::input::input_hf::messages()) }
-}
-#[inline]
-pub(crate) unsafe fn composing(character: i32) -> bool {
-    unsafe {
-        crate::grapheme::reovim_utf_iscomposing_first(character, retired::utf8proc_grapheme_break)
-    }
-}
-#[inline]
-pub(crate) unsafe fn format_number(out: *mut u8, capacity: usize, number: i32) {
-    unsafe {
-        let value = Value {
-            kind: 1,
-            lock: 0,
-            data: crate::value::Payload {
-                number: number as i64,
-            },
-        };
-        format_value(out, capacity, c" %3d".as_ptr().cast(), value);
-    }
-}
-#[inline]
-pub(crate) unsafe fn string_buffer_checked(value: *const Value, buffer: *mut u8) -> *const u8 {
-    unsafe {
-        crate::value::reovim_tv_get_string_buf_chk(
-            &raw const retired::reovim_value_host,
-            value,
-            buffer,
-        )
-    }
-}
-#[inline]
-pub(crate) unsafe fn optional_bool(args: *const Value, index: i32) -> i32 {
-    unsafe {
-        crate::value::expression::reovim_tv_check_for_opt_bool_arg(
-            retired::reovim_mapping_host.expression_host(),
-            args,
-            index,
-        )
-    }
-}
-#[inline]
-pub(crate) unsafe fn boolean(value: *const Value) -> i64 {
-    unsafe {
-        crate::value::reovim_tv_get_number_chk(
-            &raw const retired::reovim_value_host,
-            value,
-            ptr::null_mut(),
-        )
-    }
-}
-#[inline]
-pub(crate) unsafe fn command(text: *const u8) -> i32 {
+fn command(text: &CStr) -> i32 {
     // do_cmdline_cmd(): DOCMD_VERBOSE | DOCMD_NOWAIT | DOCMD_KEYTYPED.
-    unsafe {
-        crate::command::commandline::reovim_do_cmdline(
-            text.cast_mut(),
-            None,
-            ptr::null_mut(),
-            0x01 | 0x02 | 0x08,
-        )
-    }
+    crate::command::commandline::run_lines(Some(text), None, 0x01 | 0x02 | 0x08)
 }
+pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf as redraw;
 #[inline]
-pub(crate) unsafe fn redraw() {
-    unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_curbuf() }
+pub(crate) fn evaluate_string(
+    source: &CStr,
+    join: bool,
+    simple: bool,
+) -> Option<std::ffi::CString> {
+    crate::value::expression::evaluator::lifecycle::eval_to_text(source, join, simple)
+        .map(|text| (*text).to_owned())
 }
-#[inline]
-pub(crate) unsafe fn evaluate_string(source: *mut u8, join: bool, simple: bool) -> *mut u8 {
-    unsafe {
-        crate::value::expression::evaluator::reovim_eval_to_string_eap(
-            &raw const crate::value::expression::evaluator::reovim_evaluator_host,
-            source,
-            join,
-            ptr::null_mut(),
-            simple,
-        )
-    }
-}
-#[inline]
-pub(crate) unsafe fn format_keymap(
-    out: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    name: *const u8,
+fn find_digraph_exact(
+    first: i32,
+    second: i32,
+    meta: bool,
+    user: &[Digraph],
+    defaults: &[Digraph],
 ) -> i32 {
-    unsafe {
-        format_value(
-            out,
-            capacity,
-            format,
-            Value {
-                kind: 2,
-                lock: 0,
-                data: crate::value::Payload {
-                    string: name.cast_mut(),
-                },
-            },
-        )
+    if first < 0 || second < 0 {
+        return second;
     }
-}
-#[inline]
-pub(crate) unsafe fn source_getter(command: *mut c_void) -> bool {
-    unsafe {
-        let e = &*command.cast::<crate::command::ranges::Exarg>();
-        crate::command::lines::reovim_cmd_getline_equal(
-            e.ea_getline,
-            e.cookie,
-            retired::getsourceline as *const c_void,
-        )
-    }
-}
-unsafe fn format_value(out: *mut u8, capacity: usize, format: *const u8, value: Value) -> i32 {
-    unsafe {
-        let mut args = [
-            value,
-            Value {
-                kind: 0,
-                lock: 0,
-                data: crate::value::Payload { number: 0 },
-            },
-        ];
-        crate::format::output::reovim_vsnprintf_typval(
-            out,
-            capacity,
-            format,
-            ptr::null_mut(),
-            args.as_mut_ptr(),
-        )
-    }
-}
-#[repr(C)]
-pub struct KeymapEntry {
-    pub from: *mut u8,
-    pub to: *mut u8,
-}
-macro_rules! export {
-    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$_h:ident,$body:block) => {
-        pub unsafe fn $name($($arg:$typ),*) -> $ret {
-            unsafe { $body }
-        }
-    };
-}
-unsafe fn exact(first: i32, second: i32, meta: bool) -> i32 {
-    unsafe {
-        if first < 0 || second < 0 {
-            return second;
-        }
-        // No stored digraph key can match an integer outside the byte range.
-        if first > u8::MAX as i32 || second > u8::MAX as i32 {
-            return if first == 32 && meta {
-                second | 0x80
-            } else {
-                second
-            };
-        }
-        let key = u16::from_ne_bytes([first as u8, second as u8]);
-        let mut result = 0;
-        let users = retired::user_digraphs.data.cast::<Digraph>();
-        for index in 0..retired::user_digraphs.len {
-            let entry = &*users.add(index as usize);
-            if ptr::read_unaligned(ptr::addr_of!(entry.first).cast::<u16>()) == key {
-                result = entry.result;
-                break;
-            }
-        }
-        if result == 0 {
-            let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
-            while (*entry).first != 0 {
-                if ptr::read_unaligned(ptr::addr_of!((*entry).first).cast::<u16>()) == key {
-                    result = (*entry).result;
-                    break;
-                }
-                entry = entry.add(1);
-            }
-        }
-        if result != 0 {
-            result
-        } else if first == 32 && meta {
+    // No stored digraph key can match an integer outside the byte range.
+    if first > u8::MAX as i32 || second > u8::MAX as i32 {
+        return if first == 32 && meta {
             second | 0x80
         } else {
             second
-        }
+        };
     }
-}
-unsafe fn lookup(first: i32, second: i32, meta: bool) -> i32 {
-    unsafe {
-        let mut result = exact(first, second, meta);
-        if result == second && first != second {
-            result = exact(second, first, meta);
-            if result == first {
-                result = second;
-            }
-        }
+    let (f, s) = (first as u8, second as u8);
+    let mut result = user
+        .iter()
+        .find(|entry| entry.first == f && entry.second == s)
+        .map_or(0, |entry| entry.result);
+    if result == 0 {
+        result = defaults
+            .iter()
+            .take_while(|entry| entry.first != 0)
+            .find(|entry| entry.first == f && entry.second == s)
+            .map_or(0, |entry| entry.result);
+    }
+    if result != 0 {
         result
+    } else if first == 32 && meta {
+        second | 0x80
+    } else {
+        second
     }
 }
-export!(reovim_digraph_get,(first:i32,second:i32,meta:bool)->i32,h,{lookup(first,second,meta)});
-export!(reovim_do_digraph,(character:i32)->i32,h,{
-    let mut character = character;
-    if character == -1 { retired::reovim_digraph_backspaced = -1; }
-    else if (*retired::p_dg_ptr()) != 0 {
-        if retired::reovim_digraph_backspaced >= 0 { character = lookup(retired::reovim_digraph_backspaced,character,false); }
-        retired::reovim_digraph_backspaced = -1;
-        if (character == retired::K_BS || character == 8) && retired::reovim_digraph_last_character >= 0 {
-            retired::reovim_digraph_backspaced = retired::reovim_digraph_last_character;
+
+fn lookup_digraph(
+    first: i32,
+    second: i32,
+    meta: bool,
+    user: &[Digraph],
+    defaults: &[Digraph],
+) -> i32 {
+    let mut result = find_digraph_exact(first, second, meta, user, defaults);
+    if result == second && first != second {
+        result = find_digraph_exact(second, first, meta, user, defaults);
+        if result == first {
+            result = second;
         }
     }
-    retired::reovim_digraph_last_character = character;
-    character
-});
-export!(reovim_get_digraph_for_char,(character:i32)->*mut u8,h,{
-    for defaults in [false,true] {
-        let mut entry = if defaults { (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>() } else { retired::user_digraphs.data.cast::<Digraph>() };
-        let mut index = 0;
-        while if defaults { (*entry).first != 0 } else { index < retired::user_digraphs.len } {
-            if (*entry).result == character {
-                *((&raw mut retired::reovim_digraph_result).cast::<u8>()) = (*entry).first;
-                *((&raw mut retired::reovim_digraph_result).cast::<u8>()).add(1) = (*entry).second;
-                *((&raw mut retired::reovim_digraph_result).cast::<u8>()).add(2) = 0;
-                return (&raw mut retired::reovim_digraph_result).cast::<u8>();
-            }
-            index += 1;
-            entry = entry.add(1);
-        }
-    }
-    ptr::null_mut()
-});
-unsafe fn read_key() -> i32 {
-    unsafe {
-        (*retired::no_mapping_ptr()) += 1;
-        (*retired::allow_keys_ptr()) += 1;
-        let key = super::buffer::reovim_plain_vgetc(&raw const retired::reovim_input_buffer_host);
-        (*retired::no_mapping_ptr()) -= 1;
-        (*retired::allow_keys_ptr()) -= 1;
-        key
-    }
+    result
 }
-export!(reovim_get_digraph,(command_line:bool)->i32,h,{
-    let first = read_key();
-    if first == 27 { return 0; }
-    if first < 0 { return first; }
-    if command_line {
-        if cells(first) == 1 && first < 128 && (*retired::cmdline_star_ptr()) == 0 {
-            put_command(first as i8,true);
+
+fn find_digraph_for_char(
+    character: i32,
+    user: &[Digraph],
+    defaults: &[Digraph],
+) -> Option<(u8, u8)> {
+    user.iter()
+        .chain(defaults.iter().take_while(|entry| entry.first != 0))
+        .find(|entry| entry.result == character)
+        .map(|entry| (entry.first, entry.second))
+}
+
+/// Owned user digraph table and backspace-combining state, replacing the raw
+/// `user_digraphs` `GArray` and `reovim_digraph_backspaced`/`last_character` globals.
+struct DigraphState {
+    user: Vec<Digraph>,
+    backspaced: i32,
+    last_character: i32,
+}
+
+impl DigraphState {
+    const fn new() -> Self {
+        Self {
+            user: Vec::new(),
+            backspaced: 0,
+            last_character: 0,
         }
-    } else { retired::add_to_showcmd(first); }
-    let second = read_key();
-    if second == 27 { 0 } else { lookup(first,second,true) }
-});
-unsafe fn register(first: i32, second: i32, result: i32) {
-    unsafe {
-        let entries = retired::user_digraphs.data.cast::<Digraph>();
-        for index in 0..retired::user_digraphs.len {
-            let entry = entries.add(index as usize);
-            if (*entry).first as i32 == first && (*entry).second as i32 == second {
-                (*entry).result = result;
-                return;
-            }
+    }
+
+    /// Only the low byte of a character is kept, as in nvim: a digraph of a character above 0xff is
+    /// never found again, so it is a new one each time.
+    fn register(&mut self, first: i32, second: i32, result: i32) {
+        if let Some(entry) = self
+            .user
+            .iter_mut()
+            .find(|e| i32::from(e.first) == first && i32::from(e.second) == second)
+        {
+            entry.result = result;
+            return;
         }
-        crate::garray::grow(
-            &raw const retired::reovim_array_host,
-            &raw mut retired::user_digraphs,
-            1,
-        );
-        let entry = retired::user_digraphs
-            .data
-            .cast::<Digraph>()
-            .add(retired::user_digraphs.len as usize);
-        *entry = Digraph {
+        self.user.push(Digraph {
             first: first as u8,
             second: second as u8,
             result,
-        };
-        retired::user_digraphs.len += 1;
+        });
+    }
+
+    fn lookup(&self, first: i32, second: i32, meta: bool, defaults: &[Digraph]) -> i32 {
+        lookup_digraph(first, second, meta, &self.user, defaults)
+    }
+
+    fn find_exact(&self, first: i32, second: i32, meta: bool, defaults: &[Digraph]) -> i32 {
+        find_digraph_exact(first, second, meta, &self.user, defaults)
+    }
+
+    fn find_for_char(&self, character: i32, defaults: &[Digraph]) -> Option<(u8, u8)> {
+        find_digraph_for_char(character, &self.user, defaults)
+    }
+
+    fn do_digraph(
+        &mut self,
+        mut character: i32,
+        enabled: bool,
+        k_bs: i32,
+        defaults: &[Digraph],
+    ) -> i32 {
+        if character == -1 {
+            self.backspaced = -1;
+        } else if enabled {
+            if self.backspaced >= 0 {
+                character = self.lookup(self.backspaced, character, false, defaults);
+            }
+            self.backspaced = -1;
+            if (character == k_bs || character == 8) && self.last_character >= 0 {
+                self.backspaced = self.last_character;
+            }
+        }
+        self.last_character = character;
+        character
     }
 }
-unsafe fn valid(first: i32, second: i32) -> bool {
-    unsafe {
-        if second == 0 {
-            let mut message = [0u8; 7];
-            let length = crate::unicode::reovim_utf_char2bytes(first, message.as_mut_ptr());
-            message[length as usize] = 0;
-            retired::reovim_input_host.argument_error(
-                c"E1214: Digraph must be just two characters: %s"
-                    .as_ptr()
-                    .cast::<u8>(),
-                message.as_ptr(),
+
+std::thread_local! {
+    static DIGRAPH_STATE: RefCell<DigraphState> = const { RefCell::new(DigraphState::new()) };
+}
+
+fn lookup(first: i32, second: i32, meta: bool) -> i32 {
+    DIGRAPH_STATE.with_borrow(|s| s.lookup(first, second, meta, &retired::DIGRAPHDEFAULT))
+}
+
+pub fn reovim_digraph_get(first: i32, second: i32, meta: bool) -> i32 {
+    lookup(first, second, meta)
+}
+pub fn reovim_do_digraph(character: i32) -> i32 {
+    let enabled = reovim_base::option_values::DIGRAPH.get();
+    DIGRAPH_STATE.with_borrow_mut(|s| {
+        s.do_digraph(character, enabled, retired::K_BS, &retired::DIGRAPHDEFAULT)
+    })
+}
+/// The two characters that `:digraphs` and `ga` show for `character`.
+pub(crate) fn digraph_of(character: i32) -> Option<[u8; 2]> {
+    DIGRAPH_STATE
+        .with_borrow(|s| s.find_for_char(character, &retired::DIGRAPHDEFAULT))
+        .map(|(first, second)| [first, second])
+}
+pub fn reovim_get_digraph_for_char(character: i32) -> *mut u8 {
+    digraph_of(character).map_or(ptr::null_mut(), |[first, second]| {
+        retired::store_digraph_result(first, second)
+    })
+}
+fn read_key() -> i32 {
+    let _guard = reovim_base::live_state::UnmappedKeys::enter();
+    super::buffer::reovim_plain_vgetc()
+}
+pub fn reovim_get_digraph(command_line: bool) -> i32 {
+    let first = read_key();
+    if first == 27 {
+        return 0;
+    }
+    if first < 0 {
+        return first;
+    }
+    if command_line {
+        if first < 128 && reovim_base::editor_globals::cmdline_star() == 0 && cells(first) == 1 {
+            put_command(first as i8, true);
+        }
+    } else {
+        retired::add_to_showcmd(first);
+    }
+    let second = read_key();
+    if second == 27 {
+        0
+    } else {
+        lookup(first, second, true)
+    }
+}
+fn register(first: i32, second: i32, result: i32) {
+    DIGRAPH_STATE.with_borrow_mut(|s| s.register(first, second, result));
+}
+pub fn reovim_check_digraph_chars_valid(first: i32, second: i32) -> bool {
+    if second == 0 {
+        let mut message = [0u8; 7];
+        let length = crate::unicode::char2bytes_slice(first, &mut message);
+        message[length] = 0;
+        if let Ok(msg_cstr) = CStr::from_bytes_until_nul(&message[..=length]) {
+            crate::input::argument_error(
+                c"E1214: Digraph must be just two characters: %s",
+                msg_cstr,
             );
-            return false;
         }
-        if first == 27 || second == 27 {
-            error(c"E104: Escape not allowed in digraph".as_ptr().cast());
-            return false;
+        return false;
+    }
+    if first == 27 || second == 27 {
+        error(c"E104: Escape not allowed in digraph");
+        return false;
+    }
+    true
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DigraphParseStep {
+    Entry {
+        first: u8,
+        second: u8,
+        code: i32,
+        next_pos: usize,
+    },
+    InvalidChars {
+        first: u8,
+        second: u8,
+    },
+    ExpectedNumber,
+}
+
+/// Pure Safe Rust parser for one `:digraphs` definition entry (`<c1><c2> <decimal>`).
+fn parse_next_digraph_entry(input: &[u8]) -> Option<DigraphParseStep> {
+    let mut i = 0;
+    while i < input.len() && matches!(input[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if i >= input.len() {
+        return None;
+    }
+    let first = input[i];
+    let second = input.get(i + 1).copied().unwrap_or(0);
+    if first == 0 || second == 0 || first == 27 || second == 27 {
+        return Some(DigraphParseStep::InvalidChars { first, second });
+    }
+    i += 2;
+    while i < input.len() && matches!(input[i], b' ' | b'\t') {
+        i += 1;
+    }
+    if i >= input.len() || !input[i].is_ascii_digit() {
+        return Some(DigraphParseStep::ExpectedNumber);
+    }
+    let (code, digits) = reovim_base::text::getdigits_i64_bytes(&input[i..], 0);
+    Some(DigraphParseStep::Entry {
+        first,
+        second,
+        // The low half of a larger number, as in nvim.
+        code: code as i32,
+        next_pos: i + digits,
+    })
+}
+
+pub fn reovim_putdigraph(mut rest: &[u8]) {
+    while let Some(step) = parse_next_digraph_entry(rest) {
+        match step {
+            DigraphParseStep::Entry {
+                first,
+                second,
+                code,
+                next_pos,
+            } => {
+                register(first as i32, second as i32, code);
+                rest = &rest[next_pos..];
+            }
+            DigraphParseStep::InvalidChars { first, second } => {
+                let _ = reovim_check_digraph_chars_valid(first as i32, second as i32);
+                return;
+            }
+            DigraphParseStep::ExpectedNumber => {
+                error(c"E39: Number expected");
+                return;
+            }
         }
-        true
     }
 }
-export!(reovim_check_digraph_chars_valid,(first:i32,second:i32)->bool,h,{valid(first,second)});
-export!(reovim_putdigraph,(string:*mut u8)->(),h,{
-    let mut string = string;
-    while *string != 0 {
-        while *string == b' ' || *string == b'\t' { string = string.add(1); }
-        if *string == 0 { return; }
-        let first = *string;
-        let second = *string.add(1);
-        string = string.add(2);
-        if !valid(first as i32,second as i32) { return; }
-        while *string == b' ' || *string == b'\t' { string = string.add(1); }
-        if !(*string).is_ascii_digit() { error(retired::e_number_exp_ptr());return; }
-        let result = digits(&mut string,false,-1);
-        if result < 0 { error(retired::e_number_exp_ptr());return; }
-        register(first as i32,second as i32,result);
+fn header(text: &CStr) {
+    if reovim_base::editor_globals::msg_col() > 0 {
+        crate::input::msg_putchar(10);
     }
-});
-unsafe fn header(text: *const u8) {
-    unsafe {
-        if (*retired::msg_col_ptr()) > 0 {
-            retired::reovim_input_host.put_character(10);
-        }
-        retired::reovim_input_host.output_translated(text, retired::HLF_CM, false);
-        retired::reovim_input_host.put_character(10);
+    output_msg(text, retired::HLF_CM);
+    crate::input::msg_putchar(10);
+}
+
+fn format_digraph_pair(entry: &Digraph) -> [u8; 4] {
+    [entry.first, entry.second, b' ', 0]
+}
+
+fn format_digraph_glyph(code: i32) -> [u8; 8] {
+    let mut buffer = [0u8; 8];
+    let prefix = usize::from(composing(code));
+    if prefix != 0 {
+        buffer[0] = b' ';
+    }
+    let count = crate::unicode::char2bytes_slice(code, &mut buffer[prefix..]);
+    buffer[prefix + count] = 0;
+    buffer
+}
+
+fn format_digraph_codepoint_with(code: i32, single_cell: bool) -> [u8; 30] {
+    let mut buffer = [0u8; 30];
+    let prefix = usize::from(single_cell);
+    if prefix != 0 {
+        buffer[0] = b' ';
+    }
+    format_digraph_number(&mut buffer[prefix..], code);
+    buffer
+}
+
+fn format_digraph_codepoint(code: i32) -> [u8; 30] {
+    // SAFETY: `cells` queries static character width tables for `code`.
+    let single_cell = cells(code) == 1;
+    format_digraph_codepoint_with(code, single_cell)
+}
+
+const fn next_tab_stop_col(msg_col: i32) -> Option<i32> {
+    if msg_col % 13 != 0 {
+        Some((msg_col / 13 + 1) * 13)
+    } else {
+        None
     }
 }
-unsafe fn print(entry: *const Digraph, previous: *mut i32) {
-    unsafe {
-        if (*entry).result == 0 {
+
+fn find_digraph_header(
+    previous: i32,
+    code: i32,
+    table: &[retired::HeaderEntry],
+) -> Option<&'static CStr> {
+    table.windows(2).find_map(|w| {
+        let text = w[0].text?;
+        (previous < w[0].start && code >= w[0].start && code < w[1].start).then_some(text)
+    })
+}
+
+fn print(entry: &Digraph, previous: Option<&mut i32>) {
+    if entry.result == 0 {
+        return;
+    }
+    if let Some(previous) = previous {
+        if let Some(raw_title) =
+            find_digraph_header(*previous, entry.result, &retired::HEADER_TABLE)
+        {
+            header(retired::reovim_digraph_translate(raw_title));
+        }
+        *previous = entry.result;
+    }
+    if reovim_base::editor_globals::msg_col() > crate::value::window::host::columns_val() - 13 {
+        crate::input::msg_putchar(10);
+    }
+    if let Some(target_col) = next_tab_stop_col(reovim_base::editor_globals::msg_col()) {
+        advance_message(target_col);
+    }
+    let pair_buf = format_digraph_pair(entry);
+    if let Ok(pair_cstr) = CStr::from_bytes_until_nul(&pair_buf) {
+        output_msg(pair_cstr, 0);
+    }
+    let glyph_buf = format_digraph_glyph(entry.result);
+    if let Ok(glyph_cstr) = CStr::from_bytes_until_nul(&glyph_buf) {
+        output_msg(glyph_cstr, retired::HLF_8);
+    }
+    let num_buf = format_digraph_codepoint(entry.result);
+    if let Ok(num_cstr) = CStr::from_bytes_until_nul(&num_buf) {
+        output_msg(num_cstr, 0);
+    }
+}
+pub fn reovim_listdigraphs(use_headers: bool) {
+    let mut previous = 0;
+    crate::input::msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    crate::input::msg_putchar(10);
+    for entry in retired::DIGRAPHDEFAULT.iter().take_while(|e| e.first != 0) {
+        if is_interrupted() {
+            break;
+        }
+        let mut temporary = *entry;
+        temporary.result = DIGRAPH_STATE.with_borrow(|s| {
+            s.find_exact(
+                i32::from(temporary.first),
+                i32::from(temporary.second),
+                false,
+                &retired::DIGRAPHDEFAULT,
+            )
+        });
+        if temporary.result != 0 && temporary.result != i32::from(temporary.second) {
+            print(&temporary, use_headers.then_some(&mut previous));
+        }
+        super::os::reovim_fast_breakcheck();
+    }
+    let user_entries = DIGRAPH_STATE.with_borrow(|s| s.user.clone());
+    for entry in &user_entries {
+        if is_interrupted() {
+            break;
+        }
+        if previous >= 0 && use_headers {
+            header(retired::reovim_digraph_translate(c"Custom"));
+        }
+        previous = -1;
+        print(entry, None);
+        super::os::reovim_fast_breakcheck();
+    }
+}
+fn encode_digraph_pair_strings(entry: &Digraph) -> ([u8; 3], [u8; 8]) {
+    let key_buf = [entry.first, entry.second, 0];
+    let mut char_buf = [0u8; 8];
+    let count = crate::unicode::char2bytes_slice(entry.result, &mut char_buf);
+    char_buf[count] = 0;
+    (key_buf, char_buf)
+}
+
+fn append_pair(entry: &Digraph, list: &List) {
+    let (key_buf, char_buf) = encode_digraph_pair_strings(entry);
+    let pair = list.append_new_list(2);
+    pair.append_text(CStr::from_bytes_until_nul(&key_buf).ok());
+    pair.append_text(CStr::from_bytes_until_nul(&char_buf).ok());
+}
+pub fn reovim_digraph_getlist_common(all: bool, result: &mut Value) {
+    let user_entries = DIGRAPH_STATE.with_borrow(|s| s.user.clone());
+    let length = size_of::<[Digraph; retired::DEFAULT_COUNT]>() + user_entries.len();
+    let Some(list) = result.alloc_list(length as isize) else {
+        return;
+    };
+    if all {
+        for entry in retired::DIGRAPHDEFAULT.iter().take_while(|e| e.first != 0) {
+            if is_interrupted() {
+                break;
+            }
+            let mut temporary = *entry;
+            temporary.result = find_digraph_exact(
+                i32::from(temporary.first),
+                i32::from(temporary.second),
+                false,
+                &user_entries,
+                &retired::DIGRAPHDEFAULT,
+            );
+            if temporary.result != 0 && temporary.result != i32::from(temporary.second) {
+                append_pair(&temporary, list);
+            }
+        }
+    }
+    for entry in &user_entries {
+        if is_interrupted() {
+            break;
+        }
+        append_pair(entry, list);
+    }
+}
+
+fn argument_error_bytes(format: &CStr, bytes: &[u8]) {
+    let mut stack = [0u8; 65];
+    if bytes.len() < stack.len() {
+        stack[..bytes.len()].copy_from_slice(bytes);
+        if let Ok(msg) = CStr::from_bytes_until_nul(&stack[..=bytes.len()]) {
+            crate::input::argument_error(format, msg);
+        }
+    } else {
+        let mut owned = Vec::with_capacity(bytes.len() + 1);
+        owned.extend_from_slice(bytes);
+        owned.push(0);
+        if let Ok(msg) = CStr::from_bytes_until_nul(&owned) {
+            crate::input::argument_error(format, msg);
+        }
+    }
+}
+
+fn parse_two_digraph_chars(bytes: &[u8]) -> Option<(i32, i32)> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let (n1, first) = crate::utf8::decode_with_length_slice(bytes);
+    let rest = &bytes[n1..];
+    if rest.is_empty() {
+        return None;
+    }
+    let (n2, second) = crate::utf8::decode_with_length_slice(rest);
+    (n2 == rest.len()).then_some((first, second))
+}
+
+fn parse_one_digraph_char(bytes: &[u8]) -> Option<i32> {
+    if bytes.is_empty() {
+        return Some(0);
+    }
+    let (n, ch) = crate::utf8::decode_with_length_slice(bytes);
+    (n == bytes.len()).then_some(ch)
+}
+
+fn characters(argument: &Value) -> Option<(i32, i32)> {
+    let mut buffer = [0u8; 65];
+    let Some(text) = ValueRef::from_value(argument).str_bytes(&mut buffer) else {
+        argument_error_bytes(c"E1214: Digraph must be just two characters: %s", b"[NULL]");
+        return None;
+    };
+    if let Some((first, second)) = parse_two_digraph_chars(text) {
+        return reovim_check_digraph_chars_valid(first, second).then_some((first, second));
+    }
+    argument_error_bytes(c"E1214: Digraph must be just two characters: %s", text);
+    None
+}
+fn set(chars: &Value, digraph: &Value) -> bool {
+    let Some((first, second)) = characters(chars) else {
+        return false;
+    };
+    let mut buffer = [0u8; 65];
+    let Some(text) = ValueRef::from_value(digraph).str_bytes(&mut buffer) else {
+        return false;
+    };
+    let Some(result) = parse_one_digraph_char(text) else {
+        argument_error_bytes(c"E1215: Digraph must be one character: %s", text);
+        return false;
+    };
+    register(first, second, result);
+    true
+}
+fn encode_digraph_lookup(bytes: &[u8], buffer: &mut [u8; 65]) -> Option<usize> {
+    if bytes.len() != 2 {
+        return None;
+    }
+    let code = lookup(i32::from(bytes[0] as i8), i32::from(bytes[1] as i8), false);
+    let count = crate::unicode::char2bytes_slice(code, buffer);
+    buffer[count] = 0;
+    Some(CStr::from_bytes_until_nul(&buffer[..=count]).map_or(count, |s| s.to_bytes().len()))
+}
+
+/// `digraph_get({chars})`
+pub fn digraph_get(args: &mut [Value], ret: &mut Value) {
+    ret.set_empty_string();
+    let mut numbuf = [0; 65];
+    let Some(bytes) = args
+        .first()
+        .and_then(|chars| ValueRef::from_value(chars).str_bytes(&mut numbuf))
+    else {
+        return;
+    };
+    let mut buffer = [0u8; 65];
+    let Some(out_len) = encode_digraph_lookup(bytes, &mut buffer) else {
+        argument_error_bytes(c"E1214: Digraph must be just two characters: %s", bytes);
+        return;
+    };
+    ret.set_owned_string(Some(reovim_base::heap_text::HeapText::copy_of(
+        &buffer[..out_len],
+    )));
+}
+/// `digraph_getlist([{listall}])`
+pub fn digraph_getlist(args: &mut [Value], ret: &mut Value) {
+    let all = args.first();
+    if all.is_some_and(|all| !crate::value::arg_check::ArgType::Bool.check(all, 0)) {
+        return;
+    }
+    let all = all.is_some_and(|all| all.get_number(None) != 0);
+    reovim_digraph_getlist_common(all, ret);
+}
+/// `digraph_set({chars}, {digraph})`
+pub fn digraph_set(args: &mut [Value], ret: &mut Value) {
+    let done = matches!(&*args, [chars, digraph, ..] if set(chars, digraph));
+    ret.put(crate::value::Value::boolean(done));
+}
+/// `digraph_setlist({digraphlist})`
+pub fn digraph_setlist(args: &mut [Value], ret: &mut Value) {
+    ret.put(crate::value::Value::boolean(false));
+    let Some(list) = args.first().filter(|list| list.kind() == 4) else {
+        error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
+        return;
+    };
+    // Setting a digraph runs no script code.
+    for item in list.list_values().iter() {
+        let pair = item.list_values();
+        let (2, Some(first), Some(second)) = (pair.len(), pair.find(0), pair.find(1)) else {
+            error(c"E1216: digraph_setlist() argument must be a list of lists with two items");
+            return;
+        };
+        if !set(first, second) {
             return;
         }
-        if !previous.is_null() {
-            let mut section = (&raw const retired::header_table).cast::<Header>();
-            while !(*section).text.is_null() {
-                if *previous < (*section).start
-                    && (*entry).result >= (*section).start
-                    && (*entry).result < (*section.add(1)).start
-                {
-                    header(retired::reovim_digraph_translate((*section).text));
-                    break;
-                }
-                section = section.add(1);
-            }
-            *previous = (*entry).result;
-        }
-        if (*retired::msg_col_ptr()) > *crate::input::input_hf::columns() - 13 {
-            retired::reovim_input_host.put_character(10);
-        }
-        if (*retired::msg_col_ptr()) % 13 != 0 {
-            advance_message(((*retired::msg_col_ptr()) / 13 + 1) * 13);
-        }
-        let mut buffer = [0u8; 30];
-        buffer[0] = (*entry).first;
-        buffer[1] = (*entry).second;
-        buffer[2] = b' ';
-        retired::reovim_input_host.output_translated(buffer.as_ptr(), 0, false);
-        let prefix = usize::from(composing((*entry).result));
-        if prefix != 0 {
-            buffer[0] = b' ';
-        }
-        let count =
-            crate::unicode::reovim_utf_char2bytes((*entry).result, buffer.as_mut_ptr().add(prefix))
-                as usize;
-        buffer[prefix + count] = 0;
-        retired::reovim_input_host.output_translated(buffer.as_ptr(), retired::HLF_8, false);
-        let prefix = usize::from(cells((*entry).result) == 1);
-        if prefix != 0 {
-            buffer[0] = b' ';
-        }
-        format_number(
-            buffer.as_mut_ptr().add(prefix),
-            buffer.len() - prefix,
-            (*entry).result,
-        );
-        retired::reovim_input_host.output_translated(buffer.as_ptr(), 0, false);
     }
+    ret.put(crate::value::Value::boolean(true));
 }
-export!(reovim_listdigraphs,(use_headers:bool)->(),h,{
-    let mut previous = 0;
-    retired::reovim_input_host.set_message_kind(c"list_cmd".as_ptr().cast());
-    retired::reovim_input_host.put_character(10);
-    let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
-    while (*entry).first != 0 && !*crate::input::input_hf::interrupted() {
-        let mut temporary = *entry;
-        temporary.result = exact(temporary.first as i32,temporary.second as i32,false);
-        if temporary.result != 0 && temporary.result != temporary.second as i32 {
-            print(&temporary,if use_headers { &mut previous } else { ptr::null_mut() });
-        }
-        entry = entry.add(1);
-        super::os::reovim_fast_breakcheck(super::reader::rh_hf::os());
-    }
-    let mut entry = retired::user_digraphs.data.cast::<Digraph>();
-    let mut index = 0;
-    while index < retired::user_digraphs.len && !*crate::input::input_hf::interrupted() {
-        if previous >= 0 && use_headers { header(retired::reovim_digraph_translate(c"Custom".as_ptr().cast::<u8>())); }
-        previous = -1;
-        print(entry,ptr::null_mut());
-        super::os::reovim_fast_breakcheck(super::reader::rh_hf::os());
-        entry = entry.add(1);
-        index += 1;
-    }
-});
-unsafe fn append_pair(entry: *const Digraph, list: *mut List) {
-    unsafe {
-        let pair = crate::value::reovim_tv_list_alloc(&raw const retired::reovim_value_host, 2);
-        crate::value::reovim_tv_list_append_list(&raw const retired::reovim_value_host, list, pair);
-        let mut buffer = [0u8; 30];
-        buffer[0] = (*entry).first;
-        buffer[1] = (*entry).second;
-        crate::value::reovim_tv_list_append_string(
-            &raw const retired::reovim_value_host,
-            pair,
-            buffer.as_ptr(),
-            -1,
-        );
-        let count =
-            crate::unicode::reovim_utf_char2bytes((*entry).result, buffer.as_mut_ptr()) as usize;
-        buffer[count] = 0;
-        crate::value::reovim_tv_list_append_string(
-            &raw const retired::reovim_value_host,
-            pair,
-            buffer.as_ptr(),
-            -1,
-        );
-    }
-}
-unsafe fn get_list(all: bool, result: *mut Value) {
-    unsafe {
-        crate::value::reovim_tv_list_alloc_ret(
-            &raw const retired::reovim_value_host,
-            result,
-            size_of::<[Digraph; retired::DEFAULT_COUNT]>() as isize
-                + retired::user_digraphs.len as isize,
-        );
-        if all {
-            let mut entry = (&raw const retired::DIGRAPHDEFAULT).cast::<Digraph>();
-            while (*entry).first != 0 && !*crate::input::input_hf::interrupted() {
-                let mut temporary = *entry;
-                temporary.result = exact(temporary.first as i32, temporary.second as i32, false);
-                if temporary.result != 0 && temporary.result != temporary.second as i32 {
-                    append_pair(&temporary, (*result).data.list);
-                }
-                entry = entry.add(1);
-            }
-        }
-        let mut entry = retired::user_digraphs.data.cast::<Digraph>();
-        let mut index = 0;
-        while index < retired::user_digraphs.len && !*crate::input::input_hf::interrupted() {
-            append_pair(entry, (*result).data.list);
-            entry = entry.add(1);
-            index += 1;
-        }
-    }
-}
-export!(reovim_digraph_getlist_common,(all:bool,result:*mut Value)->(),h,{get_list(all,result);});
-unsafe fn characters(argument: *const Value, first: *mut i32, second: *mut i32) -> i32 {
-    unsafe {
-        let mut buffer = [0u8; 65];
-        let text = string_buffer_checked(argument, buffer.as_mut_ptr());
-        let mut cursor = text;
-        if !cursor.is_null() && *cursor != 0 {
-            *first = crate::text_unicode::reovim_text_char_adv(&mut cursor);
-            if *cursor != 0 {
-                *second = crate::text_unicode::reovim_text_char_adv(&mut cursor);
-                if *cursor == 0 {
-                    return i32::from(valid(*first, *second));
-                }
-            }
-        }
-        retired::reovim_input_host.argument_error(
-            c"E1214: Digraph must be just two characters: %s"
-                .as_ptr()
-                .cast::<u8>(),
-            text,
-        );
-        0
-    }
-}
-unsafe fn set(chars: *const Value, digraph: *const Value) -> bool {
-    unsafe {
-        let mut first = 0;
-        let mut second = 0;
-        if characters(chars, &mut first, &mut second) == 0 {
-            return false;
-        }
-        let mut buffer = [0u8; 65];
-        let text = string_buffer_checked(digraph, buffer.as_mut_ptr());
-        if text.is_null() {
-            return false;
-        }
-        let mut cursor = text;
-        let result = crate::text_unicode::reovim_text_char_adv(&mut cursor);
-        if *cursor != 0 {
-            retired::reovim_input_host.argument_error(
-                c"E1215: Digraph must be one character: %s"
-                    .as_ptr()
-                    .cast::<u8>(),
-                text,
-            );
-            return false;
-        }
-        register(first, second, result);
-        true
-    }
-}
-export!(reovim_f_digraph_get,(arguments:*mut Value,result:*mut Value,_data:HistoryFunctionData)->(),h,{
-    (*result).kind = 2;
-    (*result).data.string = ptr::null_mut();
-    let text = retired::reovim_input_host.value_string_checked(arguments);
-    if text.is_null() { return; }
-    if CStr::from_ptr(text.cast()).to_bytes().len() != 2 {
-        retired::reovim_input_host.argument_error(c"E1214: Digraph must be just two characters: %s".as_ptr().cast::<u8>(),text);return;
-    }
-    let code = lookup(*text as i8 as i32,*text.add(1) as i8 as i32,false);
-    let mut buffer = [0u8;65];
-    let count = crate::unicode::reovim_utf_char2bytes(code,buffer.as_mut_ptr()) as usize;
-    buffer[count] = 0;
-    (*result).data.string = retired::reovim_input_host.save_string(buffer.as_ptr(),CStr::from_ptr(buffer.as_ptr().cast()).to_bytes().len());
-});
-export!(reovim_f_digraph_getlist,(arguments:*mut Value,result:*mut Value,_data:HistoryFunctionData)->(),h,{
-    if optional_bool(arguments,0)==0 { return; }
-    let all = (*arguments).kind != 0 && boolean(arguments)!=0;
-    get_list(all,result);
-});
-export!(reovim_f_digraph_set,(arguments:*mut Value,result:*mut Value,_data:HistoryFunctionData)->(),h,{
-    (*result).kind = 7;
-    (*result).data.small = i32::from(set(arguments,arguments.add(1)));
-});
-export!(reovim_f_digraph_setlist,(arguments:*mut Value,result:*mut Value,_data:HistoryFunctionData)->(),h,{
-    (*result).kind = 7;
-    (*result).data.small = 0;
-    if (*arguments).kind != 4 { error(c"E1216: digraph_setlist() argument must be a list of lists with two items".as_ptr().cast::<u8>());return; }
-    let list = (*arguments).data.list;
-    if list.is_null() { (*result).data.small = 1;return; }
-    let mut item = (*list).first;
-    while !item.is_null() {
-        if (*item).value.kind != 4 { error(c"E1216: digraph_setlist() argument must be a list of lists with two items".as_ptr().cast::<u8>());return; }
-        let pair = (*item).value.data.list;
-        if pair.is_null() || (*pair).len != 2 { error(c"E1216: digraph_setlist() argument must be a list of lists with two items".as_ptr().cast::<u8>());return; }
-        let first = (*pair).first;
-        if !set(&(*first).value,&(*(*first).next).value) { return; }
-        item = (*item).next;
-    }
-    (*result).data.small = 1;
-});
 
-unsafe fn keymap_field<T>(offset: usize) -> *mut T {
-    unsafe { (*retired::curbuf_ptr()).cast::<u8>().add(offset).cast() }
+#[inline]
+fn curbuf_live<'a>() -> LiveBuffer<'a> {
+    crate::value::window::host::curbuf_live().expect("curbuf is live")
 }
-unsafe fn copy_parts(output: *mut u8, capacity: usize, parts: &[&[u8]]) {
-    unsafe {
-        let mut length = 0;
-        for part in parts {
-            let used = part
-                .len()
-                .min(capacity.saturating_sub(1).saturating_sub(length));
-            ptr::copy_nonoverlapping(part.as_ptr(), output.add(length), used);
-            length += used;
-        }
-        if capacity != 0 {
-            *output.add(length) = 0;
-        }
+
+#[inline]
+fn curbuf_live_mut<'a>() -> LiveBufferMut<'a> {
+    crate::value::window::host::curbuf_live_mut().expect("curbuf is live")
+}
+
+fn copy_parts_slice(out: &mut [u8], parts: &[&[u8]]) {
+    let Some(limit) = out.len().checked_sub(1) else {
+        return;
+    };
+    let mut length = 0usize;
+    for part in parts {
+        let used = part.len().min(limit.saturating_sub(length));
+        out[length..length + used].copy_from_slice(&part[..used]);
+        length += used;
+    }
+    out[length] = 0;
+}
+
+fn build_keymap_runtime_path(name: &[u8], encoding: Option<&[u8]>) -> Vec<u8> {
+    let extra = encoding.map_or(0, |enc| 1 + enc.len());
+    let mut path = Vec::with_capacity(7 + name.len() + extra + 5);
+    path.extend_from_slice(b"keymap/");
+    path.extend_from_slice(name);
+    if let Some(enc) = encoding {
+        path.push(b'_');
+        path.extend_from_slice(enc);
+    }
+    path.extend_from_slice(b".vim\0");
+    path
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeymapPairError {
+    TooLong,
+    EmptyFrom,
+    EmptyTarget,
+}
+
+fn validate_keymap_pair(from: &[u8], to: &[u8]) -> Result<(), KeymapPairError> {
+    if to.is_empty() {
+        return Err(KeymapPairError::EmptyTarget);
+    }
+    if from.is_empty() {
+        return Err(KeymapPairError::EmptyFrom);
+    }
+    if from.len() + to.len() >= 200 {
+        return Err(KeymapPairError::TooLong);
+    }
+    Ok(())
+}
+
+/// Parse a `:loadkeymap` line into `(from, to)` whitespace-delimited tokens.
+/// Returns `None` for blank or `"`-comment lines.
+fn parse_keymap_line(line: &[u8]) -> Option<(&[u8], &[u8])> {
+    let start = line.iter().position(|b| !matches!(b, b' ' | b'\t'))?;
+    let rest = &line[start..];
+    if rest.first() == Some(&b'"') {
+        return None;
+    }
+    let from_end = rest
+        .iter()
+        .position(|b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(rest.len());
+    let from = &rest[..from_end];
+    let after_from = &rest[from_end..];
+    let to_start = after_from
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(after_from.len());
+    let after_ws = &after_from[to_start..];
+    let to_end = after_ws
+        .iter()
+        .position(|b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(after_ws.len());
+    Some((from, &after_ws[..to_end]))
+}
+fn format_keymap_cmd(out: &mut [u8], from: &[u8], to: Option<&[u8]>) {
+    match to {
+        Some(target) => copy_parts_slice(out, &[b"<buffer> ", from, b" ", target]),
+        None => copy_parts_slice(out, &[b"<buffer> ", from]),
     }
 }
-export!(reovim_keymap_ga_clear,(array:*mut GArray)->(),h,{
-    let entries=(*array).data.cast::<KeymapEntry>();
-    for index in 0..(*array).len as usize {
-        retired::reovim_input_host.free((*entries.add(index)).from.cast());
-        retired::reovim_input_host.free((*entries.add(index)).to.cast());
+
+pub fn reovim_keymap_unload() {
+    let mut curbuf = curbuf_live_mut();
+    if curbuf.read(buf::KEYMAP_STATE) & 2 == 0 {
+        return;
     }
-});
-export!(reovim_keymap_unload,()->(),h,{
-    if *keymap_field::<i32>(retired::B_KMAP_STATE) & 2==0 {return;}
-    let saved= *retired::p_cpo_ptr();(*retired::p_cpo_ptr())=c"C".as_ptr().cast_mut().cast();
-    let array=keymap_field::<GArray>(retired::B_KMAP_GA);
-    let entries=(*array).data.cast::<KeymapEntry>();
-    let mut command=[0u8;30];
-    let mut index=0usize;
-    while index<(*keymap_field::<GArray>(retired::B_KMAP_GA)).len as usize {
-        copy_parts(command.as_mut_ptr(),command.len(),&[b"<buffer> ",CStr::from_ptr((*entries.add(index)).from.cast()).to_bytes()]);
-        super::mapping::reovim_do_map(1,command.as_mut_ptr(),32,false,&raw const retired::reovim_mapping_host);index+=1;
+    let c_only_cpo = reovim_base::option_values::CPOPTIONS
+        .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
+    let mut command = [0u8; 30];
+    for from in curbuf
+        .replace(buf::KEYMAP_ENTRIES, None)
+        .iter()
+        .flat_map(|entries| entries.iter())
+    {
+        format_keymap_cmd(&mut command, from, None);
+        if let Ok(argument) = CStr::from_bytes_until_nul(&command) {
+            super::mapping::map_from_argument(super::mapping::MapKind::Unmap, argument, 32);
+        }
     }
-    reovim_keymap_ga_clear(keymap_field(retired::B_KMAP_GA));
-    (*retired::p_cpo_ptr())=saved;
-    crate::garray::clear(&raw const retired::reovim_array_host,keymap_field(retired::B_KMAP_GA));
-    *keymap_field::<i32>(retired::B_KMAP_STATE) &= !2;
+    drop(c_only_cpo);
+    curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) & !2);
     redraw();
-});
-export!(reovim_keymap_init,()->*mut u8,h,{
-    *keymap_field::<i32>(retired::B_KMAP_STATE) &= !1;
-    let name= *keymap_field::<*mut u8>(retired::B_P_KEYMAP);
-    if *name==0 {
-        reovim_keymap_unload();command(c"unlet! b:keymap_name".as_ptr().cast());
-    } else {
-        let name=CStr::from_ptr(name.cast()).to_bytes();
-        let encoding=CStr::from_ptr((*((&raw mut (*retired::p_enc_ptr())).cast_const())).cast()).to_bytes();
-        let capacity=name.len()+encoding.len()+14;
-        let file=retired::reovim_input_host.allocate(capacity).cast::<u8>();
-        copy_parts(file,capacity,&[b"keymap/",name,b"_",encoding,b".vim"]);
-        if retired::source_runtime(file,0)==0 {
-            let name= *keymap_field::<*mut u8>(retired::B_P_KEYMAP);
-            copy_parts(file,capacity,&[b"keymap/",CStr::from_ptr(name.cast()).to_bytes(),b".vim"]);
-            if retired::source_runtime(file,0)==0 {
-                retired::reovim_input_host.free(file.cast());return c"E544: Keymap file not found".as_ptr().cast_mut().cast();
-            }
-        }
-        retired::reovim_input_host.free(file.cast());
+}
+pub fn reovim_keymap_init() -> Option<&'static CStr> {
+    let mut curbuf = curbuf_live_mut();
+    curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) & !1);
+    let name_bytes = curbuf.read_cstr_bytes(buf::KEYMAP).to_vec();
+    if name_bytes.is_empty() {
+        let _ = curbuf;
+        reovim_keymap_unload();
+        command(c"unlet! b:keymap_name");
+        return None;
     }
-    ptr::null_mut()
-});
-
-export!(reovim_ex_loadkeymap,(command:*mut c_void)->(),h,{
-    if !source_getter(command) {error(c"E105: Using :loadkeymap not in a sourced file".as_ptr().cast());return;}
-    let saved= *retired::p_cpo_ptr();
+    let found = |file: Vec<u8>| {
+        retired::source_runtime(CStr::from_bytes_until_nul(&file).unwrap_or_default(), 0) != 0
+    };
+    let encoding = reovim_base::option_values::ENCODING.read();
+    let file = build_keymap_runtime_path(&name_bytes, Some(encoding.to_bytes()));
+    drop(encoding);
+    if !found(file) {
+        let fallback_name = curbuf_live().read_cstr_bytes(buf::KEYMAP);
+        if !found(build_keymap_runtime_path(&fallback_name, None)) {
+            return Some(c"E544: Keymap file not found");
+        }
+    }
+    None
+}
+/// `:loadkeymap`: the lines after it, up to the end of the script, are the keymap of the buffer.
+pub fn reovim_ex_loadkeymap(command: &crate::value::ex_command::ExCommand<'_>) {
+    let Some(source) = command.source().filter(|_| command.reads_script()) else {
+        error(c"E105: Using :loadkeymap not in a sourced file");
+        return;
+    };
     reovim_keymap_unload();
-    *keymap_field::<i32>(retired::B_KMAP_STATE)=0;
-    let array=keymap_field::<GArray>(retired::B_KMAP_GA);
-    array.write(GArray {len:0,maxlen:0,itemsize:core::mem::size_of::<KeymapEntry>() as i32,growsize:20,data:ptr::null_mut()});
-    (*retired::p_cpo_ptr())=c"C".as_ptr().cast_mut().cast();
-    loop {
-        let line=retired::reovim_keymap_line(command);if line.is_null() {break;}
-        let mut cursor=line;
-        while matches!(*cursor,b' '|b'\t') {cursor=cursor.add(1);}
-        if *cursor!=b'"' && *cursor!=0 {
-            let array=keymap_field::<GArray>(retired::B_KMAP_GA);
-            crate::garray::grow(&raw const retired::reovim_array_host,array,1);
-            let entry=(*array).data.cast::<KeymapEntry>().add((*array).len as usize);(*array).len+=1;
-            let mut end=cursor;while *end!=0 && !matches!(*end,b' '|b'\t') {end=end.add(1);}
-            (*entry).from=retired::reovim_input_host.save_string(cursor,end.offset_from(cursor) as usize);
-            cursor=end;while matches!(*cursor,b' '|b'\t') {cursor=cursor.add(1);}
-            end=cursor;while *end!=0 && !matches!(*end,b' '|b'\t') {end=end.add(1);}
-            (*entry).to=retired::reovim_input_host.save_string(cursor,end.offset_from(cursor) as usize);
-            if CStr::from_ptr((*entry).from.cast()).count_bytes()+CStr::from_ptr((*entry).to.cast()).count_bytes()>=200
-                || *(*entry).from==0 || *(*entry).to==0 {
-                if *(*entry).to==0 {error(c"E791: Empty keymap entry".as_ptr().cast());}
-                retired::reovim_input_host.free((*entry).from.cast());retired::reovim_input_host.free((*entry).to.cast());
-                (*keymap_field::<GArray>(retired::B_KMAP_GA)).len-=1;
+    curbuf_live_mut().write(buf::KEYMAP_STATE, 0);
+    let c_only_cpo = reovim_base::option_values::CPOPTIONS
+        .override_with(reovim_base::option_values::OptionText::copy_of(b"C"));
+    let mut entries = Vec::new();
+    while let Some(line) = source.next_line(0, 0, true) {
+        if let Some((from, to)) = parse_keymap_line(line.to_bytes()) {
+            match validate_keymap_pair(from, to) {
+                Ok(()) => entries.push((Box::<[u8]>::from(from), Box::<[u8]>::from(to))),
+                Err(KeymapPairError::EmptyTarget) => {
+                    error(c"E791: Empty keymap entry");
+                }
+                Err(KeymapPairError::EmptyFrom | KeymapPairError::TooLong) => {}
             }
         }
-        retired::reovim_input_host.free(line.cast());
     }
-    let mut index=0;let mut buffer=[0u8;211];
-    while index<(*keymap_field::<GArray>(retired::B_KMAP_GA)).len {
-        let entry=(*keymap_field::<GArray>(retired::B_KMAP_GA)).data.cast::<KeymapEntry>().add(index as usize);
-        copy_parts(buffer.as_mut_ptr(),buffer.len(),&[b"<buffer> ",CStr::from_ptr((*entry).from.cast()).to_bytes(),b" ",CStr::from_ptr((*entry).to.cast()).to_bytes()]);
-        super::mapping::reovim_do_map(0,buffer.as_mut_ptr(),32,false,&raw const retired::reovim_mapping_host);index+=1;
+    let mut buffer = [0u8; 211];
+    for (from, to) in &entries {
+        format_keymap_cmd(&mut buffer, from, Some(to));
+        if let Ok(argument) = CStr::from_bytes_until_nul(&buffer) {
+            super::mapping::map_from_argument(super::mapping::MapKind::Map, argument, 32);
+        }
     }
-    (*retired::p_cpo_ptr())=saved;
-    *keymap_field::<i32>(retired::B_KMAP_STATE)|=2;
+    drop(c_only_cpo);
+    // Only what is mapped is needed again: it is what unloading the keymap takes away.
+    let mapped = entries.into_iter().map(|(from, _)| from).collect();
+    let mut curbuf = curbuf_live_mut();
+    drop(curbuf.replace(buf::KEYMAP_ENTRIES, Some(mapped)));
+    curbuf.write(buf::KEYMAP_STATE, curbuf.read(buf::KEYMAP_STATE) | 2);
     redraw();
-});
-export!(reovim_get_keymap_str,(window:*mut c_void,format:*mut u8,output:*mut u8,length:i32)->i32,h,{
-    let buffer= *window.cast::<u8>().add(retired::W_BUFFER).cast::<*mut c_void>();
-    if *buffer.cast::<u8>().add(retired::B_P_IMINSERT).cast::<i64>() !=1 {return 0;}
-    let old_buffer= *retired::curbuf_ptr();let old_window= *retired::curwin_ptr();
-    *retired::curbuf_ptr()=buffer;(*retired::curwin_ptr())=window;
-    (*retired::emsg_skip_ptr())+=1;
-    let mut expression= *b"b:keymap_name\0";
-    let evaluated=evaluate_string(expression.as_mut_ptr(),false,false);
-    (*retired::emsg_skip_ptr())-=1;
-    *retired::curbuf_ptr()=old_buffer;(*retired::curwin_ptr())=old_window;
-    let mut name=evaluated;
-    if name.is_null() || *name==0 {
-        let buffer= *window.cast::<u8>().add(retired::W_BUFFER).cast::<*mut c_void>();
-        name=if *buffer.cast::<u8>().add(retired::B_KMAP_STATE).cast::<i32>() & 2!=0 {
-            *buffer.cast::<u8>().add(retired::B_P_KEYMAP).cast::<*mut u8>()
-        } else {c"lang".as_ptr().cast_mut().cast()};
+}
+/// `get_keymap_str()`: puts the name of the keymap of `window` in the `%s` of `format` and that in
+/// `output`. The bytes it has, 0 when no keymap is in use or there is no room.
+pub fn keymap_text(window: LiveWindow<'_>, format: &CStr, output: &mut [u8]) -> i32 {
+    let Some(buf_live) = window.buffer() else {
+        return 0;
+    };
+    if output.is_empty() || buf_live.read(buf::INSERT_MODE) != 1 {
+        return 0;
     }
-    let mut written=format_keymap(output,length as usize,format,name);
-    retired::reovim_input_host.free(evaluated.cast());
-    if written<0 || written>length-1 {*output=0;written=0;}
-    written
-});
+    let saved = reovim_base::live_state::SavedView::current();
+    reovim_base::live_state::show_window(window);
+    reovim_base::editor_globals::add_emsg_skip(1);
+    let evaluated = evaluate_string(c"b:keymap_name", false, false);
+    reovim_base::editor_globals::add_emsg_skip(-1);
+    saved.restore();
+    let name = evaluated
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| {
+            let buf = window.buffer().expect("window has buffer");
+            let name = (buf.read(buf::KEYMAP_STATE) & 2 != 0)
+                .then(|| buf.read_cstr(buf::KEYMAP))
+                .flatten();
+            name.as_deref().unwrap_or(c"lang").to_owned()
+        });
+    let mut text = crate::message::format_message(format, &[crate::message::FormatArg::Str(&name)]);
+    if text.len() >= output.len() {
+        text.clear();
+    }
+    crate::message::copy_fixed_message(output, &text) as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Digraph, copy_parts_slice, find_digraph_exact, find_digraph_for_char,
+        format_digraph_number, lookup_digraph, parse_keymap_line,
+    };
+
+    #[test]
+    fn lookup_digraph_respects_user_override_reverse_and_meta_fallback() {
+        let defaults = [
+            Digraph {
+                first: b'a',
+                second: b'!',
+                result: 0x00e0,
+            },
+            Digraph {
+                first: 0,
+                second: 0,
+                result: 0,
+            },
+            Digraph {
+                first: b'z',
+                second: b'z',
+                result: 0x9999,
+            },
+        ];
+        let user = [Digraph {
+            first: b'a',
+            second: b'!',
+            result: 0x1234,
+        }];
+
+        // User table overrides default table.
+        assert_eq!(
+            lookup_digraph(i32::from(b'a'), i32::from(b'!'), false, &user, &defaults),
+            0x1234
+        );
+        // Reversed key order falls back to matching pair.
+        assert_eq!(
+            lookup_digraph(i32::from(b'!'), i32::from(b'a'), false, &[], &defaults),
+            0x00e0
+        );
+        // Entries past the NUL sentinel in defaults are ignored.
+        assert_eq!(
+            find_digraph_exact(i32::from(b'z'), i32::from(b'z'), false, &[], &defaults),
+            i32::from(b'z')
+        );
+        // Meta-space sets high bit when no digraph matches.
+        assert_eq!(
+            find_digraph_exact(32, i32::from(b'A'), true, &[], &defaults),
+            i32::from(b'A') | 0x80
+        );
+        // Negative / out-of-byte-range inputs fall back to second.
+        assert_eq!(
+            find_digraph_exact(-1, i32::from(b'x'), true, &[], &defaults),
+            i32::from(b'x')
+        );
+        assert_eq!(
+            find_digraph_exact(300, i32::from(b'x'), false, &[], &defaults),
+            i32::from(b'x')
+        );
+    }
+
+    #[test]
+    fn find_digraph_for_char_searches_user_then_defaults_until_sentinel() {
+        let defaults = [
+            Digraph {
+                first: b'a',
+                second: b'e',
+                result: 0x00e6,
+            },
+            Digraph {
+                first: 0,
+                second: 0,
+                result: 0,
+            },
+            Digraph {
+                first: b'x',
+                second: b'y',
+                result: 0x2603,
+            },
+        ];
+        let user = [Digraph {
+            first: b'A',
+            second: b'E',
+            result: 0x00e6,
+        }];
+
+        assert_eq!(
+            find_digraph_for_char(0x00e6, &user, &defaults),
+            Some((b'A', b'E'))
+        );
+        assert_eq!(
+            find_digraph_for_char(0x00e6, &[], &defaults),
+            Some((b'a', b'e'))
+        );
+        assert_eq!(find_digraph_for_char(0x2603, &[], &defaults), None);
+        assert_eq!(find_digraph_for_char(0x0041, &[], &[]), None);
+    }
+
+    #[test]
+    fn parse_next_digraph_entry_handles_valid_invalid_and_overflow() {
+        use super::{DigraphParseStep, parse_next_digraph_entry};
+
+        assert_eq!(parse_next_digraph_entry(b"   \t "), None);
+        assert_eq!(
+            parse_next_digraph_entry(b" ab 123 cd 456"),
+            Some(DigraphParseStep::Entry {
+                first: b'a',
+                second: b'b',
+                code: 123,
+                next_pos: 7,
+            })
+        );
+        assert_eq!(
+            parse_next_digraph_entry(b"a"),
+            Some(DigraphParseStep::InvalidChars {
+                first: b'a',
+                second: 0,
+            })
+        );
+        assert_eq!(
+            parse_next_digraph_entry(b"\x1ba 65"),
+            Some(DigraphParseStep::InvalidChars {
+                first: 27,
+                second: b'a',
+            })
+        );
+        assert_eq!(
+            parse_next_digraph_entry(b"ab xyz"),
+            Some(DigraphParseStep::ExpectedNumber)
+        );
+        assert_eq!(
+            parse_next_digraph_entry(b"ab 999999999999999"),
+            Some(DigraphParseStep::ExpectedNumber)
+        );
+    }
+
+    #[test]
+    fn format_digraph_number_copy_parts_and_parse_keymap_line() {
+        let mut buf = [0xAAu8; 8];
+        format_digraph_number(&mut buf, 65);
+        assert_eq!(&buf[..5], b"  65\0");
+        format_digraph_number(&mut buf, 1234);
+        assert_eq!(&buf[..6], b" 1234\0");
+        let mut tiny = [0xAAu8; 3];
+        format_digraph_number(&mut tiny, 999);
+        assert_eq!(&tiny, b" 9\0");
+        format_digraph_number(&mut [], 7);
+
+        let mut parts_buf = [0xFFu8; 10];
+        copy_parts_slice(&mut parts_buf, &[b"keymap/" as &[u8], b"abc", b".vim"]);
+        assert_eq!(&parts_buf, b"keymap/ab\0");
+        copy_parts_slice(&mut [], &[b"abc"]);
+
+        assert_eq!(parse_keymap_line(b"   "), None);
+        assert_eq!(parse_keymap_line(b"  \" comment"), None);
+        assert_eq!(
+            parse_keymap_line(b"  a\tb  extra"),
+            Some((&b"a"[..], &b"b"[..]))
+        );
+        assert_eq!(
+            parse_keymap_line(b"onlyfrom"),
+            Some((&b"onlyfrom"[..], &b""[..]))
+        );
+    }
+
+    #[test]
+    fn digraph_state_register_overwrite_and_do_digraph_backspace_combining() {
+        let defaults = [
+            Digraph {
+                first: b'a',
+                second: b'e',
+                result: 0x00e6,
+            },
+            Digraph {
+                first: 0,
+                second: 0,
+                result: 0,
+            },
+        ];
+        let mut state = super::DigraphState::new();
+        assert_eq!(
+            state.lookup(b'a' as i32, b'e' as i32, false, &defaults),
+            0x00e6
+        );
+        assert_eq!(state.find_for_char(0x00e6, &defaults), Some((b'a', b'e')));
+
+        // User registration overrides default and updates in place on duplicate key.
+        state.register(i32::from(b'a'), i32::from(b'e'), 0x00c6);
+        assert_eq!(state.user.len(), 1);
+        assert_eq!(
+            state.lookup(b'a' as i32, b'e' as i32, false, &defaults),
+            0x00c6
+        );
+        state.register(i32::from(b'a'), i32::from(b'e'), 0x00e4);
+        assert_eq!(state.user.len(), 1);
+        assert_eq!(
+            state.lookup(b'a' as i32, b'e' as i32, false, &defaults),
+            0x00e4
+        );
+
+        let k_bs = super::retired::K_BS;
+        // Backspace-combining state machine: 'a', BS, 'e' -> 0x00e4.
+        assert_eq!(state.do_digraph(-1, true, k_bs, &defaults), -1);
+        assert_eq!(
+            state.do_digraph(b'a' as i32, true, k_bs, &defaults),
+            b'a' as i32
+        );
+        assert_eq!(state.do_digraph(8, true, k_bs, &defaults), 8);
+        assert_eq!(state.do_digraph(b'e' as i32, true, k_bs, &defaults), 0x00e4);
+
+        // Disabled 'digraph' passes characters through unchanged.
+        assert_eq!(
+            state.do_digraph(b'a' as i32, false, k_bs, &defaults),
+            b'a' as i32
+        );
+        assert_eq!(state.do_digraph(8, false, k_bs, &defaults), 8);
+        assert_eq!(
+            state.do_digraph(b'e' as i32, false, k_bs, &defaults),
+            b'e' as i32
+        );
+    }
+
+    #[test]
+    fn digraph_char_parsers_and_keymap_helpers() {
+        use super::{
+            KeymapPairError, build_keymap_runtime_path, format_digraph_pair,
+            parse_one_digraph_char, parse_two_digraph_chars, validate_keymap_pair,
+        };
+
+        assert_eq!(
+            parse_two_digraph_chars(b"ab"),
+            Some((i32::from(b'a'), i32::from(b'b')))
+        );
+        assert_eq!(
+            parse_two_digraph_chars("a한".as_bytes()),
+            Some((i32::from(b'a'), 0xD55C))
+        );
+        assert_eq!(parse_two_digraph_chars(b""), None);
+        assert_eq!(parse_two_digraph_chars(b"a"), None);
+        assert_eq!(parse_two_digraph_chars(b"abc"), None);
+
+        assert_eq!(parse_one_digraph_char(b""), Some(0));
+        assert_eq!(parse_one_digraph_char(b"x"), Some(i32::from(b'x')));
+        assert_eq!(parse_one_digraph_char("한".as_bytes()), Some(0xD55C));
+        assert_eq!(parse_one_digraph_char(b"xy"), None);
+
+        assert_eq!(
+            build_keymap_runtime_path(b"greek", Some(b"utf-8")),
+            b"keymap/greek_utf-8.vim\0"
+        );
+        assert_eq!(
+            build_keymap_runtime_path(b"greek", None),
+            b"keymap/greek.vim\0"
+        );
+
+        assert_eq!(validate_keymap_pair(b"a", b"b"), Ok(()));
+        assert_eq!(
+            validate_keymap_pair(b"a", b""),
+            Err(KeymapPairError::EmptyTarget)
+        );
+        assert_eq!(
+            validate_keymap_pair(b"", b"b"),
+            Err(KeymapPairError::EmptyFrom)
+        );
+        assert_eq!(
+            validate_keymap_pair(&[b'x'; 100], &[b'y'; 100]),
+            Err(KeymapPairError::TooLong)
+        );
+
+        let d = Digraph {
+            first: b'a',
+            second: b'e',
+            result: 0x00e6,
+        };
+        assert_eq!(&format_digraph_pair(&d), b"ae \0");
+
+        assert_eq!(
+            super::find_digraph_header(0, 0x00a1, &super::retired::HEADER_TABLE),
+            Some(c"Latin supplement")
+        );
+        assert_eq!(
+            super::find_digraph_header(0x00a1, 0x00a2, &super::retired::HEADER_TABLE),
+            None
+        );
+        assert_eq!(
+            super::find_digraph_header(0x00ff, 0x0391, &super::retired::HEADER_TABLE),
+            Some(c"Greek and Coptic")
+        );
+    }
+
+    #[test]
+    fn formatting_tab_stops_and_keymap_command_helpers() {
+        use super::{
+            encode_digraph_lookup, encode_digraph_pair_strings, format_digraph_codepoint_with,
+            format_digraph_glyph, format_keymap_cmd, next_tab_stop_col,
+        };
+
+        // Pure Safe Rust `format_digraph_glyph` adds a leading space for composing codepoints.
+        let non_composing = format_digraph_glyph(0x00e6);
+        assert_eq!(&non_composing[..3], [0xc3, 0xa6, 0]);
+        let composing = format_digraph_glyph(0x0301);
+        assert_eq!(&composing[..4], [b' ', 0xcc, 0x81, 0]);
+
+        let cp_single = format_digraph_codepoint_with(65, true);
+        assert_eq!(&cp_single[..6], b"   65\0");
+        let cp_wide = format_digraph_codepoint_with(0x3042, false);
+        assert_eq!(&cp_wide[..7], b" 12354\0");
+
+        assert_eq!(next_tab_stop_col(0), None);
+        assert_eq!(next_tab_stop_col(13), None);
+        assert_eq!(next_tab_stop_col(1), Some(13));
+        assert_eq!(next_tab_stop_col(14), Some(26));
+
+        let d = Digraph {
+            first: b'a',
+            second: b'e',
+            result: 0x00e6,
+        };
+        let (key_buf, char_buf) = encode_digraph_pair_strings(&d);
+        assert_eq!(key_buf, [b'a', b'e', 0]);
+        assert_eq!(&char_buf[..3], [0xc3, 0xa6, 0]);
+
+        let mut unmap_cmd = [0u8; 30];
+        format_keymap_cmd(&mut unmap_cmd, b"abc", None);
+        assert_eq!(&unmap_cmd[..13], b"<buffer> abc\0");
+
+        let mut map_cmd = [0u8; 30];
+        format_keymap_cmd(&mut map_cmd, b"a", Some(b"alpha"));
+        assert_eq!(&map_cmd[..17], b"<buffer> a alpha\0");
+
+        let mut out = [0u8; 65];
+        assert_eq!(encode_digraph_lookup(b"", &mut out), None);
+        assert_eq!(encode_digraph_lookup(b"a", &mut out), None);
+        assert_eq!(encode_digraph_lookup(b"abc", &mut out), None);
+        let len = encode_digraph_lookup(b"ae", &mut out).expect("2-byte digraph key");
+        assert_eq!(&out[..len], "\u{00e6}".as_bytes());
+    }
+}

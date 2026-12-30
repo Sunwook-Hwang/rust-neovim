@@ -1,151 +1,169 @@
 //! Undo/redo traversal keeps branch selection and forgetting in Rust.
 use super::{retired, *};
-/// # Safety
-/// Current buffer is loaded; apply/warning callbacks may change current buffer and undo links.
-pub unsafe fn undo_do(count: i32, quiet: bool, event: bool) {
-    unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let s = &*u.save();
-        if !reovim_undo_allowed(current(u), u) {
-            return;
-        }
-        retired::u_newcount = 0;
-        retired::u_oldcount = if (*state(current(u), u)).flags & 1 != 0 {
-            -1
-        } else {
-            0
-        };
-        retired::msg_ext_set_kind(c"undo".as_ptr().cast());
-        let mut left = count;
-        while left != 0 {
-            left = left.wrapping_sub(1);
-            super::retired::change_warning(current(u), 0);
-            let b = current(u);
-            if *s.undo_undoes() {
-                let current_header = *field::<*mut Header>(b, B_U_CURHEAD);
-                if current_header.is_null() {
-                    *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_NEWHEAD);
-                } else if reovim_undo_level(b, u) > 0 {
-                    *field::<*mut Header>(b, B_U_CURHEAD) = (*current_header).next.pointer;
-                }
-                if *field::<i32>(b, B_U_NUMHEAD) == 0
-                    || (*field::<*mut Header>(b, B_U_CURHEAD)).is_null()
-                {
-                    *field::<*mut Header>(b, B_U_CURHEAD) = *field::<*mut Header>(b, B_U_OLDHEAD);
-                    crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
-                    if left == count - 1 {
-                        retired::reovim_undo_native_replay_message(0);
-                        return;
-                    }
-                    break;
-                }
-                super::apply::undo_apply(true, event);
-            } else {
-                if (*field::<*mut Header>(b, B_U_CURHEAD)).is_null() || reovim_undo_level(b, u) <= 0
-                {
-                    crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
-                    if left == count - 1 {
-                        retired::reovim_undo_native_replay_message(1);
-                        return;
-                    }
-                    break;
-                }
-                super::apply::undo_apply(false, event);
-                let b = current(u);
-                let header = *field::<*mut Header>(b, B_U_CURHEAD);
-                if (*header).previous.pointer.is_null() {
-                    *field::<*mut Header>(b, B_U_NEWHEAD) = header;
-                }
-                *field::<*mut Header>(b, B_U_CURHEAD) = (*header).previous.pointer;
-            }
-        }
-        super::report::undo_end(*s.undo_undoes(), false, quiet);
-    }
-}
-/// # Safety
-/// Count is a valid undo/redo request; live cpoptions string controls vi undo toggling.
-pub unsafe fn undo_command(mut count: i32, redo: bool) {
-    unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let flag = (*u.save()).undo_undoes();
-        if !redo && !*field::<bool>(current(u), B_U_SYNCED) {
-            reovim_undo_sync(true, u);
-            count = 1;
-        }
-        let vi = CStr::from_ptr((*super::retired::global_ptr::<*mut u8>(7)).cast())
-            .to_bytes()
-            .contains(&b'u');
-        if redo {
-            if !vi {
-                *flag = false;
-            }
-        } else {
-            *flag = if vi { !*flag } else { true };
-        }
-        undo_do(count, false, true);
-    }
-}
-/// # Safety
-/// Current undo tree obeys ownership links; forgotten branch is freed with Native allocation.
-pub unsafe fn undo_forget(mut count: i32, event: bool) -> bool {
-    unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let s = &*u.save();
-        if !*field::<bool>(current(u), B_U_SYNCED) {
-            reovim_undo_sync(true, u);
-            count = 1;
-        }
-        *s.undo_undoes() = true;
-        undo_do(count, true, event);
-        let b = current(u);
-        let forget = *field::<*mut Header>(b, B_U_CURHEAD);
-        if forget.is_null() {
-            return false;
-        }
-        *field::<*mut Header>(b, B_U_NEWHEAD) = (*forget).next.pointer;
-        *field::<*mut Header>(b, B_U_CURHEAD) = (*forget).alternate.pointer;
-        let current_header = *field::<*mut Header>(b, B_U_CURHEAD);
-        if !current_header.is_null() {
-            (*forget).alternate.pointer = ptr::null_mut();
-            (*current_header).alternate_previous.pointer = (*forget).alternate_previous.pointer;
-            *field::<i32>(b, save::B_U_SEQ_CUR) = if (*current_header).next.pointer.is_null() {
-                0
-            } else {
-                (*(*current_header).next.pointer).sequence
-            };
-        } else if !(*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
-            *field::<i32>(b, save::B_U_SEQ_CUR) =
-                (*(*field::<*mut Header>(b, B_U_NEWHEAD))).sequence;
-        }
-        if !(*forget).alternate_previous.pointer.is_null() {
-            (*(*forget).alternate_previous.pointer).alternate.pointer = current_header;
-        }
-        if !(*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
-            (*(*field::<*mut Header>(b, B_U_NEWHEAD))).previous.pointer = current_header;
-        }
-        if *field::<i32>(b, save::B_U_SEQ_LAST) == (*forget).sequence {
-            *field::<i32>(b, save::B_U_SEQ_LAST) -= 1;
-        }
-        reovim_undo_free_branch(b, forget, ptr::null_mut(), u);
+
+/// Computes the next `undo_undoes` direction flag for `u`/`<C-r>` given `'cpoptions'` `'u'` flag.
+#[inline]
+fn next_undo_direction(redo: bool, vi_compatible: bool, current_undoes: bool) -> bool {
+    if redo {
+        if vi_compatible { current_undoes } else { false }
+    } else if vi_compatible {
+        !current_undoes
+    } else {
         true
     }
 }
-/// # Safety
-/// Current buffer has initialized undo state; Native error reporting is allowed.
-pub unsafe fn undo_join() {
-    unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let b = current(u);
-        if (*field::<*mut Header>(b, B_U_NEWHEAD)).is_null() {
-            return;
+
+pub fn undo_do(count: i32, quiet: bool, event: bool) {
+    if !undo_allowed(current_live_mut().as_ref()) {
+        return;
+    }
+    retired::set_u_newcount(0);
+    retired::set_u_oldcount(if current_live_mut().as_ref().has_no_lines() {
+        -1
+    } else {
+        0
+    });
+    retired::msg_ext_set_kind(reovim_base::message_kind::MessageKind::Undo);
+    let mut left = count;
+    while left != 0 {
+        left = left.wrapping_sub(1);
+        super::retired::change_warning(current(), 0);
+        let mut buf = current_live_mut();
+        let undoes = retired::get_undo_undoes();
+        if undoes {
+            if buf.read(buf::U_CURHEAD).is_none() || undo_level(buf.as_ref()) > 0 {
+                let step = with_steps(|steps| steps.to_undo(buf.as_ref()));
+                buf.write(buf::U_CURHEAD, step);
+            }
+            if buf.read(buf::U_NUMHEAD) == 0 || buf.read(buf::U_CURHEAD).is_none() {
+                let oldest = buf.read(buf::U_OLDHEAD);
+                buf.write(buf::U_CURHEAD, oldest);
+                if nothing_left(left == count - 1, b"Already at oldest change") {
+                    return;
+                }
+                break;
+            }
+            super::apply::undo_apply(true, event);
+        } else {
+            if buf.read(buf::U_CURHEAD).is_none() || undo_level(buf.as_ref()) <= 0 {
+                if nothing_left(left == count - 1, b"Already at newest change") {
+                    return;
+                }
+                break;
+            }
+            super::apply::undo_apply(false, event);
+            step_was_redone(&mut current_live_mut());
         }
-        if !(*field::<*mut Header>(b, B_U_CURHEAD)).is_null() {
-            retired::reovim_undo_native_replay_message(2);
-            return;
-        }
-        if !*field::<bool>(b, B_U_SYNCED) || reovim_undo_level(b, u) < 0 {
-            return;
-        }
-        *field::<bool>(b, B_U_SYNCED) = false;
+    }
+    super::report::undo_end(retired::get_undo_undoes(), false, quiet);
+}
+
+/// There is no other step; the user hears that when it is so for the first one that was asked for.
+fn nothing_left(is_first: bool, message: &[u8]) -> bool {
+    crate::upcalls::reovim_upcall_l5i_buf_beep_flush();
+    if is_first {
+        crate::upcalls::reovim_upcall_l3_smsg(message);
+    }
+    is_first
+}
+
+/// The current step of `buf` was redone: the one after it is the next to redo.
+pub(super) fn step_was_redone(buf: &mut LiveBufferMut<'_>) {
+    let step = buf.read(buf::U_CURHEAD);
+    let after = with_steps(|steps| steps.get(step).and_then(|header| header.previous));
+    if after.is_none() {
+        buf.write(buf::U_NEWHEAD, step);
+    }
+    buf.write(buf::U_CURHEAD, after);
+}
+
+pub fn undo_command(mut count: i32, redo: bool) {
+    if !redo && !current_live_mut().as_ref().read(buf::UNDO_SYNCED) {
+        undo_sync(true);
+        count = 1;
+    }
+    let vi = reovim_base::option_values::CPOPTIONS.has_flag(b'u');
+    retired::set_undo_undoes(next_undo_direction(redo, vi, retired::get_undo_undoes()));
+    undo_do(count, false, true);
+}
+
+/// Undoes `count` steps and forgets them, as if they had never been made. False when nothing was undone.
+pub fn undo_forget(mut count: i32, event: bool) -> bool {
+    if !current_live_mut().read(buf::UNDO_SYNCED) {
+        undo_sync(true);
+        count = 1;
+    }
+    retired::set_undo_undoes(true);
+    undo_do(count, true, event);
+    let mut buf = current_live_mut();
+    let Some(forget) = buf.read(buf::U_CURHEAD) else {
+        return false;
+    };
+    steps::with_steps_mut(|steps| forget_step(steps, &mut buf, forget));
+    true
+}
+
+/// Drops the step `forget`, which was just undone, with all that come after it. Another step from the
+/// same text takes its place, if there is one.
+fn forget_step(steps: &mut Steps, buf: &mut LiveBufferMut<'_>, forget: UndoStepId) {
+    let Some(header) = steps.get_mut(Some(forget)) else {
+        return;
+    };
+    let (newest, sequence) = (header.next, header.sequence);
+    let alternate_previous = header.alternate_previous;
+    let current = header.alternate.take();
+    buf.write(buf::U_NEWHEAD, newest);
+    buf.write(buf::U_CURHEAD, current);
+    if let Some(header) = steps.get_mut(current) {
+        header.alternate_previous = alternate_previous;
+        let before = header.next;
+        let sequence = steps.get(before).map_or(0, |header| header.sequence);
+        buf.write(buf::U_SEQ_CUR, sequence);
+    } else if let Some(header) = steps.get(newest) {
+        buf.write(buf::U_SEQ_CUR, header.sequence);
+    }
+    if let Some(header) = steps.get_mut(alternate_previous) {
+        header.alternate = current;
+    }
+    if let Some(header) = steps.get_mut(newest) {
+        header.previous = current;
+    }
+    let last = buf.read(buf::U_SEQ_LAST);
+    if last == sequence {
+        buf.write(buf::U_SEQ_LAST, last.wrapping_sub(1));
+    }
+    steps.free_branch(buf, forget);
+}
+
+/// `:undojoin`: the next change belongs to the last undo step.
+pub fn undo_join() {
+    let mut buf = current_live_mut();
+    if buf.read(buf::U_NEWHEAD).is_none() {
+        return;
+    }
+    if buf.read(buf::U_CURHEAD).is_some() {
+        const MSG: &[u8] = b"E790: undojoin is not allowed after undo";
+        reovim_base::upcalls::semsg(MSG);
+        return;
+    }
+    if !buf.as_ref().read(buf::UNDO_SYNCED) || undo_level(buf.as_ref()) < 0 {
+        return;
+    }
+    buf.write(buf::UNDO_SYNCED, false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_undo_direction_vim_and_vi_modes() {
+        assert!(!next_undo_direction(true, false, true));
+        assert!(next_undo_direction(false, false, false));
+        // Vi mode toggles on undo and preserves on redo
+        assert!(!next_undo_direction(false, true, true));
+        assert!(next_undo_direction(false, true, false));
+        assert!(next_undo_direction(true, true, true));
+        assert!(!next_undo_direction(true, true, false));
     }
 }

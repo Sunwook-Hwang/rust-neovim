@@ -1,26 +1,48 @@
 //! Merge previously serialized records against current timestamps when writing a ShaDa file.
 use super::{history::*, pack::*, parse::reovim_shada_read_next_item, snapshots::*, *};
-use crate::{
-    allocation::{xcalloc, xrealloc},
-    event::packer::Buffer as Packer,
-    garray::array_host,
-    maps::{self, Map, Set},
-    upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get,
-    upcalls_l5_input::reovim_upcall_l5i_reg_op_get,
-    value::abi_types::ExtendedMark,
-};
-use core::mem;
+use crate::upcalls_l5_edit::reovim_upcall_l5e_m_get as mark_get;
+use reovim_base::global_marks::{self, GlobalMarkName};
+use reovim_base::registers::{self, Slot};
+use std::collections::{HashMap, HashSet};
 
-#[repr(C)]
 pub(super) struct FileMarks {
     pub marks: [Entry; 29],
     pub changes: [Entry; 100],
     pub count: usize,
-    pub extra: *mut Entry,
-    pub extra_count: usize,
+    pub extra: Vec<Entry>,
     pub timestamp: u64,
 }
-#[repr(C)]
+impl Default for FileMarks {
+    fn default() -> Self {
+        Self {
+            marks: core::array::from_fn(|_| Entry::empty()),
+            changes: core::array::from_fn(|_| Entry::empty()),
+            count: 0,
+            extra: Vec::new(),
+            timestamp: 0,
+        }
+    }
+}
+/// The marks of each file, in the order the files were first seen: files last used in the same
+/// second are written in it, and `:oldfiles` shows them in it.
+#[derive(Default)]
+pub(super) struct FileMarkTable {
+    index: HashMap<Box<[u8]>, usize>,
+    pub files: Vec<FileMarks>,
+}
+impl FileMarkTable {
+    pub(super) fn entry(&mut self, name: &[u8]) -> &mut FileMarks {
+        let at = match self.index.get(name) {
+            Some(&at) => at,
+            None => {
+                self.index.insert(name.into(), self.files.len());
+                self.files.push(FileMarks::default());
+                self.files.len() - 1
+            }
+        };
+        &mut self.files[at]
+    }
+}
 pub(super) struct WriterState {
     pub histories: [Merger; 5],
     pub globals: [Entry; 26],
@@ -31,30 +53,39 @@ pub(super) struct WriterState {
     pub search: Entry,
     pub substitute: Entry,
     pub replacement: Entry,
-    pub variables: Set,
-    pub files: Map,
+    pub variables: HashSet<Box<[u8]>>,
+    pub files: FileMarkTable,
 }
-use crate::paths::retired::entry_path_fnamecmp as path_fnamecmp;
+impl WriterState {
+    pub(super) fn new() -> Self {
+        Self {
+            histories: core::array::from_fn(|_| Merger::default()),
+            globals: core::array::from_fn(|_| Entry::empty()),
+            numbered: core::array::from_fn(|_| Entry::empty()),
+            registers: core::array::from_fn(|_| Entry::empty()),
+            jumps: core::array::from_fn(|_| Entry::empty()),
+            jumps_size: 0,
+            search: Entry::empty(),
+            substitute: Entry::empty(),
+            replacement: Entry::empty(),
+            variables: HashSet::new(),
+            files: FileMarkTable::default(),
+        }
+    }
+}
 use crate::upcalls_l3::{
     reovim_upcall_l3_get_search_pattern_timestamp as get_search_pattern_timestamp,
     reovim_upcall_l3_search_pattern_cleared as search_pattern_cleared,
 };
-fn same_position(a: Mark, b: Mark) -> bool {
+fn same_position(a: &Mark, b: &Mark) -> bool {
     a.position[..2] == b.position[..2]
 }
-unsafe fn same_file(a: Mark, b: Mark) -> bool {
-    unsafe { CStr::from_ptr(a.filename.cast()) == CStr::from_ptr(b.filename.cast()) }
+fn same_file(a: &Mark, b: &Mark) -> bool {
+    a.filename == b.filename
 }
-unsafe fn newer(target: *mut Entry, source: &mut Entry) {
-    unsafe {
-        if (*target).kind != 0 {
-            if (*target).timestamp >= source.timestamp {
-                reovim_shada_free_shada_entry(source);
-                return;
-            }
-            reovim_shada_free_shada_entry(target);
-        }
-        target.write(*source);
+fn newer(target: &mut Entry, source: Entry) {
+    if target.is_empty() || target.timestamp < source.timestamp {
+        *target = source;
     }
 }
 pub(super) fn local_index(name: u8) -> Option<usize> {
@@ -66,264 +97,181 @@ pub(super) fn local_index(name: u8) -> Option<usize> {
         _ => None,
     }
 }
-pub(super) unsafe fn file_marks(files: *mut Map, name: *mut u8) -> (*mut *mut u8, *mut FileMarks) {
-    unsafe {
-        let mut key = ptr::null_mut();
-        let mut new = false;
-        let empty: Native = ptr::null_mut();
-        let size = size_of::<Native>();
-        let slot = maps::reovim_map_put_ref(
-            files,
-            (&raw const name).cast(),
-            size,
-            2,
-            size,
-            (&raw const empty).cast(),
-            &raw mut key,
-            &raw mut new,
-            array_host(),
-        )
-        .cast::<*mut FileMarks>();
-        if new {
-            *key.cast::<*mut u8>() = xstrdup(name);
-        }
-        if (*slot).is_null() {
-            *slot = xcalloc(1, size_of::<FileMarks>()).cast();
-        }
-        (key.cast(), *slot)
+fn merge_local(w: &mut WriterState, entry: Entry, part: &mut [u8]) {
+    let Some(m) = entry.mark() else {
+        return;
+    };
+    let fname_cstr = &*m.filename;
+    if reovim_shada_removable(fname_cstr, part) {
+        return;
     }
-}
-unsafe fn merge_local(w: &mut WriterState, entry: &mut Entry, part: *mut u8) {
-    unsafe {
-        let m = entry.data.mark;
-        if reovim_shada_removable(m.filename, part) {
-            reovim_shada_free_shada_entry(entry);
+    let file = w.files.entry(fname_cstr.to_bytes());
+    file.timestamp = file.timestamp.max(entry.timestamp);
+    if matches!(entry.data, EntryData::Change(_)) {
+        merge_jump(&mut file.changes, &mut file.count, entry, false);
+        return;
+    }
+    let Some(index) = local_index(m.name) else {
+        file.extra.push(entry);
+        return;
+    };
+    let target = &mut file.marks[index];
+    if !target.is_empty() {
+        if target.timestamp >= entry.timestamp {
             return;
         }
-        let (key, file) = file_marks(&raw mut w.files, m.filename);
-        let file = &mut *file;
-        file.timestamp = file.timestamp.max(entry.timestamp);
-        if entry.kind == 11 {
-            merge_jump(&mut file.changes, &mut file.count, entry, false);
-            return;
-        }
-        let Some(index) = local_index(m.name) else {
-            file.extra_count += 1;
-            file.extra = xrealloc(file.extra.cast(), file.extra_count * size_of::<Entry>()).cast();
-            file.extra.add(file.extra_count - 1).write(*entry);
-            return;
-        };
-        let target = &mut file.marks[index];
-        if target.kind != 0 {
-            if target.timestamp >= entry.timestamp {
-                reovim_shada_free_shada_entry(entry);
-                return;
-            }
-            if target.owned {
-                if *key == target.data.mark.filename {
-                    *key = m.filename;
-                }
-                reovim_shada_free_shada_entry(target);
-            }
-        } else {
-            let mut buf = *(&raw mut crate::startup::globals_retired::firstbuf).cast::<Native>();
-            while !buf.is_null() {
-                let path = read::<*mut u8>(buf, retired::io().fullname);
-                if !path.is_null() && path_fnamecmp(m.filename, path) == 0 {
-                    let mut fm = MaybeUninit::uninit();
-                    let found = mark_get(
-                        buf,
-                        *(&raw mut crate::startup::globals_retired::curwin).cast::<Native>(),
-                        fm.as_mut_ptr(),
-                        0,
-                        i32::from(m.name),
-                    );
-                    if !found.is_null() && (*found).timestamp >= entry.timestamp {
-                        reovim_shada_free_shada_entry(entry);
-                        return;
-                    }
-                }
-                buf = read(buf, retired::snapshots().next);
-            }
-        }
-        *target = *entry
-    }
-}
-unsafe fn merge_jump(
-    list: &mut [Entry; 100],
-    length: &mut usize,
-    entry: &mut Entry,
-    check_file: bool,
-) {
-    unsafe {
-        let mut i = *length as i32;
-        while i > 0 {
-            let old = &list[i as usize - 1];
-            if old.timestamp <= entry.timestamp {
-                if same_position(old.data.mark, entry.data.mark)
-                    && (!check_file || same_file(old.data.mark, entry.data.mark))
-                {
-                    i = -1;
-                }
-                break;
-            }
-            i -= 1;
-        }
-        if i > 0 && *length == 100 {
-            reovim_shada_free_shada_entry(&mut list[0]);
-        }
-        i = reovim_shada_marklist_insert(
-            list.as_mut_ptr().cast(),
-            size_of::<Entry>(),
-            *length as i32,
-            i,
-        );
-        if i < 0 {
-            reovim_shada_free_shada_entry(entry);
-        } else {
-            list[i as usize] = *entry;
-            *length = (*length + 1).min(100);
-        }
-    }
-}
-unsafe fn merge_numbered(list: &mut [Entry; 10], entry: &mut Entry) {
-    unsafe {
-        for i in (0..10).rev() {
-            let old = &list[i];
-            if old.kind != 7 {
-                continue;
-            }
-            if old.timestamp == entry.timestamp
-                && old.extra.is_null()
-                && entry.extra.is_null()
-                && same_position(old.data.mark, entry.data.mark)
-                && same_file(old.data.mark, entry.data.mark)
+    } else {
+        let curwin = crate::value::window::host::curwin_live().map(|w| w.raw());
+        for buf in crate::value::window::host::buffers_live_iter() {
+            if let Some(path) = buf.read_cstr(buf::FULL_NAME)
+                && crate::same_name(fname_cstr, &path)
             {
-                reovim_shada_free_shada_entry(entry);
-                return;
-            }
-            if old.timestamp >= entry.timestamp {
-                if i == 9 {
-                    reovim_shada_free_shada_entry(entry);
-                } else {
-                    reovim_shada_replace_numbered_mark(list.as_mut_ptr(), i + 1, entry);
+                let found = mark_get(buf.raw(), curwin, 0, i32::from(m.name));
+                if found.is_some_and(|found| found.timestamp >= entry.timestamp) {
+                    return;
                 }
-                return;
             }
         }
-        reovim_shada_replace_numbered_mark(list.as_mut_ptr(), 0, entry);
+    }
+    *target = entry;
+}
+fn merge_jump(list: &mut [Entry; 100], length: &mut usize, entry: Entry, check_file: bool) {
+    let Some(em) = entry.mark() else {
+        return;
+    };
+    let mut i = *length as i32;
+    while i > 0 {
+        let old = &list[i as usize - 1];
+        if old.timestamp <= entry.timestamp {
+            if let Some(om) = old.mark()
+                && same_position(om, em)
+                && (!check_file || same_file(om, em))
+            {
+                i = -1;
+            }
+            break;
+        }
+        i -= 1;
+    }
+    if let Some(pos) = marklist_insert_slot(list, *length, i as isize) {
+        list[pos] = entry;
+        *length = (*length + 1).min(100);
     }
 }
-pub(super) unsafe extern "C" fn reovim_shada_read_when_writing(
-    fp: *mut File,
+fn merge_numbered(list: &mut [Entry; 10], entry: Entry) {
+    let Some(em) = entry.mark() else {
+        return;
+    };
+    for i in (0..10).rev() {
+        let old = &list[i];
+        let EntryData::GlobalMark(om) = &old.data else {
+            continue;
+        };
+        if old.timestamp == entry.timestamp
+            && old.extra.is_none()
+            && entry.extra.is_none()
+            && same_position(om, em)
+            && same_file(om, em)
+        {
+            return;
+        }
+        if old.timestamp >= entry.timestamp {
+            if i < 9 {
+                replace_numbered_mark(list, i + 1, entry);
+            }
+            return;
+        }
+    }
+    replace_numbered_mark(list, 0, entry);
+}
+pub(super) fn reovim_shada_read_when_writing(
+    fp: &mut File,
     flags: u32,
     limit: usize,
     w: &mut WriterState,
-    out: &mut Packer,
-    part: *mut u8,
+    out: &mut File,
+    part: &mut [u8],
 ) -> i32 {
-    unsafe {
-        let mut result = 0;
-        loop {
-            let mut e: Entry = mem::zeroed();
-            match reovim_shada_read_next_item(fp, &raw mut e, flags, limit) {
-                Status::Finished | Status::ReadError => return result,
-                Status::NotShaDa => return 1,
-                Status::Malformed => continue,
-                Status::Success => {}
+    let mut result = 0;
+    loop {
+        let mut e = Entry::empty();
+        match reovim_shada_read_next_item(fp, &mut e, flags, limit) {
+            Status::Finished | Status::ReadError => return result,
+            Status::NotShaDa => return 1,
+            Status::Malformed => continue,
+            Status::Success => {}
+        }
+        match &e.data {
+            EntryData::Empty => {}
+            EntryData::Header(_) | EntryData::Buffers(_) => std::process::abort(),
+            EntryData::Unknown { .. } => {
+                result = reovim_shada_pack_entry(out, &e, 0);
             }
-            match e.kind {
-                0 => {}
-                1 | 9 => std::process::abort(),
-                -1 => result = reovim_shada_pack_pfreed_entry(out, &raw mut e, 0),
-                2 => {
-                    let sub = e.data.search.substitute;
-                    let slot = if sub {
-                        &mut w.substitute
-                    } else {
-                        &mut w.search
-                    };
-                    if slot.kind == 0
-                        && search_pattern_cleared(sub)
-                        && get_search_pattern_timestamp(sub) >= e.timestamp
+            EntryData::Search(s) => {
+                let sub = s.substitute;
+                let slot = if sub {
+                    &mut w.substitute
+                } else {
+                    &mut w.search
+                };
+                if !(slot.is_empty()
+                    && search_pattern_cleared(sub)
+                    && get_search_pattern_timestamp(sub) >= e.timestamp)
+                {
+                    newer(slot, e);
+                }
+            }
+            EntryData::Substitution(_) => newer(&mut w.replacement, e),
+            EntryData::History(h) => {
+                let k = h.kind as usize;
+                if let Some(history) = w.histories.get_mut(k) {
+                    if history.list.limit != 0 {
+                        reovim_shada_hms_insert(history, e, true);
+                    }
+                } else {
+                    result = reovim_shada_pack_entry(out, &e, 0);
+                }
+            }
+            EntryData::Register(r) => {
+                let name = r.name;
+                let idx = (retired::snapshots().reg_index)(i32::from(name));
+                if let Some(slot) = w.registers.get_mut(idx as usize) {
+                    if slot.is_empty()
+                        && let Some(reg) = Slot::of_name(i32::from(name)).map(registers::get)
+                        && reg.is_empty()
+                        && reg.timestamp >= e.timestamp
                     {
-                        reovim_shada_free_shada_entry(&mut e);
-                    } else {
-                        newer(slot, &mut e);
+                        continue;
                     }
+                    newer(slot, e);
+                } else {
+                    result = reovim_shada_pack_entry(out, &e, 0);
                 }
-                3 => newer(&mut w.replacement, &mut e),
-                4 => {
-                    let k = e.data.history.kind as usize;
-                    if let Some(history) = w.histories.get_mut(k) {
-                        if history.list.limit != 0 {
-                            reovim_shada_hms_insert(history, &raw const e, true);
-                        } else {
-                            reovim_shada_free_shada_entry(&mut e);
-                        }
-                    } else {
-                        result = reovim_shada_pack_pfreed_entry(out, &raw mut e, 0);
-                    }
-                }
-                5 => {
-                    let name = e.data.reg.name;
-                    let idx = (retired::snapshots().reg_index)(i32::from(name));
-                    if let Some(slot) = w.registers.get_mut(idx as usize) {
-                        if slot.kind == 0
-                            && let Some(reg) = reovim_upcall_l5i_reg_op_get(name as i8)
-                                .cast::<crate::value::abi_types::YankRegister>()
-                                .as_ref()
-                            && (reg.lines.is_null()
-                                || reg.count == 0
-                                || reg.count == 1 && reg.motion == 0 && (*reg.lines).size == 0)
-                            && reg.timestamp >= e.timestamp
-                        {
-                            reovim_shada_free_shada_entry(&mut e);
-                            continue;
-                        }
-                        newer(slot, &mut e);
-                    } else {
-                        result = reovim_shada_pack_pfreed_entry(out, &raw mut e, 0);
-                    }
-                }
-                6 => {
-                    let key = e.data.variable.name;
-                    if !maps::reovim_set_has(
-                        &raw mut w.variables,
-                        (&raw const key).cast(),
-                        size_of::<Native>(),
-                        2,
-                        array_host(),
-                    ) {
-                        result = reovim_shada_pack_entry(out, &raw const e, 0);
-                    }
-                    reovim_shada_free_shada_entry(&mut e);
-                }
-                7 => {
-                    let name = e.data.mark.name;
-                    if name.is_ascii_digit() {
-                        merge_numbered(&mut w.numbered, &mut e);
-                    } else if name.is_ascii_uppercase() {
-                        let idx = usize::from(name - b'A');
-                        if w.globals[idx].kind == 0
-                            && (*(&raw mut crate::startup::globals_retired::namedfm)
-                                .cast::<[ExtendedMark; 36]>())[idx]
-                                .mark
-                                .timestamp
-                                >= e.timestamp
-                        {
-                            reovim_shada_free_shada_entry(&mut e);
-                        } else {
-                            newer(&mut w.globals[idx], &mut e);
-                        }
-                    } else {
-                        result = reovim_shada_pack_pfreed_entry(out, &raw mut e, 0);
-                    }
-                }
-                8 => merge_jump(&mut w.jumps, &mut w.jumps_size, &mut e, true),
-                10 | 11 => merge_local(w, &mut e, part),
-                _ => std::process::abort(),
             }
+            EntryData::Variable(v) => {
+                let key = v.name.to_bytes();
+                if !w.variables.contains(key) {
+                    result = reovim_shada_pack_entry(out, &e, 0);
+                }
+            }
+            EntryData::GlobalMark(m) => {
+                let name = m.name;
+                if name.is_ascii_digit() {
+                    merge_numbered(&mut w.numbered, e);
+                } else if name.is_ascii_uppercase() {
+                    let idx = usize::from(name - b'A');
+                    let own = GlobalMarkName::new(name).map(global_marks::mark);
+                    if !(w.globals[idx].is_empty()
+                        && own.is_some_and(|own| own.timestamp >= e.timestamp))
+                    {
+                        newer(&mut w.globals[idx], e);
+                    }
+                } else {
+                    result = reovim_shada_pack_entry(out, &e, 0);
+                }
+            }
+            EntryData::Jump(_) => merge_jump(&mut w.jumps, &mut w.jumps_size, e, true),
+            EntryData::LocalMark(_) | EntryData::Change(_) => merge_local(w, e, part),
         }
     }
 }

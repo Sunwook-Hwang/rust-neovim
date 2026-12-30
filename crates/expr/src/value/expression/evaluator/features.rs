@@ -3,114 +3,159 @@
 use self::features_funcs_retired::*;
 use super::*;
 const PROVIDER: *const provider::ProviderHost = &raw const reovim_provider_host;
-const NAMES: *const *const u8 = (&raw const reovim_feature_names).cast();
-const COUNT: usize = FEATURE_COUNT;
 const UNIX: bool = cfg!(unix);
-const STARTING: *const i32 = (&raw const starting).cast();
-const STDIN_TTY: *const bool = (&raw const stdin_isatty).cast();
-const STDOUT_TTY: *const bool = (&raw const stdout_isatty).cast();
-const WINDOW: *const *mut c_void = (&raw const curwin).cast();
 const SHELL_ERROR: i32 = 6;
-const WSL_CACHE: *mut i32 = &raw mut reovim_feature_wsl_cache;
-unsafe fn equal(p: *const u8, name: &core::ffi::CStr) -> bool {
-    unsafe { features_funcs_retired::reovim_feature_compare(p, name.as_ptr().cast()) == 0 }
+
+pub(crate) fn has_wsl() -> bool {
+    features_funcs_retired::has_wsl_cached()
 }
-/// # Safety
-/// The cache and Lua service are live native main-thread state.
-pub unsafe extern "C" fn reovim_has_wsl() -> bool {
-    unsafe {
-        if *WSL_CACHE == -1 {
-            *WSL_CACHE = i32::from(features_funcs_retired::reovim_feature_wsl_probe());
-        }
-        *WSL_CACHE == 1
+
+/// Parsed `has('patch-X.Y.Z')` or `has('patchN')` query.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PatchQuery {
+    Versioned { patch: i32, version: i32 },
+    Legacy(i32),
+}
+
+/// Pure Safe Rust parser for Vim's `patch-MAJOR.MINOR.PATCH` and `patchN` feature names.
+pub fn parse_patch_feature_bytes(name: &[u8]) -> Option<PatchQuery> {
+    if name.len() < 6 || !name[..5].eq_ignore_ascii_case(b"patch") {
+        return None;
     }
-}
-/// # Safety
-/// Native feature data, values and provider services follow the has() builtin contract.
-pub unsafe extern "C" fn reovim_f_has(args: *mut Value, ret: *mut Value) {
-    unsafe {
-        let _e = &*vars::retired::reovim_evaluator_host.expression();
-        let v = &crate::value::typval_retired::reovim_value_host;
-        let mut buf = [0u8; 65];
-        let p = crate::value::reovim_tv_get_string_buf_chk(v, args, buf.as_mut_ptr());
-        let name = if p.is_null() { v.empty() } else { p };
-        let mut known = true;
-        let mut found = false;
-        if features_funcs_retired::reovim_feature_prefix(name, c"patch".as_ptr().cast(), 5) == 0 {
-            if *name.add(5) == b'-'
-                && garray::string_len(name) >= 11
-                && (b'1'..=b'9').contains(&*name.add(6))
-            {
-                let mut end = ptr::null_mut();
-                let major =
-                    features_funcs_retired::reovim_feature_unsigned(name.add(6), &mut end) as i32;
-                if *end == b'.'
-                    && (*end.add(1)).is_ascii_digit()
-                    && *end.add(2) == b'.'
-                    && (*end.add(3)).is_ascii_digit()
-                {
-                    let minor = funcs_retired::native::atoi(end.add(1));
-                    found = funcs_retired::native::has_vim_patch(
-                        funcs_retired::native::atoi(end.add(3)),
-                        major.wrapping_mul(100).wrapping_add(minor),
-                    );
-                }
-            } else if (*name.add(5)).is_ascii_digit() {
-                found = funcs_retired::native::has_vim_patch(
-                    funcs_retired::native::atoi(name.add(5)),
-                    0,
-                );
+    if name[5] == b'-' && name.len() >= 11 && (b'1'..=b'9').contains(&name[6]) {
+        let mut idx = 6usize;
+        let mut major: u64 = 0;
+        while let Some(&b) = name.get(idx) {
+            if !b.is_ascii_digit() {
+                break;
             }
-        } else if features_funcs_retired::reovim_feature_prefix(name, c"nvim-".as_ptr().cast(), 5)
-            == 0
+            major = major.saturating_mul(10).saturating_add(u64::from(b - b'0'));
+            idx += 1;
+        }
+        if name.get(idx) == Some(&b'.')
+            && name.get(idx + 1).is_some_and(u8::is_ascii_digit)
+            && name.get(idx + 2) == Some(&b'.')
+            && name.get(idx + 3).is_some_and(u8::is_ascii_digit)
         {
-            found = funcs_retired::native::has_nvim_version(name.add(5));
-        } else if equal(name, c"vim_starting") {
-            found = *STARTING != 0;
-        } else if equal(name, c"ttyin") {
-            found = *STDIN_TTY;
-        } else if equal(name, c"ttyout") {
-            found = *STDOUT_TTY;
-        } else if equal(name, c"multi_byte_encoding") {
-            found = true;
-        } else if equal(name, c"gui_running") {
-            found = funcs_retired::native::ui_gui_attached();
-        } else if equal(name, c"syntax_items") {
-            found = funcs_retired::native::syntax_present(*WINDOW);
-        } else if equal(name, c"wsl") {
-            found = reovim_has_wsl();
-        } else {
-            known = false;
+            let minor = reovim_base::text::atoi(&name[idx + 1..]);
+            let patch = reovim_base::text::atoi(&name[idx + 3..]);
+            return Some(PatchQuery::Versioned {
+                patch,
+                version: (major as i32).wrapping_mul(100).wrapping_add(minor),
+            });
         }
-        if !known {
-            for i in 0..COUNT {
-                if features_funcs_retired::reovim_feature_compare(name, *NAMES.add(i)) == 0 {
-                    known = true;
-                    found = true;
-                    break;
+        None
+    } else if name[5].is_ascii_digit() {
+        Some(PatchQuery::Legacy(reovim_base::text::atoi(&name[5..])))
+    } else {
+        None
+    }
+}
+
+/// Classified `has()` feature query before static table / provider lookup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureQuery {
+    Patch(Option<PatchQuery>),
+    NvimVersion,
+    VimStarting,
+    TtyIn,
+    TtyOut,
+    MultiByteEncoding,
+    GuiRunning,
+    SyntaxItems,
+    Wsl,
+    LookupTableOrProvider,
+}
+
+/// Pure Safe Rust classifier for dynamic `has()` feature queries.
+pub fn classify_feature_query_bytes(name: &[u8]) -> FeatureQuery {
+    if name.len() >= 5 && name[..5].eq_ignore_ascii_case(b"patch") {
+        FeatureQuery::Patch(parse_patch_feature_bytes(name))
+    } else if name.len() >= 5 && name[..5].eq_ignore_ascii_case(b"nvim-") {
+        FeatureQuery::NvimVersion
+    } else if name.eq_ignore_ascii_case(b"vim_starting") {
+        FeatureQuery::VimStarting
+    } else if name.eq_ignore_ascii_case(b"ttyin") {
+        FeatureQuery::TtyIn
+    } else if name.eq_ignore_ascii_case(b"ttyout") {
+        FeatureQuery::TtyOut
+    } else if name.eq_ignore_ascii_case(b"multi_byte_encoding") {
+        FeatureQuery::MultiByteEncoding
+    } else if name.eq_ignore_ascii_case(b"gui_running") {
+        FeatureQuery::GuiRunning
+    } else if name.eq_ignore_ascii_case(b"syntax_items") {
+        FeatureQuery::SyntaxItems
+    } else if name.eq_ignore_ascii_case(b"wsl") {
+        FeatureQuery::Wsl
+    } else {
+        FeatureQuery::LookupTableOrProvider
+    }
+}
+
+/// Pure Safe Rust lookup against the compiled-in static `has()` feature list.
+pub fn has_static_feature_bytes(name: &[u8]) -> bool {
+    features_funcs_retired::FEATURES
+        .iter()
+        .any(|feature| name.eq_ignore_ascii_case(feature.to_bytes()))
+}
+
+/// Pure Safe Rust provider alias mapping for `has()` queries.
+pub fn provider_feature_alias(name: &[u8], is_unix: bool) -> Option<&'static core::ffi::CStr> {
+    if name.eq_ignore_ascii_case(b"clipboard_working")
+        || (is_unix && name.eq_ignore_ascii_case(b"unnamedplus"))
+    {
+        Some(c"clipboard")
+    } else if name.eq_ignore_ascii_case(b"pythonx") {
+        Some(c"python3")
+    } else {
+        None
+    }
+}
+
+pub fn reovim_f_has(args: &mut [Value], ret: &mut Value) {
+    let mut buf = [0u8; 65];
+    let name = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+    let name_bytes = name.to_bytes();
+    let found = match classify_feature_query_bytes(name_bytes) {
+        FeatureQuery::Patch(None) => false,
+        FeatureQuery::TtyIn => reovim_base::editor_globals::stdin_isatty(),
+        FeatureQuery::TtyOut => reovim_base::editor_globals::stdout_isatty(),
+        FeatureQuery::MultiByteEncoding => true,
+        FeatureQuery::Wsl => has_wsl(),
+        FeatureQuery::LookupTableOrProvider if has_static_feature_bytes(name_bytes) => true,
+        query => {
+            let alias = provider_feature_alias(name_bytes, UNIX);
+            match query {
+                FeatureQuery::Patch(Some(PatchQuery::Versioned { patch, version })) => {
+                    funcs_retired::native::has_vim_patch(patch, version)
                 }
+                FeatureQuery::Patch(Some(PatchQuery::Legacy(patch))) => {
+                    funcs_retired::native::has_vim_patch(patch, 0)
+                }
+                FeatureQuery::NvimVersion => {
+                    funcs_retired::native::has_nvim_version(&name_bytes[5..])
+                }
+                FeatureQuery::VimStarting => reovim_base::editor_globals::starting() != 0,
+                FeatureQuery::GuiRunning => funcs_retired::native::ui_gui_attached(),
+                FeatureQuery::SyntaxItems => crate::value::window::host::curwin_live()
+                    .is_some_and(funcs_retired::native::syntax_present),
+                FeatureQuery::LookupTableOrProvider => {
+                    // Native get_vim_var_nr reads the union during Lua bootstrap, before
+                    // all builtin variable type tags have been initialized.
+                    let saved = vars::retired::vim_number(SHELL_ERROR);
+                    let feature = alias.unwrap_or(name);
+                    let provider_found = provider::provider_has(feature.to_bytes(), true);
+                    if let Some(status) = saved {
+                        let status = i64::from(status as i32).into();
+                        drop(vars::retired::put_vim_value(SHELL_ERROR, status));
+                    }
+                    provider_found
+                }
+                _ => false,
             }
         }
-        if !known {
-            let shell = ptr::addr_of_mut!(
-                (*vars::retired::reovim_evaluator_host.variable_slot(SHELL_ERROR)).value
-            );
-            // Native get_vim_var_nr reads the union during Lua bootstrap, before
-            // all builtin variable type tags have been initialized.
-            let saved = (*shell).data.number as i32;
-            let feature =
-                if equal(name, c"clipboard_working") || (UNIX && equal(name, c"unnamedplus")) {
-                    c"clipboard".as_ptr().cast()
-                } else if equal(name, c"pythonx") {
-                    c"python3".as_ptr().cast()
-                } else {
-                    name
-                };
-            found = provider::reovim_provider_has(PROVIDER, feature, true);
-            (*shell).data.number = i64::from(saved);
-        }
-        (*ret).data.number = i64::from(found);
-    }
+    };
+    ValueMut::from_value(ret).set_number(i64::from(found));
 }
 
 #[path = "features_funcs_retired.rs"]

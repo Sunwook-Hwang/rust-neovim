@@ -117,14 +117,43 @@ pub fn generate_utf8proc_tables(data_path: &Path, out_dir: &Path) {
         "#[allow(dead_code)]\npub(crate) static CASE_RECORDS: [CaseRecord; {case_count}] = ["
     )
     .unwrap();
-    for _ in 0..case_count {
+    // Page 0 of `case_pages` is the one of all pages without a record.
+    let mut page_of = Vec::new();
+    let mut case_pages = vec![([0u64; 4], [0usize; 4])];
+    for number in 0..case_count {
         let cp = read_u32(&data, &mut pos);
+        let (page, word) = ((cp >> 8) as usize, (cp >> 6) as usize & 3);
+        if page_of.len() <= page {
+            page_of.resize(page, 0);
+            page_of.push(case_pages.len());
+            case_pages.push(([0; 4], [0; 4]));
+        }
+        let (present, first) = case_pages.last_mut().unwrap();
+        if present[word] == 0 {
+            first[word] = number;
+        }
+        present[word] |= 1 << (cp & 63);
         let tolower = read_u32(&data, &mut pos);
         let toupper = read_u32(&data, &mut pos);
         let casefold_packed = read_u32(&data, &mut pos);
         writeln!(
             code,
             "    CaseRecord {{ cp: {cp}, tolower: {tolower}, toupper: {toupper}, casefold_packed: {casefold_packed} }},"
+        )
+        .unwrap();
+    }
+    code.push_str("];\n");
+    writeln!(
+        code,
+        "static CASE_PAGE_OF: [u8; {}] = {page_of:?};\nstatic CASE_PAGES: [CasePage; {}] = [",
+        page_of.len(),
+        case_pages.len()
+    )
+    .unwrap();
+    for (present, first) in case_pages {
+        writeln!(
+            code,
+            "    CasePage {{ present: {present:?}, first: {first:?} }},"
         )
         .unwrap();
     }

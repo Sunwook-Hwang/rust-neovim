@@ -1,104 +1,111 @@
 //! Assemble and display the file summary after a successful or partial read.
 use super::{
-    messages as file_messages,
     read_lines::DOS,
     read_stream::{Input, Output},
-    retired::reovim_message_core_host,
+    retired::{FileInputKind, FileInputMsg},
 };
-use crate::{
-    message::{reovim_msg_putchar, reovim_msg_trunc, reovim_set_keep_msg},
-    options::{load, reovim_shortmess},
-    text::{length, reovim_text_strlcat},
+use crate::message::{
+    file as file_messages, msg_trunc_buf, reovim_msg_putchar, set_keep_msg_bytes,
 };
-use core::ptr;
+use core::ffi::CStr;
 
-use crate::ffi::libc_ext::snprintf;
+fn format_read_error_tag(conv_error: i32, illegal: i32) -> Option<String> {
+    if conv_error != 0 {
+        Some(format!(
+            "[CONVERSION ERROR in line {}]",
+            i64::from(conv_error)
+        ))
+    } else if illegal > 0 {
+        Some(format!("[ILLEGAL BYTE in line {}]", i64::from(illegal)))
+    } else {
+        None
+    }
+}
 
-#[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn report(
+pub(super) fn report(
     out: &Output,
     source: &Input,
-    short: *mut u8,
+    short: Option<&CStr>,
     line_count: i32,
     no_eol: i32,
-    kind: i32,
-    translate: unsafe extern "C" fn(i32) -> *const u8,
+    kind: FileInputKind,
 ) {
-    unsafe {
-        let messages = &reovim_message_core_host;
-        let windows = &*(*messages.options()).windows();
-        let current = *windows.current_buf();
-        let buffer = messages.io_buffer();
-        let capacity = messages.io_capacity();
-        file_messages::quoted(buffer, capacity, current, short);
-        let mut tagged = false;
-        let mut append = |tag| {
-            reovim_text_strlcat(buffer, translate(tag), capacity);
+    let current = crate::value::window::host::curbuf_live();
+    let mut tagged = false;
+    let mut message = file_messages::quoted(current, short, file_messages::IOSIZE);
+    {
+        let mut append = |msg: FileInputMsg| {
+            file_messages::append_cstr_bytes(&mut message, msg.as_cstr().to_bytes());
             tagged = true;
         };
-        if (1..=3).contains(&kind) {
-            append(kind + 9);
+        if let Some(tag) = kind.special_tag() {
+            append(tag);
         }
-        if load::<i32>(current, crate::value::window::BUFFER_READONLY) != 0 {
-            append(if reovim_shortmess(i32::from(b'r'), messages.options()) {
-                13
+        if current.is_some_and(|b| b.read(reovim_base::typed_refs::buf::READONLY) != 0) {
+            append(if reovim_base::option_values::shortmess(b'r') {
+                FileInputMsg::Ro
             } else {
-                14
+                FileInputMsg::ReadOnly
             });
         }
         if no_eol != 0 {
-            append(15);
+            append(FileInputMsg::NoEol);
         }
         if out.format_error == DOS {
-            append(16);
+            append(FileInputMsg::CrMissing);
         }
         if out.splits != 0 {
-            append(17);
+            append(FileInputMsg::LongLinesSplit);
         }
         if out.not_converted {
-            append(18);
+            append(FileInputMsg::NotConverted);
         } else if out.converted {
-            append(19);
+            append(FileInputMsg::Converted);
         }
-        let error_line = if out.conv_error != 0 {
-            Some((20, out.conv_error))
-        } else if out.illegal > 0 {
-            Some((21, out.illegal))
-        } else {
-            if out.error {
-                append(22);
-            }
-            None
-        };
-        if let Some((tag, line)) = error_line {
-            let len = length(buffer);
-            snprintf(
-                buffer.add(len),
-                capacity - len,
-                translate(tag),
-                i64::from(line),
-            );
+        if let Some(tag) = format_read_error_tag(out.conv_error, out.illegal) {
+            file_messages::append_cstr_bytes(&mut message, tag.as_bytes());
             tagged = true;
+        } else if out.error {
+            append(FileInputMsg::ReadErrors);
         }
-        tagged |= file_messages::format(out.format);
-        file_messages::count(i32::from(tagged), line_count, out.bytes);
+    }
+    tagged |= file_messages::format(&mut message, out.format);
+    file_messages::count(&mut message, tagged, line_count, out.bytes);
 
-        (*messages.allocation()).free(messages.kept().replace(ptr::null_mut()).cast());
-        *messages.scrolled_ignore() = true;
-        let internal = source.stdin() || source.buffer();
-        let mut shown = ptr::null_mut();
-        if !internal {
-            if *messages.column() > 0 {
-                reovim_msg_putchar(i32::from(b'\r'), messages);
-            }
-            shown = reovim_msg_trunc(buffer, false, 0, messages);
+    crate::message::replace_keep_msg(None);
+    reovim_base::editor_globals::set_msg_scrolled_ign(true);
+    let internal = source.stdin() || source.buffer();
+    let mut shown = None;
+    if !internal {
+        if reovim_base::editor_globals::msg_col() > 0 {
+            reovim_msg_putchar(i32::from(b'\r'));
         }
-        if internal
-            || *windows.restart_edit() != 0
-            || (*messages.scrolled() != 0 && !*messages.wait_return())
-        {
-            reovim_set_keep_msg(shown, 0, messages);
-        }
-        *messages.scrolled_ignore() = false;
+        shown = msg_trunc_buf(&mut message, false, 0).map(|s| s.to_bytes().to_vec());
+    }
+    if internal
+        || reovim_base::editor_globals::restart_edit() != 0
+        || (reovim_base::editor_globals::msg_scrolled() != 0
+            && !reovim_base::editor_globals::need_wait_return())
+    {
+        set_keep_msg_bytes(shown.as_deref(), 0);
+    }
+    reovim_base::editor_globals::set_msg_scrolled_ign(false);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_read_error_tag;
+
+    #[test]
+    fn format_read_error_tag_prioritizes_conv_error_over_illegal_byte() {
+        assert_eq!(
+            format_read_error_tag(7, 3).as_deref(),
+            Some("[CONVERSION ERROR in line 7]")
+        );
+        assert_eq!(
+            format_read_error_tag(0, 12).as_deref(),
+            Some("[ILLEGAL BYTE in line 12]")
+        );
+        assert_eq!(format_read_error_tag(0, 0), None);
     }
 }

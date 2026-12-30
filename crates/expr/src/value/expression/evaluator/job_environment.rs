@@ -1,122 +1,89 @@
 //! Child environment assembly shares Rust dictionary and process-environment logic.
-#[allow(unused_imports)]
-use self::job_environment_funcs_retired::*;
+use self::job_environment_funcs_retired::{PTY_IGNORED_ENV_VARS, REQUIRED_ENV_VARS, job_server};
 use super::*;
-const IGNORED: *const *const u8 = (&raw const pty_ignored_env_vars).cast();
-const REQUIRED: *const *const u8 = (&raw const required_env_vars).cast();
-const TRUECOLOR: *const i32 = (&raw const p_tgc).cast();
+use crate::value::shared::OwnedDict;
+use core::ffi::CStr;
+
 const MICROSOFT: bool = cfg!(windows);
-unsafe fn replace(
-    v: *const ValueHost,
-    dict: *mut Dict,
-    key: *const u8,
-    len: usize,
-    text: *const u8,
-) {
-    unsafe {
-        let item = crate::value::reovim_tv_dict_find(v, dict, key, len as isize);
-        if !item.is_null() {
-            crate::value::reovim_tv_dict_item_remove(v, dict, item);
-        }
-        crate::value::reovim_tv_dict_add_str_len(v, dict, key, len, text, -1);
+
+/// Gives `key` the value `text`.
+fn replace(dict: &Dict, key: &CStr, text: &CStr) {
+    remove(dict, key);
+    dict.add_text(key.to_bytes(), Some(text));
+}
+
+fn remove(dict: &Dict, key: &CStr) {
+    if let Some(mut old) = dict.remove(key.to_bytes()) {
+        old.clear();
     }
 }
-/// # Safety
-/// Native environment strings and transferred OS allocations obey dictionary ownership.
-pub unsafe extern "C" fn reovim_job_environment(
-    custom: *const DictItem,
+
+/// The environment of a new job: the one of the editor, unless `clear`, with the variables of `custom`.
+pub fn reovim_job_environment(
+    custom: Option<&Value>,
     clear: bool,
     pty: bool,
     address: bool,
-    term: *const u8,
-) -> *mut Dict {
-    unsafe {
-        let v = (&raw const crate::value::typval_retired::reovim_value_host);
-        let env = crate::value::reovim_tv_dict_alloc(v);
-        if !clear {
-            let mut temporary = Value {
-                kind: UNKNOWN,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
-            environment::reovim_f_environ(ptr::null_mut(), &mut temporary);
-            crate::value::reovim_tv_dict_extend(
-                v,
-                env,
-                temporary.data.dict,
-                c"force".as_ptr().cast(),
-            );
-            crate::value::reovim_tv_dict_free(v, temporary.data.dict);
-            if pty {
-                let mut keys = IGNORED;
-                while !(*keys).is_null() {
-                    let item = crate::value::reovim_tv_dict_find(v, env, *keys, -1);
-                    if !item.is_null() {
-                        crate::value::reovim_tv_dict_item_remove(v, env, item);
-                    }
-                    keys = keys.add(1);
-                }
-                if *TRUECOLOR != 0 {
-                    crate::value::reovim_tv_dict_add_str_len(
-                        v,
-                        env,
-                        c"COLORTERM".as_ptr().cast(),
-                        9,
-                        c"truecolor".as_ptr().cast(),
-                        -1,
-                    );
-                }
-            }
-        }
+    term: Option<&CStr>,
+) -> OwnedDict {
+    let env = OwnedDict::new();
+    if !clear {
+        let mut temporary = crate::value::expression::empty_value();
+        environment::reovim_f_environ(&mut temporary);
+        add_all(&env, &temporary);
+        temporary.clear();
         if pty {
-            replace(v, env, c"TERM".as_ptr().cast(), 4, term);
-        }
-        if address {
-            let name = job_environment_funcs_retired::reovim_job_server();
-            if *name != 0 {
-                replace(v, env, c"NVIM".as_ptr().cast(), 4, name);
+            for key in PTY_IGNORED_ENV_VARS {
+                remove(&env, key);
+            }
+            if reovim_base::option_values::TERMGUICOLORS.get() {
+                env.add_text(b"COLORTERM", Some(c"truecolor"));
             }
         }
-        if !custom.is_null() {
-            if MICROSOFT {
-                crate::value::each_dict(&*v, (*custom).value.data.dict, |_, item| {
-                    let key = crate::value::expression::evaluator::environment::environment_funcs_retired::reovim_environment_uppercase(crate::value::dict_key(item));
-                    let len = crate::garray::string_len(key);
-                    let old = crate::value::reovim_tv_dict_find(v, env, key, len as isize);
-                    if !old.is_null() {
-                        crate::value::reovim_tv_dict_item_remove(v, env, old);
-                    }
-                    let text = funcs_retired::native::tv_get_string(ptr::addr_of!((*item).value));
-                    crate::value::reovim_tv_dict_add_str_len(v, env, key, len, text, -1);
-                    crate::allocation::xfree(key.cast());
-                    true
-                });
-            } else {
-                crate::value::reovim_tv_dict_extend(
-                    v,
-                    env,
-                    (*custom).value.data.dict,
-                    c"force".as_ptr().cast(),
-                );
-            }
-        }
-        if pty {
-            let mut keys = REQUIRED;
-            while !(*keys).is_null() {
-                let key = *keys;
-                let len = crate::garray::string_len(key);
-                if crate::value::reovim_tv_dict_find(v, env, key, len as isize).is_null() {
-                    let text = funcs_retired::native::os_getenv(key);
-                    if !text.is_null() {
-                        crate::value::reovim_tv_dict_add_allocated_str(v, env, key, len, text);
-                    }
-                }
-                keys = keys.add(1);
-            }
-        }
-        env
     }
+    if let Some(term) = term.filter(|_| pty) {
+        replace(&env, c"TERM", term);
+    }
+    if address {
+        let name = job_server();
+        if !name.is_empty() {
+            replace(&env, c"NVIM", &name);
+        }
+    }
+    if let Some((custom, custom_dict)) = custom.and_then(|custom| Some((custom, custom.as_dict()?)))
+    {
+        if MICROSOFT {
+            for (item, _) in custom_dict.read().items() {
+                let key = item.name().to_bytes();
+                let key = crate::value::expression::text::strcase_bytes(key, true);
+                let text = safe_tv::get_string(&item.value);
+                let key = std::ffi::CString::new(key).unwrap_or_default();
+                replace(&env, &key, &text);
+            }
+        } else {
+            add_all(&env, custom);
+        }
+    }
+    if pty {
+        for key in REQUIRED_ENV_VARS {
+            if !env.contains_key(key.to_bytes())
+                && let Some(text) = crate::environment::access::getenv_bytes(key)
+            {
+                env.add_bytes(key.to_bytes(), &text);
+            }
+        }
+    }
+    env
 }
 
 #[path = "job_environment_funcs_retired.rs"]
 pub mod job_environment_funcs_retired;
+
+/// Copies the items of `from` into `env`.
+fn add_all(env: &OwnedDict, from: &Value) {
+    crate::value::dict_walk::extend_dict(
+        &env.as_value(),
+        from,
+        crate::value::dict_walk::ExtendAction::Force,
+    );
+}

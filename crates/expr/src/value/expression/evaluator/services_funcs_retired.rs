@@ -5,28 +5,16 @@ use super::*;
 
 use crate::value::expression::evaluator::funcs_retired::native::*;
 
-/// `do_dialog(kind, NULL, message, buttons, default_button, NULL, false)`.
-pub unsafe extern "C" fn reovim_service_dialog(
-    kind: i32,
-    message: *const u8,
-    buttons: *const u8,
+/// Asks `message` with `buttons` and returns the number of the chosen one.
+pub(super) fn service_dialog(
+    message: Option<&core::ffi::CStr>,
+    buttons: Option<&core::ffi::CStr>,
     default_button: i32,
 ) -> i32 {
-    unsafe {
-        do_dialog(
-            kind,
-            ptr::null(),
-            message,
-            buttons,
-            default_button,
-            ptr::null(),
-            0,
-        )
-    }
+    crate::message::do_dialog_bytes(
+        message.unwrap_or_default().to_bytes(),
+        buttons.unwrap_or_default().to_bytes(),
+        default_button,
+        false,
+    )
 }
-
-funcs_retired::builtin_wrappers!(@nohost;
-    f_confirm => super::reovim_f_confirm,
-    f_libcall => super::reovim_f_libcall,
-    f_libcallnr => super::reovim_f_libcallnr,
-);

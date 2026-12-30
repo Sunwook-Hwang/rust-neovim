@@ -1,27 +1,24 @@
 //! Whole win-line controller and its internal rendering stages.
 use super::{
-    ABOVE_NUMBER_HIGHLIGHT, ATTENTION_HIGHLIGHT, BELOW_NUMBER_HIGHLIGHT, BREAKINDENT_SHOWBREAK,
-    CURSORLINE_FLAGS, CURSORLINE_NUMBER_FLAG, LineVars, NUMBER_HIGHLIGHT, REDRAW_STATUSCOLUMN,
-    WIN_RIGHTLEFT, column_offset, cursor_host, decoration_state, grid_host, highlight_host,
-    retired, screen_host, windows_host,
+    ABOVE_NUMBER_HIGHLIGHT, ATTENTION_HIGHLIGHT, BELOW_NUMBER_HIGHLIGHT, CURSORLINE_FLAGS,
+    CURSORLINE_NUMBER_FLAG, LineVars, NUMBER_HIGHLIGHT, column_offset, retired, screen_host,
 };
 use crate::startup::globals_retired as globals;
 use crate::value::mbyte::Position;
 use core::{ffi::c_void, ptr};
+use reovim_base::diff_store::DiffLine;
+use reovim_state::typed_refs::{
+    BufferTypeKind, LiveBuffer, LiveWindow, WindowRef, win as win_fields,
+};
+use text::LineText;
 
 // Verified offsets and constants from the retired `drawline.c` winline host table.
-const WINDOW_OLD_FIRST: usize = 172;
-const WINDOW_OLD_LAST: usize = 176;
-const WINDOW_NAMESPACE_ATTRS: usize = 40;
 const VISUAL_ATTR: i32 = 24;
 const SEARCH_ATTR: i32 = 7;
-pub(super) const LIST_OFFSETS: [usize; 9] = [216, 256, 264, 248, 244, 212, 232, 200, 208];
-const WINDOW_GRID: usize = 10304;
 const LEFTCOL_FLAG: i32 = 1;
 const SCROLL_FLAG: i32 = 2;
 const REPLACE_MODE: i32 = 1;
 const WRAP_FLAG: i32 = 2;
-const SIZE_MAX_HEAD: usize = 36;
 pub(super) const SPELL_COUNT: i32 = 76;
 const FORWARD: i32 = 1;
 const SPELL_ALL: i32 = 0;
@@ -30,83 +27,156 @@ const QUICKFIX_ATTR: i32 = 58;
 pub(super) const LINE_DECO_MASK: i32 = 131256;
 pub(super) const DIFF_FLAGS: [i32; 4] = [30, 34, 33, 31];
 pub(super) const NONTEXT_ATTRIBUTE: i32 = 1;
-pub(super) const WINDOW_SYNTAX: usize = 16;
-pub(super) const SYNTAX_OPTIONS: usize = 1120;
-pub(super) const SYNTAX_ERROR: usize = 592;
-pub(super) const SYNTAX_SLOW: usize = 593;
 pub(super) const NO_PLAIN_SPELL: u32 = 2;
-pub(super) const WINDOW_LINEBREAK: usize = 944;
 pub(super) const WHITESPACE_ATTRIBUTE: i32 = 59;
-pub(super) const TAB_OFFSETS: [usize; 5] = [220, 224, 228, 236, 240];
 pub(super) const UHEX_FLAG: u32 = 4;
-pub(super) const MAC_FORMAT: i32 = 2;
-pub(super) const WINDOW_CONCEAL_LEVEL: usize = 1128;
-const LIST_CONCEAL: usize = 272;
 const SYNTAX_CONCEAL_FLAG: i32 = 131072;
-pub(super) const WINDOW_WRAP_FLAGS: usize = 1200;
-pub(super) const LIST_EXT: usize = 204;
 pub(super) const INSECURE_WRAP: u32 = 262144;
 pub(super) const CURSORCOLUMN_ATTRIBUTE: i32 = 55;
 pub(super) const CURSOR_VALID: i32 = 7;
-pub(super) const LIST_FOLD: usize = 320;
-pub(super) const CURRENT_LINE_OFFSETS: [usize; 3] = [592, 584, 588];
 pub(super) const CURRENT_LINE_VALID: i32 = 24;
 pub(super) const COMBINE_MODE: i32 = 2;
 pub(super) const INCREASING_VCOL: i32 = 4;
-pub(super) const WINDOW_COLOR_COLUMNS: usize = 4088;
-pub(super) const BUFFER_MARKTREE: usize = 12504;
 pub(super) const INLINE_META: usize = 0;
 pub(super) const CONCEAL_ATTRIBUTE: i32 = 36;
 pub(super) const FOLDED_ATTRIBUTE: i32 = 28;
 
+use crate::cursor::plines::vcol as columns;
+use crate::cursor::plines::vvcol as virtual_columns;
+use crate::cursor::shape::reovim_cursor_is_block_during_visual as cursor_block;
+
 #[inline]
-pub(super) unsafe fn memline_host() -> *const crate::storage::memline::Host {
-    (&raw const crate::storage::memline::native::REOVIM_MEMLINE_HOST).cast()
-}
-#[inline]
-pub(super) unsafe fn syntax_host() -> *const crate::syntax::SyntaxHost {
-    (&raw const crate::syntax::reovim_syntax_host).cast()
-}
-#[inline]
-pub(super) unsafe fn complete_host() -> *const crate::input::complete::CompleteHost {
-    (&raw const crate::input::complete::retired::reovim_complete_host).cast()
-}
-#[inline]
-pub(super) unsafe fn screen_search() -> *mut crate::matches::Search {
-    (&raw mut globals::screen_search_hl).cast()
-}
-#[inline]
-pub(super) unsafe fn spell_attributes() -> *const i32 {
-    (&raw const globals::highlight_attr).cast()
+fn order_positions(a: Position, b: Position) -> (Position, Position) {
+    if (a.line, a.col, a.extra) <= (b.line, b.col, b.extra) {
+        (a, b)
+    } else {
+        (b, a)
+    }
 }
 
 #[inline]
-unsafe fn columns(a0: *mut c_void, a1: *mut Position, a2: *mut i32, a3: *mut i32, a4: *mut i32) {
-    unsafe {
-        let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        crate::cursor::plines::reovim_getvcol(a0, a1, a2, a3, a4, crate::cursor::hosts::plines())
+fn trailing_whitespace_col(line: &[u8], base_offset: i32) -> i32 {
+    let mut end = line.len();
+    while end > 0 && white(line[end - 1]) {
+        end -= 1;
+    }
+    end as i32 + base_offset
+}
+
+#[inline]
+fn leading_whitespace_col(line: &[u8], base_offset: i32) -> i32 {
+    let leading = line.iter().take_while(|&&b| white(b)).count();
+    if leading == line.len() {
+        0
+    } else {
+        leading as i32 + base_offset + 1
     }
 }
+
 #[inline]
-unsafe fn virtual_columns(
-    a0: *mut c_void,
-    a1: *mut Position,
-    a2: *mut i32,
-    a3: *mut i32,
-    a4: *mut i32,
-) {
-    unsafe {
-        let _v = (&raw const crate::cursor::viewport::retired::reovim_viewport_host);
-        crate::cursor::plines::reovim_getvvcol(a0, a1, a2, a3, a4, crate::cursor::hosts::plines())
+fn apply_visual_inversion(
+    mut from_column: i32,
+    to_column: i32,
+    no_invert: bool,
+    win_vcol: i32,
+    mut previous: i32,
+) -> (i32, i32) {
+    if from_column >= 0 {
+        if no_invert {
+            if from_column == win_vcol {
+                previous = from_column;
+                from_column = -1;
+            } else if from_column < win_vcol {
+                previous = win_vcol;
+            }
+        }
+        if from_column >= to_column {
+            from_column = -1;
+        }
+    }
+    (from_column, previous)
+}
+
+#[inline]
+fn resolve_virtual_line_index(
+    filler_todo: i32,
+    filler_lines: i32,
+    virtual_line_count: i32,
+    virtual_lines_len: usize,
+) -> Option<i32> {
+    if filler_todo <= 0 {
+        return None;
+    }
+    let index = filler_todo - (filler_lines - virtual_line_count);
+    if index > 0 {
+        Some(virtual_lines_len as i32 - index)
+    } else {
+        None
     }
 }
+
+#[derive(Clone, Copy, Debug)]
+struct ColumnRowsCheck {
+    row: i32,
+    start_row: i32,
+    column_rows: i32,
+    draw_status: bool,
+    above_hl: i32,
+    below_hl: i32,
+    num_hl: i32,
+    filler_todo: i32,
+}
+
 #[inline]
-unsafe fn cursor_block(a0: bool) -> bool {
-    unsafe {
-        crate::cursor::shape::reovim_cursor_is_block_during_visual(
-            a0,
-            crate::cursor::hosts::cursor_shape(),
-        )
+fn should_continue_column_rows(check: ColumnRowsCheck) -> bool {
+    ((check.row + 1 - check.start_row < check.column_rows)
+        && (check.draw_status || check.above_hl != check.num_hl || check.below_hl != check.num_hl))
+        || check.filler_todo > 0
+}
+
+#[inline]
+fn select_diff_highlight(change_count: i32, change_start: i32, change_added: bool) -> i32 {
+    if change_count > 0 {
+        if change_start == 0 {
+            DIFF_FLAGS[usize::from(!change_added) + 1]
+        } else {
+            DIFF_FLAGS[3]
+        }
+    } else {
+        DIFF_FLAGS[3]
+    }
+}
+
+fn finish_extra_character(line: &mut LineVars, out: &mut ExtraCharacter, at_eol: bool) {
+    if line.extra_count > 0 {
+        return;
+    }
+    if out.next_count <= 0 {
+        if out.search_attribute == 0 {
+            out.search_attribute = out.saved_search;
+            out.saved_search = 0;
+        }
+        if out.area_attribute == 0 && !at_eol {
+            out.area_attribute = out.saved_area;
+            out.saved_area = 0;
+        }
+        if out.decoration_attribute == 0 {
+            out.decoration_attribute = out.saved_decoration;
+            out.saved_decoration = 0;
+        }
+        if line.extra_for_extmark {
+            line.reset_extra_attribute = true;
+            out.next_attribute = -1;
+        }
+        line.extra_for_extmark = false;
+    } else {
+        debug_assert!(line.extra_cell != 0 || line.final_cell != 0);
+        line.extra_cell = 0;
+        line.final_cell = 0;
+        line.extra_count = out.next_count;
+        out.next_count = 0;
+        line.reset_extra_attribute = true;
+        debug_assert!(out.next_attribute >= 0);
     }
 }
 
@@ -117,169 +187,124 @@ pub struct Visual {
     pub area: bool,
     pub attr: i32,
 }
-pub(super) unsafe fn field<T>(w: *mut c_void, off: usize) -> *mut T {
-    unsafe { w.cast::<u8>().add(off).cast() }
+pub(super) use crate::screen::field;
+pub(super) fn attribute(w: LiveWindow<'_>, index: i32) -> i32 {
+    w.group_attribute(index)
 }
-pub(super) unsafe fn attribute(w: *mut c_void, index: i32) -> i32 {
-    unsafe {
-        let local = *field::<*mut i32>(w, WINDOW_NAMESPACE_ATTRS);
-        let attrs = if !local.is_null() && *(&raw const globals::ns_hl_fast).cast::<i32>() < 0 {
-            local
-        } else {
-            *(&raw const globals::hl_attr_active).cast::<*mut i32>()
-        };
-        *attrs.offset(index as isize)
-    }
-}
-/// # Safety
-/// Window, line variables and output follow Native win_line visual preparation contracts.
-pub(super) unsafe fn reovim_winline_visual(
-    w: *mut c_void,
-    line: *mut LineVars,
+
+pub(super) fn reovim_winline_visual(
+    win: LiveWindow<'_>,
+    line: &mut LineVars,
     in_current: bool,
     foldtext: bool,
-    out: *mut Visual,
+    out: &mut Visual,
 ) {
-    unsafe {
-        let windows = &*windows_host();
-        let _cursor = &*cursor_host();
-        let n = (*line).line;
-        let current = *windows.current_win();
-        let current_cursor = field::<Position>(current, windows.win_cursor());
-        if *((&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>())
-            && *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER)
-                == *field::<*mut c_void>(current, crate::value::window::WIN_BUFFER)
-        {
-            let visual = (&raw mut crate::startup::globals_retired::VIsual).cast::<Position>();
-            let (top, bottom) = if (
-                (*current_cursor).line,
-                (*current_cursor).col,
-                (*current_cursor).extra,
-            ) <= ((*visual).line, (*visual).col, (*visual).extra)
-            {
-                (current_cursor, visual)
-            } else {
-                (visual, current_cursor)
-            };
-            (*out).in_visual = n >= (*top).line && n <= (*bottom).line;
-            let mode = *(*screen_host()).visual_mode();
-            if mode == 22 {
-                if (*out).in_visual {
-                    (*line).from_column = *field::<i32>(w, WINDOW_OLD_FIRST);
-                    (*line).to_column = *field::<i32>(w, WINDOW_OLD_LAST);
-                }
-            } else {
-                if n > (*top).line && n <= (*bottom).line {
-                    (*line).from_column = 0;
-                } else if n == (*top).line {
-                    if mode == b'V' as i32 {
-                        (*line).from_column = 0;
-                    } else {
-                        virtual_columns(
-                            w,
-                            top,
-                            &mut (*line).from_column,
-                            ptr::null_mut(),
-                            ptr::null_mut(),
-                        );
-                        if crate::storage::memline::reovim_ml_position_char(top, memline_host())
-                            == 0
-                        {
-                            (*line).to_column = (*line).from_column + 1;
-                        }
-                    }
-                }
-                if *(*screen_host()).visual_mode() != b'V' as i32 && n == (*bottom).line {
-                    if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>()
-                        == b'e'
-                        && (*bottom).col == 0
-                        && (*bottom).extra == 0
-                    {
-                        (*line).from_column = -10;
-                        (*line).to_column = i32::MAX;
-                    } else if (*bottom).col == i32::MAX {
-                        (*line).to_column = i32::MAX;
-                    } else {
-                        let mut p = *bottom;
-                        if **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>()
-                            == b'e'
-                        {
-                            virtual_columns(
-                                w,
-                                &mut p,
-                                &mut (*line).to_column,
-                                ptr::null_mut(),
-                                ptr::null_mut(),
-                            );
-                        } else {
-                            virtual_columns(
-                                w,
-                                &mut p,
-                                ptr::null_mut(),
-                                ptr::null_mut(),
-                                &mut (*line).to_column,
-                            );
-                            (*line).to_column += 1;
-                        }
+    let w = win;
+    let live_win = win;
+    let n = line.line;
+    let current_win = crate::value::window::host::curwin_live().expect("there is a current window");
+    let current_cursor = current_win.read(win_fields::CURSOR);
+    let visual_active = reovim_base::editor_globals::visual_active();
+    if visual_active && live_win.read(win_fields::BUFFER) == current_win.read(win_fields::BUFFER) {
+        let visual = reovim_base::editor_globals::VISUAL.get();
+        let (mut top_pos, mut bottom_pos) = order_positions(current_cursor, visual);
+        out.in_visual = n >= top_pos.line && n <= bottom_pos.line;
+        let mode = reovim_base::editor_globals::visual_mode();
+        let sel_exclusive = reovim_base::option_values::SELECTION.first_byte() == b'e';
+        if mode == 22 {
+            if out.in_visual {
+                line.from_column = w.read(win_fields::OLD_CURSOR_FCOL);
+                line.to_column = w.read(win_fields::OLD_CURSOR_LCOL);
+            }
+        } else {
+            if n > top_pos.line && n <= bottom_pos.line {
+                line.from_column = 0;
+            } else if n == top_pos.line {
+                if mode == b'V' as i32 {
+                    line.from_column = 0;
+                } else {
+                    virtual_columns(
+                        live_win,
+                        &mut top_pos,
+                        Some(&mut line.from_column),
+                        None,
+                        None,
+                    );
+                    if crate::storage::memline::reovim_ml_position_char(&top_pos) == 0 {
+                        line.to_column = line.from_column + 1;
                     }
                 }
             }
-            if !*(&raw const globals::highlight_match).cast::<bool>()
-                && in_current
-                && cursor_block(
-                    **(&raw const crate::startup::globals_retired::p_sel).cast::<*mut u8>() == b'e',
-                )
-            {
-                (*out).no_invert = true;
+            if mode != b'V' as i32 && n == bottom_pos.line {
+                if sel_exclusive && bottom_pos.col == 0 && bottom_pos.extra == 0 {
+                    line.from_column = -10;
+                    line.to_column = i32::MAX;
+                } else if bottom_pos.col == i32::MAX {
+                    line.to_column = i32::MAX;
+                } else if sel_exclusive {
+                    virtual_columns(
+                        live_win,
+                        &mut bottom_pos,
+                        Some(&mut line.to_column),
+                        None,
+                        None,
+                    );
+                } else {
+                    virtual_columns(
+                        live_win,
+                        &mut bottom_pos,
+                        None,
+                        None,
+                        Some(&mut line.to_column),
+                    );
+                    line.to_column += 1;
+                }
             }
-            if (*line).from_column >= 0 {
-                (*out).area = true;
-                (*out).attr = attribute(w, VISUAL_ATTR);
-            }
-        } else if *(&raw const globals::highlight_match).cast::<bool>()
-            && w == *windows.current_win()
-            && !foldtext
-            && n >= (*field::<Position>(*windows.current_win(), windows.win_cursor())).line
-            && n <= (*field::<Position>(*windows.current_win(), windows.win_cursor())).line
-                + *(&raw const globals::search_match_lines).cast::<i32>()
+        }
+        if reovim_base::editor_globals::highlight_match() == 0
+            && in_current
+            && cursor_block(sel_exclusive)
         {
-            let current = *windows.current_win();
-            let p = field::<Position>(current, windows.win_cursor());
-            if n == (*p).line {
+            out.no_invert = true;
+        }
+        if line.from_column >= 0 {
+            out.area = true;
+            out.attr = attribute(win, VISUAL_ATTR);
+        }
+    } else if reovim_base::editor_globals::highlight_match() != 0 && win == current_win && !foldtext
+    {
+        let match_lines = reovim_base::live_state::search_match_lines();
+        if n >= current_cursor.line && n <= current_cursor.line + match_lines {
+            if n == current_cursor.line {
+                let mut cursor = current_cursor;
                 columns(
-                    current,
-                    p,
-                    &mut (*line).from_column,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
+                    current_win,
+                    &mut cursor,
+                    Some(&mut line.from_column),
+                    None,
+                    None,
                 );
             } else {
-                (*line).from_column = 0;
+                line.from_column = 0;
             }
             // getvcol may update Native state. Re-read the current cursor at the original boundary.
-            if n == (*field::<Position>(*windows.current_win(), windows.win_cursor())).line
-                + *(&raw const globals::search_match_lines).cast::<i32>()
-            {
+            let updated_win =
+                crate::value::window::host::curwin_live().expect("there is a current window");
+            let updated_line = updated_win.read(win_fields::CURSOR).line;
+            let match_endcol = reovim_base::live_state::search_match_endcol();
+            if n == updated_line + match_lines {
                 let mut p = Position {
                     line: n,
-                    col: *(&raw const globals::search_match_endcol).cast::<i32>(),
+                    col: match_endcol,
                     extra: 0,
                 };
-                columns(
-                    *windows.current_win(),
-                    &mut p,
-                    &mut (*line).to_column,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                );
+                columns(updated_win, &mut p, Some(&mut line.to_column), None, None);
             }
-            if (*line).from_column == (*line).to_column
-                && *(&raw const globals::search_match_endcol).cast::<i32>() != 0
-            {
-                (*line).to_column = (*line).from_column + 1;
+            if line.from_column == line.to_column && match_endcol != 0 {
+                line.to_column = line.from_column + 1;
             }
-            (*out).area = true;
-            (*out).attr = attribute(w, SEARCH_ATTR);
+            out.area = true;
+            out.attr = attribute(win, SEARCH_ATTR);
         }
     }
 }
@@ -293,56 +318,55 @@ pub struct Whitespace {
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-/// # Safety
-/// Text pointers and list option storage follow Native win_line listchars contracts.
-pub(super) unsafe fn reovim_winline_whitespace(
-    w: *mut c_void,
+pub(super) fn reovim_winline_whitespace(
+    live_win: LiveWindow<'_>,
+    buffer: LiveBuffer<'_>,
     n: i32,
-    text: *const u8,
-    position: *const u8,
     foldtext: bool,
     draw: bool,
-    out: *mut Whitespace,
+    out: &mut Whitespace,
 ) {
-    unsafe {
-        if *field::<i32>(w, crate::value::window::WIN_LIST) != 0 && !foldtext && draw {
-            let o = &LIST_OFFSETS;
-            if *field::<u32>(w, o[0]) != 0
-                || !(*field::<*mut u32>(w, o[1])).is_null()
-                || !(*field::<*mut u32>(w, o[2])).is_null()
-                || *field::<u32>(w, o[3]) != 0
-                || *field::<u32>(w, o[4]) != 0
-                || *field::<u32>(w, o[5]) != 0
-            {
-                (*out).extra = true;
-            }
-            if *field::<u32>(w, o[3]) != 0 {
-                (*out).trailing = crate::storage::memline::reovim_ml_get_length(
-                    *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
-                    n,
-                    memline_host(),
-                );
-                while (*out).trailing > 0 && white(*position.offset(((*out).trailing - 1) as isize))
-                {
-                    (*out).trailing -= 1;
-                }
-                (*out).trailing += position.offset_from(text) as i32;
-            }
-            if *field::<u32>(w, o[4]) != 0
-                || !(*field::<*mut u32>(w, o[2])).is_null()
-                || *field::<u32>(w, o[6]) != 0
-            {
-                (*out).leading = 0;
-                while white(*position.offset((*out).leading as isize)) {
-                    (*out).leading += 1;
-                }
-                if *position.offset((*out).leading as isize) == 0 {
-                    (*out).leading = 0;
-                } else {
-                    (*out).leading += position.offset_from(text) as i32 + 1;
-                }
-            }
+    if live_win.read(win_fields::LIST) != 0 && !foldtext && draw {
+        // One by one: this runs for every line, and mostly the first ones decide.
+        let has_glyph = |field| live_win.read(field) != 0;
+        if has_glyph(win_fields::LIST_SPACE)
+            || live_win.read(win_fields::LIST_MULTISPACE).is_some()
+            || live_win.read(win_fields::LIST_LEADMULTISPACE).is_some()
+            || has_glyph(win_fields::LIST_TRAIL)
+            || has_glyph(win_fields::LIST_LEAD)
+            || has_glyph(win_fields::LIST_NBSP)
+        {
+            out.extra = true;
         }
+        if has_glyph(win_fields::LIST_TRAIL) {
+            out.trailing = crate::storage::memline::with_stored_line(buffer, n, |line| {
+                trailing_whitespace_col(line, 0)
+            });
+        }
+        if has_glyph(win_fields::LIST_LEAD)
+            || live_win.read(win_fields::LIST_LEADMULTISPACE).is_some()
+            || has_glyph(win_fields::LIST_LEADTAB1)
+        {
+            out.leading = crate::storage::memline::with_buf_line(buffer, n, |line| {
+                leading_whitespace_col(line, 0)
+            });
+        }
+    }
+}
+/// The bytes of the line whose spaces are drawn as they are: all, or without the ones that
+/// 'listchars' shows otherwise (see `check::list_blank`).
+pub(super) fn plain_blanks(
+    win: reovim_state::typed_refs::LiveWindow<'_>,
+    whitespace: &Whitespace,
+) -> core::ops::Range<usize> {
+    if win.read(win_fields::LIST) != 0
+        && (win.read(win_fields::LIST_SPACE) != 0
+            || win.read(win_fields::LIST_MULTISPACE).is_some())
+    {
+        0..0
+    } else {
+        let index = |column: i32| usize::try_from(column).unwrap_or(0);
+        index(whitespace.leading - 1)..index(whitespace.trailing)
     }
 }
 #[repr(C)]
@@ -351,71 +375,77 @@ pub struct SpellPreparation {
     pub next_column: i32,
     pub next_index: i32,
 }
-/// # Safety
-/// Spell vars, nextline[300] and Native window follow win_line spelling preparation contracts.
-pub(super) unsafe fn reovim_winline_spell(
-    w: *mut c_void,
+
+fn prepare_spell_nextline(
+    line_bytes: &[u8],
+    sp: &mut crate::screen::SpellVars,
     n: i32,
-    sp: *mut crate::screen::SpellVars,
-    nextline: *mut u8,
-    out: *mut SpellPreparation,
+    nextline: &mut [u8],
+    out: &mut SpellPreparation,
 ) {
-    unsafe {
-        if n == (*sp).checked_line {
-            (*out).checked = (*sp).checked_column;
-        }
-        if (*sp).capital_line == 0 && crate::spell::incoming::reovim_spell_need_cap_direct(w, n, 0)
-        {
-            (*sp).capital_column = 0;
-        } else if n != (*sp).capital_line {
-            (*sp).capital_column = -1;
-        }
-        (*sp).checked_line = 0;
-        *nextline.add(150) = 0;
-        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-        if n < *field::<i32>(buffer, crate::value::window::BUF_LINES) {
-            let line =
-                crate::storage::memline::reovim_ml_get_impl(buffer, n + 1, false, memline_host());
-            crate::spell::incoming::reovim_spell_cat_line_direct(nextline.add(150), line, 150);
-        }
-        let line = crate::storage::memline::reovim_ml_get_impl(
-            *field(w, crate::value::window::WIN_BUFFER),
-            n,
-            false,
-            memline_host(),
-        );
-        let mut p = line;
-        while white(*p) {
-            p = p.add(1);
-        }
-        if *p == 0 {
-            (*sp).capital_column = 0;
-            (*sp).capital_line = n + 1;
-        } else if (*sp).capital_column == 0 {
-            (*sp).capital_column = p.offset_from(line) as i32;
-        }
-        if *nextline.add(150) == 0 {
-            (*out).next_column = i32::MAX;
-            (*out).next_index = 0;
-        } else {
-            let len = crate::storage::memline::reovim_ml_get_length(
-                *field(w, crate::value::window::WIN_BUFFER),
-                n,
-                memline_host(),
-            );
-            if len < 150 {
-                (*out).next_column = 0;
-                ptr::copy(line, nextline, len as usize);
-                let rest = crate::garray::string_len(nextline.add(150)) + 1;
-                ptr::copy(nextline.add(150), nextline.add(len as usize), rest);
-                (*out).next_index = len + 1;
-            } else {
-                (*out).next_column = len - 150;
-                ptr::copy(line.add((len - 150) as usize), nextline, 150);
-                (*out).next_index = 151;
-            }
-        }
+    let leading = line_bytes.iter().take_while(|&&b| white(b)).count();
+    if leading == line_bytes.len() {
+        sp.capital_column = 0;
+        sp.capital_line = n + 1;
+    } else if sp.capital_column == 0 {
+        sp.capital_column = leading as i32;
     }
+    if nextline[150] == 0 {
+        out.next_column = i32::MAX;
+        out.next_index = 0;
+        return;
+    }
+    let len = line_bytes.len();
+    if len < 150 {
+        out.next_column = 0;
+        nextline[..len].copy_from_slice(line_bytes);
+        let rest = nextline[150..]
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(0, |pos| pos + 1);
+        if rest > 0 && len + rest <= nextline.len() {
+            nextline.copy_within(150..150 + rest, len);
+        }
+        out.next_index = len as i32 + 1;
+    } else {
+        out.next_column = len as i32 - 150;
+        nextline[..150].copy_from_slice(&line_bytes[len - 150..]);
+        out.next_index = 151;
+    }
+}
+
+pub(super) fn reovim_winline_spell(
+    win: LiveWindow<'_>,
+    n: i32,
+    sp: &mut crate::screen::SpellVars,
+    nextline: &mut [u8],
+    out: &mut SpellPreparation,
+) {
+    assert!(
+        nextline.len() >= 300,
+        "spell nextline scratch must be >= 300 bytes"
+    );
+    if n == sp.checked_line {
+        out.checked = sp.checked_column;
+    }
+    if sp.capital_line == 0 && crate::spell::navigation::needs_cap(win, n, 0) {
+        sp.capital_column = 0;
+    } else if n != sp.capital_line {
+        sp.capital_column = -1;
+    }
+    sp.checked_line = 0;
+    nextline[150] = 0;
+    let Some(buf) = win.buffer() else {
+        return;
+    };
+    if n < buf.line_count() {
+        crate::storage::memline::with_buf_line(buf, n + 1, |line| {
+            crate::spell::characters::cat_line_bytes(&mut nextline[150..300], line);
+        });
+    }
+    crate::storage::memline::with_buf_line(buf, n, |line| {
+        prepare_spell_nextline(line, sp, n, nextline, out);
+    });
 }
 #[repr(C)]
 pub struct RowState {
@@ -427,9 +457,9 @@ pub struct RowState {
 /// # Safety
 /// Row, status column, virtual lines and borrowed line buffers obey Native wrap-row contracts.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_winline_finish_row(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_finish_row(
+    win: LiveWindow<'_>,
+    line: &mut LineVars,
     end_row: i32,
     start_row: i32,
     left_width: i32,
@@ -439,130 +469,195 @@ pub(super) unsafe fn reovim_winline_finish_row(
     draw_text: bool,
     win_offset: i32,
     bg: i32,
-    virt: crate::decoration::NativeVec<crate::decoration::VirtLine>,
-    status: *mut crate::statusline::StatusColumn,
-    state: *mut RowState,
+    virt: &[crate::decoration::ShownLine],
+    status: &mut crate::statusline::StatusColumn,
+    state: &mut RowState,
 ) -> bool {
-    unsafe {
-        let screen = &*screen_host();
-        let view = field::<crate::grid::controller::View>(w, WINDOW_GRID);
-        let wrap = is_wrapped
-            && (*line).filler_todo <= 0
-            && eol
-            && (*line).row != end_row - 1
-            && view_width == (*(*view).target).cols
-            && *field::<i32>(w, WIN_RIGHTLEFT) == 0;
-        let mut draw = (*line).column - (*line).bogus_columns;
-        for i in draw..view_width {
-            *retired::linebuf_vcol().offset(((*line).offset + i - draw) as isize) =
-                (*line).virtual_column - 1;
-        }
-        if (*line).bogus_columns != 0
-            && ((*line).low_priority_attribute != 0 || (*line).line_attribute != 0)
-        {
-            let attr = combine((*line).low_priority_attribute, (*line).line_attribute);
-            while draw < view_width {
-                *retired::linebuf_char().offset((*line).offset as isize) =
-                    u32::from_ne_bytes([b' ', 0, 0, 0]);
-                *retired::linebuf_attr().offset((*line).offset as isize) = attr;
-                (*line).offset += 1;
-                draw += 1;
+    let w = win;
+    let live_win = win;
+    let view = live_win.read(win_fields::GRIDVIEW);
+    let wrap = is_wrapped
+        && line.filler_todo <= 0
+        && eol
+        && line.row != end_row - 1
+        && view_width == view.adjust(0, 0).0.cols()
+        && live_win.read(win_fields::RIGHTLEFT) == 0;
+    let mut draw = line.column - line.bogus_columns;
+    let has_bogus_attr =
+        line.bogus_columns != 0 && (line.low_priority_attribute != 0 || line.line_attribute != 0);
+    let bogus_attr = if has_bogus_attr {
+        combine(line.low_priority_attribute, line.line_attribute)
+    } else {
+        0
+    };
+    if draw < view_width {
+        crate::grid::controller::with_linebuf_mut(|chars, attrs, vcols| {
+            let start_off = line.offset as usize;
+            let len = (view_width - draw) as usize;
+            vcols[start_off..start_off + len].fill(line.virtual_column - 1);
+            if has_bogus_attr {
+                chars[start_off..start_off + len].fill(super::ascii_cell(b' '));
+                attrs[start_off..start_off + len].fill(bogus_attr);
+                line.offset += len as i32;
+                draw = view_width;
             }
-        }
-        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-        if (*state).virtual_index >= 0 {
-            let text = (*virt.items.offset((*state).virtual_index as isize)).line;
-            super::reovim_draw_virt_text_item(
-                buffer,
-                if (*state).virtual_flags & LEFTCOL_FLAG != 0 {
-                    0
-                } else {
-                    win_offset
-                },
-                text,
-                REPLACE_MODE,
-                view_width,
-                0,
-                if (*state).virtual_flags & SCROLL_FLAG != 0 {
-                    *field::<i32>(w, crate::value::window::WIN_LEFTCOL)
-                } else {
-                    0
-                },
-            );
-        } else if (*line).filler_todo <= 0 {
-            super::reovim_draw_virt_text(w, buffer, win_offset, &mut draw, (*line).row);
-        }
-        super::reovim_wlv_put_linebuf(w, line, draw, true, bg, if wrap { WRAP_FLAG } else { 0 });
-        if wrap {
-            let mut row = (*line).row;
-            let mut col = 0;
-            let grid = crate::grid::controller::grid_adjust(view, &mut row, &mut col);
-            *(*grid)
-                .attrs
-                .add(*(*grid).line_offset.offset((row + 1) as isize)) = -1;
-        }
-        (*line).bogus_columns = 0;
-        (*line).conceal_offset = 0;
-        (*line).row += 1;
-        if !is_wrapped && (*line).filler_todo <= 0 {
-            return true;
-        }
-        if (*line).column <= left_width {
-            crate::screen::reovim_win_draw_end(
-                w,
-                u32::from_ne_bytes([b'@', 0, 0, 0]),
-                true,
-                (*line).row,
-                *field::<i32>(w, crate::value::window::WIN_VIEW_HEIGHT),
-                ATTENTION_HIGHLIGHT,
-            );
-            screen.set_empty_rows(w, (*line).row);
-            (*line).row = end_row;
-        }
-        if (*line).row == end_row {
-            (*line).row += 1;
-            return true;
-        }
-        super::reovim_win_line_start(w, line);
-        (*state).draw_columns = true;
-        (*state).precedes = *field::<u32>(w, LIST_OFFSETS[8]);
-        if (*line).filler_todo <= 0 {
-            (*line).need_showbreak = true;
-        }
-        if (*status).draw && (*line).row > start_row + (*line).filler_lines {
-            let mut p = *(&raw const globals::p_cpo).cast::<*mut u8>();
-            while *p != 0 {
-                if *p == b'n' {
-                    (*status).draw = false;
-                    break;
-                }
-                p = p.add(1);
-            }
-        }
-        (*line).filler_todo -= 1;
-        (*state).virtual_index = -1;
-        (*state).virtual_flags = 0;
-        (*line).filler_todo == 0
-            && (*field::<i32>(w, crate::screen::WINDOW_BOTTOM_FILL) != 0 || !draw_text)
+        });
     }
+    let buf_ref = live_win.buffer().expect("live w_buffer");
+    if let Some(vitem) = usize::try_from(state.virtual_index)
+        .ok()
+        .and_then(|idx| virt.get(idx))
+    {
+        super::reovim_draw_virt_text_item(
+            buf_ref,
+            if state.virtual_flags & LEFTCOL_FLAG != 0 {
+                0
+            } else {
+                win_offset
+            },
+            &vitem.line().line,
+            REPLACE_MODE,
+            view_width,
+            0,
+            if state.virtual_flags & SCROLL_FLAG != 0 {
+                live_win.leftcol()
+            } else {
+                0
+            },
+        );
+    } else if line.filler_todo <= 0 {
+        super::reovim_draw_virt_text(win, buf_ref, win_offset, &mut draw, line.row);
+    }
+    super::reovim_wlv_put_linebuf(win, line, draw, true, bg, if wrap { WRAP_FLAG } else { 0 });
+    if wrap {
+        let (grid, row, _) = view.adjust(line.row, 0);
+        crate::grid::controller::with_planes(grid, |planes| planes.redraw_row_start(row + 1));
+    }
+    line.bogus_columns = 0;
+    line.conceal_offset = 0;
+    line.row += 1;
+    if !is_wrapped && line.filler_todo <= 0 {
+        return true;
+    }
+    if line.column <= left_width {
+        crate::screen::win_draw_end_live(
+            w,
+            u32::from_ne_bytes([b'@', 0, 0, 0]),
+            true,
+            line.row,
+            live_win.view_height(),
+            ATTENTION_HIGHLIGHT,
+        );
+        crate::cursor::viewport::empty_rows(live_win, line.row);
+        line.row = end_row;
+    }
+    if line.row == end_row {
+        line.row += 1;
+        return true;
+    }
+    super::reovim_win_line_start(live_win, line);
+    state.draw_columns = true;
+    state.precedes = live_win.read(win_fields::LIST_PRECEDES);
+    if line.filler_todo <= 0 {
+        line.need_showbreak = true;
+    }
+    if status.draw
+        && line.row > start_row + line.filler_lines
+        && reovim_base::option_values::CPOPTIONS.has_flag(b'n')
+    {
+        status.draw = false;
+    }
+    line.filler_todo -= 1;
+    state.virtual_index = -1;
+    state.virtual_flags = 0;
+    line.filler_todo == 0 && (live_win.read(win_fields::BOTFILL) || !draw_text)
 }
 
 #[repr(C)]
 pub struct Viewport {
-    pub text: *mut u8,
-    pub position: *mut u8,
-    pub in_multispace: bool,
-    pub multispace_position: i32,
+    /// The byte of the line where the row starts.
+    pub position: i32,
+    /// The position in the "multispace" characters of 'listchars', 0 outside a run of spaces.
+    pub multispace_position: usize,
     pub word_end: i32,
     pub spell_attribute: i32,
 }
-/// # Safety
-/// Text and character-size context are the live Native win_line buffers. Native spelling
-/// callbacks may invalidate text; it is reacquired before any subsequent access.
+/// Where `skip_to_column` stopped; the offsets are of bytes in the text.
+struct SkippedText {
+    column: i32,
+    /// Cells of the character at `previous`, the last one passed.
+    size: crate::cursor::CharSize,
+    previous: usize,
+    next: usize,
+}
+/// Goes from byte `from` of `text`, the line with its NUL, to the first drawn column `start`.
+/// `multispace` follows the runs of spaces that 'listchars' shows, `leading` is the end of the
+/// leading ones. Out of line: its measuring context would enlarge the frame of every drawn line.
+#[inline(never)]
+fn skip_to_column(
+    win: reovim_state::typed_refs::LiveWindow<'_>,
+    line: &LineVars,
+    text: &[u8],
+    from: usize,
+    start: i32,
+    leading: i32,
+    multispace: &mut usize,
+) -> SkippedText {
+    let list_on = win.read(win_fields::LIST) != 0;
+    let mut walk = crate::cursor::plines::LineCells::new(win, line.line, text, from);
+    let mut column = line.virtual_column;
+    let mut previous = from;
+    let mut size = crate::cursor::CharSize { width: 0, head: 0 };
+    walk.count_heads_from(start);
+    while column < start {
+        if start - column >= 8 {
+            let skipped = walk.skip_printable((start - column) as usize, list_on);
+            if skipped > 0 {
+                column += skipped as i32;
+                previous = walk.offset() - 1;
+                size = crate::cursor::CharSize { width: 1, head: 0 };
+                if list_on {
+                    *multispace = 0;
+                }
+                if column >= start {
+                    break;
+                }
+            }
+        }
+        size = walk.size(column);
+        column += size.width;
+        previous = walk.offset();
+        let passed = walk.byte();
+        if passed == 0 {
+            break;
+        }
+        let after_space = walk.follows_space();
+        walk.advance();
+        if list_on {
+            if passed != b' ' || !(walk.byte() == b' ' || after_space) {
+                *multispace = 0;
+            } else if let Some(run) = win.read(if walk.offset() as i32 >= leading {
+                win_fields::LIST_MULTISPACE
+            } else {
+                win_fields::LIST_LEADMULTISPACE
+            }) {
+                run.next_glyph(multispace);
+            }
+        }
+    }
+    SkippedText {
+        column,
+        size,
+        previous,
+        next: walk.offset(),
+    }
+}
+/// Finds the first character that is drawn. `text` is the buffer when the row shows text of the line.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_winline_viewport(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_viewport(
+    w: LiveWindow<'_>,
+    line: &mut LineVars,
+    text: Option<LiveBuffer<'_>>,
     start_row: i32,
     column_rows: i32,
     foldtext: bool,
@@ -570,168 +665,103 @@ pub(super) unsafe fn reovim_winline_viewport(
     syntax: bool,
     spell: bool,
     leading: i32,
-    context: *mut c_void,
-    out: *mut Viewport,
+    out: &mut Viewport,
 ) -> i32 {
-    unsafe {
-        let windows = &*windows_host();
-        let cursor = &*cursor_host();
-        let start = if *field::<i32>(w, crate::value::window::WIN_WRAP) != 0 {
-            if start_row == 0 {
-                *field::<i32>(w, crate::value::window::WIN_SKIPCOL)
-            } else {
-                0
-            }
+    let live_win = w;
+    let start = if live_win.read(win_fields::WRAP) != 0 {
+        if start_row == 0 {
+            live_win.skipcol()
         } else {
-            *field::<i32>(w, crate::value::window::WIN_LEFTCOL)
+            0
+        }
+    } else {
+        live_win.leftcol()
+    };
+    if foldtext {
+        line.virtual_column = start;
+    } else if start > 0 && column_rows == 0 {
+        let (from, multispace) = (out.position as usize, &mut out.multispace_position);
+        let mut skip =
+            |text: &[u8]| skip_to_column(live_win, line, text, from, start, leading, multispace);
+        let SkippedText {
+            column,
+            size,
+            previous,
+            next,
+        } = match text {
+            Some(buffer) => crate::storage::memline::with_buf_line_cstr(buffer, line.line, skip),
+            None => skip(&[0]),
         };
-        if foldtext {
-            (*line).virtual_column = start;
-        } else if start > 0 && column_rows == 0 {
-            let text = (*out).text;
-            let mut previous = (*out).position;
-            let mut size = crate::cursor::CharSize { width: 0, head: 0 };
-            let kind = cursor.init_size(context, w, (*line).line, text);
-            *field::<i32>(context, SIZE_MAX_HEAD) = start;
-            let mut column = (*line).virtual_column;
-            let mut ci = crate::render::char_info((*out).position);
-            let list_on = *field::<i32>(w, crate::value::window::WIN_LIST) != 0;
-            let line_len = if kind {
-                let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-                crate::storage::memline::reovim_ml_get_length(buffer, (*line).line, memline_host())
-                    as usize
+        line.virtual_column = column;
+        out.position = next as i32;
+        let current_win =
+            crate::value::window::host::curwin_live().expect("there is a current window");
+        let visual_active = reovim_base::editor_globals::visual_active();
+        if column < start
+            && (live_win.read(win_fields::CURSORCOLUMN) != 0
+                || !line.color_columns.is_empty()
+                || crate::input::state::reovim_virtual_active(w)
+                || (visual_active
+                    && live_win.read(win_fields::BUFFER) == current_win.read(win_fields::BUFFER))
+                || folded)
+        {
+            line.virtual_column = start;
+        }
+        if line.virtual_column > start {
+            line.virtual_column -= size.width;
+            out.position = previous as i32;
+        }
+        if start > line.virtual_column {
+            line.skip_cells = start - line.virtual_column - size.head;
+        }
+        if line.to_column <= line.virtual_column {
+            line.from_column = 0;
+        } else if line.from_column >= 0 && line.from_column < line.virtual_column {
+            line.from_column = line.virtual_column;
+        }
+        if live_win.read(win_fields::WRAP) != 0 {
+            line.need_showbreak = true;
+        }
+        if let Some(buffer) = text.filter(|_| spell) {
+            let column = out.position;
+            let saved = w.read(win_fields::CURSOR);
+            w.to_mut().write(
+                win_fields::CURSOR,
+                Position {
+                    line: line.line,
+                    col: column,
+                    ..saved
+                },
+            );
+            let mut kind = SPELL_COUNT;
+            let length = crate::spell::navigation::move_to(
+                w.to_mut(),
+                FORWARD,
+                SPELL_ALL,
+                true,
+                Some(&mut kind),
+            );
+            let found = w.read(win_fields::CURSOR).col;
+            if length == 0 || found > column {
+                let word = crate::storage::memline::with_buf_line(buffer, line.line, |line| {
+                    let rest = line.get(column as usize..).unwrap_or(&[]);
+                    crate::spell::characters::word_len(w, rest)
+                });
+                out.word_end = column + word as i32 + 1;
             } else {
-                0
-            };
-            while column < start {
-                if kind && start - column >= 8 {
-                    let cur_off = ci.ptr.offset_from(text) as usize;
-                    let max_scan = line_len
-                        .saturating_sub(cur_off)
-                        .min((start - column) as usize);
-                    let skipped = if list_on {
-                        crate::render::scan_printable_ascii_swar::<true>(ci.ptr, max_scan)
-                    } else {
-                        crate::render::scan_printable_ascii_swar::<false>(ci.ptr, max_scan)
-                    };
-                    if skipped > 0 {
-                        column += skipped as i32;
-                        previous = ci.ptr.add(skipped - 1);
-                        size = crate::cursor::CharSize { width: 1, head: 0 };
-                        ci = crate::render::char_info(ci.ptr.add(skipped));
-                        if list_on {
-                            (*out).in_multispace = false;
-                            (*out).multispace_position = 0;
-                        }
-                        if column >= start {
-                            break;
-                        }
-                    }
-                }
-                size = cursor.char_size(kind, column, ci.ptr, ci.chr.value, context);
-                column += size.width;
-                previous = ci.ptr;
-                if *previous == 0 {
-                    break;
-                }
-                let next = ci.ptr.add(ci.chr.len as usize);
-                ci = if *next < 0x80 {
-                    crate::render::char_info(next)
-                } else {
-                    crate::render::reovim_utfc_next_direct(
-                        ci,
-                        crate::grapheme::utf8proc_grapheme_break_stateful,
-                        crate::value::mbyte::MbyteHost::arabic_shaping(),
-                    )
-                };
-                if *field::<i32>(w, crate::value::window::WIN_LIST) != 0 {
-                    (*out).in_multispace = *previous == b' '
-                        && (*ci.ptr == b' ' || (previous > text && *previous.sub(1) == b' '));
-                    if !(*out).in_multispace {
-                        (*out).multispace_position = 0;
-                    } else {
-                        let trailing = ci.ptr >= text.offset(leading as isize);
-                        let chars =
-                            *field::<*mut u32>(w, LIST_OFFSETS[if trailing { 1 } else { 2 }]);
-                        if !chars.is_null() {
-                            (*out).multispace_position += 1;
-                            if *chars.add((*out).multispace_position as usize) == 0 {
-                                (*out).multispace_position = 0;
-                            }
-                        }
-                    }
+                debug_assert!(length <= i32::MAX as usize);
+                out.word_end = found + length as i32 + 1;
+                if kind != SPELL_COUNT {
+                    out.spell_attribute = reovim_base::group_attributes::GLOBAL.get(kind);
                 }
             }
-            (*line).virtual_column = column;
-            (*out).position = ci.ptr;
-            if column < start
-                && (*field::<i32>(w, crate::value::window::WIN_CURSORCOLUMN) != 0
-                    || !(*line).color_columns.is_null()
-                    || crate::foundations::state_retired::entry_virtual_active(w)
-                    || (*(&raw const crate::startup::globals_retired::VIsual_active)
-                        .cast::<bool>()
-                        && *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER)
-                            == *field::<*mut c_void>(
-                                *windows.current_win(),
-                                crate::value::window::WIN_BUFFER,
-                            ))
-                    || folded)
-            {
-                (*line).virtual_column = start;
-            }
-            if (*line).virtual_column > start {
-                (*line).virtual_column -= size.width;
-                (*out).position = previous;
-            }
-            if start > (*line).virtual_column {
-                (*line).skip_cells = start - (*line).virtual_column - size.head;
-            }
-            if (*line).to_column <= (*line).virtual_column {
-                (*line).from_column = 0;
-            } else if (*line).from_column >= 0 && (*line).from_column < (*line).virtual_column {
-                (*line).from_column = (*line).virtual_column;
-            }
-            if *field::<i32>(w, crate::value::window::WIN_WRAP) != 0 {
-                (*line).need_showbreak = true;
-            }
-            if spell {
-                let column = (*out).position.offset_from(text) as i32;
-                let p = field::<Position>(w, windows.win_cursor());
-                let saved = *p;
-                (*p).line = (*line).line;
-                (*p).col = column;
-                let mut kind = SPELL_COUNT;
-                let length = crate::spell::incoming::reovim_spell_navigation_move_direct(
-                    w, FORWARD, SPELL_ALL, true, &mut kind,
-                );
-                let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-                (*out).text = crate::storage::memline::reovim_ml_get_impl(
-                    buffer,
-                    (*line).line,
-                    false,
-                    memline_host(),
-                );
-                (*out).position = (*out).text.offset(column as isize);
-                if length == 0 || (*p).col > column {
-                    (*out).word_end =
-                        crate::spell::incoming::reovim_spell_word_end_direct((*out).position, w)
-                            .offset_from((*out).text) as i32
-                            + 1;
-                } else {
-                    debug_assert!(length <= i32::MAX as usize);
-                    (*out).word_end = (*p).col + length as i32 + 1;
-                    if kind != SPELL_COUNT {
-                        (*out).spell_attribute = *spell_attributes().offset(kind as isize);
-                    }
-                }
-                *p = saved;
-                if syntax {
-                    crate::syntax::reovim_syntax_start(w, (*line).line, syntax_host());
-                }
+            w.to_mut().write(win_fields::CURSOR, saved);
+            if syntax {
+                crate::syntax::reovim_syntax_start(w, line.line);
             }
         }
-        start
     }
+    start
 }
 
 #[repr(C)]
@@ -743,133 +773,116 @@ pub struct Highlights {
 }
 /// # Safety
 /// Window and outputs are live Native line-rendering storage. Virtual lines borrow decorations.
-pub(super) unsafe fn reovim_winline_highlights(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_highlights(
+    win: LiveWindow<'_>,
+    line: &mut LineVars,
     wrapped: bool,
-    virtual_lines: *mut crate::decoration::NativeVec<crate::decoration::VirtLine>,
-    status: *mut crate::statusline::StatusColumn,
-    out: *mut Highlights,
+    virtual_lines: &mut Vec<crate::decoration::ShownLine>,
+    status: &mut crate::statusline::StatusColumn,
+    out: &mut Highlights,
 ) {
-    unsafe {
-        let windows = &*windows_host();
-        let screen = &*screen_host();
-        let n = (*line).line;
-        let plan = crate::screen::RenderPlan::of(w);
-        if plan.virt_lines {
-            (*line).virtual_line_count = crate::decoration::reovim_decor_virt_lines(
-                w,
-                n - 1,
-                n,
-                &mut (*line).virtual_below,
-                virtual_lines,
-                true,
-            );
+    let w = win;
+    let live_win = win;
+    let n = line.line;
+    line.virtual_line_count = crate::decoration::decor_virt_lines(
+        live_win,
+        n - 1,
+        n,
+        Some(&mut line.virtual_below),
+        Some(virtual_lines),
+        true,
+    );
+    line.filler_lines += line.virtual_line_count;
+    if n == live_win.topline() {
+        line.filler_lines = live_win.topfill();
+        line.virtual_line_count = line.virtual_line_count.min(line.filler_lines);
+    }
+    line.filler_todo = line.filler_lines;
+    let flags = u32::from(w.read(win_fields::CURSORLINEOPT_FLAGS));
+    let visual_active = reovim_base::editor_globals::visual_active();
+    if live_win.read(win_fields::CURSORLINE) != 0
+        && flags != CURSORLINE_NUMBER_FLAG
+        && n == live_win.read(win_fields::CURSORLINE_ROW)
+        && !(w.as_ptr() == reovim_base::live_state::current_window_ptr() && visual_active)
+    {
+        out.cursorline_screen = wrapped && flags & CURSORLINE_SCREEN_FLAG != 0;
+        if !out.cursorline_screen {
+            super::reovim_apply_cursorline_highlight(live_win, line);
+        } else {
+            let (left, right) = super::reovim_margin_columns_win(win);
+            out.left = left;
+            out.right = right;
         }
-        (*line).filler_lines += (*line).virtual_line_count;
-        if n == *field::<i32>(w, crate::value::window::WIN_TOPLINE) {
-            (*line).filler_lines = *field::<i32>(w, crate::value::window::WIN_TOPFILL);
-            (*line).virtual_line_count = (*line).virtual_line_count.min((*line).filler_lines);
-        }
-        (*line).filler_todo = (*line).filler_lines;
-        let flags = *field::<u32>(w, CURSORLINE_FLAGS);
-        if *field::<i32>(w, crate::value::window::WIN_CURSORLINE) != 0
-            && flags != CURSORLINE_NUMBER_FLAG
-            && n == *field::<i32>(w, crate::screen::WIN_CURSORLINE_ROW)
-            && !(w == *windows.current_win()
-                && *(&raw const crate::startup::globals_retired::VIsual_active).cast::<bool>())
-        {
-            (*out).cursorline_screen = wrapped && flags & CURSORLINE_SCREEN_FLAG != 0;
-            if !(*out).cursorline_screen {
-                super::reovim_apply_cursorline_highlight(w, line);
-            } else {
-                super::reovim_margin_columns_win(w, &mut (*out).left, &mut (*out).right);
-            }
-            (*out).area = true;
-        }
-        let mut sign_attr = 0;
-        let buffer = *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER);
-        if plan.signs {
-            crate::decoration::reovim_decor_redraw_signs(
-                w,
-                buffer,
-                n - 1,
-                (*line).sign_attributes.as_mut_ptr(),
-                &mut sign_attr,
-                &mut (*line).sign_cursorline_attribute,
-                &mut (*line).sign_number_attribute,
-            );
-        }
-        let cursorline = || super::reovim_use_cursor_line_highlight(w, n, ptr::null());
-        let group = |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id);
-        if **field::<*mut u8>(w, crate::value::window::WIN_STATUSCOLUMN) != 0 {
-            (*status).draw = true;
-            (*status).signs = (*line).sign_attributes.as_mut_ptr();
-            (*status).line = n;
-            (*status).fold = (*line).fold;
-            (*status).width = column_offset(w)
-                - i32::from(w == *(&raw const globals::cmdwin_win).cast::<*mut c_void>());
-            (*status).sign_cursorline = if cursorline() {
-                (*line).sign_cursorline_attribute
-            } else {
-                0
-            };
-        } else if (*line).sign_cursorline_attribute > 0 {
-            (*line).sign_cursorline_attribute = if cursorline() {
-                group((*line).sign_cursorline_attribute)
-            } else {
-                0
-            };
-        }
-        if (*line).sign_number_attribute > 0 {
-            (*line).sign_number_attribute = group((*line).sign_number_attribute);
-        }
-        if sign_attr > 0 {
-            (*line).line_attribute = group(sign_attr);
-        }
-        if crate::storage::buffer::reovim_buffer_type(
-            *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
-            2,
-            (*screen.status()).storage_buffer(),
-        ) && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(w) == n
-        {
-            (*line).line_attribute = attribute(w, QUICKFIX_ATTR);
-        }
-        if (*line).low_priority_attribute != 0 || (*line).line_attribute != 0 {
-            (*out).area = true;
-        }
+        out.area = true;
+    }
+    let mut sign_attr = 0;
+    crate::decoration::decor_redraw_signs(
+        live_win,
+        live_win.buffer().expect("a window has a buffer"),
+        n - 1,
+        &mut line.sign_attributes,
+        Some(&mut sign_attr),
+        Some(&mut line.sign_cursorline_attribute),
+        Some(&mut line.sign_number_attribute),
+    );
+    let cursorline = || super::reovim_use_cursor_line_highlight(w, n);
+    let group = |id| crate::highlight_group::boundary::reovim_group_syn_id2attr(id);
+    if live_win.first_byte(win_fields::STATUSCOLUMN) != 0 {
+        status.draw = true;
+        status.signs = line.sign_attributes;
+        status.line = n;
+        status.fold = line.fold;
+        status.width =
+            column_offset(live_win) - i32::from(reovim_base::command_window::is_open_in(live_win));
+        status.sign_cursorline = if cursorline() {
+            line.sign_cursorline_attribute
+        } else {
+            0
+        };
+    } else if line.sign_cursorline_attribute > 0 {
+        line.sign_cursorline_attribute = if cursorline() {
+            group(line.sign_cursorline_attribute)
+        } else {
+            0
+        };
+    }
+    if line.sign_number_attribute > 0 {
+        line.sign_number_attribute = group(line.sign_number_attribute);
+    }
+    if sign_attr > 0 {
+        line.line_attribute = group(sign_attr);
+    }
+    if live_win
+        .buffer()
+        .is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
+        && crate::upcalls_features::reovim_upcall_feat_qf_current_entry(w) == n
+    {
+        line.line_attribute = attribute(win, QUICKFIX_ATTR);
+    }
+    if line.low_priority_attribute != 0 || line.line_attribute != 0 {
+        out.area = true;
     }
 }
-/// # Safety
-/// The window and line variables satisfy the Native inversion preparation contract.
-pub(super) unsafe fn reovim_winline_inversion(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_inversion(
+    live_win: LiveWindow<'_>,
+    line: &mut LineVars,
     no_invert: bool,
-    previous: *mut i32,
+    previous: &mut i32,
 ) {
-    unsafe {
-        if (*line).from_column >= 0 {
-            if no_invert {
-                let column = *field::<i32>(w, crate::cursor::WIN_VIRTCOL);
-                if (*line).from_column == column {
-                    *previous = (*line).from_column;
-                    (*line).from_column = -1;
-                } else if (*line).from_column < column {
-                    *previous = column;
-                }
-            }
-            if (*line).from_column >= (*line).to_column {
-                (*line).from_column = -1;
-            }
-        }
-    }
+    let win_vcol = live_win.read(win_fields::VIRTUAL_COLUMN);
+    let (from_col, prev) = apply_visual_inversion(
+        line.from_column,
+        line.to_column,
+        no_invert,
+        win_vcol,
+        *previous,
+    );
+    line.from_column = from_col;
+    *previous = prev;
 }
 
 #[repr(C)]
 pub struct Margins {
-    pub text: *mut u8,
-    pub position: *mut u8,
     pub virtual_index: i32,
     pub virtual_flags: i32,
     pub column_offset: i32,
@@ -878,11 +891,11 @@ pub struct Margins {
 }
 /// # Safety
 /// All buffers and borrowed vectors belong to Native win_line. Return 1/2/3 preserves
-/// its break/continue/end_check control flow; status-column evaluation may invalidate text.
+/// its break/continue/end_check control flow.
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn reovim_winline_margins(
-    w: *mut c_void,
-    line: *mut LineVars,
+pub(super) fn reovim_winline_margins(
+    win: LiveWindow<'_>,
+    line: &mut LineVars,
     start_row: i32,
     end_row: i32,
     view_width: i32,
@@ -895,138 +908,119 @@ pub(super) unsafe fn reovim_winline_margins(
     decoration_attribute: i32,
     has_decor: bool,
     provider_end: i32,
-    virtual_lines: crate::decoration::NativeVec<crate::decoration::VirtLine>,
-    status: *mut crate::statusline::StatusColumn,
-    out: *mut Margins,
+    virtual_lines: &[crate::decoration::ShownLine],
+    status: &mut crate::statusline::StatusColumn,
+    position: i32,
+    out: &mut Margins,
 ) -> i32 {
-    unsafe {
-        let windows = &*windows_host();
-        if cursorline_screen {
-            (*line).cursorline_attribute = 0;
-            (*line).line_attribute = saved_attribute;
-            (*line).low_priority_attribute = saved_low_priority;
+    let live_win = win;
+    if cursorline_screen {
+        line.cursorline_attribute = 0;
+        line.line_attribute = saved_attribute;
+        line.low_priority_attribute = saved_low_priority;
+    }
+    debug_assert!(line.offset == 0);
+    if reovim_base::command_window::is_open_in(live_win) {
+        super::reovim_draw_col_fill(
+            line,
+            super::ascii_cell(reovim_base::editor_globals::cmdwin_type() as u8),
+            1,
+            attribute(win, ATTENTION_HIGHLIGHT),
+        );
+    }
+    if let Some(vidx) = resolve_virtual_line_index(
+        line.filler_todo,
+        line.filler_lines,
+        line.virtual_line_count,
+        virtual_lines.len(),
+    ) {
+        out.virtual_index = vidx;
+        debug_assert!(out.virtual_index >= 0);
+        if let Some(vline) = virtual_lines.get(out.virtual_index as usize) {
+            out.virtual_flags = vline.line().flags;
         }
-        debug_assert!((*line).offset == 0);
-        if w == *(&raw const globals::cmdwin_win).cast::<*mut c_void>() {
-            super::reovim_draw_col_fill(
-                line,
-                super::ascii_cell(*windows.cmdwin_type() as u8),
-                1,
-                attribute(w, ATTENTION_HIGHLIGHT),
-            );
-        }
-        if (*line).filler_todo > 0 {
-            let index = (*line).filler_todo - ((*line).filler_lines - (*line).virtual_line_count);
-            if index > 0 {
-                (*out).virtual_index = virtual_lines.size as i32 - index;
-                debug_assert!((*out).virtual_index >= 0);
-                (*out).virtual_flags =
-                    (*virtual_lines.items.add((*out).virtual_index as usize)).flags;
-            }
-        }
-        if (*out).virtual_index >= 0 && (*out).virtual_flags & LEFTCOL_FLAG != 0 {
-            // Virtual lines that use the leftmost column skip normal margins.
-        } else if (*status).draw {
-            let column = (*out).position.offset_from((*out).text) as i32;
-            super::reovim_draw_statuscol(
-                w,
-                line,
-                (*line).row - start_row - (*line).filler_lines,
-                column_rows,
-                status,
-            );
-            if *field::<bool>(w, REDRAW_STATUSCOLUMN) {
-                return 1;
-            }
-            if draw_text {
-                (*out).text = crate::storage::memline::reovim_ml_get_impl(
-                    *field::<*mut c_void>(w, crate::value::window::WIN_BUFFER),
-                    (*line).line,
-                    false,
-                    memline_host(),
-                );
-                (*out).position = (*out).text.offset(column as isize);
-            }
-        } else {
-            super::reovim_draw_foldcolumn(w, line);
-            let mut index = 0;
-            while index < *field::<i32>(w, crate::screen::WIN_SIGN_WIDTH) {
-                super::reovim_draw_sign(false, w, line, index);
-                index += 1;
-            }
-            super::reovim_draw_lnum_col(w, line);
-        }
-        (*out).column_offset = (*line).offset;
-        if column_rows > 0 {
-            super::reovim_wlv_put_linebuf(
-                w,
-                line,
-                (*line).offset.min(view_width),
-                false,
-                background,
-                0,
-            );
-            if (((*line).row + 1 - (*line).start_row < column_rows)
-                && ((*status).draw
-                    || attribute(w, ABOVE_NUMBER_HIGHLIGHT) != attribute(w, NUMBER_HIGHLIGHT)
-                    || attribute(w, BELOW_NUMBER_HIGHLIGHT) != attribute(w, NUMBER_HIGHLIGHT)))
-                || (*line).filler_todo > 0
-            {
-                (*line).row += 1;
-                if (*line).row == end_row {
-                    return 1;
-                }
-                (*line).filler_todo -= 1;
-                (*out).virtual_index = -1;
-                if (*line).filler_todo == 0
-                    && (*field::<bool>(w, crate::screen::WINDOW_BOTTOM_FILL) || !draw_text)
-                {
-                    return 1;
-                }
-                (*line).column = 0;
-                (*line).offset = 0;
-                return 2;
-            }
+    }
+    if out.virtual_index >= 0 && out.virtual_flags & LEFTCOL_FLAG != 0 {
+        // Virtual lines that use the leftmost column skip normal margins.
+    } else if status.draw {
+        super::reovim_draw_statuscol(
+            win,
+            line,
+            line.row - start_row - line.filler_lines,
+            column_rows,
+            status,
+        );
+        if live_win.read(win_fields::REDR_STATUSCOL) {
             return 1;
         }
-        let gap = if super::reovim_attr_has_line_deco(
-            decoration_attribute,
-            LINE_DECO_MASK,
-            highlight_host(),
-        ) {
-            0
-        } else {
-            decoration_attribute
-        };
-        if !*field::<bool>(w, BREAKINDENT_SHOWBREAK) {
-            super::reovim_handle_breakindent(w, line, gap);
+    } else {
+        super::reovim_draw_foldcolumn(live_win, line);
+        for index in 0..live_win.read(win_fields::SIGN_WIDTH) {
+            super::reovim_draw_sign(false, live_win, line, index);
         }
-        super::reovim_handle_showbreak_and_filler(w, line, gap);
-        if *field::<bool>(w, BREAKINDENT_SHOWBREAK) {
-            super::reovim_handle_breakindent(w, line, gap);
-        }
-        (*line).column = (*line).offset;
-        (*out).draw_columns = false;
-        if (*line).filler_todo <= 0 {
-            (*out).left_width = (*line).offset;
-        }
-        if has_decor && (*line).row == start_row + (*line).filler_lines {
-            crate::decoration::decor_redraw_col(
-                w,
-                (*out).position.offset_from((*out).text) as i32 - 1,
-                (*line).offset,
-                true,
-                decoration_state(),
-                provider_end - 1,
-            );
-        }
-        if (*line).column >= view_width {
-            (*line).column = view_width;
-            (*line).offset = view_width;
-            return 3;
-        }
-        0
+        super::reovim_draw_lnum_col(live_win, line);
     }
+    out.column_offset = line.offset;
+    if column_rows > 0 {
+        super::reovim_wlv_put_linebuf(win, line, line.offset.min(view_width), false, background, 0);
+        if should_continue_column_rows(ColumnRowsCheck {
+            row: line.row,
+            start_row: line.start_row,
+            column_rows,
+            draw_status: status.draw,
+            above_hl: attribute(win, ABOVE_NUMBER_HIGHLIGHT),
+            below_hl: attribute(win, BELOW_NUMBER_HIGHLIGHT),
+            num_hl: attribute(win, NUMBER_HIGHLIGHT),
+            filler_todo: line.filler_todo,
+        }) {
+            line.row += 1;
+            if line.row == end_row {
+                return 1;
+            }
+            line.filler_todo -= 1;
+            out.virtual_index = -1;
+            if line.filler_todo == 0 && (live_win.read(win_fields::BOTFILL) || !draw_text) {
+                return 1;
+            }
+            line.column = 0;
+            line.offset = 0;
+            return 2;
+        }
+        return 1;
+    }
+    let gap = if super::reovim_attr_has_line_deco(decoration_attribute, LINE_DECO_MASK) {
+        0
+    } else {
+        decoration_attribute
+    };
+    let briopt_sbr = live_win.read(win_fields::BRIOPT_SBR);
+    if !briopt_sbr {
+        super::reovim_handle_breakindent(win, line, gap);
+    }
+    super::reovim_handle_showbreak_and_filler(win, line, gap);
+    if briopt_sbr {
+        super::reovim_handle_breakindent(win, line, gap);
+    }
+    line.column = line.offset;
+    out.draw_columns = false;
+    if line.filler_todo <= 0 {
+        out.left_width = line.offset;
+    }
+    if has_decor && line.row == start_row + line.filler_lines {
+        crate::decoration::decor_redraw_col(
+            live_win,
+            position - 1,
+            line.offset,
+            true,
+            provider_end - 1,
+        );
+    }
+    if line.column >= view_width {
+        line.column = view_width;
+        line.offset = view_width;
+        return 3;
+    }
+    0
 }
 
 #[repr(C)]
@@ -1044,157 +1038,77 @@ pub struct ExtraCharacter {
     pub decoration_attribute: i32,
     pub saved_decoration: i32,
 }
-#[inline(always)]
-pub(super) unsafe fn combine(base: i32, priority: i32) -> i32 {
-    if base == 0 {
-        priority
-    } else if priority == 0 {
-        base
-    } else {
-        unsafe { crate::highlight::core::hl_combine_attr(base, priority, &*highlight_host()) }
-    }
-}
+pub(super) use crate::highlight::core::hl_combine_attr_safe as combine;
+/// The cell of the first character of `text`, its length in bytes and its code. All are 0 at the end
+/// of the text, which is a NUL or the end of the slice.
 #[inline]
-unsafe fn cluster(p: *const u8, length: *mut i32, first: *mut i32) -> u32 {
-    unsafe {
-        let byte = *p;
-        if byte == 0 {
-            *length = 0;
-            *first = 0;
-            return 0;
-        }
-        // Only non-ASCII continuation can extend an ASCII grapheme.
-        if byte < 128 && *p.add(1) < 128 {
-            *length = 1;
-            *first = byte as i32;
-            return super::ascii_cell(byte);
-        }
-        let _c = &*cursor_host();
-        let arabic = crate::value::mbyte::MbyteHost::arabic_shaping();
-        crate::render::decode_cluster(
-            p,
-            length,
-            first,
-            |n| crate::value::mbyte::iscomposing_legacy_direct(n),
-            |a, b, state| {
-                crate::grapheme::composes(
-                    a,
-                    b,
-                    state,
-                    crate::grapheme::utf8proc_grapheme_break_stateful,
-                    arabic,
-                )
-            },
-            |p, len| crate::grid::controller::schar_from_buf(p, len, &*grid_host()),
-        )
+fn cluster(text: &[u8]) -> (u32, i32, i32) {
+    let byte = text.first().copied().unwrap_or(0);
+    // Only non-ASCII continuation can extend an ASCII grapheme.
+    if byte != 0 && byte < 128 && text.get(1).is_none_or(|&next| next < 128) {
+        return (super::ascii_cell(byte), 1, i32::from(byte));
     }
+    let arabic = crate::value::mbyte::arabic_shaping();
+    crate::render::decode_cluster_slice(text, arabic, crate::grid::controller::schar_from_slice)
 }
-/// # Safety
-/// Extra text is NUL-terminated through the grapheme read boundary; line and outputs
-/// are live Native per-character state. The original pending extra-character order is retained.
+/// Takes the next character of the extra text; the original order of pending ones is retained.
+/// `at_end` says that the text of the line has ended.
 #[inline(always)]
-pub(super) unsafe fn kernel_extra(
-    w: *mut c_void,
+pub(super) fn kernel_extra(
+    w: LiveWindow<'_>,
     line: &mut LineVars,
     width: i32,
-    text_position: *const u8,
+    at_end: bool,
     out: &mut ExtraCharacter,
 ) {
-    unsafe {
-        if line.extra_cell != 0 || (line.extra_count == 1 && line.final_cell != 0) {
-            out.cell = if line.extra_count == 1 && line.final_cell != 0 {
-                line.final_cell
-            } else {
-                line.extra_cell
-            };
-            out.code = crate::grid::controller::schar_get_first_codepoint(out.cell, &*grid_host());
-            line.extra_count -= 1;
+    let win = w;
+    if line.extra_cell != 0 || (line.extra_count == 1 && line.final_cell != 0) {
+        out.cell = if line.extra_count == 1 && line.final_cell != 0 {
+            line.final_cell
         } else {
-            debug_assert!(!line.extra_pointer.is_null());
-            out.cell = cluster(line.extra_pointer, &mut out.length, &mut out.code);
-            if out.length > line.extra_count || out.length == 0 {
-                out.length = 1;
-            }
-            if line.column >= width - 1
-                && crate::grid::controller::schar_cells(out.cell, &*grid_host()) == 2
-            {
-                out.code = b'>' as i32;
-                out.length = 1;
-                out.cell = super::ascii_cell(b'>');
-                out.multi_attribute = attribute(w, ATTENTION_HIGHLIGHT);
-                if line.cursorline_attribute != 0 {
-                    out.multi_attribute = if line.low_priority_attribute != 0 {
-                        combine(line.cursorline_attribute, out.multi_attribute)
-                    } else {
-                        combine(out.multi_attribute, line.cursorline_attribute)
-                    };
-                }
-            } else {
-                line.extra_count -= out.length;
-                line.extra_pointer = line.extra_pointer.add(out.length as usize);
-            }
-            if line.filler_todo <= 0 && line.skip_cells > 0 && out.length > 1 {
-                if line.extra_count > 0 {
-                    out.next_count = line.extra_count;
-                    out.next_attribute = line.extra_attribute;
-                }
-                line.extra_count = 1;
-                line.extra_cell = super::ascii_cell(b'<');
-                line.final_cell = 0;
-                out.cell = super::ascii_cell(b' ');
-                out.code = b' ' as i32;
-                out.length = 1;
-                line.attribute_count += 1;
-                line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
-            }
+            line.extra_cell
+        };
+        out.code = crate::grid::controller::schar_get_first_codepoint(out.cell);
+        line.extra_count -= 1;
+    } else {
+        (out.cell, out.length, out.code) = cluster(line.extra.rest());
+        if out.length > line.extra_count || out.length == 0 {
+            out.length = 1;
         }
-        if line.extra_count <= 0 {
-            if out.next_count <= 0 {
-                if out.search_attribute == 0 {
-                    out.search_attribute = out.saved_search;
-                    out.saved_search = 0;
-                }
-                if out.area_attribute == 0 && *text_position != 0 {
-                    out.area_attribute = out.saved_area;
-                    out.saved_area = 0;
-                }
-                if out.decoration_attribute == 0 {
-                    out.decoration_attribute = out.saved_decoration;
-                    out.saved_decoration = 0;
-                }
-                if line.extra_for_extmark {
-                    line.reset_extra_attribute = true;
-                    out.next_attribute = -1;
-                }
-                line.extra_for_extmark = false;
-            } else {
-                debug_assert!(line.extra_cell != 0 || line.final_cell != 0);
-                debug_assert!(!line.extra_pointer.is_null());
-                line.extra_cell = 0;
-                line.final_cell = 0;
-                line.extra_count = out.next_count;
-                out.next_count = 0;
-                line.reset_extra_attribute = true;
-                debug_assert!(out.next_attribute >= 0);
+        if line.column >= width - 1 && crate::grid::controller::schar_cells(out.cell) == 2 {
+            out.code = b'>' as i32;
+            out.length = 1;
+            out.cell = super::ascii_cell(b'>');
+            out.multi_attribute = attribute(win, ATTENTION_HIGHLIGHT);
+            if line.cursorline_attribute != 0 {
+                out.multi_attribute = if line.low_priority_attribute != 0 {
+                    combine(line.cursorline_attribute, out.multi_attribute)
+                } else {
+                    combine(out.multi_attribute, line.cursorline_attribute)
+                };
             }
+        } else {
+            line.extra_count -= out.length;
+            line.extra.advance(out.length as usize);
+        }
+        if line.filler_todo <= 0 && line.skip_cells > 0 && out.length > 1 {
+            if line.extra_count > 0 {
+                out.next_count = line.extra_count;
+                out.next_attribute = line.extra_attribute;
+            }
+            line.extra_count = 1;
+            line.extra_cell = super::ascii_cell(b'<');
+            line.final_cell = 0;
+            out.cell = super::ascii_cell(b' ');
+            out.code = b' ' as i32;
+            out.length = 1;
+            line.attribute_count += 1;
+            line.extra_attribute = attribute(win, ATTENTION_HIGHLIGHT);
         }
     }
+    finish_extra_character(line, out, at_end);
 }
 
-#[repr(C)]
-pub struct DiffChange {
-    pub start: [i32; 8],
-    pub end: [i32; 8],
-    pub start_line: [i32; 8],
-    pub end_line: [i32; 8],
-}
-#[repr(C)]
-pub struct DiffLine {
-    pub changes: *mut DiffChange,
-    pub count: i32,
-    pub buffer_index: i32,
-    pub line_offset: i32,
-}
 #[repr(C)]
 pub struct DiffState {
     pub index: i32,
@@ -1204,44 +1118,38 @@ pub struct DiffState {
 }
 /// # Safety
 /// Diff storage follows Native diffline_T, including DB_COUNT=8 and callback ownership.
-pub(super) unsafe fn reovim_winline_diff_prepare(
-    w: *mut c_void,
-    line: *mut LineVars,
-    changes: *mut DiffLine,
-    out: *mut DiffState,
+pub(super) fn reovim_winline_diff_prepare(
+    win: LiveWindow<'_>,
+    line: &mut LineVars,
+    changes: &mut Option<DiffLine>,
+    out: &mut DiffState,
 ) {
-    unsafe {
-        let mut status = 0;
-        (*line).filler_lines = retired::diff_check_with_linestatus(w, (*line).line, &mut status);
-        if status < 0 {
-            if status == -1 {
-                if retired::diff_find_change(w, (*line).line, changes.cast()) {
-                    (*line).diff_highlight = DIFF_FLAGS[0];
-                } else if (*changes).count > 0 {
-                    let added = retired::diff_change_parse(
-                        &*changes.cast(),
-                        &*(*changes).changes.cast(),
-                        &mut (*out).start,
-                        &mut (*out).end,
-                    );
-                    (*line).diff_highlight = if (*out).start == 0 {
-                        DIFF_FLAGS[if added { 1 } else { 2 }]
-                    } else {
-                        DIFF_FLAGS[3]
-                    };
-                    (*out).index = 0;
-                } else {
-                    (*line).diff_highlight = DIFF_FLAGS[3];
-                    (*out).index = 0;
-                }
+    let w = win;
+    let status;
+    (line.filler_lines, status) = retired::diff_check_with_linestatus(w, line.line);
+    if status < 0 {
+        if status == -1 {
+            let changes = changes.insert(retired::diff_find_change(win, line.line));
+            if changes.added {
+                line.diff_highlight = DIFF_FLAGS[0];
+            } else if let Some(change) = changes.changes().first() {
+                let bounds = changes.bounds(change);
+                (out.start, out.end) = (bounds.start, bounds.end);
+                line.diff_highlight =
+                    select_diff_highlight(changes.run.len() as i32, out.start, bounds.added);
+                out.index = 0;
             } else {
-                (*line).diff_highlight = DIFF_FLAGS[0];
+                line.diff_highlight = select_diff_highlight(0, 0, false);
+                out.index = 0;
             }
-            (*out).area = true;
+        } else {
+            line.diff_highlight = DIFF_FLAGS[0];
         }
+        out.area = true;
     }
 }
 #[repr(C)]
+#[derive(Default)]
 pub struct AreaState {
     pub active: bool,
     pub recheck: bool,
@@ -1255,35 +1163,38 @@ pub struct AreaState {
     pub saved_search_from_match: bool,
     pub extmark: i32,
 }
-unsafe fn starts_area(
-    line: *mut LineVars,
-    position: *const u8,
+/// Cells of the first character of `text`, which ends at a NUL or with the slice.
+fn first_cells(text: &[u8]) -> i32 {
+    if text.first().is_none_or(|&byte| byte < 128) {
+        return 1;
+    }
+    let near = &text[..text.len().min(8)];
+    let end = near.iter().position(|&byte| byte == 0);
+    super::slice_cells(&near[..end.unwrap_or(near.len())])
+}
+fn starts_area(
+    line: &LineVars,
+    position_cells: impl FnOnce() -> i32,
+    extra_cells: impl FnOnce() -> i32,
     previous: i32,
     previous_start: i32,
     include_extra: bool,
 ) -> bool {
-    unsafe {
-        (*line).virtual_column == (*line).from_column
-            || ((*line).virtual_column + 1 == (*line).from_column
-                && (((*line).extra_count == 0 && text_cells(position) > 1)
-                    || (include_extra
-                        && (*line).extra_count > 0
-                        && !(*line).extra_pointer.is_null()
-                        && text_cells((*line).extra_pointer) > 1)))
-            || (previous == previous_start
-                && previous < (*line).virtual_column
-                && (*line).virtual_column < (*line).to_column)
-    }
+    line.virtual_column == line.from_column
+        || (line.virtual_column + 1 == line.from_column
+            && ((line.extra_count == 0 && position_cells() > 1)
+                || (include_extra && line.extra_count > 0 && extra_cells() > 1)))
+        || (previous == previous_start
+            && previous < line.virtual_column
+            && line.virtual_column < line.to_column)
 }
-/// # Safety
-/// The line, decoration indices and character pointers are live through these Native draw callbacks.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) unsafe fn kernel_area(
-    w: *mut c_void,
+pub(super) fn kernel_area(
+    w: LiveWindow<'_>,
     line: &mut LineVars,
-    text: *const u8,
-    position: *const u8,
+    text: &LineText<'_>,
+    position: i32,
     previous: i32,
     previous_start: i32,
     no_invert: bool,
@@ -1294,77 +1205,75 @@ pub(super) unsafe fn kernel_area(
     provider_end: i32,
     out: &mut AreaState,
 ) {
-    unsafe {
-        if line.extra_count == 0 || !line.extra_for_extmark {
-            line.reset_extra_attribute = false;
-        }
-        if has_decor && line.extra_count == 0 {
-            if starts_area(line, position, previous, previous_start, false) {
-                out.active = true;
-            } else if out.active
-                && (line.virtual_column == line.to_column
-                    || (no_invert
-                        && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL)))
-            {
-                out.active = false;
-            }
-            let selected = out.active
-                || (area_highlighting
-                    && no_invert
-                    && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL));
-            if out.recheck {
-                if !inline {
-                    crate::decoration::reovim_decor_recheck_draw_col(
-                        line.offset,
-                        selected,
-                        decoration_state(),
-                    );
-                }
-                out.recheck = false;
-            }
-            out.extmark = crate::decoration::decor_redraw_col(
-                w,
-                position.offset_from(text) as i32,
-                if inline { -3 } else { line.offset },
-                selected,
-                decoration_state(),
-                provider_end - 1,
-            );
-            if inline {
-                super::reovim_handle_inline_virtual_text(
-                    w,
-                    line,
-                    position.offset_from(text),
-                    selected,
-                );
-                if line.extra_count > 0 && line.inline_highlight_mode <= REPLACE_MODE {
-                    out.saved_search = out.search;
-                    out.saved_area = out.area;
-                    out.saved_decoration = out.decoration;
-                    out.saved_search_from_match = out.search_from_match;
-                    out.search = 0;
-                    out.area = 0;
-                    out.decoration = 0;
-                    out.search_from_match = false;
-                }
-            }
-        }
-        let area = if line.extra_for_extmark && line.inline_highlight_mode <= REPLACE_MODE {
-            &mut out.saved_area
-        } else {
-            &mut out.area
-        };
-        if starts_area(line, position, previous, previous_start, true) {
-            *area = visual_attribute;
+    let win_vcol = w.read(win_fields::VIRTUAL_COLUMN);
+    if line.extra_count == 0 || !line.extra_for_extmark {
+        line.reset_extra_attribute = false;
+    }
+    if has_decor && line.extra_count == 0 {
+        if starts_area(
+            line,
+            || first_cells(text.tail(position)),
+            || first_cells(line.extra.rest()),
+            previous,
+            previous_start,
+            false,
+        ) {
             out.active = true;
-        } else if *area != 0
+        } else if out.active
             && (line.virtual_column == line.to_column
-                || (no_invert
-                    && line.virtual_column == *field::<i32>(w, crate::cursor::WIN_VIRTCOL)))
+                || (no_invert && line.virtual_column == win_vcol))
         {
-            *area = 0;
             out.active = false;
         }
+        let selected =
+            out.active || (area_highlighting && no_invert && line.virtual_column == win_vcol);
+        if out.recheck {
+            if !inline {
+                crate::decoration::recheck_draw_col(line.offset, selected);
+            }
+            out.recheck = false;
+        }
+        out.extmark = crate::decoration::decor_redraw_col(
+            w,
+            position,
+            if inline { -3 } else { line.offset },
+            selected,
+            provider_end - 1,
+        );
+        if inline {
+            super::reovim_handle_inline_virtual_text(line, position as isize, selected);
+            if line.extra_count > 0 && line.inline_highlight_mode <= REPLACE_MODE {
+                out.saved_search = out.search;
+                out.saved_area = out.area;
+                out.saved_decoration = out.decoration;
+                out.saved_search_from_match = out.search_from_match;
+                out.search = 0;
+                out.area = 0;
+                out.decoration = 0;
+                out.search_from_match = false;
+            }
+        }
+    }
+    let area = if line.extra_for_extmark && line.inline_highlight_mode <= REPLACE_MODE {
+        &mut out.saved_area
+    } else {
+        &mut out.area
+    };
+    if starts_area(
+        line,
+        || first_cells(text.tail(position)),
+        || first_cells(line.extra.rest()),
+        previous,
+        previous_start,
+        true,
+    ) {
+        *area = visual_attribute;
+        out.active = true;
+    } else if *area != 0
+        && (line.virtual_column == line.to_column || (no_invert && line.virtual_column == win_vcol))
+    {
+        *area = 0;
+        out.active = false;
     }
 }
 #[repr(C)]
@@ -1376,12 +1285,12 @@ pub struct Priority {
 /// Diff arrays and attribute IDs satisfy the pinned Native diff and highlight contracts.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) unsafe fn kernel_priority(
-    w: *mut c_void,
+pub(super) fn kernel_priority(
+    win: LiveWindow<'_>,
     line: &mut LineVars,
     column: isize,
-    changes: *mut DiffLine,
-    diff: *mut DiffState,
+    changes: Option<&DiffLine>,
+    diff: &mut DiffState,
     previous: i32,
     previous_start: i32,
     area: i32,
@@ -1390,67 +1299,65 @@ pub(super) unsafe fn kernel_priority(
     decoration: i32,
     out: &mut Priority,
 ) {
-    unsafe {
-        if line.diff_highlight != 0 {
-            if (*changes).count > 0
-                && (*diff).index >= 0
-                && (*diff).index < (*changes).count - 1
-                && column
-                    >= (*(*changes).changes.add((*diff).index as usize + 1)).start
-                        [(*changes).buffer_index as usize] as isize
-            {
-                (*diff).index += 1;
-            }
-            let mut added = false;
-            if (*changes).count > 0 && (*diff).index >= 0 && (*diff).index < (*changes).count {
-                added = retired::diff_change_parse(
-                    &*changes.cast(),
-                    &*(*changes).changes.add((*diff).index as usize).cast(),
-                    &mut (*diff).start,
-                    &mut (*diff).end,
-                );
-            }
-            if line.diff_highlight == DIFF_FLAGS[3]
-                && column >= (*diff).start as isize
-                && line.extra_count == 0
-            {
-                line.diff_highlight = DIFF_FLAGS[if added { 1 } else { 2 }];
-            }
-            if (line.diff_highlight == DIFF_FLAGS[2] || line.diff_highlight == DIFF_FLAGS[1])
-                && ((column >= (*diff).end as isize && line.extra_count == 0)
-                    || (line.extra_count > 0 && line.extra_for_extmark))
-            {
-                line.diff_highlight = DIFF_FLAGS[3];
-            }
-            diff_attribute(w, line);
-        }
-        out.primary = if area != 0 {
-            let attr = combine(line.line_attribute, area);
-            if !*(&raw const globals::highlight_match).cast::<bool>() {
-                combine(search, attr)
-            } else {
-                attr
-            }
-        } else if search != 0 {
-            combine(line.line_attribute, search)
-        } else if line.line_attribute != 0
-            && ((line.from_column == -10 && line.to_column == i32::MAX)
-                || line.virtual_column < line.from_column
-                || previous < previous_start
-                || line.virtual_column >= line.to_column)
+    if line.diff_highlight != 0 {
+        let mut added = false;
+        // `diff.index` is -1 for a line without changes.
+        if let Some(changes) = changes
+            && let Ok(mut index) = usize::try_from(diff.index)
         {
-            line.line_attribute
-        } else {
-            0
-        };
-        out.base = combine(folded, decoration);
-        line.character_attribute = combine(out.base, out.primary);
+            let line_changes = changes.changes();
+            if let Some(next) = line_changes.get(index + 1)
+                && column >= next.start[changes.slot] as isize
+            {
+                index += 1;
+                diff.index += 1;
+            }
+            if let Some(change) = line_changes.get(index) {
+                let bounds = changes.bounds(change);
+                (diff.start, diff.end) = (bounds.start, bounds.end);
+                added = bounds.added;
+            }
+        }
+        if line.diff_highlight == DIFF_FLAGS[3]
+            && column >= diff.start as isize
+            && line.extra_count == 0
+        {
+            line.diff_highlight = DIFF_FLAGS[if added { 1 } else { 2 }];
+        }
+        if (line.diff_highlight == DIFF_FLAGS[2] || line.diff_highlight == DIFF_FLAGS[1])
+            && ((column >= diff.end as isize && line.extra_count == 0)
+                || (line.extra_count > 0 && line.extra_for_extmark))
+        {
+            line.diff_highlight = DIFF_FLAGS[3];
+        }
+        diff_attribute(win, line);
     }
+    out.primary = if area != 0 {
+        let attr = combine(line.line_attribute, area);
+        if reovim_base::editor_globals::highlight_match() == 0 {
+            combine(search, attr)
+        } else {
+            attr
+        }
+    } else if search != 0 {
+        combine(line.line_attribute, search)
+    } else if line.line_attribute != 0
+        && ((line.from_column == -10 && line.to_column == i32::MAX)
+            || line.virtual_column < line.from_column
+            || previous < previous_start
+            || line.virtual_column >= line.to_column)
+    {
+        line.line_attribute
+    } else {
+        0
+    };
+    out.base = combine(folded, decoration);
+    line.character_attribute = combine(out.base, out.primary);
 }
 
 #[repr(C)]
 pub struct BufferCharacter {
-    pub position: *mut u8,
+    pub position: i32,
     pub code: i32,
     pub length: i32,
     pub cell: u32,
@@ -1459,90 +1366,77 @@ pub struct BufferCharacter {
     pub saved_attribute: i32,
     pub decremented: bool,
 }
-/// # Safety
-/// Position references the Native terminated line; scratch text and outputs are writable.
-/// The before-start sentinel for a right-edge wide character uses wrapping arithmetic
-/// until the original increment restores a valid position.
+/// Takes the character at `out.position`. One without room at the right edge is not passed: the
+/// position goes back by one, which can be before the line, until the last step.
 #[inline(always)]
-pub(super) unsafe fn kernel_character(
-    w: *mut c_void,
+pub(super) fn kernel_character(
+    w: LiveWindow<'_>,
     line: &mut LineVars,
+    text: &mut LineText<'_>,
     width: i32,
     area: i32,
     search: i32,
     out: &mut BufferCharacter,
 ) {
-    unsafe {
-        out.first_byte = *out.position as i32;
-        if out.first_byte == 0 {
-            line.skip_cells = 0;
-        }
-        out.cell = cluster(out.position, &mut out.length, &mut out.code);
-        if out.length > 1 && out.code < 128 {
-            out.first_byte = out.code;
-        }
-        let chartab = crate::value::expression::text::retired::reovim_text_host.chartab();
-        if (out.length == 1 && out.first_byte >= 128)
-            || (out.length >= 1 && out.code == 0)
-            || (out.length > 1 && !crate::unicode::reovim_isprint(out.code, chartab))
-        {
-            crate::text::reovim_text_hexchar(line.extra.as_mut_ptr(), out.code);
-            if *field::<i32>(w, WIN_RIGHTLEFT) != 0 {
-                crate::text::reovim_text_reverse(line.extra.as_mut_ptr(), ptr::null_mut());
-            }
-            let mut extra = line.extra.as_ptr();
-            out.code = crate::text_unicode::reovim_text_char_adv(&mut extra);
-            line.extra_pointer = extra.cast_mut();
-            out.cell = crate::grid::controller::schar_from_char(out.code, &*grid_host());
-            line.extra_count = crate::text::length(line.extra_pointer) as i32;
-            line.extra_cell = 0;
-            line.final_cell = 0;
-            if area == 0 && search == 0 {
-                line.attribute_count = line.extra_count + 1;
-                line.extra_attribute = attribute(w, NONTEXT_ATTRIBUTE);
-                out.saved_attribute = line.character_attribute;
-            }
-        } else if out.length == 0 {
-            out.length = 1;
-        }
-        if line.column >= width - 1
-            && crate::grid::controller::schar_cells(out.cell, &*grid_host()) == 2
-        {
-            out.cell = super::ascii_cell(b'>');
-            out.code = b'>' as i32;
-            out.length = 1;
-            out.multi_attribute = attribute(w, ATTENTION_HIGHLIGHT);
-            out.position = out.position.wrapping_sub(1);
-            out.decremented = true;
-        } else if *out.position != 0 {
-            out.position = out.position.add(out.length as usize - 1);
-        }
-        if line.skip_cells > 0 && out.length > 1 && line.extra_count == 0 {
-            line.extra_count = 1;
-            line.extra_cell = super::ascii_cell(b'<');
-            line.final_cell = 0;
-            out.cell = super::ascii_cell(b' ');
-            out.code = b' ' as i32;
-            out.length = 1;
-            if area == 0 && search == 0 {
-                line.attribute_count = line.extra_count + 1;
-                line.extra_attribute = attribute(w, ATTENTION_HIGHLIGHT);
-                out.saved_attribute = line.character_attribute;
-            }
-        }
-        out.position = out.position.wrapping_add(1);
+    let win = w;
+    let live_win = win;
+    let first = text.byte(out.position);
+    out.first_byte = first.into();
+    if out.first_byte == 0 {
+        line.skip_cells = 0;
     }
-}
-
-unsafe fn text_cells(position: *const u8) -> i32 {
-    unsafe {
-        if *position < 128 {
-            return 1;
-        }
-        let options = &*(*grid_host()).options();
-        let widths = crate::value::mbyte::retired::reovim_width_options();
-        crate::unicode::reovim_unicode_ptr2cells(position, &widths, options.unicode_property())
+    (out.cell, out.length, out.code) = text.character(out.position, cluster);
+    if out.length > 1 && out.code < 128 {
+        out.first_byte = out.code;
     }
+    if (out.length == 1 && out.first_byte >= 128)
+        || (out.length >= 1 && out.code == 0)
+        || (out.length > 1 && !crate::unicode::CHARTAB.is_printable(out.code))
+    {
+        let mut hex = [0; 11];
+        let len = crate::text::hexchar_bytes(&mut hex, out.code);
+        if live_win.read(win_fields::RIGHTLEFT) != 0 {
+            hex[..len].reverse();
+        }
+        // The first character, `<` or `>`, is drawn now.
+        out.code = hex[0].into();
+        out.cell = super::ascii_cell(hex[0]);
+        line.extra.set(&hex[1..len]);
+        line.extra_count = len as i32 - 1;
+        line.extra_cell = 0;
+        line.final_cell = 0;
+        if area == 0 && search == 0 {
+            line.attribute_count = line.extra_count + 1;
+            line.extra_attribute = attribute(win, NONTEXT_ATTRIBUTE);
+            out.saved_attribute = line.character_attribute;
+        }
+    } else if out.length == 0 {
+        out.length = 1;
+    }
+    if line.column >= width - 1 && crate::grid::controller::schar_cells(out.cell) == 2 {
+        out.cell = super::ascii_cell(b'>');
+        out.code = b'>' as i32;
+        out.length = 1;
+        out.multi_attribute = attribute(win, ATTENTION_HIGHLIGHT);
+        out.position -= 1;
+        out.decremented = true;
+    } else if first != 0 {
+        out.position += out.length - 1;
+    }
+    if line.skip_cells > 0 && out.length > 1 && line.extra_count == 0 {
+        line.extra_count = 1;
+        line.extra_cell = super::ascii_cell(b'<');
+        line.final_cell = 0;
+        out.cell = super::ascii_cell(b' ');
+        out.code = b' ' as i32;
+        out.length = 1;
+        if area == 0 && search == 0 {
+            line.attribute_count = line.extra_count + 1;
+            line.extra_attribute = attribute(win, ATTENTION_HIGHLIGHT);
+            out.saved_attribute = line.character_attribute;
+        }
+    }
+    out.position += 1;
 }
 
 pub mod check;
@@ -1555,15 +1449,15 @@ pub struct Conceal {
     pub cell: u32,
     pub previous_syntax: i32,
     pub concealing: bool,
-    pub position: *mut u8,
+    pub position: i32,
 }
 /// # Safety
 /// Window and per-character state follow Native conceal contracts. Existing syntax
 /// substitution and cursor-line mode kernels are called directly in Rust.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
-pub(super) unsafe fn kernel_conceal(
-    w: *mut c_void,
+pub(super) fn kernel_conceal(
+    win: LiveWindow<'_>,
     line: &mut LineVars,
     syntax_flags: i32,
     syntax_sequence: i32,
@@ -1576,76 +1470,72 @@ pub(super) unsafe fn kernel_conceal(
     decremented: bool,
     out: &mut Conceal,
 ) {
-    unsafe {
-        let windows = &*windows_host();
-        let level = *field::<i64>(w, WINDOW_CONCEAL_LEVEL);
-        if level > 0
-            && (w != *windows.current_win()
-                || line.line != (*field::<Position>(w, windows.win_cursor())).line
-                || crate::screen::reovim_conceal_cursor_line(w))
-            && (syntax_flags & SYNTAX_CONCEAL_FLAG != 0 || match_kind > 0 || decoration_kind > 0)
-            && !(in_visual_area
-                && !core::ffi::CStr::from_ptr(
-                    (*field::<*const u8>(w, crate::screen::WIN_CONCEAL_CURSOR)).cast(),
-                )
-                .to_bytes()
+    let w = win;
+    let live_win = win;
+    let level = live_win.read(win_fields::CONCEAL);
+    // Most characters ask for no concealing: that is known without a look at the window.
+    if (syntax_flags & SYNTAX_CONCEAL_FLAG != 0 || match_kind > 0 || decoration_kind > 0)
+        && level > 0
+        && (w.as_ptr() != reovim_base::live_state::current_window_ptr()
+            || line.line != live_win.read(win_fields::CURSOR).line
+            || crate::screen::conceal_cursor_line(live_win))
+        && !(in_visual_area
+            && !live_win
+                .read_cstr_bytes(win_fields::CONCEALCURSOR)
                 .contains(&b'v'))
+    {
+        let (decor_conceal_char, decor_conceal_attr) =
+            crate::decoration::with_decor_state(|state| (state.conceal_char, state.conceal_attr));
+        let syntax = syntax_flags & SYNTAX_CONCEAL_FLAG != 0;
+        line.character_attribute = conceal_attribute;
+        if ((out.previous_syntax != syntax_sequence && syntax)
+            || match_kind > 1
+            || decoration_kind > 1)
+            && ((syntax && crate::syntax::reovim_syn_get_sub_char() != 0)
+                || (match_kind != 0 && match_character != 0)
+                || (decoration_kind != 0 && decor_conceal_char != 0)
+                || level == 1)
+            && level != 3
         {
-            let syntax = syntax_flags & SYNTAX_CONCEAL_FLAG != 0;
-            line.character_attribute = conceal_attribute;
-            if ((out.previous_syntax != syntax_sequence && syntax)
-                || match_kind > 1
-                || decoration_kind > 1)
-                && ((syntax && crate::syntax::reovim_syn_get_sub_char(syntax_host()) != 0)
-                    || (match_kind != 0 && match_character != 0)
-                    || (decoration_kind != 0 && (*decoration_state()).conceal_char != 0)
-                    || level == 1)
-                && level != 3
-            {
-                if crate::grid::controller::schar_cells(out.cell, &*grid_host()) > 1 {
-                    line.extra_count += 1;
-                }
-                out.cell = if match_kind != 0 && match_character != 0 {
-                    crate::grid::controller::schar_from_char(match_character, &*grid_host())
-                } else if decoration_kind != 0 && (*decoration_state()).conceal_char != 0 {
-                    if (*decoration_state()).conceal_attr != 0 {
-                        line.character_attribute = (*decoration_state()).conceal_attr;
-                    }
-                    (*decoration_state()).conceal_char
-                } else if syntax && crate::syntax::reovim_syn_get_sub_char(syntax_host()) != 0 {
-                    crate::grid::controller::schar_from_char(
-                        crate::syntax::reovim_syn_get_sub_char(syntax_host()),
-                        &*grid_host(),
-                    )
-                } else if *field::<u32>(w, LIST_CONCEAL) != 0 {
-                    *field::<u32>(w, LIST_CONCEAL)
-                } else {
-                    super::ascii_cell(b' ')
-                };
-                out.code =
-                    crate::grid::controller::schar_get_first_codepoint(out.cell, &*grid_host());
-                out.previous_syntax = syntax_sequence;
-                if line.extra_count > 0 {
-                    line.conceal_offset += line.extra_count;
-                }
-                line.virtual_column += line.extra_count;
-                if wrapped && line.extra_count > 0 {
-                    line.bogus_columns += line.extra_count;
-                    line.column += line.extra_count;
-                }
-                line.extra_count = 0;
-                line.attribute_count = 0;
-            } else if line.skip_cells == 0 {
-                out.concealing = true;
-                line.skip_cells = 1;
+            if crate::grid::controller::schar_cells(out.cell) > 1 {
+                line.extra_count += 1;
             }
-        } else {
-            out.previous_syntax = 0;
-            out.concealing = false;
+            out.cell = if match_kind != 0 && match_character != 0 {
+                crate::grid::controller::schar_from_char(match_character)
+            } else if decoration_kind != 0 && decor_conceal_char != 0 {
+                if decor_conceal_attr != 0 {
+                    line.character_attribute = decor_conceal_attr;
+                }
+                decor_conceal_char
+            } else if syntax && crate::syntax::reovim_syn_get_sub_char() != 0 {
+                crate::grid::controller::schar_from_char(crate::syntax::reovim_syn_get_sub_char())
+            } else if w.read(win_fields::LIST_CHAR_STATE).conceal != 0 {
+                w.read(win_fields::LIST_CHAR_STATE).conceal
+            } else {
+                super::ascii_cell(b' ')
+            };
+            out.code = crate::grid::controller::schar_get_first_codepoint(out.cell);
+            out.previous_syntax = syntax_sequence;
+            if line.extra_count > 0 {
+                line.conceal_offset += line.extra_count;
+            }
+            line.virtual_column += line.extra_count;
+            if wrapped && line.extra_count > 0 {
+                line.bogus_columns += line.extra_count;
+                line.column += line.extra_count;
+            }
+            line.extra_count = 0;
+            line.attribute_count = 0;
+        } else if line.skip_cells == 0 {
+            out.concealing = true;
+            line.skip_cells = 1;
         }
-        if line.skip_cells > 0 && decremented {
-            out.position = out.position.wrapping_add(1);
-        }
+    } else {
+        out.previous_syntax = 0;
+        out.concealing = false;
+    }
+    if line.skip_cells > 0 && decremented {
+        out.position += 1;
     }
 }
 
@@ -1653,23 +1543,153 @@ pub mod paint;
 
 pub mod fold;
 
-pub(super) unsafe fn diff_attribute(w: *mut c_void, line: *mut LineVars) {
-    unsafe {
-        (*line).line_attribute = attribute(w, (*line).diff_highlight);
-        if (*line).cursorline_attribute != 0 {
-            (*line).line_attribute = if (*line).low_priority_attribute != 0 {
-                let mixed = combine((*line).cursorline_attribute, (*line).line_attribute);
-                let under =
-                    crate::highlight::core::abi::reovim_hlcore_hl_get_underline(highlight_host());
-                combine(mixed, under)
-            } else {
-                combine((*line).line_attribute, (*line).cursorline_attribute)
-            };
-        }
+pub(super) fn diff_attribute(w: LiveWindow<'_>, line: &mut LineVars) {
+    line.line_attribute = attribute(w, line.diff_highlight);
+    if line.cursorline_attribute != 0 {
+        line.line_attribute = if line.low_priority_attribute != 0 {
+            let mixed = combine(line.cursorline_attribute, line.line_attribute);
+            let under = crate::highlight::core::abi::reovim_hlcore_hl_get_underline();
+            combine(mixed, under)
+        } else {
+            combine(line.line_attribute, line.cursorline_attribute)
+        };
     }
 }
 pub mod eol;
 
 pub mod prepare;
 
+pub(crate) mod text;
+
 pub mod controller;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn order_positions_sorts_by_line_col_extra() {
+        let a = Position {
+            line: 5,
+            col: 2,
+            extra: 0,
+        };
+        let b = Position {
+            line: 5,
+            col: 2,
+            extra: 1,
+        };
+        assert_eq!(order_positions(b, a).0.extra, 0);
+        assert_eq!(order_positions(a, b).1.extra, 1);
+    }
+
+    #[test]
+    fn trailing_whitespace_col_strips_spaces_and_tabs() {
+        assert_eq!(trailing_whitespace_col(b"hello \t ", 0), 5);
+        assert_eq!(trailing_whitespace_col(b"hello \t ", 3), 8);
+        assert_eq!(trailing_whitespace_col(b"   \t", 2), 2);
+        assert_eq!(trailing_whitespace_col(b"abc", 0), 3);
+    }
+
+    #[test]
+    fn apply_visual_inversion_handles_cursor_vcol() {
+        assert_eq!(apply_visual_inversion(4, 10, true, 4, -1), (-1, 4));
+        assert_eq!(apply_visual_inversion(2, 10, true, 5, -1), (2, 5));
+        assert_eq!(apply_visual_inversion(10, 10, false, 0, -1), (-1, -1));
+        assert_eq!(apply_visual_inversion(-1, 10, true, 4, 7), (-1, 7));
+    }
+
+    #[test]
+    fn virtual_line_index_and_column_rows_check() {
+        assert_eq!(resolve_virtual_line_index(0, 2, 1, 5), None);
+        assert_eq!(resolve_virtual_line_index(2, 3, 2, 5), Some(4));
+        assert_eq!(resolve_virtual_line_index(1, 3, 2, 5), None);
+
+        assert!(should_continue_column_rows(ColumnRowsCheck {
+            row: 1,
+            start_row: 0,
+            column_rows: 3,
+            draw_status: true,
+            above_hl: 1,
+            below_hl: 1,
+            num_hl: 1,
+            filler_todo: 0,
+        }));
+        assert!(!should_continue_column_rows(ColumnRowsCheck {
+            row: 1,
+            start_row: 0,
+            column_rows: 3,
+            draw_status: false,
+            above_hl: 1,
+            below_hl: 1,
+            num_hl: 1,
+            filler_todo: 0,
+        }));
+        assert!(should_continue_column_rows(ColumnRowsCheck {
+            row: 5,
+            start_row: 0,
+            column_rows: 3,
+            draw_status: false,
+            above_hl: 1,
+            below_hl: 1,
+            num_hl: 1,
+            filler_todo: 1,
+        }));
+    }
+
+    #[test]
+    fn select_diff_highlight_maps_flags() {
+        assert_eq!(select_diff_highlight(1, 0, true), DIFF_FLAGS[1]);
+        assert_eq!(select_diff_highlight(1, 0, false), DIFF_FLAGS[2]);
+        assert_eq!(select_diff_highlight(1, 4, true), DIFF_FLAGS[3]);
+        assert_eq!(select_diff_highlight(0, 0, true), DIFF_FLAGS[3]);
+    }
+
+    #[test]
+    fn leading_whitespace_col_handles_blank_and_non_blank() {
+        assert_eq!(leading_whitespace_col(b"  \thello", 0), 4);
+        assert_eq!(leading_whitespace_col(b"  \thello", 2), 6);
+        assert_eq!(leading_whitespace_col(b"   \t", 2), 0);
+        assert_eq!(leading_whitespace_col(b"", 0), 0);
+    }
+
+    #[test]
+    fn prepare_spell_nextline_handles_short_and_long_lines() {
+        let mut sp = crate::screen::SpellVars::default();
+        let mut nextline = vec![0u8; 300];
+        let mut out = SpellPreparation {
+            checked: 0,
+            next_column: 0,
+            next_index: 0,
+        };
+
+        nextline[150..154].copy_from_slice(b"abc\0");
+        prepare_spell_nextline(b"  hi", &mut sp, 3, &mut nextline, &mut out);
+        assert_eq!(sp.capital_column, 2);
+        assert_eq!(out.next_column, 0);
+        assert_eq!(out.next_index, 5);
+        assert_eq!(&nextline[..8], b"  hiabc\0");
+
+        let long_line = vec![b'x'; 160];
+        prepare_spell_nextline(&long_line, &mut sp, 4, &mut nextline, &mut out);
+        assert_eq!(out.next_column, 10);
+        assert_eq!(out.next_index, 151);
+        assert_eq!(&nextline[..150], &[b'x'; 150][..]);
+    }
+
+    #[test]
+    fn starts_area_handles_wide_and_previous_columns() {
+        let mut line = LineVars {
+            virtual_column: 4,
+            from_column: 5,
+            to_column: 10,
+            ..Default::default()
+        };
+        assert!(starts_area(&line, || 2, || 1, 0, 1, false));
+        assert!(!starts_area(&line, || 1, || 1, 0, 1, false));
+
+        line.virtual_column = 6;
+        assert!(starts_area(&line, || 1, || 1, 3, 3, false));
+        assert!(!starts_area(&line, || 1, || 1, 3, 2, false));
+    }
+}

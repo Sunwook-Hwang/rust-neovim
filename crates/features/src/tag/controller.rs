@@ -1,32 +1,37 @@
 //! Tag stack, cached matches, selection and retries share one Rust controller.
-use super::{Pointers, stack::Entry};
-use crate::value::{
-    abi_types::{Mark, MarkView as View},
-    mbyte::Position,
-};
-use core::{
-    ffi::{CStr, c_void},
-    mem::MaybeUninit,
-    ptr,
-};
-#[repr(C)]
-pub struct Cache {
-    pub count: i32,
-    pub maximum: i32,
-    pub matches: *mut *mut u8,
-    pub flags: i32,
+use super::{TagLine, matches::TagMatches, search::Search};
+use crate::value::abi_types::MarkView as View;
+use core::{cell::RefCell, ffi::CStr, ptr};
+use reovim_base::{arena::WindowId, tag_stack::TagSlot, typed_refs::win};
+use std::{ffi::CString, rc::Rc};
+/// The matches of the last search. A callback, or another `:tag` in one, can replace them while
+/// they are used: take them with `cached_matches()` for one step at a time.
+#[derive(Default)]
+struct Cache {
+    matches: Rc<TagMatches>,
+    /// How many matches the search was for; `i32::MAX` when it found all.
+    maximum: i32,
 }
-static mut CACHE: Cache = Cache {
-    count: 0,
-    maximum: 0,
-    matches: ptr::null_mut(),
-    flags: 0,
-};
-pub(super) unsafe fn free_cache() {
-    unsafe {
-        crate::paths::retired::entry_free_wild(CACHE.count, CACHE.matches);
-        CACHE.count = 0;
-    }
+
+std::thread_local! {
+    static TAG_CACHE: RefCell<Cache> = RefCell::default();
+}
+
+fn cached_matches() -> Rc<TagMatches> {
+    TAG_CACHE.with_borrow(|cache| Rc::clone(&cache.matches))
+}
+
+fn cached_count() -> i32 {
+    TAG_CACHE.with_borrow(|cache| cache.matches.len() as i32)
+}
+
+/// Whether the cache has every match there is.
+fn cache_is_complete() -> bool {
+    TAG_CACHE.with_borrow(|cache| cache.maximum == i32::MAX)
+}
+
+pub(super) fn free_cache() {
+    TAG_CACHE.with_borrow_mut(|cache| cache.matches = Rc::default());
 }
 const VIEW_FLAG: u32 = 2;
 const GETFILE_MARK: i32 = 1;
@@ -42,606 +47,619 @@ const ERRORS: [&CStr; 8] = [
     c"E427: There is only one matching tag",
     c"E428: Cannot go beyond last matching tag",
 ];
-use crate::ffi::libc_ext::snprintf;
-use crate::ffi::libc_ext::strcmp;
-#[inline]
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
+fn error(id: usize) {
+    crate::message::emsg_cstr(ERRORS[id]);
 }
-unsafe fn error(id: usize) {
-    unsafe {
-        crate::message::reovim_emsg(
-            super::display::translate(ERRORS[id].as_ptr().cast()),
-            &raw const super::retired::reovim_message_core_host,
-        );
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TagLookupMessage {
+    NotFound,
+    FileMissingError,
+    FileMissingNotice,
+}
+
+fn format_tag_lookup_message(dst: &mut [u8], kind: TagLookupMessage, name: Option<&[u8]>) -> usize {
+    if dst.is_empty() {
+        return 0;
     }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    let arg = name.unwrap_or(b"[NULL]");
+    match kind {
+        TagLookupMessage::NotFound => {
+            push(b"E426: Tag not found: ");
+            push(arg);
+        }
+        TagLookupMessage::FileMissingError => {
+            push(b"E429: File \"");
+            push(arg);
+            push(b"\" does not exist");
+        }
+        TagLookupMessage::FileMissingNotice => {
+            push(b"File \"");
+            push(arg);
+            push(b"\" does not exist");
+        }
+    }
+    dst[pos] = 0;
+    pos
 }
-unsafe fn formatted(m: *const crate::message::Host, code: i32, name: *const u8) {
-    unsafe {
-        let arg = if name.is_null() {
-            c"[NULL]".as_ptr().cast()
+
+fn formatted(code: i32, name: Option<&[u8]>) {
+    let cap = crate::message::host::io_capacity();
+    if cap == 0 {
+        return;
+    }
+    if code == 0 || code == 1 {
+        if crate::message::reovim_emsg_not_now() != 0 {
+            return;
+        }
+        let mut dst = vec![0u8; cap];
+        let kind = if code == 0 {
+            TagLookupMessage::NotFound
         } else {
-            name
+            TagLookupMessage::FileMissingError
         };
-        if code == 0 || code == 1 {
-            if crate::message::reovim_emsg_not_now(m) != 0 {
-                return;
-            }
-            let raw = if code == 0 {
-                c"E426: Tag not found: %s".as_ptr().cast()
-            } else {
-                c"E429: File \"%s\" does not exist".as_ptr().cast()
-            };
-            let fmt = raw;
-            snprintf((*m).error_buffer(), (*m).io_capacity(), fmt, arg);
-            crate::message::reovim_semsg(m);
-        } else {
-            let fmt = c"File \"%s\" does not exist".as_ptr().cast();
-            snprintf((*m).io_buffer(), (*m).io_capacity(), fmt, arg);
-            crate::message::reovim_smsg(0, m);
-        }
+        let n = format_tag_lookup_message(&mut dst, kind, name);
+        crate::message::semsg_bytes(&dst[..n]);
+    } else {
+        let mut dst = vec![0u8; cap];
+        let n = format_tag_lookup_message(&mut dst, TagLookupMessage::FileMissingNotice, name);
+        crate::message::smsg_bytes(0, &dst[..n]);
     }
 }
-unsafe fn count_message(current: i32, count: i32, more: bool, ic: bool) {
-    unsafe {
-        let cap = super::retired::reovim_message_core_host.io_capacity();
-        let io = super::retired::iobuff_ptr();
-        let fmt = super::display::translate(c"tag %d of %d%s".as_ptr().cast());
-        let suffix = if more {
-            super::display::translate(c" or more".as_ptr().cast())
-        } else {
-            c"".as_ptr().cast()
-        };
-        snprintf(io, cap, fmt, current, count, suffix);
-        if ic {
-            crate::text::reovim_text_strlcat(
-                io,
-                super::display::translate(c"  Using tag with different case!".as_ptr().cast()),
-                cap,
-            );
-        }
-    }
-}
-unsafe fn swap_message(name: *const u8) -> usize {
-    unsafe {
-        let cap = super::retired::reovim_message_core_host.io_capacity();
-        let io = super::retired::iobuff_ptr();
-        if cap == 0 {
-            return 0;
-        }
-        let arg = if name.is_null() {
-            c"[NULL]".as_ptr().cast()
-        } else {
-            name
-        };
-        let n = snprintf(io, cap, c":ta %s\r".as_ptr().cast(), arg);
-        if n < 0 {
-            *io = 0;
-            0
-        } else {
-            (n as usize).min(cap - 1)
-        }
-    }
-}
-unsafe fn duplicate(text: *const u8) -> *mut u8 {
-    unsafe {
-        let _v = &super::retired::reovim_value_host;
-        let n = crate::text::length(text) + 1;
-        let p = crate::allocation::xmalloc(n).cast();
-        ptr::copy_nonoverlapping(text, p, n);
-        p
-    }
-}
-/// # Safety
-/// The single editor thread owns cache/stack records;recursive callbacks retain the Native live-state contract.
-pub(crate) unsafe fn reovim_tag_control(
-    tag: *mut u8,
-    mut kind: i32,
+fn format_tag_count_message(
+    dst: &mut [u8],
+    current: i32,
     count: i32,
-    force: i32,
-    verbose: bool,
-    frame: *mut c_void,
-) {
-    unsafe {
-        let w = super::retired::window_host();
-        let wp = super::retired::window_host() as *const _;
-        let message = &raw const super::retired::reovim_message_core_host;
-        let options = (*message).options();
-        let _values = &super::retired::reovim_value_host;
-        let cache = &raw mut CACHE;
-        let preview = &raw mut super::retired::ptag_entry;
-        let io = super::retired::iobuff_ptr();
-        let entries = field::<Entry>(*w.current_win(), super::function::WINDOW_STACK);
-        let mut index = *field::<i32>(*w.current_win(), super::function::WINDOW_INDEX);
-        let mut length = *field::<i32>(*w.current_win(), super::function::WINDOW_LENGTH);
-        let mut current = 0;
-        let mut number = *field::<i32>(*w.current_buf(), super::display::BUFFER_NUMBER);
-        let old_index = index;
-        let mut previous_index = index;
-        let mut new_tag = false;
-        let mut no_regexp = false;
-        let mut error_match = 0;
-        let mut save_position = false;
-        let mut saved = MaybeUninit::<Mark>::uninit();
-        let saved = saved.as_mut_ptr();
-        let mut skip_message = false;
-        let mut filename = *field::<*mut u8>(*w.current_buf(), super::enumerate::BUFFER_FILENAME);
-        let mut use_function = true;
-        let mut owned: *mut u8 = ptr::null_mut();
-        if super::retired::tfu_in_use {
-            error(0);
-            return;
-        }
-        if *w.postponed_split() == 0
-            && !crate::value::window::reovim_check_can_set_curbuf_forceit(force, wp)
-        {
-            return;
-        }
-        if kind == 8 {
-            kind = 1;
-            no_regexp = true;
-            use_function = false;
-        }
-        let previous_count = (*cache).count;
-        if super::retired::nofile_fname != (*options).empty() {
-            crate::allocation::xfree(super::retired::nofile_fname.cast());
-        }
-        super::retired::nofile_fname = ptr::null_mut();
-        (*saved).position = Position {
-            line: 0,
-            col: 0,
-            extra: 0,
-        };
-        (*saved).number = 0;
-        (*saved).view = View {
-            top_offset: super::stack::MAX_LINE,
-            skipcol: 0,
-        };
-        assert!(!tag.is_null());
-        let use_stack;
-        'done: {
-            if *super::retired::p_tgst_ptr() == 0 && *tag != 0 {
-                use_stack = false;
-                new_tag = true;
-                if *w.tag_preview() != 0 {
-                    super::stack::reovim_tag_stack_free(preview);
-                    (*preview).name = duplicate(tag);
-                }
-            } else {
-                use_stack = *w.tag_preview() == 0;
-                if *tag != 0 && matches!(kind, 1 | 7 | 9 | 11) {
-                    if *w.tag_preview() != 0 {
-                        if !(*preview).name.is_null() && strcmp((*preview).name, tag) == 0 {
-                            current = (*preview).current;
-                            number = (*preview).number;
+    suffix: &[u8],
+    ic_note: Option<&[u8]>,
+) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let max_len = dst.len() - 1;
+    let mut pos = 0usize;
+    let mut push = |bytes: &[u8]| {
+        let take = bytes.len().min(max_len - pos);
+        dst[pos..pos + take].copy_from_slice(&bytes[..take]);
+        pos += take;
+    };
+    let head = format!("tag {current} of {count}");
+    push(head.as_bytes());
+    push(suffix);
+    if let Some(note) = ic_note {
+        push(note);
+    }
+    dst[pos] = 0;
+    pos
+}
+
+fn count_message(dst: &mut [u8], current: i32, count: i32, more: bool, ic: bool) -> &CStr {
+    if dst.is_empty() {
+        return c"";
+    }
+    let suffix = if more {
+        b" or more".as_slice()
+    } else {
+        b"".as_slice()
+    };
+    let ic_note = ic.then_some(b"  Using tag with different case!".as_slice());
+    let n = format_tag_count_message(dst, current, count, suffix, ic_note);
+    CStr::from_bytes_until_nul(&dst[..=n]).unwrap_or(c"")
+}
+fn format_swap_message(dst: &mut [u8], name: Option<&[u8]>) -> usize {
+    if dst.is_empty() {
+        return 0;
+    }
+    let arg = name.unwrap_or(b"[NULL]");
+    let max_len = dst.len() - 1;
+    let mut written = 0usize;
+    for part in [b":ta ".as_slice(), arg, b"\r".as_slice()] {
+        let take = part.len().min(max_len - written);
+        dst[written..written + take].copy_from_slice(&part[..take]);
+        written += take;
+    }
+    dst[written] = 0;
+    written
+}
+/// The numbers of the tag at `index`.
+fn slot_at(window: WindowId, index: i32) -> TagSlot {
+    let slot = usize::try_from(index)
+        .ok()
+        .and_then(|index| window.with_tags(|tags| tags.slot_mut(index).copied()));
+    slot.unwrap_or(TagSlot::UNUSED)
+}
+
+/// The number of the current buffer.
+fn current_number() -> i32 {
+    crate::value::window::host::curbuf_live().map_or(0, |buffer| buffer.number())
+}
+/// Changes the cursor of the window that is current now.
+fn put_cursor(change: impl FnOnce(&mut reovim_base::Position)) {
+    if let Some(mut current) = crate::value::window::host::curwin_live_mut() {
+        let mut cursor = current.read(win::CURSOR);
+        change(&mut cursor);
+        current.write(win::CURSOR, cursor);
+    }
+}
+
+/// How many tags the current window has, and the place it is at.
+fn current_place() -> (i32, i32) {
+    super::current_window().map_or((0, 0), |window| {
+        window.with_tags(|tags| (tags.len() as i32, tags.index() as i32))
+    })
+}
+
+pub(crate) fn reovim_tag_control(tag: &CStr, mut kind: i32, count: i32, force: i32, verbose: bool) {
+    let Some(window) = super::current_window() else {
+        return;
+    };
+    let (mut index, length) = window.with_tags(|tags| (tags.index() as i32, tags.len() as i32));
+    let mut current = 0;
+    let mut number = current_number();
+    let old_index = index;
+    let mut previous_index = index;
+    let mut new_tag = false;
+    let mut no_regexp = false;
+    let mut error_match = 0;
+    let mut save_position = false;
+    let mut saved = TagSlot::UNUSED;
+    let mut skip_message = false;
+    let mut filename = super::current_file();
+    let mut use_function = true;
+    if super::retired::tfu_in_use() {
+        error(0);
+        return;
+    }
+    if reovim_base::editor_globals::postponed_split() == 0
+        && !crate::value::window::reovim_check_can_set_curbuf_forceit(force)
+    {
+        return;
+    }
+    if kind == 8 {
+        kind = 1;
+        no_regexp = true;
+        use_function = false;
+    }
+    let previous_count = cached_count();
+    super::retired::clear_nofile_fname();
+    let use_stack;
+    'done: {
+        if !reovim_base::option_values::TAGSTACK.get() && !tag.is_empty() {
+            use_stack = false;
+            new_tag = true;
+            if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+                super::retired::with_preview_tag(|shown| shown.name = Some(tag.to_owned()));
+            }
+        } else {
+            use_stack = reovim_base::editor_globals::g_do_tagpreview() == 0;
+            if !tag.is_empty() && matches!(kind, 1 | 7 | 9 | 11) {
+                if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+                    super::retired::with_preview_tag(|shown| {
+                        if shown.name.as_deref() == Some(tag) {
+                            (current, number) = (shown.current, shown.number);
                         } else {
-                            super::stack::reovim_tag_stack_free(preview);
-                            (*preview).name = duplicate(tag);
+                            shown.name = Some(tag.to_owned());
                         }
+                    });
+                } else {
+                    // The new tag replaces the ones that were left.
+                    index = window.with_tags(|tags| {
+                        tags.truncate_at_index();
+                        tags.push(tag.to_owned());
+                        tags.len() as i32 - 1
+                    });
+                    save_position = true;
+                }
+                new_tag = true;
+            } else {
+                if if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+                    super::retired::with_preview_tag(|shown| shown.name.is_none())
+                } else {
+                    length == 0
+                } {
+                    error(1);
+                    break 'done;
+                }
+                if kind == 2 {
+                    let typed = reovim_base::editor_globals::key_typed();
+                    index = index.wrapping_sub(count);
+                    if index < 0 {
+                        error(2);
+                        if index.wrapping_add(count) == 0 {
+                            index = 0;
+                            break 'done;
+                        }
+                        index = 0;
+                    } else if index >= length {
+                        error(3);
+                        break 'done;
+                    }
+                    saved = slot_at(window, index);
+                    if Some(saved.file)
+                        != crate::value::window::host::curbuf_live().map(|b| b.number())
+                    {
+                        if crate::value::window::reovim_buflist_getfile(
+                            saved.file,
+                            saved.position.line,
+                            GETFILE_MARK,
+                            force,
+                        ) == 0
+                        {
+                            index = old_index;
+                            break 'done;
+                        }
+                        put_cursor(|cursor| cursor.line = saved.position.line);
                     } else {
-                        while index < length {
-                            length -= 1;
-                            super::stack::reovim_tag_stack_free(entries.add(length as usize));
-                        }
-                        length += 1;
-                        if length > super::stack::CAPACITY {
-                            length = super::stack::CAPACITY;
-                            super::stack::reovim_tag_stack_free(entries);
-                            ptr::copy(entries.add(1), entries, (length - 1) as usize);
-                            index -= 1;
-                            (*entries.add(index as usize)).user = ptr::null_mut();
-                        }
-                        // Inactive slots can alias live user data after stack compaction.
-                        // Appending transfers no ownership of that alias.
-                        (*entries.add(index as usize)).user = ptr::null_mut();
-                        (*entries.add(index as usize)).name = duplicate(tag);
-                        *field::<i32>(*w.current_win(), super::function::WINDOW_LENGTH) = length;
+                        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
+                        put_cursor(|cursor| cursor.line = saved.position.line);
+                    }
+                    put_cursor(|cursor| cursor.col = saved.position.col);
+                    if let Some(mut current) = crate::value::window::host::curwin_live_mut() {
+                        current.write(win::SET_CURSWANT, 1);
+                    }
+                    if reovim_base::editor_globals::JOP_FLAGS.get() & VIEW_FLAG != 0 {
+                        crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(Some(
+                            &saved.mark(),
+                        ));
+                    }
+                    crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(
+                        crate::value::window::host::curwin(),
+                    );
+                    if reovim_base::editor_globals::FDO_FLAGS.get() & super::jump::FOLD_TAG != 0
+                        && typed
+                    {
+                        crate::fold::reovim_fold_open_cursor();
+                    }
+                    free_cache();
+                    super::files::reovim_tag_free_match();
+                    break 'done;
+                }
+                if matches!(kind, 1 | 11) {
+                    if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+                        (current, number) =
+                            super::retired::with_preview_tag(|shown| (shown.current, shown.number));
+                    } else {
                         save_position = true;
+                        index = index.wrapping_add(count.wrapping_sub(1));
+                        if index >= length {
+                            index = length - 1;
+                            error(3);
+                            save_position = false;
+                        } else if index < 0 {
+                            error(2);
+                            index = 0;
+                            break 'done;
+                        }
+                        let slot = slot_at(window, index);
+                        (current, number) = (slot.current, slot.number);
                     }
                     new_tag = true;
                 } else {
-                    if if *w.tag_preview() != 0 {
-                        (*preview).name.is_null()
+                    previous_index = index;
+                    if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+                        (current, number) =
+                            super::retired::with_preview_tag(|shown| (shown.current, shown.number));
                     } else {
-                        length == 0
-                    } {
-                        error(1);
-                        break 'done;
+                        index = (index - 1).max(0);
+                        let slot = slot_at(window, index);
+                        (current, number) = (slot.current, slot.number);
                     }
-                    if kind == 2 {
-                        let typed = *super::retired::reovim_search_host.key_typed();
-                        index = index.wrapping_sub(count);
-                        if index < 0 {
-                            error(2);
-                            if index.wrapping_add(count) == 0 {
-                                index = 0;
-                                break 'done;
-                            }
-                            index = 0;
-                        } else if index >= length {
-                            error(3);
-                            break 'done;
-                        }
-                        ptr::copy_nonoverlapping(
-                            &raw const (*entries.add(index as usize)).mark,
-                            saved,
-                            1,
-                        );
-                        if (*saved).number
-                            != *field::<i32>(*w.current_buf(), super::display::BUFFER_NUMBER)
-                        {
-                            if crate::value::window::reovim_buflist_getfile(
-                                (*saved).number,
-                                (*saved).position.line,
-                                GETFILE_MARK,
-                                force,
-                                wp,
-                            ) == 0
-                            {
-                                index = old_index;
-                                break 'done;
-                            }
-                            (*field::<Position>(
-                                *w.current_win(),
-                                super::function::WINDOW_CURSOR,
-                            ))
-                            .line = (*saved).position.line;
-                        } else {
-                            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
-                            (*field::<Position>(
-                                *w.current_win(),
-                                super::function::WINDOW_CURSOR,
-                            ))
-                            .line = (*saved).position.line;
-                        }
-                        (*field::<Position>(*w.current_win(), super::function::WINDOW_CURSOR))
-                            .col = (*saved).position.col;
-                        *field::<bool>(*w.current_win(), crate::value::window::WIN_SET_CURSWANT) =
-                            true;
-                        if *(&raw const crate::startup::globals_retired::jop_flags).cast::<u32>()
-                            & VIEW_FLAG
-                            != 0
-                        {
-                            crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(saved);
-                        }
-                        crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(*w.current_win());
-                        if *super::retired::reovim_search_host.fold_flags() & super::jump::FOLD_TAG
-                            != 0
-                            && typed
-                        {
-                            crate::fold::reovim_fold_open_cursor(
-                                &raw const crate::fold::retired::reovim_fold_query_host,
-                            );
-                        }
-                        crate::paths::retired::entry_free_wild((*cache).count, (*cache).matches);
-                        (*cache).count = 0;
-                        super::files::reovim_tag_free_match();
-                        break 'done;
+                    match kind {
+                        5 => current = count.wrapping_sub(1),
+                        7 | 9 | 6 => current = i32::MAX - 1,
+                        3 => current = current.wrapping_add(count),
+                        4 => current = current.wrapping_sub(count),
+                        _ => (),
                     }
-                    if matches!(kind, 1 | 11) {
-                        if *w.tag_preview() != 0 {
-                            current = (*preview).current;
-                            number = (*preview).number;
-                        } else {
-                            save_position = true;
-                            index = index.wrapping_add(count.wrapping_sub(1));
-                            if index >= length {
-                                index = length - 1;
-                                error(3);
-                                save_position = false;
-                            } else if index < 0 {
-                                error(2);
-                                index = 0;
-                                break 'done;
-                            }
-                            current = (*entries.add(index as usize)).current;
-                            number = (*entries.add(index as usize)).number;
-                        }
-                        new_tag = true;
-                    } else {
-                        previous_index = index;
-                        if *w.tag_preview() != 0 {
-                            current = (*preview).current;
-                            number = (*preview).number;
-                        } else {
-                            index = (index - 1).max(0);
-                            current = (*entries.add(index as usize)).current;
-                            number = (*entries.add(index as usize)).number;
-                        }
-                        match kind {
-                            5 => current = count.wrapping_sub(1),
-                            7 | 9 | 6 => current = i32::MAX - 1,
-                            3 => current = current.wrapping_add(count),
-                            4 => current = current.wrapping_sub(count),
-                            _ => (),
-                        }
-                        if current == i32::MAX {
-                            current = i32::MAX - 1;
-                        } else if current < 0 {
-                            error(4);
-                            skip_message = true;
-                            current = 0;
-                            number = *field::<i32>(*w.current_buf(), super::display::BUFFER_NUMBER);
-                        }
-                    }
-                }
-                if *w.tag_preview() != 0 {
-                    if !matches!(kind, 7 | 9) {
-                        (*preview).current = current;
-                        (*preview).number = number;
-                    }
-                } else {
-                    let e = entries.add(index as usize);
-                    ptr::copy_nonoverlapping(&raw const (*e).mark, saved, 1);
-                    if save_position {
-                        (*e).mark.position =
-                            *field::<Position>(*w.current_win(), super::function::WINDOW_CURSOR);
-                        (*e).mark.number =
-                            *field::<i32>(*w.current_buf(), super::display::BUFFER_NUMBER);
-                        (*e).mark.view = View {
-                            top_offset: (*e).mark.position.line
-                                - *field::<i32>(
-                                    *w.current_win(),
-                                    crate::value::window::WIN_TOPLINE,
-                                ),
-                            skipcol: *field::<i32>(
-                                *w.current_win(),
-                                crate::value::window::WIN_SKIPCOL,
-                            ),
-                        };
-                    }
-                    *field::<i32>(*w.current_win(), super::function::WINDOW_INDEX) = index;
-                    if !matches!(kind, 7 | 9) {
-                        let e = field::<Entry>(*w.current_win(), super::function::WINDOW_STACK)
-                            .add(index as usize);
-                        (*e).current = current;
-                        (*e).number = number;
-                    }
-                }
-            }
-            if number != *field::<i32>(*w.current_buf(), super::display::BUFFER_NUMBER) {
-                let b = crate::value::window::reovim_buflist_findnr(number, wp);
-                if !b.is_null() {
-                    filename = *field::<*mut u8>(b, super::enumerate::BUFFER_FILENAME);
-                }
-            }
-            loop {
-                let mut name;
-                if use_stack {
-                    name = duplicate((*entries.add(index as usize)).name);
-                    crate::allocation::xfree(owned.cast());
-                    owned = name;
-                } else if *w.tag_preview() != 0 {
-                    name = (*preview).name;
-                } else {
-                    name = tag;
-                }
-                let other = super::retired::tagmatchname.is_null()
-                    || strcmp(super::retired::tagmatchname, name) != 0;
-                if new_tag || (current >= (*cache).count && (*cache).maximum != i32::MAX) || other {
-                    if other {
-                        crate::allocation::xfree(super::retired::tagmatchname.cast());
-                        super::retired::tagmatchname = duplicate(name);
-                    }
-                    if matches!(kind, 7 | 9 | 11) {
+                    if current == i32::MAX {
                         current = i32::MAX - 1;
+                    } else if current < 0 {
+                        error(4);
+                        skip_message = true;
+                        current = 0;
+                        number = current_number();
                     }
-                    (*cache).maximum = if kind == 1 {
-                        i32::MAX
-                    } else {
-                        current.wrapping_add(1)
+                }
+            }
+            if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+                if !matches!(kind, 7 | 9) {
+                    super::retired::with_preview_tag(|shown| {
+                        (shown.current, shown.number) = (current, number);
+                    });
+                }
+            } else {
+                saved = slot_at(window, index);
+                let mut slot = saved;
+                if save_position && let Some(w) = crate::value::window::host::curwin_live() {
+                    slot.position = w.read(win::CURSOR);
+                    slot.file = crate::value::window::host::curbuf_live()
+                        .map_or(0, |buffer| buffer.number());
+                    slot.view = View {
+                        top_offset: slot.position.line - w.read(win::TOPLINE),
+                        skipcol: w.read(win::SKIPCOL),
                     };
-                    (*cache).flags = if !no_regexp && *name == b'/' {
-                        name = name.add(1);
-                        4
-                    } else {
-                        8
-                    };
-                    (*cache).flags |= if verbose { 32 } else { 0 };
-                    (*cache).flags |= if !use_function { 256 } else { 0 };
-                    let mut new_count = MaybeUninit::<i32>::uninit();
-                    let mut new_matches = MaybeUninit::<*mut *mut u8>::uninit();
-                    let found = super::search::reovim_tag_find(
-                        name,
-                        new_count.as_mut_ptr(),
-                        new_matches.as_mut_ptr(),
-                        (*cache).flags,
-                        (*cache).maximum,
-                        filename,
-                        frame,
+                }
+                if !matches!(kind, 7 | 9) {
+                    (slot.current, slot.number) = (current, number);
+                }
+                window.with_tags(|tags| {
+                    tags.set_index(index as usize);
+                    if let Some(place) = tags.slot_mut(index as usize) {
+                        *place = slot;
+                    }
+                });
+            }
+        }
+        if number != current_number() {
+            let b = crate::value::window::reovim_buflist_findnr(number);
+            if let Some(b) = reovim_base::typed_refs::LiveBuffer::find(b) {
+                let name = b.read_cstr(reovim_state::typed_refs::buf::FULL_NAME);
+                filename = name.map(|name| name.to_owned());
+            }
+        }
+        loop {
+            // A callback of the last round can have dropped the tag.
+            let entry = if use_stack {
+                window.with_tags(|tags| Some(tags.get(index as usize)?.0.name.clone()))
+            } else if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+                super::retired::with_preview_tag(|shown| shown.name.clone())
+            } else {
+                Some(tag.to_owned())
+            };
+            let Some(entry) = entry else { break };
+            let mut name = entry.as_c_str();
+            let name_bytes = entry.to_bytes();
+            let other = super::retired::tag_match_name_differs(name_bytes);
+            if new_tag || (current >= cached_count() && !cache_is_complete()) || other {
+                if other {
+                    super::retired::set_tag_match_name(name_bytes);
+                }
+                if matches!(kind, 7 | 9 | 11) {
+                    current = i32::MAX - 1;
+                }
+                let mut maximum = if kind == 1 {
+                    i32::MAX
+                } else {
+                    current.wrapping_add(1)
+                };
+                let mut flags = 8;
+                if !no_regexp && name_bytes.starts_with(b"/") {
+                    name = &name[1..];
+                    flags = 4;
+                }
+                flags |= if verbose { 32 } else { 0 };
+                flags |= if use_function { 0 } else { 256 };
+                TAG_CACHE.with_borrow_mut(|cache| cache.maximum = maximum);
+                let found = super::search::find(&Search {
+                    pattern: name,
+                    flags,
+                    minimum: maximum,
+                    filename: filename.as_deref(),
+                });
+                if found
+                    .as_ref()
+                    .is_some_and(|found| (found.len() as i32) < maximum)
+                {
+                    maximum = i32::MAX;
+                }
+                TAG_CACHE.with_borrow_mut(|cache| cache.maximum = maximum);
+                if super::current_window() != Some(window) {
+                    error(5);
+                    break;
+                }
+                let mut found = found.unwrap_or_default();
+                if !new_tag && !other {
+                    found.keep_order_of(&cached_matches());
+                }
+                TAG_CACHE.with_borrow_mut(|cache| cache.matches = Rc::new(found));
+            }
+            if cached_count() == 0 {
+                if verbose {
+                    formatted(0, Some(name.to_bytes()));
+                }
+                reovim_base::editor_globals::set_g_do_tagpreview(0);
+            } else {
+                let mut choose = false;
+                if kind == 1 && !tag.is_empty() {
+                    current = if count > 0 { count - 1 } else { 0 };
+                } else if kind == 7 || (kind == 9 && cached_count() > 1) {
+                    super::display::print_matches(new_tag, use_stack, &cached_matches());
+                    choose = true;
+                } else if kind == 11 {
+                    super::display::set_location_list(tag, &cached_matches());
+                    current = 0;
+                }
+                if choose {
+                    let n = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
+                        None, 0, false, None,
                     );
-                    let new_count = new_count.assume_init();
-                    let new_matches = new_matches.assume_init();
-                    if found == 1 && new_count < (*cache).maximum {
-                        (*cache).maximum = i32::MAX;
-                    }
-                    if entries != field::<Entry>(*w.current_win(), super::function::WINDOW_STACK) {
-                        error(5);
-                        crate::paths::retired::entry_free_wild(new_count, new_matches);
+                    if n <= 0 || n > cached_count() || reovim_base::editor_globals::got_int() {
+                        if use_stack {
+                            window.with_tags(|tags| {
+                                if let Some(slot) = tags.slot_mut(index as usize) {
+                                    *slot = saved;
+                                }
+                            });
+                            index = previous_index;
+                        }
                         break;
                     }
-                    if !new_tag && !other {
-                        let mut idx = 0;
-                        for a in 0..(*cache).count {
-                            let old = *(*cache).matches.add(a as usize);
-                            // Packed records contain a flag, NUL-terminated tag-file name,
-                            // then the complete tag line. Reordering compares that entire line.
-                            let old = old.add(crate::text::length(old.add(1)) + 2);
-                            for b in idx..new_count {
-                                let new = *new_matches.add(b as usize);
-                                let new = new.add(crate::text::length(new.add(1)) + 2);
-                                if strcmp(old, new) == 0 {
-                                    let p = *new_matches.add(b as usize);
-                                    ptr::copy(
-                                        new_matches.add(idx as usize),
-                                        new_matches.add((idx + 1) as usize),
-                                        (b - idx) as usize,
-                                    );
-                                    *new_matches.add(idx as usize) = p;
-                                    idx += 1;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    crate::paths::retired::entry_free_wild((*cache).count, (*cache).matches);
-                    (*cache).count = new_count;
-                    (*cache).matches = new_matches;
+                    current = n - 1;
                 }
-                if (*cache).count <= 0 {
-                    if verbose {
-                        formatted(message, 0, name);
+                if current >= cached_count() {
+                    if matches!(kind, 3 | 5) && !super::retired::has_nofile_fname() {
+                        error(if cached_count() == 1 { 6 } else { 7 });
+                        skip_message = true;
                     }
-                    *w.tag_preview() = 0;
-                } else {
-                    let mut choose = false;
-                    if kind == 1 && *tag != 0 {
-                        current = if count > 0 { count - 1 } else { 0 };
-                    } else if kind == 7 || (kind == 9 && (*cache).count > 1) {
-                        super::display::reovim_tag_print_matches(
-                            new_tag,
-                            use_stack,
-                            (*cache).count,
-                            (*cache).matches,
-                            frame,
-                        );
-                        choose = true;
-                    } else if kind == 11 {
-                        if super::display::reovim_tag_location_list(
-                            tag,
-                            (*cache).count,
-                            (*cache).matches,
-                            frame,
-                        ) == 0
-                        {
-                            break 'done;
-                        }
-                        current = 0;
-                    }
-                    if choose {
-                        let n = crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(
-                            ptr::null_mut(),
-                            0,
-                            false,
-                            ptr::null_mut(),
-                        );
-                        if n <= 0 || n > (*cache).count || *(*message).interrupt() {
-                            if use_stack {
-                                ptr::copy_nonoverlapping(
-                                    saved,
-                                    &raw mut (*entries.add(index as usize)).mark,
-                                    1,
-                                );
-                                index = previous_index;
+                    current = cached_count() - 1;
+                }
+                if use_stack {
+                    let matches = cached_matches();
+                    let user_data = matches
+                        .get(current as usize)
+                        .filter(|_| use_function)
+                        .and_then(|found| TagLine::parse(found.line)?.user_data())
+                        .map(|data| CString::new(data).expect("no field of a line has a NUL"));
+                    window.with_tags(|tags| {
+                        if let Some(slot) = tags.slot_mut(index as usize) {
+                            (slot.current, slot.number) = (current, number);
+                            if let Some(data) = user_data {
+                                tags.set_user_data(index as usize, data);
                             }
-                            break;
                         }
-                        current = n - 1;
-                    }
-                    if current >= (*cache).count {
-                        if matches!(kind, 3 | 5) && super::retired::nofile_fname.is_null() {
-                            error(if (*cache).count == 1 { 6 } else { 7 });
-                            skip_message = true;
-                        }
-                        current = (*cache).count - 1;
-                    }
-                    if use_stack {
-                        let e = entries.add(index as usize);
-                        (*e).current = current;
-                        (*e).number = number;
-                        let mut t = MaybeUninit::<Pointers>::uninit();
-                        let t = t.as_mut_ptr();
-                        if use_function
-                            && super::parse_match(*(*cache).matches.add(current as usize), t) == 1
-                            && !(*t).user_data.is_null()
-                        {
-                            crate::allocation::xfree((*e).user.cast());
-                            (*e).user = ptr::null_mut();
-                            let n = (*t).user_data_end.offset_from((*t).user_data) as usize;
-                            let p = crate::allocation::xmalloc(n + 1).cast::<u8>();
-                            ptr::copy_nonoverlapping((*t).user_data, p, n);
-                            *p.add(n) = 0;
-                            (*e).user = p;
-                        }
-                        index += 1;
-                    } else if *w.tag_preview() != 0 {
-                        (*preview).current = current;
-                        (*preview).number = number;
-                    }
-                    if !super::retired::nofile_fname.is_null() && error_match != current {
-                        formatted(message, 2, super::retired::nofile_fname);
-                    }
-                    let ic = *(*(*cache).matches.add(current as usize)) & 4 != 0;
-                    if !matches!(kind, 1 | 7 | 9) && ((*cache).count > 1 || ic) && !skip_message {
-                        count_message(
-                            current + 1,
-                            (*cache).count,
-                            (*cache).maximum != i32::MAX,
-                            ic,
-                        );
-                        if ((*cache).count > previous_count || new_tag) && (*cache).count > 1 {
-                            crate::message::reovim_msg(
-                                io,
-                                if ic { WARNING_HIGHLIGHT } else { 0 },
-                                message,
-                            );
-                            *(*message).scroll() = 1;
-                        } else {
-                            crate::message::reovim_give_warning(io, ic, true, message);
-                        }
-                        if ic && *(*message).scrolled() == 0 && *(*message).silent() == 0 {
-                            crate::message::reovim_msg_delay(1007, true, message);
-                        }
-                    }
-                    let n = swap_message(name);
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-                        SWAP_VARIABLE,
-                        io,
-                        n as isize,
+                    });
+                    index += 1;
+                } else if reovim_base::editor_globals::g_do_tagpreview() != 0 {
+                    super::retired::with_preview_tag(|shown| {
+                        (shown.current, shown.number) = (current, number);
+                    });
+                }
+                if error_match != current
+                    && let Some(nofile) = super::retired::clone_nofile_fname()
+                {
+                    let nofile_bytes = CStr::from_bytes_until_nul(&nofile)
+                        .map(CStr::to_bytes)
+                        .unwrap_or(&nofile);
+                    formatted(2, Some(nofile_bytes));
+                }
+                let matches = cached_matches();
+                let Some(chosen) = matches.get(current as usize) else {
+                    break;
+                };
+                let ic = chosen.other_case();
+                if !matches!(kind, 1 | 7 | 9) && (cached_count() > 1 || ic) && !skip_message {
+                    let mut msg_buf = vec![0u8; crate::message::host::io_capacity()];
+                    let msg = count_message(
+                        &mut msg_buf,
+                        current + 1,
+                        cached_count(),
+                        !cache_is_complete(),
+                        ic,
                     );
-                    let status = super::jump::reovim_tag_jump(
-                        *(*cache).matches.add(current as usize),
-                        force,
-                        true,
-                        frame,
-                    );
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-                        SWAP_VARIABLE,
-                        ptr::null(),
-                        -1,
-                    );
-                    if status == 99 {
-                        if (kind == 4 && current > 0)
-                            || (matches!(kind, 1 | 3 | 5)
-                                && ((*cache).maximum != i32::MAX || current < (*cache).count - 1))
-                        {
-                            error_match = current;
-                            if use_stack {
-                                index -= 1;
-                            }
-                            if kind == 4 {
-                                current -= 1;
-                            } else {
-                                kind = 3;
-                                current += 1;
-                            }
-                            continue;
-                        }
-                        formatted(message, 1, super::retired::nofile_fname);
-                    } else if use_stack
-                        && index > *field::<i32>(*w.current_win(), super::function::WINDOW_LENGTH)
+                    if (cached_count() > previous_count || new_tag) && cached_count() > 1 {
+                        crate::message::msg_cstr(msg, if ic { WARNING_HIGHLIGHT } else { 0 });
+                        reovim_base::editor_globals::set_msg_scroll(1);
+                    } else {
+                        crate::message::give_warning_cstr(msg, ic, true);
+                    }
+                    if ic
+                        && reovim_base::editor_globals::msg_scrolled() == 0
+                        && reovim_base::editor_globals::msg_silent() == 0
                     {
-                        index = *field::<i32>(*w.current_win(), super::function::WINDOW_INDEX);
+                        crate::message::reovim_msg_delay(1007, true);
                     }
                 }
-                break;
+                let mut swap_buf = vec![0u8; crate::message::host::io_capacity().max(1)];
+                let n = format_swap_message(&mut swap_buf, Some(name.to_bytes()));
+                crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
+                    SWAP_VARIABLE,
+                    Some(&swap_buf[..n]),
+                );
+                let status = super::jump::reovim_tag_jump(&chosen, force, true);
+                crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(SWAP_VARIABLE, None);
+                if status == 99 {
+                    if (kind == 4 && current > 0)
+                        || (matches!(kind, 1 | 3 | 5)
+                            && (!cache_is_complete() || current < cached_count() - 1))
+                    {
+                        error_match = current;
+                        if use_stack {
+                            index -= 1;
+                        }
+                        if kind == 4 {
+                            current -= 1;
+                        } else {
+                            kind = 3;
+                            current += 1;
+                        }
+                        continue;
+                    }
+                    if let Some(nofile) = super::retired::clone_nofile_fname() {
+                        let nofile_bytes = CStr::from_bytes_until_nul(&nofile)
+                            .map(CStr::to_bytes)
+                            .unwrap_or(&nofile);
+                        formatted(1, Some(nofile_bytes));
+                    } else {
+                        formatted(1, None);
+                    }
+                } else if use_stack {
+                    // The jump can have ended in another window, with fewer tags.
+                    let (length, last) = current_place();
+                    if index > length {
+                        index = last;
+                    }
+                }
             }
+            break;
         }
-        if use_stack && index <= *field::<i32>(*w.current_win(), super::function::WINDOW_LENGTH) {
-            *field::<i32>(*w.current_win(), super::function::WINDOW_INDEX) = index;
-        }
-        *w.postponed_split() = 0;
-        *w.tag_preview() = 0;
-        crate::allocation::xfree(owned.cast());
+    }
+    if use_stack
+        && index <= current_place().0
+        && let Some(window) = super::current_window()
+    {
+        window.with_tags(|tags| tags.set_index(index as usize));
+    }
+    reovim_base::editor_globals::set_postponed_split(0);
+    reovim_base::editor_globals::set_g_do_tagpreview(0);
+}
+
+#[cfg(test)]
+mod swap_message_tests {
+    use super::format_swap_message;
+
+    #[test]
+    fn format_swap_message_handles_some_none_and_truncation() {
+        let mut buf = [0xffu8; 32];
+        assert_eq!(format_swap_message(&mut buf, Some(b"foo")), 8);
+        assert_eq!(&buf[..9], b":ta foo\r\0");
+
+        assert_eq!(format_swap_message(&mut buf, None), 11);
+        assert_eq!(&buf[..12], b":ta [NULL]\r\0");
+
+        let mut small = [0xffu8; 6];
+        assert_eq!(format_swap_message(&mut small, Some(b"longname")), 5);
+        assert_eq!(&small, b":ta l\0");
+
+        assert_eq!(format_swap_message(&mut [], Some(b"x")), 0);
+    }
+
+    #[test]
+    fn format_tag_count_message_handles_more_and_ic_flags() {
+        let mut buf = [0xffu8; 96];
+        let n = super::format_tag_count_message(&mut buf, 1, 3, b"", None);
+        assert_eq!(&buf[..n + 1], b"tag 1 of 3\0");
+
+        let n = super::format_tag_count_message(
+            &mut buf,
+            2,
+            5,
+            b" or more",
+            Some(b"  Using tag with different case!"),
+        );
+        assert_eq!(
+            &buf[..n + 1],
+            b"tag 2 of 5 or more  Using tag with different case!\0"
+        );
+    }
+
+    #[test]
+    fn format_tag_lookup_message_handles_all_variants_and_raw_bytes() {
+        use super::{TagLookupMessage, format_tag_lookup_message};
+        let mut buf = [0xffu8; 64];
+        let n = format_tag_lookup_message(&mut buf, TagLookupMessage::NotFound, Some(b"my\xfftag"));
+        assert_eq!(&buf[..n + 1], b"E426: Tag not found: my\xfftag\0");
+
+        let n = format_tag_lookup_message(&mut buf, TagLookupMessage::FileMissingError, None);
+        assert_eq!(&buf[..n + 1], b"E429: File \"[NULL]\" does not exist\0");
+
+        let n =
+            format_tag_lookup_message(&mut buf, TagLookupMessage::FileMissingNotice, Some(b"a.c"));
+        assert_eq!(&buf[..n + 1], b"File \"a.c\" does not exist\0");
     }
 }

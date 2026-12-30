@@ -1,136 +1,322 @@
-//! Swap information and attention decisions use localized Native output primitives.
+//! Swap information and attention report formatting in Safe Rust.
 use super::{native, *};
-use core::mem::MaybeUninit;
+use core::{ffi::CStr, fmt::Write as _};
 
-unsafe fn append(msg: *mut c_void, kind: i32, text: *const u8) {
-    unsafe {
-        native::report_append(msg, kind, text, 0);
-    }
+/// Safe Rust byte buffer builder for swapfile discovery and `E325: ATTENTION` reports.
+pub(super) struct SwapReport<'a> {
+    out: &'a mut Vec<u8>,
 }
-/// # Safety
-/// Filename is terminated and message is a live Native StringBuilder.
-pub unsafe fn swap_info(name: *mut u8, msg: *mut c_void) -> i64 {
-    unsafe {
-        assert!(!name.is_null());
-        let mut time = 0i64;
-        let mut stamp = 0i64;
-        let mut uid = 0u64;
-        if native::report_stat(name, &mut stamp, &mut uid) {
-            let mut user = [0u8; 40];
-            if cfg!(unix) && native::report_username(uid, user.as_mut_ptr(), 40) == 1 {
-                append(msg, 0, user.as_ptr());
-                append(msg, 1, ptr::null());
-            } else {
-                append(msg, 2, ptr::null());
-            }
-            time = stamp;
-            let mut date = [0u8; 100];
-            append(
-                msg,
-                3,
-                native::os_ctime_r(&time, date.as_mut_ptr(), 100, true),
-            );
+
+impl<'a> SwapReport<'a> {
+    #[inline]
+    pub(super) fn new(out: &'a mut Vec<u8>) -> Self {
+        Self { out }
+    }
+
+    #[inline]
+    fn push_str(&mut self, text: &str) {
+        self.out.extend_from_slice(text.as_bytes());
+    }
+
+    #[inline]
+    fn push_bytes(&mut self, bytes: &[u8]) {
+        self.out.extend_from_slice(bytes);
+    }
+
+    #[inline]
+    fn push_i32(&mut self, number: i32) {
+        let mut num_buf = String::with_capacity(16);
+        let _ = write!(&mut num_buf, "{number}");
+        self.push_str(&num_buf);
+    }
+
+    fn append_owner_and_date(&mut self, owner: Option<&[u8]>, date: &[u8]) {
+        if let Some(user) = owner {
+            self.push_str("          owned by: ");
+            self.push_bytes(user);
+            self.push_str("   dated: ");
+        } else {
+            self.push_str("             dated: ");
         }
-        let fd = native::os_open(name, 0i32, 0);
-        if fd >= 0 {
-            let mut block = MaybeUninit::<ZeroBlock>::uninit();
-            if native::read_eintr(fd, block.as_mut_ptr().cast(), mem::size_of::<ZeroBlock>())
-                == mem::size_of::<ZeroBlock>() as isize
-            {
-                let z = block.as_ptr();
-                if (&(*z).version)[..7] == *b"VIM 3.0" {
-                    append(msg, 4, ptr::null());
-                } else if !reovim_ml_check_id(z) {
-                    append(msg, 5, ptr::null());
-                } else if !reovim_ml_check_strings(z) {
-                    append(msg, 6, ptr::null());
+        self.push_bytes(date);
+    }
+
+    fn append_zero_block_details(&mut self, details: ZeroBlockSummary<'_>) {
+        match details {
+            ZeroBlockSummary::Vim30 => {
+                self.push_str("         [from Vim version 3.0]");
+            }
+            ZeroBlockSummary::InvalidId => {
+                self.push_str("         [does not look like a Nvim swap file]");
+            }
+            ZeroBlockSummary::GarbledStrings => {
+                self.push_str("         [garbled strings (not nul terminated)]");
+            }
+            ZeroBlockSummary::Valid {
+                filename,
+                modified,
+                user,
+                hostname,
+                pid,
+                running,
+                magic_wrong,
+            } => {
+                self.push_str("         file name: ");
+                if filename.is_empty() {
+                    self.push_str("[No Name]");
                 } else {
-                    append(msg, 7, ptr::null());
-                    if (*z).filename[0] == 0 {
-                        append(msg, 8, ptr::null());
+                    self.push_bytes(filename);
+                }
+                self.push_str("\n          modified: ");
+                self.push_str(if modified { "YES" } else { "no" });
+                if !user.is_empty() {
+                    self.push_str("\n         user name: ");
+                    self.push_bytes(user);
+                }
+                if !hostname.is_empty() {
+                    self.push_str(if !user.is_empty() {
+                        "   host name: "
                     } else {
-                        append(msg, 3, (*z).filename.as_ptr());
-                    }
-                    append(msg, 9, ptr::null());
-                    append(
-                        msg,
-                        if (*z).filename[899] != 0 { 10 } else { 11 },
-                        ptr::null(),
-                    );
-                    if (*z).user[0] != 0 {
-                        append(msg, 12, ptr::null());
-                        append(msg, 3, (*z).user.as_ptr());
-                    }
-                    if (*z).hostname[0] != 0 {
-                        append(msg, if (*z).user[0] != 0 { 13 } else { 14 }, ptr::null());
-                        append(msg, 3, (*z).hostname.as_ptr());
-                    }
-                    let pid = reovim_ml_bytes_to_long((*z).pid.as_ptr());
-                    if pid != 0 {
-                        append(msg, 15, ptr::null());
-                        native::report_append(msg, 16, ptr::null(), pid as i32);
-                        native::PROC_RUNNING = lifecycle::reovim_storage_process_running(
-                            z,
-                            name,
-                            &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                        );
-                        if native::PROC_RUNNING != 0 {
-                            append(msg, 17, ptr::null());
-                        }
-                    }
-                    if reovim_ml_magic_wrong(z) != 0 {
-                        append(msg, 18, ptr::null());
+                        "\n         host name: "
+                    });
+                    self.push_bytes(hostname);
+                }
+                if pid != 0 {
+                    self.push_str("\n        process ID: ");
+                    self.push_i32(pid);
+                    if running {
+                        self.push_str(" (STILL RUNNING)");
                     }
                 }
-            } else {
-                append(msg, 19, ptr::null());
+                if magic_wrong {
+                    self.push_str("\n         [not usable on this computer]");
+                }
             }
-            native::close(fd);
-        } else {
-            append(msg, 20, ptr::null());
         }
-        append(msg, 21, ptr::null());
-        time
+    }
+
+    fn append_attention_file_status(&mut self, fname: &[u8], file_date: Option<(&[u8], bool)>) {
+        self.push_str("While opening file \"");
+        self.push_bytes(fname);
+        self.push_str("\"\n");
+        match file_date {
+            None => self.push_str("      CANNOT BE FOUND"),
+            Some((date, newer_than_swap)) => {
+                self.push_str("             dated: ");
+                self.push_bytes(date);
+                if newer_than_swap {
+                    self.push_str("      NEWER than swap file!\n");
+                }
+            }
+        }
+    }
+
+    fn append_attention_guidance(&mut self, fname: &[u8], swap_name: &[u8]) {
+        self.push_str(
+            "\n(1) Another program may be editing the same file.  If this is the case,\n    \
+             be careful not to end up with two different instances of the same\n    \
+             file when making changes.  Quit, or continue with caution.\n",
+        );
+        self.push_str("(2) An edit session for this file crashed.\n");
+        self.push_str("    If this is the case, use \":recover\" or \"nvim -r ");
+        self.push_bytes(fname);
+        self.push_str("\"\n    to recover the changes (see \":help recovery\").\n");
+        self.push_str("    If you did this already, delete the swap file \"");
+        self.push_bytes(swap_name);
+        self.push_str("\"\n    to avoid this message.\n");
     }
 }
-/// # Safety
-/// Buffer stays live and message is a Native StringBuilder; names are terminated.
-pub unsafe fn attention(buffer: *mut c_void, name: *mut u8, display: *mut u8, msg: *mut c_void) {
-    unsafe {
-        assert!(!(*field::<*mut u8>(buffer, native::BUF_FNAME)).is_null());
-        native::attention_error();
-        append(msg, 22, ptr::null());
-        append(msg, 23, display);
-        let swap_time = swap_info(name, msg);
-        append(msg, 24, ptr::null());
-        append(msg, 23, *field::<*mut u8>(buffer, native::BUF_FNAME));
-        let mut time = 0i64;
-        let mut uid = 0u64;
-        if !native::report_stat(
-            *field::<*mut u8>(buffer, native::BUF_FNAME),
-            &mut time,
-            &mut uid,
-        ) {
-            append(msg, 25, ptr::null());
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ZeroBlockSummary<'a> {
+    Vim30,
+    InvalidId,
+    GarbledStrings,
+    Valid {
+        filename: &'a [u8],
+        modified: bool,
+        user: &'a [u8],
+        hostname: &'a [u8],
+        pid: i32,
+        running: bool,
+        magic_wrong: bool,
+    },
+}
+
+#[inline]
+fn nul_terminated_prefix(buf: &[u8]) -> &[u8] {
+    let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    &buf[..len]
+}
+
+/// Appends the `Swap file "<name>" already exists!` dialog footer to `out`.
+pub(super) fn append_dialog_tail(out: &mut Vec<u8>, display_name: &[u8]) {
+    let mut report = SwapReport::new(out);
+    report.push_str("Swap file \"");
+    report.push_bytes(display_name);
+    report.push_str("\" already exists!");
+}
+
+pub fn swap_info(name: &CStr, out: &mut Vec<u8>) -> i64 {
+    let mut report = SwapReport::new(out);
+    let mut time = 0i64;
+    if let Some((stamp, uid)) = native::report_stat_pair(name) {
+        let mut user = [0u8; 40];
+        let owner = if cfg!(unix) && native::report_username(uid, &mut user) == 1 {
+            Some(nul_terminated_prefix(&user))
         } else {
-            append(msg, 2, ptr::null());
-            let mut date = [0u8; 50];
-            append(
-                msg,
-                3,
-                native::os_ctime_r(&time, date.as_mut_ptr(), 50, true),
-            );
-            if swap_time != 0 && time > swap_time {
-                append(msg, 26, ptr::null());
-            }
+            None
+        };
+        time = stamp;
+        let mut date = [0u8; 100];
+        let date_bytes = crate::os_time::format_ctime_into(time, &mut date, true);
+        report.append_owner_and_date(owner, date_bytes);
+    }
+    match native::read_zero_block(name) {
+        Ok(block) => {
+            let z = &block;
+            let summary = if z.version[..7] == *b"VIM 3.0" {
+                ZeroBlockSummary::Vim30
+            } else if !zero_block_has_valid_id(z) {
+                ZeroBlockSummary::InvalidId
+            } else if !zero_block_has_valid_strings(z) {
+                ZeroBlockSummary::GarbledStrings
+            } else {
+                let pid = le4_to_long(z.pid);
+                let running = if pid != 0 {
+                    let r = lifecycle::reovim_storage_process_running(z, Some(name));
+                    native::set_proc_running(r);
+                    r != 0
+                } else {
+                    false
+                };
+                ZeroBlockSummary::Valid {
+                    filename: nul_terminated_prefix(&z.filename),
+                    modified: z.filename[899] != 0,
+                    user: nul_terminated_prefix(&z.user),
+                    hostname: nul_terminated_prefix(&z.hostname),
+                    pid: pid as i32,
+                    running,
+                    magic_wrong: zero_block_magic_wrong(z) != 0,
+                }
+            };
+            report.append_zero_block_details(summary);
         }
-        for kind in [27, 28, 29] {
-            append(msg, kind, ptr::null());
+        Err(native::SwapReadError::Read) => report.push_str("         [cannot be read]"),
+        Err(native::SwapReadError::Open) => report.push_str("         [cannot be opened]"),
+    }
+    report.push_str("\n");
+    time
+}
+
+pub fn attention(
+    buf_ref: reovim_base::typed_refs::LiveBuffer<'_>,
+    name: &CStr,
+    display: Option<&CStr>,
+    out: &mut Vec<u8>,
+) {
+    assert!(
+        buf_ref
+            .read_cstr(reovim_base::typed_refs::buf::FNAME)
+            .is_some()
+    );
+    let display_bytes = display.map_or(&[][..], CStr::to_bytes);
+    let name_bytes = name.to_bytes();
+    native::attention_error();
+    {
+        let mut report = SwapReport::new(out);
+        report.push_str("Found a swap file by the name \"");
+        report.push_bytes(display_bytes);
+        report.push_str("\"\n");
+    }
+    let swap_time = swap_info(name, out);
+    let fname_cstr = buf_ref
+        .read_cstr(reovim_base::typed_refs::buf::FNAME)
+        .expect("b_fname is non-null");
+    let fname_bytes = fname_cstr.to_bytes();
+    let mut date = [0u8; 50];
+    let file_date = if let Some((time, _uid)) = native::report_stat_pair(&fname_cstr) {
+        let date_bytes = crate::os_time::format_ctime_into(time, &mut date, true);
+        Some((date_bytes, swap_time != 0 && time > swap_time))
+    } else {
+        None
+    };
+    let mut report = SwapReport::new(out);
+    report.append_attention_file_status(fname_bytes, file_date);
+    report.append_attention_guidance(fname_bytes, name_bytes);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn swap_report_formats_owner_zero_block_and_attention_guidance() {
+        let mut out = Vec::new();
+        {
+            let mut r = SwapReport::new(&mut out);
+            r.append_owner_and_date(Some(b"alice"), b"Mon Dec  8 17:00:00 2026\n");
+            r.append_zero_block_details(ZeroBlockSummary::Valid {
+                filename: b"/tmp/demo.rs",
+                modified: true,
+                user: b"alice",
+                hostname: b"mini",
+                pid: 4242,
+                running: true,
+                magic_wrong: false,
+            });
         }
-        append(msg, 3, *field::<*mut u8>(buffer, native::BUF_FNAME));
-        append(msg, 30, ptr::null());
-        append(msg, 31, ptr::null());
-        append(msg, 3, name);
-        append(msg, 32, ptr::null());
+        let rendered = core::str::from_utf8(&out).expect("utf8");
+        assert!(rendered.contains("owned by: alice   dated: Mon Dec  8 17:00:00 2026\n"));
+        assert!(rendered.contains("file name: /tmp/demo.rs"));
+        assert!(rendered.contains("modified: YES"));
+        assert!(rendered.contains("user name: alice   host name: mini"));
+        assert!(rendered.contains("process ID: 4242 (STILL RUNNING)"));
+
+        let mut attn = Vec::new();
+        {
+            let mut r = SwapReport::new(&mut attn);
+            r.append_attention_file_status(b"demo.rs", Some((b"Tue Dec  9\n", true)));
+            r.append_attention_guidance(b"demo.rs", b".demo.rs.swp");
+        }
+        append_dialog_tail(&mut attn, b"~/.local/.demo.rs.swp");
+        let attn_str = core::str::from_utf8(&attn).expect("utf8");
+        assert!(attn_str.contains("While opening file \"demo.rs\"\n"));
+        assert!(attn_str.contains("NEWER than swap file!\n"));
+        assert!(attn_str.contains("nvim -r demo.rs"));
+        assert!(attn_str.contains("delete the swap file \".demo.rs.swp\""));
+        assert!(attn_str.ends_with("Swap file \"~/.local/.demo.rs.swp\" already exists!"));
+    }
+
+    #[test]
+    fn swap_report_formats_error_variants_and_unnamed_file() {
+        let mut out = Vec::new();
+        {
+            let mut r = SwapReport::new(&mut out);
+            r.append_owner_and_date(None, b"date\n");
+            r.append_zero_block_details(ZeroBlockSummary::Vim30);
+            r.append_zero_block_details(ZeroBlockSummary::InvalidId);
+            r.append_zero_block_details(ZeroBlockSummary::GarbledStrings);
+            r.append_zero_block_details(ZeroBlockSummary::Valid {
+                filename: b"",
+                modified: false,
+                user: b"",
+                hostname: b"hostonly",
+                pid: 0,
+                running: false,
+                magic_wrong: true,
+            });
+            r.append_attention_file_status(b"missing.rs", None);
+        }
+        let s = core::str::from_utf8(&out).expect("utf8");
+        assert!(s.contains("             dated: date\n"));
+        assert!(s.contains("[from Vim version 3.0]"));
+        assert!(s.contains("[does not look like a Nvim swap file]"));
+        assert!(s.contains("[garbled strings (not nul terminated)]"));
+        assert!(s.contains("file name: [No Name]"));
+        assert!(s.contains("modified: no"));
+        assert!(s.contains("\n         host name: hostonly"));
+        assert!(s.contains("[not usable on this computer]"));
+        assert!(s.contains("CANNOT BE FOUND"));
     }
 }

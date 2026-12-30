@@ -1,8 +1,30 @@
 //! Expression evaluation keeps C storage and services but owns parsing/control in Rust.
 //! Calls and C-owned mutable state remain on Neovim's main thread.
 use super::*;
+use crate::allocation::HeapText;
+use crate::value::control::item_lock;
+use crate::value::dict_item::ItemState;
+use crate::value::equal::{dict_equal, list_equal};
+use crate::value::ex_command::ExCommand;
 pub use crate::value::expr_types::{EvalArg, FuncExec};
+use crate::value::expression::safe_tv;
+use crate::value::function::{FunctionName, FunctionRef, PartialFunction};
+use crate::value::list_items::ListItems;
+use crate::value::list_walk::ListWalk;
+use crate::value::refusal::{fixed_error, read_only_error, refuse_variable_name};
+use crate::value::shared::{OwnedDict, OwnedPartial};
+use crate::value::{ValueMut, ValueRef};
+use core::{cell::RefCell, ffi::CStr, mem::ManuallyDrop};
+use reovim_base::line_source::{LineSource, LineText, SourceLine};
+use reovim_base::text::case_compare::is_alphanumeric_byte;
+use reovim_features::safe_facade::{ListRef, TypvalMut, TypvalRef};
+use scope::{VarScope, Variable, find_variable, variable_state, variable_value};
+use source::{Cursor, Name, NameError, command_argument};
+use std::borrow::Cow;
+use std::ffi::CString;
 pub mod buffer_builtins;
+pub mod builtin_table;
+mod c_commands;
 pub mod capture;
 pub mod channel_builtins;
 pub mod completion;
@@ -10,6 +32,7 @@ pub mod context_builtins;
 pub mod cursor;
 pub mod datetime;
 pub mod debugger;
+pub mod encode;
 pub mod environment;
 pub mod features;
 pub mod funcs_retired;
@@ -21,18 +44,26 @@ pub mod job_start;
 pub mod lifecycle;
 pub mod lvalue;
 pub mod message;
+mod option_value;
+use option_value::OptionRef;
+pub use option_value::reovim_optval_as_tv;
 pub mod parser;
 pub mod position;
+pub mod printf;
 pub mod prompt;
 pub mod provider;
+mod redirection;
 pub mod region_builtins;
 pub mod registers;
 pub mod remaining_builtins;
 pub mod retired;
 pub mod rpc_builtins;
+mod scope;
+pub mod scoped_vars;
 pub mod screen_builtins;
 pub mod search_builtins;
 pub mod services;
+mod source;
 pub mod spell_builtins;
 pub mod syntax_builtins;
 pub mod system;
@@ -42,5175 +73,4877 @@ pub mod userfunc;
 pub mod vars;
 pub mod viewport_builtins;
 pub mod wait_builtin;
-#[repr(C)]
-pub struct EvaluatorHost(pub u8);
-struct EvaluatorFrame<'a> {
-    host: &'a EvaluatorHost,
-    expression: ExpressionFrame<'a>,
-}
-impl std::ops::Deref for EvaluatorFrame<'_> {
-    type Target = EvaluatorHost;
-    fn deref(&self) -> &Self::Target {
-        self.host
-    }
-}
-impl EvaluatorFrame<'_> {
+struct EvaluatorFrame;
+impl EvaluatorFrame {
     #[inline]
-    unsafe fn values(&self) -> &ValueHost {
-        // SAFETY: both static host tables outlive the call.
-        unsafe { values(&self.expression) }
+    const fn new() -> Self {
+        Self
     }
 }
-macro_rules! evaluation {
-    ($name:ident, $export:ident, ($host:ident: *const EvaluatorHost $(, $arg:ident: $ty:ty)*) -> $ret:ty, $body:block) => {
-        #[allow(clippy::too_many_arguments, non_snake_case, unused_variables)]
-        unsafe fn $name($host: &EvaluatorFrame<'_>, $($arg: $ty),*) -> $ret $body
-        /// # Safety
-        /// Borrowed tables and arguments satisfy the original C function contract.
-        #[allow(non_snake_case)]
-        pub unsafe extern "C-unwind" fn $export($host: *const EvaluatorHost, $($arg: $ty),*) -> $ret {
-            // SAFETY: tables are immutable and disjoint from all mutable argument values.
-            unsafe {
-                let frame = EvaluatorFrame {
-                    host: &*$host,
-                    expression: ExpressionFrame {
-                        host: &*(*$host).expression(),
-                        variables: [std::cell::Cell::new(ptr::null_mut()), std::cell::Cell::new(ptr::null_mut())],
-                    },
-                };
-                $name(&frame, $($arg),*)
+#[inline]
+fn skip_ascii_whitespace_bytes(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len())
+}
+
+#[inline]
+fn str2float_prefix(bytes: &[u8]) -> (bool, usize) {
+    let ws1 = skip_ascii_whitespace_bytes(bytes);
+    let rest = &bytes[ws1..];
+    let negative = rest.first() == Some(&b'-');
+    let after_sign = if matches!(rest.first(), Some(b'+' | b'-')) {
+        let after = &rest[1..];
+        &after[skip_ascii_whitespace_bytes(after)..]
+    } else {
+        rest
+    };
+    (negative, bytes.len() - after_sign.len())
+}
+#[inline]
+fn skip_ascii_digits_bytes(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|b| !b.is_ascii_digit())
+        .unwrap_or(bytes.len())
+}
+
+/// Typed Vim comparison operator matching `exprtype_T` (`EXPR_EQUAL`..`EXPR_ISNOT`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum CompareOp {
+    Eq = 1,
+    Ne = 2,
+    Gt = 3,
+    Ge = 4,
+    Lt = 5,
+    Le = 6,
+    Match = 7,
+    NoMatch = 8,
+    Is = 9,
+    IsNot = 10,
+}
+
+impl CompareOp {
+    #[inline]
+    pub const fn from_raw(raw: i32) -> Option<Self> {
+        match raw {
+            1 => Some(Self::Eq),
+            2 => Some(Self::Ne),
+            3 => Some(Self::Gt),
+            4 => Some(Self::Ge),
+            5 => Some(Self::Lt),
+            6 => Some(Self::Le),
+            7 => Some(Self::Match),
+            8 => Some(Self::NoMatch),
+            9 => Some(Self::Is),
+            10 => Some(Self::IsNot),
+            _ => None,
+        }
+    }
+
+    #[inline]
+    pub const fn is_identity(self) -> bool {
+        matches!(self, Self::Is | Self::IsNot)
+    }
+
+    #[inline]
+    pub const fn is_regex(self) -> bool {
+        matches!(self, Self::Match | Self::NoMatch)
+    }
+
+    #[inline]
+    pub fn apply_ord<T: PartialEq + PartialOrd>(self, a: T, b: T) -> bool {
+        match self {
+            Self::Eq | Self::Is => a == b,
+            Self::Ne | Self::IsNot => a != b,
+            Self::Gt => a > b,
+            Self::Ge => a >= b,
+            Self::Lt => a < b,
+            Self::Le => a <= b,
+            Self::Match | Self::NoMatch => false,
+        }
+    }
+}
+
+/// Optional case-sensitivity suffix (`?` = ignorecase, `#` = matchcase) on comparison ops.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaseOverride {
+    Ignore,
+    Match,
+    Default,
+}
+
+/// Result of parsing a comparison operator prefix from a Vim expression slice.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ParsedCompareOp {
+    pub op: CompareOp,
+    pub len: usize,
+    pub case_override: CaseOverride,
+}
+
+/// Pure Safe Rust parser for Vim comparison operators (`==`, `!=`, `>`, `>=`, `<`, `<=`,
+/// `=~`, `!~`, `is`, `isnot`) with optional `?`/`#` case-sensitivity suffix.
+pub fn parse_compare_op(bytes: &[u8]) -> Option<ParsedCompareOp> {
+    let first = *bytes.first()?;
+    let second = bytes.get(1).copied().unwrap_or(0);
+    let (op, mut len) = match first {
+        b'=' => match second {
+            b'=' => (CompareOp::Eq, 2),
+            b'~' => (CompareOp::Match, 2),
+            _ => return None,
+        },
+        b'!' => match second {
+            b'=' => (CompareOp::Ne, 2),
+            b'~' => (CompareOp::NoMatch, 2),
+            _ => return None,
+        },
+        b'>' => {
+            if second == b'=' {
+                (CompareOp::Ge, 2)
+            } else {
+                (CompareOp::Gt, 1)
             }
+        }
+        b'<' => {
+            if second == b'=' {
+                (CompareOp::Le, 2)
+            } else {
+                (CompareOp::Lt, 1)
+            }
+        }
+        b'i' => {
+            if second != b's' {
+                return None;
+            }
+            let kw_len = if bytes.get(2..5) == Some(b"not") {
+                5
+            } else {
+                2
+            };
+            let next = bytes.get(kw_len).copied().unwrap_or(0);
+            if !is_alphanumeric_byte(next) && next != b'_' {
+                (
+                    if kw_len == 2 {
+                        CompareOp::Is
+                    } else {
+                        CompareOp::IsNot
+                    },
+                    kw_len,
+                )
+            } else {
+                return None;
+            }
+        }
+        _ => return None,
+    };
+    let case_override = match bytes.get(len).copied() {
+        Some(b'?') => {
+            len += 1;
+            CaseOverride::Ignore
+        }
+        Some(b'#') => {
+            len += 1;
+            CaseOverride::Match
+        }
+        _ => CaseOverride::Default,
+    };
+    Some(ParsedCompareOp {
+        op,
+        len,
+        case_override,
+    })
+}
+
+/// Pure Safe Rust lookahead for Vim float literals (`1.5`, `1.5e-2`, etc.).
+/// `bytes` must start at the leading ASCII digit of the numeric literal.
+pub fn looks_like_float_literal(bytes: &[u8]) -> bool {
+    if bytes.is_empty() {
+        return false;
+    }
+    let mut i = 1 + skip_ascii_digits_bytes(&bytes[1..]);
+    if bytes.get(i) != Some(&b'.') || !bytes.get(i + 1).is_some_and(u8::is_ascii_digit) {
+        return false;
+    }
+    i += 2 + skip_ascii_digits_bytes(&bytes[i + 2..]);
+    if matches!(bytes.get(i), Some(b'e' | b'E')) {
+        i += 1;
+        if matches!(bytes.get(i), Some(b'+' | b'-')) {
+            i += 1;
+        }
+        if !bytes.get(i).is_some_and(u8::is_ascii_digit) {
+            return false;
+        }
+        i += 1 + skip_ascii_digits_bytes(&bytes[i + 1..]);
+    }
+    !bytes
+        .get(i)
+        .is_some_and(|&b| b.is_ascii_alphabetic() || b == b'.')
+}
+
+/// Pure Safe Rust decoder for Vim blob hex literals (`0zDEADBEEF`, `0zde.ad.be.ef`).
+/// `bytes` begins immediately after the `0z`/`0Z` prefix. Returns `Some((decoded_bytes, consumed_len))`
+/// on success, or `None` if an odd number of hex digits was encountered (`E973`).
+pub fn parse_blob_hex_literal(bytes: &[u8], collect: bool) -> Option<(Vec<u8>, usize)> {
+    let hex_val = |c: u8| -> u8 {
+        if c.is_ascii_digit() {
+            c - b'0'
+        } else {
+            (c | 32) - b'a' + 10
         }
     };
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while let Some(&hi) = bytes.get(i) {
+        if !hi.is_ascii_hexdigit() {
+            break;
+        }
+        let lo = *bytes.get(i + 1).filter(|b| b.is_ascii_hexdigit())?;
+        if collect {
+            out.push((hex_val(hi) << 4) | hex_val(lo));
+        }
+        if bytes.get(i + 2) == Some(&b'.') && bytes.get(i + 3).is_some_and(u8::is_ascii_hexdigit) {
+            i += 3;
+        } else {
+            i += 2;
+        }
+    }
+    Some((out, i))
 }
-#[inline]
-unsafe fn whitespace(mut p: *mut u8) -> *mut u8 {
-    // SAFETY: terminated command buffer; skipwhite recognizes ASCII space/tab only.
-    unsafe {
-        while matches!(*p, b' ' | b'\t') {
-            p = p.add(1);
-        }
-    }
-    p
-}
-#[inline]
-unsafe fn digits(mut p: *mut u8) -> *mut u8 {
-    // SAFETY: terminated source buffer.
-    unsafe {
-        while (*p).is_ascii_digit() {
-            p = p.add(1);
-        }
-    }
-    p
-}
-#[inline]
-unsafe fn evaluating(arg: *const EvalArg) -> bool {
-    // SAFETY: nullable borrowed evaluation context.
-    unsafe { !arg.is_null() && (*arg).flags & 1 != 0 }
-}
-evaluation!(fill_evalarg_from_eap, reovim_fill_evalarg_from_eap, (e: *const EvaluatorHost, arg: *mut EvalArg, command: *mut c_void, skip: bool) -> (), {
-    // SAFETY: initialize the full context before borrowing optional command fields.
-    unsafe {
-        ptr::write(
-            arg,
-            EvalArg {
-                flags: i32::from(!skip),
-                ..EvalArg::parsing()
-            },
-        );
-        if !command.is_null() && crate::value::expression::evaluator::vars::retired::reovim_evaluator_sourcing(command) {
-            e.command_fill(command, arg);
-        }
-    }
-});
-evaluation!(clear_evalarg, reovim_clear_evalarg, (e: *const EvaluatorHost, arg: *mut EvalArg, command: *mut c_void) -> (), {
-    // SAFETY: transfer or release the owned source line exactly once.
-    unsafe {
-        if arg.is_null() {
-            return;
-        }
-        let line = (*arg).tofree;
-        if !line.is_null() {
-            if command.is_null() {
-                crate::allocation::xfree(line.cast());
-            } else {
-                e.command_restore(command, line);
-            }
-            (*arg).tofree = ptr::null_mut();
-        }
-    }
-});
-evaluation!(eval0, reovim_eval0, (e: *const EvaluatorHost, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
-    // SAFETY: recursive kernels advance the borrowed source; errors retain original command boundaries.
-    unsafe {
-        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
-        let called = *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>();
-        let mut p = whitespace(arg);
-        let result = eval1(e, &mut p, ret, context);
-        let trailing = result != 0 && !e.ends_command(i32::from(*p));
-        if result == 0 || trailing {
-            if result != 0 {
-                clear_value(e.values(), ret);
-            }
-            if !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
-                && *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before
-                && *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>() == called
-            {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    if trailing { e.trailing_arg() } else { e.invexpr() },
-                    if trailing { p } else { arg },
-                );
-            }
-            if !command.is_null() && !p.is_null() {
-                let next = e.next_command(p);
-                if !next.is_null() && *next != b'|' {
-                    e.command_next(command, next);
-                }
-            }
-            return 0;
-        }
-        if !command.is_null() {
-            e.command_next(command, e.next_command(p));
-        }
-        result
-    }
-});
-evaluation!(may_call_simple_func, reovim_may_call_simple_func, (e: *const EvaluatorHost, arg: *const u8, ret: *mut Value) -> i32, {
-    // SAFETY: only the first empty-argument suffix is considered, as in strstr("()").
-    unsafe {
-        let bytes = std::ffi::CStr::from_ptr(arg.cast()).to_bytes();
-        let Some(offset) = bytes.windows(2).position(|s| s == b"()") else {
-            return 2;
-        };
-        let parens = arg.add(offset);
-        if *whitespace(parens.add(2).cast_mut()) != 0 {
-            return 2;
-        }
-        if bytes.starts_with(b"v:lua.") {
-            let p = arg.add(6);
-            if p != parens && parser::skip_luafunc_name(e, p) == parens {
-                return e.simple_lua(p, parens.offset_from(p) as usize, ret);
-            }
-        } else {
-            let p = if bytes.starts_with(b"<SNR>") {
-                digits(arg.add(5).cast_mut()).cast_const()
-            } else {
-                arg
-            };
-            if to_name_end(&e.expression, p, true) == parens {
-                return e.simple_func(arg, offset, ret);
-            }
-        }
-        2
-    }
-});
-evaluation!(eval0_simple_funccal, reovim_eval0_simple_funccal, (e: *const EvaluatorHost, arg: *mut u8, ret: *mut Value, command: *mut c_void, context: *mut EvalArg) -> i32, {
-    // SAFETY: NOTDONE alone falls back to the parser; actual errors stay errors.
-    unsafe {
-        let result = may_call_simple_func(e, arg, ret);
-        if result == 2 {
-            eval0(e, arg, ret, command, context)
-        } else {
-            result
-        }
-    }
-});
-evaluation!(eval1, reovim_eval1, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    // SAFETY: recursive ternary parsing restores flags and transfers only the selected value.
-    unsafe {
-        ptr::write_bytes(ret, 0, 1);
-        if eval2(e, arg, ret, context) == 0 {
-            return 0;
-        }
-        if **arg != b'?' {
-            return 1;
-        }
-        let falsy = *(*arg).add(1) == b'?';
-        let mut local = EvalArg::parsing();
-        let used = if context.is_null() {
-            &mut local
-        } else {
-            context
-        };
-        let flags = (*used).flags;
-        let evaluate = flags & 1 != 0;
-        let mut result = false;
-        if evaluate {
-            let mut error = false;
-            result = if falsy {
-                value_bool(e.values(), ret)
-            } else {
-                value_number(e.values(), ret, &mut error) != 0
-            };
-            if error || !falsy || !result {
-                clear_value(e.values(), ret);
-            }
-            if error {
-                return 0;
-            }
-        }
-        *arg = whitespace((*arg).add(if falsy { 2 } else { 1 }));
-        (*used).flags = if if falsy { !result } else { result } {
-            flags
-        } else {
-            flags & !1
-        };
-        let mut second = core::mem::MaybeUninit::<Value>::uninit();
-        if eval1(e, arg, second.as_mut_ptr(), used) == 0 {
-            (*used).flags = flags;
-            return 0;
-        }
-        if !falsy || !result {
-            ptr::copy_nonoverlapping(second.as_ptr(), ret, 1);
-        }
-        if !falsy {
-            if **arg != b':' {
-                (crate::value::typval_retired::reovim_value_message)(c"E109: Missing ':' after '?'".as_ptr().cast());
-                if evaluate && result {
-                    clear_value(e.values(), ret);
-                }
-                (*used).flags = flags;
-                return 0;
-            }
-            *arg = whitespace((*arg).add(1));
-            (*used).flags = if !result { flags } else { flags & !1 };
-            if eval1(e, arg, second.as_mut_ptr(), used) == 0 {
-                if evaluate && result {
-                    clear_value(e.values(), ret);
-                }
-                (*used).flags = flags;
-                return 0;
-            }
-            if evaluate && !result {
-                ptr::copy_nonoverlapping(second.as_ptr(), ret, 1);
-            }
-        }
-        if context.is_null() {
-            clear_evalarg(e, &mut local, ptr::null_mut());
-        } else {
-            (*context).flags = flags;
-        }
-        1
-    }
-});
-#[inline]
-unsafe fn eval_logical<const AND: bool>(
-    e: &EvaluatorFrame<'_>,
-    arg: *mut *mut u8,
-    ret: *mut Value,
-    context: *mut EvalArg,
-) -> i32 {
-    // SAFETY: short circuit disables evaluation only, still parsing every operand.
-    unsafe {
-        let parse = if AND { eval4 } else { eval3 };
-        if parse(e, arg, ret, context) == 0 {
-            return 0;
-        }
-        let op = if AND { b'&' } else { b'|' };
-        let mut p = *arg;
-        if *p != op || *p.add(1) != op {
-            return 1;
-        }
-        let mut local = EvalArg::parsing();
-        let used = if context.is_null() {
-            &mut local
-        } else {
-            context
-        };
-        let flags = (*used).flags;
-        let evaluate = flags & 1 != 0;
-        let mut result = AND;
-        if evaluate {
-            let mut error = false;
-            let n = value_number(e.values(), ret, &mut error);
-            result = n != 0;
-            clear_value(e.values(), ret);
-            if error {
-                return 0;
-            }
-        }
-        while *p == op && *p.add(1) == op {
-            *arg = whitespace((*arg).add(2));
-            (*used).flags = if result == AND { flags } else { flags & !1 };
-            let mut second = core::mem::MaybeUninit::<Value>::uninit();
-            // Preserve the original failure exit: flags are restored on success only.
-            if parse(e, arg, second.as_mut_ptr(), used) == 0 {
-                return 0;
-            }
-            if evaluate && result == AND {
-                let mut error = false;
-                result = value_number(e.values(), second.as_ptr(), &mut error) != 0;
-                clear_value(e.values(), second.as_mut_ptr());
-                if error {
-                    return 0;
-                }
-            }
-            if evaluate {
-                (*ret).kind = NUMBER;
-                (*ret).data.number = i64::from(result);
-            }
-            p = *arg;
-        }
-        if context.is_null() {
-            clear_evalarg(e, &mut local, ptr::null_mut());
-        } else {
-            (*context).flags = flags;
-        }
-        1
-    }
-}
-evaluation!(eval2, reovim_eval2, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    // SAFETY: shared traversal specializes OR once before entering its loop.
-    unsafe { eval_logical::<false>(e, arg, ret, context) }
-});
-evaluation!(eval3, reovim_eval3, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    // SAFETY: shared traversal specializes AND once before entering its loop.
-    unsafe { eval_logical::<true>(e, arg, ret, context) }
-});
-evaluation!(eval4, reovim_eval4, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    // SAFETY: operator suffixes preserve locale-aware name boundaries and case options.
-    unsafe {
-        if eval5(e, arg, ret, context) == 0 {
-            return 0;
-        }
-        let p = *arg;
-        let mut len = 2usize;
-        let kind = match *p {
-            b'=' => match *p.add(1) {
-                b'=' => 1,
-                b'~' => 7,
-                _ => 0,
-            },
-            b'!' => match *p.add(1) {
-                b'=' => 2,
-                b'~' => 8,
-                _ => 0,
-            },
-            b'>' => {
-                if *p.add(1) == b'=' {
-                    4
-                } else {
-                    len = 1;
-                    3
-                }
-            }
-            b'<' => {
-                if *p.add(1) == b'=' {
-                    6
-                } else {
-                    len = 1;
-                    5
-                }
-            }
-            b'i' => {
-                if *p.add(1) != b's' {
-                    0
-                } else {
-                    if *p.add(2) == b'n' && *p.add(3) == b'o' && *p.add(4) == b't' {
-                        len = 5;
-                    }
-                    if e.isalnum(i32::from(*p.add(len))) == 0 && *p.add(len) != b'_' {
-                        if len == 2 { 9 } else { 10 }
-                    } else {
-                        0
-                    }
-                }
-            }
-            _ => 0,
-        };
-        if kind == 0 {
-            return 1;
-        }
-        let ic = match *p.add(len) {
-            b'?' => {
-                len += 1;
-                true
-            }
-            b'#' => {
-                len += 1;
-                false
-            }
-            _ => *e.ignorecase() != 0,
-        };
-        *arg = whitespace(p.add(len));
-        let mut second = core::mem::MaybeUninit::<Value>::uninit();
-        if eval5(e, arg, second.as_mut_ptr(), context) == 0 {
-            clear_value(e.values(), ret);
-            return 0;
-        }
-        if evaluating(context) {
-            let result = typval_compare(e, ret, second.as_mut_ptr(), kind, ic);
-            clear_value(e.values(), second.as_mut_ptr());
-            return result;
-        }
-        1
-    }
-});
-evaluation!(eval5, reovim_eval5, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    // SAFETY: validation precedes parsing RHS when its side effects must be suppressed.
-    unsafe {
-        if eval6(e, arg, ret, context, false) == 0 {
-            return 0;
-        }
-        loop {
-            let op = **arg;
-            if !matches!(op, b'+' | b'-' | b'.') {
-                break;
-            }
-            let evaluate = evaluating(context);
-            if (op != b'+' || !matches!((*ret).kind, LIST | BLOB))
-                && (op == b'.' || (*ret).kind != FLOAT)
-                && evaluate
-                && (if op == b'.' {
-                    !tv_check_str(&e.expression, ret)
-                } else {
-                    !tv_check_num(&e.expression, ret)
-                })
-            {
-                clear_value(e.values(), ret);
-                return 0;
-            }
-            *arg = whitespace((*arg).add(if op == b'.' && *(*arg).add(1) == b'.' {
-                2
-            } else {
-                1
-            }));
-            let mut second = core::mem::MaybeUninit::<Value>::uninit();
-            if eval6(e, arg, second.as_mut_ptr(), context, op == b'.') == 0 {
-                clear_value(e.values(), ret);
-                return 0;
-            }
-            if evaluate {
-                let rhs = second.as_mut_ptr();
-                let result = if op == b'.' {
-                    eval_concat_str(&e.expression, ret, rhs)
-                } else if op == b'+' && (*ret).kind == BLOB && (*rhs).kind == BLOB {
-                    eval_addblob(&e.expression, ret, rhs);
-                    1
-                } else if op == b'+' && (*ret).kind == LIST && (*rhs).kind == LIST {
-                    eval_addlist(&e.expression, ret, rhs)
-                } else {
-                    eval_addsub_number(e, ret, rhs, i32::from(op))
-                };
-                if result == 0 {
-                    return 0;
-                }
-                clear_value(e.values(), rhs);
-            }
-        }
-        1
-    }
-});
-evaluation!(eval6, reovim_eval6, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, want_string: bool) -> i32, {
-    // SAFETY: recursive syntax and arithmetic share the same borrowed Rust frame.
-    unsafe {
-        if parser::eval7(e, arg, ret, context, want_string) == 0 {
-            return 0;
-        }
-        while matches!(**arg, b'*' | b'/' | b'%') {
-            let op = **arg;
-            let evaluate = evaluating(context);
-            *arg = whitespace((*arg).add(1));
-            let mut second = core::mem::MaybeUninit::<Value>::uninit();
-            if parser::eval7(e, arg, second.as_mut_ptr(), context, false) == 0 {
-                return 0;
-            }
-            if evaluate && eval_multdiv_number(e, ret, second.as_mut_ptr(), i32::from(op)) == 0 {
-                return 0;
-            }
-        }
-        1
-    }
-});
-evaluation!(eval_addsub_number, reovim_eval_addsub_number, (e: *const EvaluatorHost, a: *mut Value, b: *mut Value, op: i32) -> i32, {
-    // SAFETY: active number fields are captured before clearing owned inputs; integer arithmetic wraps.
-    unsafe {
-        let mut error = false;
-        let mut fa = 0.0;
-        let mut fb = 0.0;
-        let na;
-        if (*a).kind == FLOAT {
-            fa = (*a).data.float;
-            na = 0;
-        } else {
-            na = value_number(e.values(), a, &mut error);
-            if error {
-                clear_value(e.values(), a);
-                clear_value(e.values(), b);
-                return 0;
-            }
-            if (*b).kind == FLOAT {
-                fa = na as f64;
-            }
-        }
-        let nb;
-        if (*b).kind == FLOAT {
-            fb = (*b).data.float;
-            nb = 0;
-        } else {
-            nb = value_number(e.values(), b, &mut error);
-            if error {
-                clear_value(e.values(), a);
-                clear_value(e.values(), b);
-                return 0;
-            }
-            if (*a).kind == FLOAT {
-                fb = nb as f64;
-            }
-        }
-        clear_value(e.values(), a);
-        if (*a).kind == FLOAT || (*b).kind == FLOAT {
-            (*a).kind = FLOAT;
-            (*a).data.float = if op == i32::from(b'+') {
-                fa + fb
-            } else {
-                fa - fb
-            };
-        } else {
-            (*a).kind = NUMBER;
-            (*a).data.number = if op == i32::from(b'+') {
-                na.wrapping_add(nb)
-            } else {
-                na.wrapping_sub(nb)
-            };
-        }
-        1
-    }
-});
-evaluation!(eval_multdiv_number, reovim_eval_multdiv_number, (e: *const EvaluatorHost, a: *mut Value, b: *mut Value, op: i32) -> i32, {
-    // SAFETY: cleanup and float-error order match C, including explicit signed division sentinels.
-    unsafe {
-        let mut error = false;
-        let mut floating = (*a).kind == FLOAT;
-        let mut fa = if floating { (*a).data.float } else { 0.0 };
-        let na = if floating {
-            0
-        } else {
-            value_number(e.values(), a, &mut error)
-        };
-        clear_value(e.values(), a);
-        if error {
-            clear_value(e.values(), b);
-            return 0;
-        }
-        let nb;
-        let fb;
-        if (*b).kind == FLOAT {
-            if !floating {
-                fa = na as f64;
-                floating = true;
-            }
-            fb = (*b).data.float;
-            nb = 0;
-        } else {
-            nb = value_number(e.values(), b, &mut error);
-            clear_value(e.values(), b);
-            if error {
-                return 0;
-            }
-            fb = if floating { nb as f64 } else { 0.0 };
-        }
-        if floating {
-            fa = match op {
-                42 => fa * fb,
-                47 => {
-                    if fb == 0.0 {
-                        if fa == 0.0 {
-                            f64::NAN
-                        } else if fa > 0.0 {
-                            f64::INFINITY
-                        } else {
-                            f64::NEG_INFINITY
-                        }
-                    } else {
-                        fa / fb
-                    }
-                }
-                _ => {
-                    (crate::value::typval_retired::reovim_value_message)(c"E804: Cannot use '%' with Float".as_ptr().cast());
-                    return 0;
-                }
-            };
-            (*a).kind = FLOAT;
-            (*a).data.float = fa;
-        } else {
-            (*a).kind = NUMBER;
-            (*a).data.number = match op {
-                42 => na.wrapping_mul(nb),
-                47 => num_divide(&e.expression, na, nb),
-                _ => num_modulus(&e.expression, na, nb),
-            };
-        }
-        1
-    }
-});
-evaluation!(eval7_leader, reovim_eval7_leader, (e: *const EvaluatorHost, ret: *mut Value, numeric_only: bool, start: *const u8, end: *mut *const u8) -> i32, {
-    // SAFETY: reverse traversal stops within the original source span, preserving float-to-bool behavior.
-    unsafe {
-        let mut p = *end;
-        let mut error = false;
-        let mut n = 0;
-        let mut f = 0.0;
-        if (*ret).kind == FLOAT {
-            f = (*ret).data.float;
-        } else {
-            n = value_number(e.values(), ret, &mut error);
-        }
-        if error {
-            clear_value(e.values(), ret);
-            *end = p;
-            return 0;
-        }
-        while p > start {
-            p = p.sub(1);
-            if *p == b'!' {
-                if numeric_only {
-                    p = p.add(1);
-                    break;
-                }
-                if (*ret).kind == FLOAT {
-                    (*ret).kind = BOOL;
-                    n = i64::from(f == 0.0);
-                } else {
-                    n = i64::from(n == 0);
-                }
-            } else if *p == b'-' {
-                if (*ret).kind == FLOAT {
-                    f = -f;
-                } else {
-                    n = n.wrapping_neg();
-                }
-            }
-        }
-        if (*ret).kind == FLOAT {
-            clear_value(e.values(), ret);
-            (*ret).data.float = f;
-        } else {
-            clear_value(e.values(), ret);
-            (*ret).kind = NUMBER;
-            (*ret).data.number = n;
-        }
-        *end = p;
-        1
-    }
-});
-evaluation!(check_can_index, reovim_check_can_index, (e: *const EvaluatorHost, ret: *mut Value, evaluate: bool, verbose: bool) -> i32, {
-    // SAFETY: only initialized type metadata is needed for validation.
-    unsafe {
-        let message = match (*ret).kind {
-            FUNC | PARTIAL => e.index_funcref(),
-            FLOAT => e.index_float(),
-            BOOL | SPECIAL => e.index_special(),
-            UNKNOWN => {
-                if !evaluate {
-                    return 1;
-                }
-                (crate::value::typval_retired::reovim_value_message)(e.index_special());
-                return 0;
-            }
-            _ => return 1,
-        };
-        if verbose {
-            (crate::value::typval_retired::reovim_value_message)(message);
-        }
-        0
-    }
-});
-evaluation!(eval_env_var, reovim_eval_env_var, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, evaluate: i32) -> i32, {
-    // SAFETY: environment name terminator is restored after owned expansion services return.
-    unsafe {
-        *arg = (*arg).add(1);
-        let name = *arg;
-        let len = get_env_len(&e.expression, arg.cast());
-        if evaluate != 0 {
-            if len == 0 {
-                return 0;
-            }
-            let last = *name.add(len as usize);
-            *name.add(len as usize) = 0;
-            let mut string = e.getenv(name);
-            if string.is_null() || *string == 0 {
-                crate::allocation::xfree(string.cast());
-                string = crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(name.sub(1));
-                if !string.is_null() && *string == b'$' {
-                    crate::allocation::xfree(string.cast());
-                    string = ptr::null_mut();
-                }
-            }
-            *name.add(len as usize) = last;
-            (*ret).kind = STRING;
-            (*ret).data.string = string;
-            (*ret).lock = 0;
-        }
-        1
-    }
-});
-evaluation!(eval_number, reovim_eval_number, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, want_string: bool) -> i32, {
-    // SAFETY: strict float grammar and blob hex pairs preserve failure/advance semantics.
-    unsafe {
-        // Float lookahead is unused when concatenation requires an integer.
-        let mut p = if want_string { *arg } else { digits((*arg).add(1)) };
-        let mut floating = false;
-        if !want_string && *p == b'.' && (*p.add(1)).is_ascii_digit() {
-            floating = true;
-            p = digits(p.add(2));
-            if matches!(*p, b'e' | b'E') {
-                p = p.add(1);
-                if matches!(*p, b'+' | b'-') {
-                    p = p.add(1);
-                }
-                if !(*p).is_ascii_digit() {
-                    floating = false;
-                } else {
-                    p = digits(p.add(1));
-                }
-            }
-            if (*p).is_ascii_alphabetic() || *p == b'.' {
-                floating = false;
-            }
-        }
-        if floating {
-            let mut f = 0.0;
-            *arg = (*arg).add(string2float(&e.expression, *arg, &mut f));
-            if evaluate {
-                (*ret).kind = FLOAT;
-                (*ret).data.float = f;
-            }
-        } else if **arg == b'0' && matches!(*(*arg).add(1), b'z' | b'Z') {
-            let blob = if evaluate {
-                blob_alloc(e.values())
-            } else {
-                ptr::null_mut()
-            };
-            p = (*arg).add(2);
-            while (*p).is_ascii_hexdigit() {
-                if !(*p.add(1)).is_ascii_hexdigit() {
-                    if !blob.is_null() {
-                        (crate::value::typval_retired::reovim_value_message)(
-                            c"E973: Blob literal should have an even number of hex characters"
-                                .as_ptr()
-                                .cast(),
-                        );
-                        garray::reovim_ga_clear(e.values().array(), ptr::addr_of_mut!((*blob).array));
-                        crate::allocation::xfree(blob.cast());
-                    }
-                    return 0;
-                }
-                if !blob.is_null() {
-                    let hex = |c: u8| {
-                        if c.is_ascii_digit() {
-                            c - b'0'
-                        } else {
-                            (c | 32) - b'a' + 10
-                        }
-                    };
-                    garray::reovim_ga_append(
-                        e.values().array(),
-                        ptr::addr_of_mut!((*blob).array),
-                        (hex(*p) << 4) + hex(*p.add(1)),
-                    );
-                }
-                if *p.add(2) == b'.' && (*p.add(3)).is_ascii_hexdigit() {
-                    p = p.add(1);
-                }
-                p = p.add(2);
-            }
-            if !blob.is_null() {
-                blob_set_ret(ret, blob);
-            }
-            *arg = p;
-        } else if (**arg).is_ascii_digit()
-            && !(*(*arg).add(1)).is_ascii_alphanumeric()
-            && *(*arg).add(1) != b'\''
-        {
-            // No prefix, separator or overflow is possible for a single decimal digit.
-            if evaluate {
-                (*ret).kind = NUMBER;
-                (*ret).data.number = i64::from(**arg - b'0');
-            }
-            *arg = (*arg).add(1);
-        } else {
-            let mut len = 0;
-            let mut n = 0;
-            crate::text::reovim_text_str2nr(
-                *arg,
-                ptr::null_mut(),
-                &mut len,
-                15,
-                &mut n,
-                ptr::null_mut(),
-                0,
-                true,
-                ptr::null_mut(),
-            );
-            if len == 0 {
-                if evaluate {
-                    (crate::value::typval_retired::reovim_value_string_error)(e.invexpr(), *arg);
-                }
-                return 0;
-            }
-            *arg = (*arg).add(len as usize);
-            if evaluate {
-                (*ret).kind = NUMBER;
-                (*ret).data.number = n;
-            }
-        }
-        1
-    }
-});
-evaluation!(skip_expr, reovim_skip_expr, (e: *const EvaluatorHost, arg: *mut *mut u8, context: *mut EvalArg) -> i32, {
-    // SAFETY: parsing receives NULL context but preserves the caller's flag storage.
-    unsafe {
-        let flags = if context.is_null() {
-            0
-        } else {
-            (*context).flags
-        };
-        if !context.is_null() {
-            (*context).flags &= !1;
-        }
-        *arg = whitespace(*arg);
-        let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-        let result = eval1(e, arg, ret.as_mut_ptr(), ptr::null_mut());
-        if !context.is_null() {
-            (*context).flags = flags;
-        }
-        result
-    }
-});
-evaluation!(typval2string, reovim_typval2string, (e: *const EvaluatorHost, tv: *mut Value, join: bool) -> *mut u8, {
-    // SAFETY: returned storage is owned; list joining includes the original final newline.
-    unsafe {
-        if join && (*tv).kind == LIST {
-            let mut ga = core::mem::MaybeUninit::<GArray>::uninit();
-            garray::reovim_ga_init(e.values().array(), ga.as_mut_ptr(), 1, 80);
-            let mut ga = ga.assume_init();
-            let list = (*tv).data.list;
-            if !list.is_null() {
-                tv_list_join(&e.expression, &mut ga, list, c"\n".as_ptr().cast());
-                if list_len(list) > 0 {
-                    garray::reovim_ga_append(e.values().array(), &mut ga, b'\n');
-                }
-            }
-            garray::reovim_ga_append(e.values().array(), &mut ga, 0);
-            ga.data
-        } else if matches!((*tv).kind, LIST | DICT) {
-            e.encode_string(tv, ptr::null_mut())
-        } else {
-            let mut buf = [0u8; 65];
-            let s = value_string(e.values(), tv, buf.as_mut_ptr());
-            duplicate(
-                e.values(),
-                if s.is_null() { e.values().empty() } else { s },
-                garray::string_len(if s.is_null() { e.values().empty() } else { s }),
-            )
-        }
-    }
-});
-#[repr(C)]
-pub struct RegMatch {
-    program: *mut c_void,
-    start: [*mut u8; 10],
-    end: [*mut u8; 10],
-    column: i32,
-    ignorecase: bool,
-}
-evaluation!(eval1_emsg, reovim_eval1_emsg, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, command: *mut c_void) -> i32, {
-    // SAFETY: context owns temporary source lines; diagnostics are emitted only when none were raised.
-    unsafe {
-        let start = *arg;
-        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
-        let called = *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(
-            e,
-            &mut context,
-            command,
-            !command.is_null() && e.command_skip(command),
-        );
-        let result = eval1(e, arg, ret, &mut context);
-        if result == 0
-            && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting()
-            && *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before
-            && *(&raw const crate::startup::globals_retired::called_emsg).cast::<i32>() == called
-        {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invexpr(), start);
-        }
-        clear_evalarg(e, &mut context, command);
-        result
-    }
-});
-evaluation!(eval_lit_string, reovim_eval_lit_string, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, evaluate: bool, interpolate: bool) -> i32, {
-    // SAFETY: two passes preserve original grapheme boundaries and doubled punctuation reduction.
-    unsafe {
-        let mut reduce = if interpolate { -1isize } else { 0 };
-        let off = usize::from(!interpolate);
-        let mut p = (*arg).add(off);
-        while *p != 0 {
-            if *p == b'\'' {
-                if *p.add(1) != b'\'' {
-                    break;
-                }
-                reduce += 1;
-                p = p.add(1);
-            } else if interpolate {
-                if *p == b'{' {
-                    if *p.add(1) != b'{' {
-                        break;
-                    }
-                    p = p.add(1);
-                    reduce += 1;
-                } else if *p == b'}' {
-                    p = p.add(1);
-                    if *p != b'}' {
-                        (crate::value::typval_retired::reovim_value_string_error)(e.stray_curly(), *arg);
-                        return 0;
-                    }
-                    reduce += 1;
-                }
-            }
-            p = p.add(cluster(&e.expression, p));
-        }
-        if *p != b'\'' && !(interpolate && *p == b'{') {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E115: Missing quote: %s".as_ptr().cast(), *arg);
-            return 0;
-        }
-        if !evaluate {
-            *arg = p.add(off);
-            return 1;
-        }
-        let string = crate::value::expression::evaluator::retired::hosts::xmalloc((p.offset_from(*arg) - reduce) as usize);
-        (*ret).kind = STRING;
-        (*ret).data.string = string;
-        if reduce == if interpolate { -1 } else { 0 } {
-            let start = (*arg).add(off);
-            let len = p.offset_from(start) as usize;
-            ptr::copy_nonoverlapping(start, string, len);
-            *string.add(len) = 0;
-            *arg = p.add(off);
-            return 1;
-        }
-        let mut dest = string;
-        p = (*arg).add(off);
-        while *p != 0 {
-            if *p == b'\'' {
-                if *p.add(1) != b'\'' {
-                    break;
-                }
-                p = p.add(1);
-            } else if interpolate && matches!(*p, b'{' | b'}') {
-                if *p == b'{' && *p.add(1) != b'{' {
-                    break;
-                }
-                p = p.add(1);
-            }
-            let len = cluster(&e.expression, p);
-            ptr::copy_nonoverlapping(p, dest, len);
-            p = p.add(len);
-            dest = dest.add(len);
-        }
-        *dest = 0;
-        *arg = p.add(off);
-        1
-    }
-});
-evaluation!(eval_list, reovim_eval_list, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg) -> i32, {
-    // SAFETY: unlinked parsed values transfer ownership only after success; failures release the partial list.
-    unsafe {
-        let evaluate = evaluating(context);
-        let list = if evaluate {
-            list_alloc(e.values(), -2)
-        } else {
-            ptr::null_mut()
-        };
-        *arg = whitespace((*arg).add(1));
-        let mut failed = false;
-        while **arg != b']' && **arg != 0 {
-            let mut tv = core::mem::MaybeUninit::<Value>::uninit();
-            if eval1(e, arg, tv.as_mut_ptr(), context) == 0 {
-                failed = true;
-                break;
-            }
-            if evaluate {
-                (*tv.as_mut_ptr()).lock = 0;
-                list_append_owned(e.values(), list, tv.assume_init());
-            }
-            let comma = **arg == b',';
-            if comma {
-                *arg = whitespace((*arg).add(1));
-            }
-            if **arg == b']' {
-                break;
-            }
-            if !comma {
-                (crate::value::typval_retired::reovim_value_string_error)(c"E696: Missing comma in List: %s".as_ptr().cast(), *arg);
-                failed = true;
-                break;
-            }
-        }
-        if !failed && **arg != b']' {
-            (crate::value::typval_retired::reovim_value_string_error)(e.list_end(), *arg);
-            failed = true;
-        }
-        if failed {
-            if evaluate {
-                list_free(e.values(), list);
-            }
-            return 0;
-        }
-        *arg = whitespace((*arg).add(1));
-        if evaluate {
-            (*ret).kind = LIST;
-            (*ret).data.list = list;
-            (*list).refs += 1;
-        }
-        1
-    }
-});
-evaluation!(eval_dict, reovim_eval_dict, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, context: *mut EvalArg, literal: bool) -> i32, {
-    // SAFETY: probe curly expressions without evaluation, then move parsed values into C-owned hash items.
-    unsafe {
-        let evaluate = evaluating(context);
-        let mut curly = whitespace((*arg).add(1));
-        let mut tv = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        if *curly != b'}'
-            && !literal
-            && eval1(e, &mut curly, &mut tv, ptr::null_mut()) != 0
-            && *whitespace(curly) == b'}'
-        {
-            return 2;
-        }
-        let dict = if evaluate {
-            dict_alloc(e.values())
-        } else {
-            ptr::null_mut()
-        };
-        tv.kind = UNKNOWN;
-        let mut keytv = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        *arg = whitespace((*arg).add(1));
-        let mut failed = false;
-        while **arg != b'}' && **arg != 0 {
-            let parsed = if literal {
-                get_literal_key(&e.expression, arg, &mut keytv)
-            } else {
-                eval1(e, arg, &mut keytv, context)
-            };
-            if parsed == 0 {
-                failed = true;
-                break;
-            }
-            if **arg != b':' {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E720: Missing colon in Dictionary: %s".as_ptr().cast(),
-                    *arg,
-                );
-                clear_value(e.values(), &mut keytv);
-                failed = true;
-                break;
-            }
-            let mut buf = [0u8; 65];
-            let key = if evaluate {
-                value_string(e.values(), &keytv, buf.as_mut_ptr())
-            } else {
-                ptr::null()
-            };
-            if evaluate && key.is_null() {
-                clear_value(e.values(), &mut keytv);
-                failed = true;
-                break;
-            }
-            *arg = whitespace((*arg).add(1));
-            if eval1(e, arg, &mut tv, context) == 0 {
-                clear_value(e.values(), &mut keytv);
-                failed = true;
-                break;
-            }
-            if evaluate {
-                if !dict_find(e.values(), dict, key, -1).is_null() {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E721: Duplicate key in Dictionary: \"%s\"".as_ptr().cast(),
-                        key,
-                    );
-                    clear_value(e.values(), &mut keytv);
-                    clear_value(e.values(), &mut tv);
-                    failed = true;
-                    break;
-                }
-                let item = dict_item_alloc(e.values(), key, garray::string_len(key));
-                ptr::copy_nonoverlapping(&tv, ptr::addr_of_mut!((*item).value), 1);
-                (*item).value.lock = 0;
-                if dict_add(e.values(), dict, item) == 0 {
-                    dict_item_free(e.values(), item);
-                }
-            }
-            clear_value(e.values(), &mut keytv);
-            let comma = **arg == b',';
-            if comma {
-                *arg = whitespace((*arg).add(1));
-            }
-            if **arg == b'}' {
-                break;
-            }
-            if !comma {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E722: Missing comma in Dictionary: %s".as_ptr().cast(),
-                    *arg,
-                );
-                failed = true;
-                break;
-            }
-        }
-        if !failed && **arg != b'}' {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E723: Missing end of Dictionary '}': %s".as_ptr().cast(),
-                *arg,
-            );
-            failed = true;
-        }
-        if failed {
-            if !dict.is_null() {
-                dict_free(e.values(), dict);
-            }
-            return 0;
-        }
-        *arg = whitespace((*arg).add(1));
-        if evaluate {
-            (*ret).kind = DICT;
-            (*ret).data.dict = dict;
-            (*dict).refs += 1;
-        }
-        1
-    }
-});
-evaluation!(eval_interp_string, reovim_eval_interp_string, (e: *const EvaluatorHost, arg: *mut *mut u8, ret: *mut Value, evaluate: bool) -> i32, {
-    // SAFETY: segments own strings until appended; preserve C's final OK even after a segment diagnostic.
-    unsafe {
-        let mut ga = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(e.values().array(), ga.as_mut_ptr(), 1, 80);
-        let mut ga = ga.assume_init();
-        *arg = (*arg).add(1);
-        let quote = **arg;
-        *arg = (*arg).add(1);
-        let mut result;
-        loop {
-            let mut tv = core::mem::MaybeUninit::<Value>::uninit();
-            result = if quote == b'"' {
-                parser::eval_string(e, arg, tv.as_mut_ptr(), evaluate, true)
-            } else {
-                eval_lit_string(e, arg, tv.as_mut_ptr(), evaluate, true)
-            };
-            if result == 0 {
-                break;
-            }
-            if evaluate {
-                let s = (*tv.as_ptr()).data.string;
-                garray::concat(e.values().array(), &mut ga, s, garray::string_len(s));
-                clear_value(e.values(), tv.as_mut_ptr());
-            }
-            if **arg != b'{' {
-                *arg = (*arg).add(1);
-                break;
-            }
-            let next = e.interp_expr(*arg, &mut ga, evaluate);
-            if next.is_null() {
-                result = 0;
-                break;
-            }
-            *arg = next;
-        }
-        (*ret).kind = STRING;
-        if result != 0 && evaluate {
-            garray::reovim_ga_append(e.values().array(), &mut ga, 0);
-        }
-        (*ret).data.string = ga.data;
-        1
-    }
-});
-evaluation!(eval_expr_partial, reovim_eval_expr_partial, (e: *const EvaluatorHost, expr: *const Value, argv: *mut Value, argc: i32, ret: *mut Value) -> i32, {
-    // SAFETY: a validated partial stays borrowed during C function dispatch.
-    unsafe {
-        let partial = (*expr).data.pointer.cast::<Partial>();
-        if partial.is_null() {
-            return 0;
-        }
-        let name = partial_name(e, partial);
-        if name.is_null() || *name == 0 {
-            return 0;
-        }
-        let mut call = FuncExec {
-            partial,
-            ..FuncExec::evaluated()
-        };
-        i32::from(e.call_func(name, -1, ret, argc, argv, &mut call) != 0)
-    }
-});
-evaluation!(eval_expr_func, reovim_eval_expr_func, (e: *const EvaluatorHost, expr: *const Value, argv: *mut Value, argc: i32, ret: *mut Value) -> i32, {
-    // SAFETY: union selection and checked string conversion precede function dispatch.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let name = if (*expr).kind == FUNC {
-            (*expr).data.string
-        } else {
-            value_string(e.values(), expr, buf.as_mut_ptr()).cast_mut()
-        };
-        if name.is_null() || *name == 0 {
-            return 0;
-        }
-        let mut call = FuncExec::evaluated();
-        i32::from(e.call_func(name, -1, ret, argc, argv, &mut call) != 0)
-    }
-});
-evaluation!(eval_expr_string, reovim_eval_expr_string, (e: *const EvaluatorHost, expr: *const Value, ret: *mut Value) -> i32, {
-    // SAFETY: string storage stays live through parsing and trailing-character checks.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let s = value_string(e.values(), expr, buf.as_mut_ptr());
-        if s.is_null() {
-            return 0;
-        }
-        let mut p = whitespace(s.cast_mut());
-        if eval1_emsg(e, &mut p, ret, ptr::null_mut()) == 0 {
-            return 0;
-        }
-        if *whitespace(p) != 0 {
-            clear_value(e.values(), ret);
-            (crate::value::typval_retired::reovim_value_string_error)(e.invexpr(), p);
-            return 0;
-        }
-        1
-    }
-});
-evaluation!(eval_expr_typval, reovim_eval_expr_typval, (e: *const EvaluatorHost, expr: *const Value, want_func: bool, argv: *mut Value, argc: i32, ret: *mut Value) -> i32, {
-    // SAFETY: dispatch preserves partial precedence over the want-function flag.
-    unsafe {
-        if (*expr).kind == PARTIAL {
-            eval_expr_partial(e, expr, argv, argc, ret)
-        } else if (*expr).kind == FUNC || want_func {
-            eval_expr_func(e, expr, argv, argc, ret)
-        } else {
-            eval_expr_string(e, expr, ret)
-        }
-    }
-});
-evaluation!(eval_expr_valid_arg, reovim_eval_expr_valid_arg, (_e: *const EvaluatorHost, tv: *const Value) -> bool, {
-    // SAFETY: only a string's active member is examined for empty expressions.
-    unsafe {
-        (*tv).kind != UNKNOWN
-            && ((*tv).kind != STRING || (!(*tv).data.string.is_null() && *(*tv).data.string != 0))
-    }
-});
-evaluation!(eval_expr_to_bool, reovim_eval_expr_to_bool, (e: *const EvaluatorHost, expr: *const Value, error: *mut bool) -> bool, {
-    // SAFETY: result ownership is released after checked number conversion.
-    unsafe {
-        let mut argv = core::mem::MaybeUninit::<Value>::uninit();
-        let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-        if eval_expr_typval(e, expr, false, argv.as_mut_ptr(), 0, ret.as_mut_ptr()) == 0 {
-            *error = true;
-            return false;
-        }
-        let result = value_number(e.values(), ret.as_ptr(), error) != 0;
-        clear_value(e.values(), ret.as_mut_ptr());
-        result
-    }
-});
-evaluation!(eval_to_number, reovim_eval_to_number, (e: *const EvaluatorHost, expr: *mut u8, simple: bool) -> i64, {
-    // SAFETY: suppression counter covers both fast dispatch and parsing and is balanced on return.
-    unsafe {
-        let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-        let mut p = whitespace(expr);
-        *e.emsg_off() += 1;
-        let mut result = if simple {
-            may_call_simple_func(e, expr, ret.as_mut_ptr())
-        } else {
-            2
-        };
-        if result == 2 {
-            result = eval1(e, &mut p, ret.as_mut_ptr(), e.evaluate_context());
-        }
-        let number = if result == 0 {
-            -1
-        } else {
-            let n = value_number(e.values(), ret.as_ptr(), ptr::null_mut());
-            clear_value(e.values(), ret.as_mut_ptr());
-            n
-        };
-        *e.emsg_off() -= 1;
-        number
-    }
-});
-evaluation!(eval_to_bool, reovim_eval_to_bool, (e: *const EvaluatorHost, arg: *mut u8, error: *mut bool, command: *mut c_void, skip: bool, simple: bool) -> bool, {
-    // SAFETY: skip suppresses evaluation while retaining syntax diagnostics and next-command handling.
-    unsafe {
-        let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(e, &mut context, command, skip);
-        if skip {
-            *e.emsg_skip() += 1;
-        }
-        let result = if simple {
-            eval0_simple_funccal(e, arg, ret.as_mut_ptr(), command, &mut context)
-        } else {
-            eval0(e, arg, ret.as_mut_ptr(), command, &mut context)
-        };
-        let mut boolean = false;
-        *error = result == 0;
-        if result != 0 && !skip {
-            boolean = value_number(e.values(), ret.as_ptr(), error) != 0;
-            clear_value(e.values(), ret.as_mut_ptr());
-        }
-        if skip {
-            *e.emsg_skip() -= 1;
-        }
-        clear_evalarg(e, &mut context, command);
-        boolean
-    }
-});
-evaluation!(eval_to_string_eap, reovim_eval_to_string_eap, (e: *const EvaluatorHost, arg: *mut u8, join: bool, command: *mut c_void, simple: bool) -> *mut u8, {
-    // SAFETY: evaluation context owns only its source line; returned string retains separate ownership.
-    unsafe {
-        let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(
-            e,
-            &mut context,
-            command,
-            !command.is_null() && e.command_skip(command),
-        );
-        let result = if simple {
-            eval0_simple_funccal(e, arg, ret.as_mut_ptr(), ptr::null_mut(), &mut context)
-        } else {
-            eval0(e, arg, ret.as_mut_ptr(), ptr::null_mut(), &mut context)
-        };
-        let string = if result == 0 {
-            ptr::null_mut()
-        } else {
-            let s = typval2string(e, ret.as_mut_ptr(), join);
-            clear_value(e.values(), ret.as_mut_ptr());
-            s
-        };
-        clear_evalarg(e, &mut context, ptr::null_mut());
-        string
-    }
-});
-evaluation!(eval_to_string_skip, reovim_eval_to_string_skip, (e: *const EvaluatorHost, arg: *mut u8, command: *mut c_void, skip: bool) -> *mut u8, {
-    // SAFETY: suppressed parse never reads an unevaluated value; live values are duplicated before release.
-    unsafe {
-        let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-        let mut context = EvalArg::parsing();
-        fill_evalarg_from_eap(e, &mut context, command, skip);
-        if skip {
-            *e.emsg_skip() += 1;
-        }
-        let result = eval0(e, arg, ret.as_mut_ptr(), command, &mut context);
-        let string = if result == 0 || skip {
-            ptr::null_mut()
-        } else {
-            let mut buf = [0u8; 65];
-            let p = value_string(e.values(), ret.as_ptr(), buf.as_mut_ptr());
-            let p = if p.is_null() { e.values().empty() } else { p };
-            let s = duplicate(e.values(), p, garray::string_len(p));
-            clear_value(e.values(), ret.as_mut_ptr());
-            s
-        };
-        if skip {
-            *e.emsg_skip() -= 1;
-        }
-        clear_evalarg(e, &mut context, command);
-        string
-    }
-});
-evaluation!(partial_name, reovim_partial_name, (e: *const EvaluatorHost, partial: *mut Partial) -> *mut u8, {
-    // SAFETY: partial and function storage remain alive for the borrowed name.
-    unsafe {
-        if !partial.is_null() {
-            if !(*partial).name.is_null() {
-                return (*partial).name;
-            }
-            if !(*partial).func.is_null() {
-                return e.function_name((*partial).func);
-            }
-        }
-        e.values().empty().cast_mut()
-    }
-});
-evaluation!(partial_free, reovim_partial_free, (e: *const EvaluatorHost, partial: *mut Partial) -> (), {
-    // SAFETY: owned argument array, dictionary and function references are released before the partial.
-    unsafe {
-        for i in 0..(*partial).argc {
-            clear_value(e.values(), (*partial).argv.add(i as usize));
-        }
-        crate::allocation::xfree((*partial).argv.cast());
-        dict_unref(e.values(), (*partial).dict);
-        if !(*partial).name.is_null() {
-            (crate::value::typval_retired::reovim_value_func_unref)((*partial).name);
-            crate::allocation::xfree((*partial).name.cast());
-        } else {
-            e.function_unref((*partial).func);
-        }
-        crate::allocation::xfree(partial.cast());
-    }
-});
-evaluation!(partial_unref, reovim_partial_unref, (e: *const EvaluatorHost, partial: *mut Partial) -> (), {
-    // SAFETY: nullable references free only after the final decrement.
-    unsafe {
-        if !partial.is_null() {
-            (*partial).refs -= 1;
-            if (*partial).refs <= 0 {
-                partial_free(e, partial);
-            }
-        }
-    }
-});
-#[inline]
-fn ordered<T: PartialEq + PartialOrd>(a: T, b: T, kind: i32) -> bool {
-    match kind {
-        1 | 9 => a == b,
-        2 | 10 => a != b,
-        3 => a > b,
-        4 => a >= b,
-        5 => a < b,
-        6 => a <= b,
-        _ => false,
-    }
-}
-evaluation!(typval_compare, reovim_typval_compare, (e: *const EvaluatorHost, a: *mut Value, b: *mut Value, kind: i32, ic: bool) -> i32, {
-    // SAFETY: container identity and value comparisons use active union members; operand a is released once.
-    unsafe {
-        let identity = matches!(kind, 9 | 10);
-        let mut n;
-        if identity && (*a).kind != (*b).kind {
-            n = kind == 10;
-        } else if matches!((*a).kind, BLOB | LIST | DICT) || matches!((*b).kind, BLOB | LIST | DICT)
-        {
-            let container = if (*a).kind == BLOB || (*b).kind == BLOB {
-                BLOB
-            } else if (*a).kind == LIST || (*b).kind == LIST {
-                LIST
-            } else {
-                DICT
-            };
-            if identity {
-                n = (*a).kind == (*b).kind && (*a).data.pointer == (*b).data.pointer;
-                if kind == 10 {
-                    n = !n;
-                }
-            } else if (*a).kind != (*b).kind || !matches!(kind, 1 | 2) {
-                let message = match (container, (*a).kind != (*b).kind) {
-                    (BLOB, true) => c"E977: Can only compare Blob with Blob",
-                    (BLOB, false) => c"E978: Invalid operation for Blob",
-                    (LIST, true) => c"E691: Can only compare List with List",
-                    (LIST, false) => c"E692: Invalid operation for List",
-                    (_, true) => c"E735: Can only compare Dictionary with Dictionary",
-                    (_, false) => c"E736: Invalid operation for Dictionary",
-                };
-                (crate::value::typval_retired::reovim_value_message)(message.as_ptr().cast());
-                clear_value(e.values(), a);
-                return 0;
-            } else {
-                n = match container {
-                    BLOB => blob_equal(e.values(), (*a).data.blob, (*b).data.blob),
-                    LIST => list_equal(e.values(), (*a).data.list, (*b).data.list, ic),
-                    _ => dict_equal(e.values(), (*a).data.dict, (*b).data.dict, ic),
-                };
-                if kind == 2 {
-                    n = !n;
-                }
-            }
-        } else if matches!((*a).kind, FUNC | PARTIAL) || matches!((*b).kind, FUNC | PARTIAL) {
-            if !matches!(kind, 1 | 2 | 9 | 10) {
-                (crate::value::typval_retired::reovim_value_message)(c"E694: Invalid operation for Funcrefs".as_ptr().cast());
-                clear_value(e.values(), a);
-                return 0;
-            }
-            if ((*a).kind == PARTIAL && (*a).data.pointer.is_null())
-                || ((*b).kind == PARTIAL && (*b).data.pointer.is_null())
-            {
-                n = (*a).data.pointer == (*b).data.pointer;
-            } else if identity {
-                n = if (*a).kind == FUNC && (*b).kind == FUNC {
-                    value_equal(e.values(), a, b, ic)
-                } else {
-                    (*a).kind == PARTIAL
-                        && (*b).kind == PARTIAL
-                        && (*a).data.pointer == (*b).data.pointer
-                };
-            } else {
-                n = value_equal(e.values(), a, b, ic);
-            }
-            if matches!(kind, 2 | 10) {
-                n = !n;
-            }
-        } else if ((*a).kind == FLOAT || (*b).kind == FLOAT) && !matches!(kind, 7 | 8) {
-            n = ordered(value_float(e.values(), a), value_float(e.values(), b), kind);
-        } else if ((*a).kind == NUMBER || (*b).kind == NUMBER) && !matches!(kind, 7 | 8) {
-            let na = value_number(e.values(), a, ptr::null_mut());
-            let nb = value_number(e.values(), b, ptr::null_mut());
-            n = ordered(na, nb, kind);
-        } else {
-            let mut ba = [0u8; 65];
-            let mut bb = [0u8; 65];
-            let sa = value_string(e.values(), a, ba.as_mut_ptr());
-            let sb = value_string(e.values(), b, bb.as_mut_ptr());
-            let sa = if sa.is_null() { e.values().empty() } else { sa };
-            let sb = if sb.is_null() { e.values().empty() } else { sb };
-            n = if matches!(kind, 7 | 8) {
-                let matches = pattern_match(e, sb, sa, ic) != 0;
-                if kind == 8 { !matches } else { matches }
-            } else {
-                ordered(crate::value::mbyte::retired::mb_strcmp_ic(ic, sa, sb), 0, kind)
-            };
-        }
-        clear_value(e.values(), a);
-        (*a).kind = NUMBER;
-        (*a).data.number = i64::from(n);
-        1
-    }
-});
-evaluation!(func_equal, reovim_func_equal, (e: *const EvaluatorHost, a: *mut Value, b: *mut Value, ic: bool) -> bool, {
-    // SAFETY: existing contract excludes NULL partials; compare captured names, dicts and argument arrays.
-    unsafe {
-        let pa = (*a).data.pointer.cast::<Partial>();
-        let pb = (*b).data.pointer.cast::<Partial>();
-        let mut sa = if (*a).kind == FUNC {
-            (*a).data.string
-        } else {
-            partial_name(e, pa)
-        };
-        let mut sb = if (*b).kind == FUNC {
-            (*b).data.string
-        } else {
-            partial_name(e, pb)
-        };
-        if !sa.is_null() && *sa == 0 {
-            sa = ptr::null_mut();
-        }
-        if !sb.is_null() && *sb == 0 {
-            sb = ptr::null_mut();
-        }
-        if sa.is_null() || sb.is_null() {
-            if sa != sb {
-                return false;
-            }
-        } else if std::ffi::CStr::from_ptr(sa.cast()) != std::ffi::CStr::from_ptr(sb.cast()) {
-            return false;
-        }
-        let da = if (*a).kind == FUNC {
-            ptr::null_mut()
-        } else {
-            (*pa).dict
-        };
-        let db = if (*b).kind == FUNC {
-            ptr::null_mut()
-        } else {
-            (*pb).dict
-        };
-        if da.is_null() || db.is_null() {
-            if da != db {
-                return false;
-            }
-        } else if !dict_equal(e.values(), da, db, ic) {
-            return false;
-        }
-        let na = if (*a).kind == FUNC { 0 } else { (*pa).argc };
-        let nb = if (*b).kind == FUNC { 0 } else { (*pb).argc };
-        if na != nb {
-            return false;
-        }
-        for i in 0..na {
-            if !value_equal(
-                e.values(),
-                (*pa).argv.add(i as usize),
-                (*pb).argv.add(i as usize),
-                ic,
-            ) {
-                return false;
-            }
-        }
-        true
-    }
-});
-evaluation!(pattern_match, reovim_pattern_match, (e: *const EvaluatorHost, pattern: *const u8, text: *const u8, ic: bool) -> i32, {
-    // SAFETY: temporary option override and regex ownership follow C's compile/execute/free order.
-    unsafe {
-        let saved = *e.cpoptions();
-        *e.cpoptions() = e.empty_option();
-        let program = e.regex_compile(pattern, 3);
-        let mut matches = false;
-        if !program.is_null() {
-            let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
-            (*reg.as_mut_ptr()).program = program;
-            (*reg.as_mut_ptr()).ignorecase = ic;
-            matches = e.regex_exec(reg.as_mut_ptr(), text, 0);
-            e.regex_free((*reg.as_ptr()).program);
-        }
-        *e.cpoptions() = saved;
-        i32::from(matches)
-    }
-});
-#[inline]
-unsafe fn lookup(
-    e: &EvaluatorFrame<'_>,
-    table: *mut HashTable,
-    key: *const u8,
-    len: usize,
-) -> *mut HashItem {
-    // SAFETY: table storage remains valid for lookup; no borrowed slot survives autoload.
-    unsafe {
-        crate::hashtab::reovim_hash_find_len(
-            (*table).array,
-            (*table).mask,
-            key,
-            len,
-            e.values().removed(),
-        )
-    }
-}
-#[inline]
-unsafe fn empty_slot(e: &EvaluatorFrame<'_>, item: *const HashItem) -> bool {
-    // SAFETY: live hash slot, including the original removed-key sentinel.
-    unsafe { (*item).key.is_null() || (*item).key == e.values().removed() }
-}
-evaluation!(find_var_ht_dict, reovim_find_var_ht_dict, (e: *const EvaluatorHost, name: *const u8, len: usize, varname: *mut *const u8, dict: *mut *mut Dict) -> *mut HashTable, {
-    // SAFETY: scope resolution borrows current C dictionaries; script setup may update the current SID.
-    unsafe {
-        *dict = ptr::null_mut();
-        if len == 0 {
-            return ptr::null_mut();
-        }
-        if len == 1 || *name.add(1) != b':' {
-            if matches!(*name, b':' | b'#') {
-                return ptr::null_mut();
-            }
-            *varname = name;
-            let item = lookup(e, e.compat_table(), name, len);
-            if !empty_slot(e, item) {
-                return e.compat_table();
-            }
-            *dict = e.scope_dict(i32::from(b'l'));
-            if (*dict).is_null() {
-                *dict = e.global_dict();
-            }
-        } else {
-            *varname = name.add(2);
-            if *name == b'g' {
-                *dict = e.global_dict();
-            } else if len > 2
-                && core::slice::from_raw_parts(name.add(2), len - 2)
-                    .iter()
-                    .any(|&c| matches!(c, b':' | b'#'))
-            {
-                return ptr::null_mut();
-            }
-            match *name {
-                b'b' | b'w' | b't' | b'a' | b'l' => *dict = e.scope_dict(i32::from(*name)),
-                b'v' => *dict = e.vim_dict(),
-                b's' => {
-                    let sid = *e.script_id();
-                    if (sid > 0 || sid == crate::value::expression::evaluator::vars::retired::SID_STR || sid == crate::value::expression::evaluator::vars::retired::SID_LUA)
-                        && sid <= *e.script_count()
-                    {
-                        crate::value::expression::evaluator::vars::retired::reovim_evaluator_resolve_context();
-                        if *e.script_id() == crate::value::expression::evaluator::vars::retired::SID_STR || *e.script_id() == crate::value::expression::evaluator::vars::retired::SID_LUA {
-                            crate::value::expression::evaluator::vars::retired::reovim_evaluator_new_script(e.script_id());
-                        }
-                        *dict = crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(*e.script_id());
-                    }
-                }
-                _ => {}
-            }
-        }
-        if (*dict).is_null() {
-            ptr::null_mut()
-        } else {
-            ptr::addr_of_mut!((**dict).table)
-        }
-    }
-});
-evaluation!(find_var_in_ht, reovim_find_var_in_ht, (e: *const EvaluatorHost, table: *mut HashTable, scope: i32, name: *const u8, len: usize, no_autoload: i32) -> *mut DictItem, {
-    // SAFETY: autoload invalidates old hash slots, so lookup is repeated after success.
-    unsafe {
-        if len == 0 {
-            return if matches!(scope, 115 | 103 | 118 | 98 | 119 | 116 | 108 | 97) {
-                e.scope_item(scope)
-            } else {
-                ptr::null_mut()
-            };
-        }
-        let mut item = lookup(e, table, name, len);
-        if empty_slot(e, item) {
-            if table == ptr::addr_of_mut!((*e.global_dict()).table) && no_autoload == 0 {
-                if !crate::runtime::retired::c_script_autoload(name, len, false) || crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
-                    return ptr::null_mut();
-                }
-                item = lookup(e, table, name, len);
-            }
-            if empty_slot(e, item) {
-                return ptr::null_mut();
-            }
-        }
-        (*item).key.sub(offset_of!(DictItem, key)).cast_mut().cast()
-    }
-});
-evaluation!(find_var, reovim_find_var, (e: *const EvaluatorHost, name: *const u8, len: usize, table_out: *mut *mut HashTable, no_autoload: i32) -> *mut DictItem, {
-    // SAFETY: parent scope lookup follows ordinary scope lookup only when no item was found.
-    unsafe {
-        let mut varname = ptr::null();
-        let mut dict = ptr::null_mut();
-        let table = find_var_ht_dict(e, name, len, &mut varname, &mut dict);
-        if !table_out.is_null() {
-            *table_out = table;
-        }
-        if table.is_null() {
-            return ptr::null_mut();
-        }
-        let blocked = i32::from(no_autoload != 0 || !table_out.is_null());
-        let item = find_var_in_ht(
-            e,
-            table,
-            i32::from(*name),
-            varname,
-            len - varname.offset_from(name) as usize,
-            blocked,
-        );
-        if !item.is_null() {
-            item
-        } else {
-            e.scoped_var(name, len, blocked)
-        }
-    }
-});
-evaluation!(eval_variable, reovim_eval_variable, (e: *const EvaluatorHost, name: *const u8, len: i32, ret: *mut Value, item_out: *mut *mut DictItem, verbose: bool, no_autoload: bool) -> i32, {
-    // SAFETY: optional destinations are touched only after resolution; diagnostics preserve explicit name length.
-    unsafe {
-        let item = find_var(
-            e,
-            name,
-            len as usize,
-            ptr::null_mut(),
-            i32::from(no_autoload),
-        );
-        if item.is_null() {
-            if !ret.is_null() && verbose {
-                crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
-                    c"E121: Undefined variable: %.*s".as_ptr().cast(),
-                    len,
-                    name,
-                );
-            }
-            return 0;
-        }
-        if !item_out.is_null() {
-            *item_out = item;
-        }
-        if !ret.is_null() {
-            copy_temporary(e.values(), ptr::addr_of!((*item).value), ret);
-        }
-        1
-    }
-});
-evaluation!(valid_varname, reovim_valid_varname, (e: *const EvaluatorHost, name: *const u8) -> bool, {
-    // SAFETY: ASCII variable grammar retains autoload '#' and rejects a leading digit.
-    unsafe {
-        const NAME_BYTE: [bool; 256] = {
-            let mut table = [false; 256];
-            let mut i = 0;
-            while i < table.len() {
-                table[i] = (i as u8).is_ascii_alphanumeric() || i == b'_' as usize || i == b'#' as usize;
-                i += 1;
-            }
-            table
-        };
-        let mut p = name;
-        if !(*p).is_ascii_digit() {
-            while NAME_BYTE[*p as usize] {
-                p = p.add(1);
-            }
-            if *p == 0 {
-                return true;
-            }
-        }
-        (crate::value::typval_retired::reovim_value_string_error)(e.illvar(), name);
-        false
-    }
-});
-#[inline]
-unsafe fn variable_error(_e: &EvaluatorFrame<'_>, message: *const u8, name: *const u8, len: usize) {
-    // SAFETY: original sentinels distinguish translated labels from raw names.
-    unsafe {
-        let mut name = name;
-        let mut len = len;
-        if len == crate::value::TV_TRANSLATE {
-            name = crate::value::typval_retired::reovim_value_translate(name);
-            len = garray::string_len(name);
-        } else if len == crate::value::TV_CSTRING {
-            len = garray::string_len(name);
-        }
-        crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
-            message, len as i32, name,
-        );
-    }
-}
-evaluation!(var_check_fixed, reovim_var_check_fixed, (e: *const EvaluatorHost, flags: i32, name: *const u8, len: usize) -> bool, {
-    // SAFETY: fixed flag precedes all name conversion and error formatting.
-    unsafe {
-        if flags & 4 == 0 {
-            false
-        } else {
-            variable_error(e, e.fixed_var(), name, len);
-            true
-        }
-    }
-});
-evaluation!(var_check_ro, reovim_var_check_ro, (e: *const EvaluatorHost, flags: i32, name: *const u8, len: usize) -> bool, {
-    // SAFETY: readonly has precedence over sandbox readonly, matching C diagnostics.
-    unsafe {
-        let message = if flags & 1 != 0 {
-            e.readonly_var()
-        } else if flags & 2 != 0 && *e.sandbox() != 0 {
-            e.sandbox_var()
-        } else {
-            return false;
-        };
-        variable_error(e, message, name, len);
-        true
-    }
-});
-evaluation!(var_check_lock, reovim_var_check_lock, (e: *const EvaluatorHost, flags: i32, name: *const u8, len: usize) -> bool, {
-    // SAFETY: lock flag alone controls the diagnostic.
-    unsafe {
-        if flags & 8 == 0 {
-            false
-        } else {
-            variable_error(
-                e,
-                c"E1122: Variable is locked: %.*s".as_ptr().cast(),
-                name,
-                len,
-            );
-            true
-        }
-    }
-});
-evaluation!(var_wrong_func_name, reovim_var_wrong_func_name, (e: *const EvaluatorHost, name: *const u8, new_var: bool) -> bool, {
-    // SAFETY: namespace and autoload exceptions are checked before looking for a function conflict.
-    unsafe {
-        let scoped = b"wbst".contains(&*name) && *name.add(1) == b':';
-        let first = if *name != 0 && *name.add(1) == b':' {
-            *name.add(2)
-        } else {
-            *name
-        };
-        let autoload = std::ffi::CStr::from_ptr(name.cast())
-            .to_bytes()
-            .contains(&b'#');
-        if !scoped && !first.is_ascii_uppercase() && !autoload {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E704: Funcref variable name must start with a capital: %s"
-                    .as_ptr()
-                    .cast(),
-                name,
-            );
-            return true;
-        }
-        if new_var && e.function_exists(name, false) {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E705: Variable name conflicts with existing function: %s"
-                    .as_ptr()
-                    .cast(),
-                name,
-            );
-            return true;
-        }
-        false
-    }
-});
-evaluation!(init_var_dict, reovim_init_var_dict, (e: *const EvaluatorHost, dict: *mut Dict, item: *mut DictItem, scope: i32) -> (), {
-    // SAFETY: initialize only the scope fields written by C, preserving unrelated GC and Lua fields.
-    unsafe {
-        let _ = e;
-        crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*dict).table));
-        (*dict).lock = 0;
-        (*dict).scope = scope;
-        (*dict).refs = i32::MAX / 2;
-        (*dict).copy_id = 0;
-        (*item).value.data.dict = dict;
-        (*item).value.kind = DICT;
-        (*item).value.lock = 2;
-        (*item).flags = 5;
-        *ptr::addr_of_mut!((*item).key).cast::<u8>() = 0;
-        let queue = ptr::addr_of_mut!((*dict).watchers);
-        (*queue).next = queue;
-        (*queue).prev = queue;
-    }
-});
-evaluation!(vars_clear_ext, reovim_vars_clear_ext, (e: *const EvaluatorHost, table: *mut HashTable, free_value: bool) -> (), {
-    // SAFETY: locked slots remain stable; items are freed without resizing, then the whole hash allocation is cleared.
-    unsafe {
-        crate::hashtab::reovim_hash_lock(table);
-        let mut todo = (*table).used as i32;
-        let mut slot = (*table).array;
-        while todo > 0 {
-            if !empty_slot(e, slot) {
-                todo -= 1;
-                let item = (*slot)
-                    .key
-                    .sub(offset_of!(DictItem, key))
-                    .cast_mut()
-                    .cast::<DictItem>();
-                if free_value {
-                    clear_value(e.values(), ptr::addr_of_mut!((*item).value));
-                }
-                if (*item).flags & 16 != 0 {
-                    crate::allocation::xfree(item.cast());
-                }
-            }
-            slot = slot.add(1);
-        }
-        (crate::foundations::hashtab_retired::entry_hash_clear)(table);
-        crate::hashtab::reovim_hash_init(table);
-    }
-});
-evaluation!(tv_list_unlet_range, reovim_tv_list_unlet_range, (e: *const EvaluatorHost, list: *mut List, begin: *mut ListItem, index: i32, has_end: bool, end: i32) -> (), {
-    // SAFETY: linked nodes are borrowed until the contiguous range is removed in one operation.
-    unsafe {
-        let mut last = begin;
-        let mut n = index;
-        loop {
-            let next = (*last).next;
-            n = n.wrapping_add(1);
-            if next.is_null() || (has_end && end < n) {
-                break;
-            }
-            last = next;
-        }
-        list_remove_items(e.values(), list, begin, last);
-    }
-});
-evaluation!(set_vim_var_string, reovim_set_vim_var_string, (e: *const EvaluatorHost, index: i32, string: *const u8, len: isize) -> (), {
-    // SAFETY: old ownership clears before duplication; explicit length matches xstrndup's NUL bound.
-    unsafe {
-        let tv = ptr::addr_of_mut!((*e.variable_slot(index)).value);
-        clear_value(e.values(), tv);
-        (*tv).kind = STRING;
-        (*tv).data.string = if string.is_null() {
-            ptr::null_mut()
-        } else {
-            let n = if len == -1 {
-                garray::string_len(string)
-            } else {
-                crate::ffi::libc_ext::strnlen(string.cast(), len as usize)
-            };
-            duplicate(e.values(), string, n)
-        };
-    }
-});
-evaluation!(set_vim_var_list, reovim_set_vim_var_list, (e: *const EvaluatorHost, index: i32, list: *mut List) -> (), {
-    // SAFETY: references are changed in C order, including self-assignment behavior.
-    unsafe {
-        let tv = ptr::addr_of_mut!((*e.variable_slot(index)).value);
-        clear_value(e.values(), tv);
-        (*tv).kind = LIST;
-        (*tv).data.list = list;
-        if !list.is_null() {
-            (*list).refs += 1;
-        }
-    }
-});
-evaluation!(set_vim_var_dict, reovim_set_vim_var_dict, (e: *const EvaluatorHost, index: i32, dict: *mut Dict) -> (), {
-    // SAFETY: retained dictionary keys become readonly after installing the value.
-    unsafe {
-        let tv = ptr::addr_of_mut!((*e.variable_slot(index)).value);
-        clear_value(e.values(), tv);
-        (*tv).kind = DICT;
-        (*tv).data.dict = dict;
-        if !dict.is_null() {
-            (*dict).refs += 1;
-            dict_readonly(e.values(), dict);
-        }
-    }
-});
-evaluation!(prepare_vimvar, reovim_prepare_vimvar, (e: *const EvaluatorHost, index: i32, saved: *mut Value) -> (), {
-    // SAFETY: save value bytes without decrementing refs, then ensure UNKNOWN variables are discoverable.
-    unsafe {
-        let item = e.variable_slot(index);
-        ptr::copy_nonoverlapping(ptr::addr_of!((*item).value), saved, 1);
-        (*item).value.data.pointer = ptr::null_mut();
-        if (*item).value.kind == UNKNOWN {
-            (crate::value::typval_retired::reovim_value_hash_add)(
-                ptr::addr_of_mut!((*e.vim_dict()).table),
-                ptr::addr_of!((*item).key).cast(),
-            );
-        }
-    }
-});
-evaluation!(restore_vimvar, reovim_restore_vimvar, (e: *const EvaluatorHost, index: i32, saved: *const Value) -> (), {
-    // SAFETY: restored UNKNOWN removes its temporary slot; missing slot retains the original internal error.
-    unsafe {
-        let item = e.variable_slot(index);
-        ptr::copy_nonoverlapping(saved, ptr::addr_of_mut!((*item).value), 1);
-        if (*item).value.kind != UNKNOWN {
-            return;
-        }
-        let table = ptr::addr_of_mut!((*e.vim_dict()).table);
-        let key = ptr::addr_of!((*item).key).cast::<u8>();
-        let slot = lookup(e, table, key, garray::string_len(key));
-        if empty_slot(e, slot) {
-            crate::value::expression::evaluator::retired::hosts::internal_error(c"restore_vimvar()".as_ptr().cast());
-        } else {
-            crate::foundations::hashtab_retired::entry_hash_remove(table, slot);
-        }
-    }
-});
-evaluation!(before_set_vvar, reovim_before_set_vvar, (e: *const EvaluatorHost, name: *const u8, item: *mut DictItem, tv: *mut Value, copy: bool, watched: bool, type_error: *mut bool) -> bool, {
-    // SAFETY: callback notifications retain old values; diagnostics may reentrantly replace v:errmsg.
-    unsafe {
-        let target = ptr::addr_of_mut!((*item).value);
-        if matches!((*target).kind, STRING | NUMBER) {
-            let mut old = Value {
-                kind: UNKNOWN,
-                lock: 0,
-                data: Payload { number: 0 },
-            };
-            if watched {
-                copy_temporary(e.values(), target, &mut old);
-            }
-            if (*target).kind == STRING {
-                crate::allocation::xfree((*target).data.string.cast());
-                (*target).data.string = ptr::null_mut();
-                if copy || (*tv).kind != STRING {
-                    let mut buf = [0u8; 65];
-                    let s = value_string(e.values(), tv, buf.as_mut_ptr());
-                    let s = if s.is_null() { e.values().empty() } else { s };
-                    if (*target).data.string.is_null() {
-                        (*target).data.string = duplicate(e.values(), s, garray::string_len(s));
-                    }
-                } else {
-                    (*target).data.string = (*tv).data.string;
-                    (*tv).data.string = ptr::null_mut();
-                }
-            } else {
-                (*target).data.number = value_number(e.values(), tv, ptr::null_mut());
-                let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-                if bytes == b"searchforward" {
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_search_direction(if (*target).data.number != 0 { 47 } else { 63 });
-                } else if bytes == b"hlsearch" {
-                    *e.no_hlsearch() = (*target).data.number == 0;
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_redraw_some();
-                }
-            }
-            if watched {
-                tv_dict_watcher_notify(&e.expression, e.vim_dict(), name, target, &mut old);
-                clear_value(e.values(), &mut old);
-            }
-            return false;
-        }
-        if (*target).kind != (*tv).kind {
-            *type_error = true;
-            false
-        } else {
-            true
-        }
-    }
-});
-evaluation!(find_name_end, reovim_find_name_end, (e: *const EvaluatorHost, arg: *const u8, expr_start: *mut *const u8, expr_end: *mut *const u8, flags: i32) -> *const u8, {
-    // SAFETY: source is terminated; quote skipping and brace nesting retain byte/grapheme boundaries.
-    unsafe {
-        if !expr_start.is_null() {
-            *expr_start = ptr::null();
-            *expr_end = ptr::null();
-        }
-        if flags & 2 != 0 && !eval_isnamec1(&e.expression, i32::from(*arg as i8)) && *arg != b'{' {
-            return arg;
-        }
-        let mut magic = 0i32;
-        let mut bracket = 0i32;
-        let mut p = arg;
-        while *p != 0
-            && (eval_isnamec(&e.expression, i32::from(*p as i8))
-                || *p == b'{'
-                || (flags & 1 != 0
-                    && (*p == b'['
-                        || (*p == b'.'
-                            && eval_isdictc(&e.expression, i32::from(*p.add(1) as i8)))))
-                || magic != 0
-                || bracket != 0)
-        {
-            if *p == b'\'' {
-                p = p.add(1);
-                while *p != 0 && *p != b'\'' {
-                    p = p.add(cluster(&e.expression, p));
-                }
-                if *p == 0 {
-                    break;
-                }
-            } else if *p == b'"' {
-                p = p.add(1);
-                while *p != 0 && *p != b'"' {
-                    if *p == b'\\' && *p.add(1) != 0 {
-                        p = p.add(1);
-                    }
-                    p = p.add(cluster(&e.expression, p));
-                }
-                if *p == 0 {
-                    break;
-                }
-            } else if bracket == 0 && magic == 0 && *p == b':' {
-                let len = p.offset_from(arg) as i32;
-                if (len > 1 && *p.sub(1) != b'}') || (len == 1 && !b"abglstvw".contains(&*arg)) {
-                    break;
-                }
-            }
-            if magic == 0 {
-                if *p == b'[' {
-                    bracket = bracket.wrapping_add(1);
-                } else if *p == b']' {
-                    bracket = bracket.wrapping_sub(1);
-                }
-            }
-            if bracket == 0 {
-                if *p == b'{' {
-                    magic = magic.wrapping_add(1);
-                    if !expr_start.is_null() && (*expr_start).is_null() {
-                        *expr_start = p;
-                    }
-                } else if *p == b'}' {
-                    magic = magic.wrapping_sub(1);
-                    if !expr_start.is_null() && magic == 0 && (*expr_end).is_null() {
-                        *expr_end = p;
-                    }
-                }
-            }
-            p = p.add(cluster(&e.expression, p));
-        }
-        p
-    }
-});
-#[inline]
-unsafe fn plain_name_length(start: *const u8) -> Option<usize> {
-    // SAFETY: scan only ASCII names; Unicode and curly expansion keep the full parser.
-    unsafe {
-        // The fixed v:val/v:key names dominate map/filter expression parsing.
-        // Short-circuit byte checks stay inside the terminated input; suffixes
-        // needing a longer name or Unicode/curly parsing keep the general path.
-        if *start == b'v' && *start.add(1) == b':' {
-            let fixed = (*start.add(2) == b'v' && *start.add(3) == b'a' && *start.add(4) == b'l')
-                || (*start.add(2) == b'k' && *start.add(3) == b'e' && *start.add(4) == b'y');
-            if fixed {
-                let next = *start.add(5);
-                if next < 128
-                    && next != b'{'
-                    && !next.is_ascii_alphanumeric()
-                    && !matches!(next, b'_' | b'#')
-                {
-                    return Some(5);
-                }
-            }
-        }
 
-        if !(*start).is_ascii_alphabetic() && *start != b'_' {
+/// Numeric value manipulated by unary prefix operators (`!`, `-`, `+`) in `eval7_leader`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum UnaryValue {
+    Float(f64),
+    Number(i64),
+}
+
+/// Pure Safe Rust reverse traversal of unary prefix operators (`!`, `-`, `+`).
+/// Returns the updated value and the remaining prefix index (non-zero only when
+/// `numeric_only` stops at `!`).
+pub fn apply_unary_leaders(
+    leaders: &[u8],
+    mut value: UnaryValue,
+    numeric_only: bool,
+) -> (UnaryValue, usize) {
+    let mut idx = leaders.len();
+    while idx > 0 {
+        idx -= 1;
+        match leaders[idx] {
+            b'!' => {
+                if numeric_only {
+                    return (value, idx + 1);
+                }
+                value = match value {
+                    UnaryValue::Float(f) => UnaryValue::Number(i64::from(f == 0.0)),
+                    UnaryValue::Number(n) => UnaryValue::Number(i64::from(n == 0)),
+                };
+            }
+            b'-' => {
+                value = match value {
+                    UnaryValue::Float(f) => UnaryValue::Float(-f),
+                    UnaryValue::Number(n) => UnaryValue::Number(n.wrapping_neg()),
+                };
+            }
+            _ => {}
+        }
+    }
+    (value, 0)
+}
+
+/// Pure Safe Rust check for `E704`: whether a funcref variable name violates the
+/// leading-capital rule (unscoped, non-autoload names must start with ASCII uppercase).
+#[inline]
+pub fn requires_capital_funcref_name(name: &[u8]) -> bool {
+    let scoped = name.len() >= 2 && b"wbst".contains(&name[0]) && name[1] == b':';
+    let first = if name.len() >= 2 && name[1] == b':' {
+        name.get(2).copied().unwrap_or(0)
+    } else {
+        name.first().copied().unwrap_or(0)
+    };
+    let autoload = name.contains(&b'#');
+    !scoped && !first.is_ascii_uppercase() && !autoload
+}
+
+/// Pure Safe Rust check for non-empty all-`'0'` ASCII strings (used by `tv_to_optval`).
+#[inline]
+pub fn is_all_zero_ascii(bytes: &[u8]) -> bool {
+    !bytes.is_empty() && bytes.iter().all(|&b| b == b'0')
+}
+
+/// Pure Safe Rust partial-application arity reduction (`f_get(..., 'arity')`).
+#[inline]
+pub const fn adjust_partial_arity(required: i32, optional: i32, supplied: i32) -> (i32, i32) {
+    if supplied >= required.wrapping_add(optional) {
+        (0, 0)
+    } else if supplied > required {
+        (0, optional.wrapping_sub(supplied.wrapping_sub(required)))
+    } else {
+        (required.wrapping_sub(supplied), optional)
+    }
+}
+
+/// Typed `find_some_match` mode (`match`, `matchend`, `matchlist`, `matchstr`, `matchstrpos`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub enum MatchKind {
+    Match = 0,
+    MatchEnd = 1,
+    MatchList = 2,
+    MatchStr = 3,
+    MatchStrPos = 4,
+}
+
+impl MatchKind {
+    #[inline]
+    pub const fn from_raw(raw: i32) -> Self {
+        match raw {
+            0 => Self::Match,
+            1 => Self::MatchEnd,
+            2 => Self::MatchList,
+            3 => Self::MatchStr,
+            4 => Self::MatchStrPos,
+            _ => Self::MatchEnd,
+        }
+    }
+}
+
+#[inline]
+const fn empty_callback() -> Callback {
+    Callback::None
+}
+
+/// RAII guard that increments `emsg_off` on entry and decrements on drop.
+struct EmsgOffGuard;
+
+impl EmsgOffGuard {
+    #[inline]
+    fn enter() -> Self {
+        reovim_base::editor_globals::add_emsg_off(1);
+        Self
+    }
+}
+
+impl Drop for EmsgOffGuard {
+    #[inline]
+    fn drop(&mut self) {
+        reovim_base::editor_globals::add_emsg_off(-1);
+    }
+}
+
+/// RAII guard that conditionally increments `emsg_skip` and restores on drop.
+struct EmsgSkipGuard {
+    active: bool,
+}
+
+impl EmsgSkipGuard {
+    #[inline]
+    fn enter(active: bool) -> Self {
+        if active {
+            reovim_base::editor_globals::add_emsg_skip(1);
+        }
+        Self { active }
+    }
+}
+
+impl Drop for EmsgSkipGuard {
+    #[inline]
+    fn drop(&mut self) {
+        if self.active {
+            reovim_base::editor_globals::add_emsg_skip(-1);
+        }
+    }
+}
+
+/// A pattern as the `match()` functions use it: 'cpoptions' is empty while it lives.
+struct CompiledRegex {
+    _cpo: reovim_base::option_values::OverriddenOption,
+    matched: crate::regex::Match,
+}
+
+impl CompiledRegex {
+    #[inline]
+    fn compile(pattern: &CStr, ignorecase: bool) -> Option<Self> {
+        let cpo = reovim_base::option_values::CPOPTIONS.blank();
+        let mut matched = crate::regex::Match::compile(pattern, 3)?;
+        matched.set_ignorecase(ignorecase);
+        Some(Self { _cpo: cpo, matched })
+    }
+
+    /// The groups of a match in what follows `offset` in `base`, searched from its byte `col` on.
+    #[inline]
+    fn exec_captures_at(
+        &mut self,
+        base: &CStr,
+        offset: usize,
+        col: i32,
+    ) -> Option<[Option<(usize, usize)>; 10]> {
+        let length = base.count_bytes();
+        if offset > length || !self.matched.find_newlines(&base[offset..], col as usize) {
             return None;
         }
-        let mut p = start;
-        while (*p).is_ascii_alphanumeric() || matches!(*p, b'_' | b':' | b'#') {
-            let len = p.offset_from(start) as usize;
-            if *p == b':' && (len > 1 || (len == 1 && !b"abglstvw".contains(&*start))) {
-                break;
-            }
-            p = p.add(1);
+        Some(core::array::from_fn(|n| {
+            let (start, end) = self.matched.range(n)?;
+            let rest = (length - offset).checked_sub(start)?;
+            let len = reovim_text::regex_types::group_len(start, end, || rest).min(rest);
+            Some((offset + start, offset + start + len))
+        }))
+    }
+
+    #[inline]
+    fn exec_at(&mut self, base: &CStr, offset: usize, col: i32) -> Option<(usize, usize)> {
+        self.exec_captures_at(base, offset, col).and_then(|c| c[0])
+    }
+}
+
+#[inline]
+fn check_list_arg(args: &[Value], idx: usize) -> bool {
+    args.get(idx).is_some_and(|v| ArgType::List.check(v, idx))
+}
+
+#[inline]
+fn check_string_or_number_arg(args: &[Value], idx: usize) -> bool {
+    args.get(idx)
+        .is_some_and(|v| ArgType::StringOrNumber.check(v, idx))
+}
+
+#[inline]
+fn as_dict_ref(v: &Value) -> Option<&OwnedDict> {
+    ValueRef::from_value(v).as_dict()
+}
+
+#[inline]
+fn as_list_ref(v: &Value) -> Option<ListRef> {
+    safe_tv::list_ref(v).map(|list| ListRef::from_ref(list))
+}
+
+/// The length of the first character of a text, with what composes with it. The text may have its
+/// closing NUL or not.
+#[inline]
+pub(super) fn cluster_len_cstr(bytes_with_nul: &[u8]) -> usize {
+    reovim_base::mbyte::cluster_len(bytes_with_nul).max(usize::from(!bytes_with_nul.is_empty()))
+}
+
+#[inline]
+fn cluster_at(text: LineText<'_>, offset: usize) -> usize {
+    let bytes_with_nul = text.to_bytes_with_nul();
+    let clamped = offset.min(bytes_with_nul.len().saturating_sub(1));
+    cluster_len_cstr(&bytes_with_nul[clamped..])
+}
+
+const INVALID_EXPRESSION: &CStr = c"E15: Invalid expression: \"%s\"";
+const TRAILING_CHARACTERS: &CStr = c"E488: Trailing characters: %s";
+const STRAY_CURLY: &CStr = c"E1278: Stray '}' without a matching '{': %s";
+#[inline]
+fn is_evaluating(arg: Option<&EvalArg>) -> bool {
+    arg.is_some_and(|a| a.flags & 1 != 0)
+}
+/// Evaluates `text`, which must be one expression up to its end or the next command. Returns
+/// whether it is and where parsing stopped; a failure that nothing has reported yet is.
+fn eval0_text(
+    e: &EvaluatorFrame,
+    text: LineText<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+) -> (bool, usize) {
+    let before = reovim_base::editor_globals::did_emsg();
+    let called = reovim_base::editor_globals::called_emsg();
+    let mut cursor = Cursor::new(text);
+    cursor.skip_white();
+    let parsed = eval1(e, &mut cursor, ret, context);
+    let complete = parsed && eval_host::ends_command(i32::from(cursor.peek()));
+    if !complete {
+        if parsed {
+            safe_tv::clear_val(ret);
         }
-        if *p >= 128 || *p == b'{' {
-            None
+        if !safe_tv::is_aborting()
+            && reovim_base::editor_globals::did_emsg() == before
+            && reovim_base::editor_globals::called_emsg() == called
+        {
+            if parsed {
+                safe_tv::emit_string_error(TRAILING_CHARACTERS, cursor.rest());
+            } else {
+                safe_tv::emit_string_error(INVALID_EXPRESSION, text);
+            }
+        }
+    }
+    (complete, cursor.pos())
+}
+/// [`eval0_text`] with the shortcut for a lone `name()`.
+fn eval0_simple(
+    e: &EvaluatorFrame,
+    text: LineText<'_>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+) -> bool {
+    simple_func_call(text, ret).unwrap_or_else(|| eval0_text(e, text, ret, context).0)
+}
+/// The text after the bar or line break that ends a command at the start of `rest`, if one does.
+fn next_command(rest: LineText<'_>) -> Option<LineText<'_>> {
+    let mut at = Cursor::new(rest);
+    at.skip_white();
+    matches!(at.peek(), b'|' | b'\n').then(|| {
+        at.advance(1);
+        at.rest()
+    })
+}
+/// The `next` of a command: NULL when nothing follows it.
+fn next_pointer(next: Option<&CStr>) -> *mut u8 {
+    next.map_or(ptr::null_mut(), |text| text.as_ptr().cast_mut().cast())
+}
+/// [`eval0_text`] for a command: the second value, if any, is the next command it gets.
+fn eval0_of_command<'t>(
+    e: &EvaluatorFrame,
+    text: LineText<'t>,
+    ret: &mut Value,
+    context: Option<&mut EvalArg>,
+) -> (bool, Option<Option<LineText<'t>>>) {
+    let (complete, end) = eval0_text(e, text, ret, context);
+    let next = next_command(text.after(end));
+    // After an error in `a || b` the rest of the expression is not a command.
+    let known = complete || next.is_some_and(|text| text.first() != b'|');
+    (complete, known.then_some(next))
+}
+/// Where `rest`, the end of the `argument` of a command, starts in it.
+#[inline]
+fn offset_in_argument(argument: LineText<'_>, rest: Option<LineText<'_>>) -> Option<usize> {
+    rest.map(|rest| argument.to_bytes().len() - rest.to_bytes().len())
+}
+/// Evaluates what `command` has from `start` of its argument on, or only parses it when the command
+/// is skipped, and notes where the next command starts.
+fn eval_argument(
+    e: &EvaluatorFrame,
+    command: &mut ExCommand<'_>,
+    start: usize,
+    ret: &mut Value,
+) -> bool {
+    let skip = command.skip != 0;
+    read_argument(e, command, start, skip, ret)
+}
+/// [`eval_argument`], which only parses when `skip` says so.
+fn read_argument(
+    e: &EvaluatorFrame,
+    command: &mut ExCommand<'_>,
+    start: usize,
+    skip: bool,
+    ret: &mut Value,
+) -> bool {
+    let mut context = EvalArg::for_command(skip);
+    let argument = command_argument(command);
+    let text = argument.after(start);
+    let (complete, next) = eval0_of_command(e, text, ret, Some(&mut context));
+    if let Some(next) = next {
+        let next = offset_in_argument(argument, next);
+        command.set_next_in_arg(next);
+    }
+    complete
+}
+/// The value of the argument of `command`, `None` when that is no expression. A skipped command gives
+/// a value without a type.
+pub fn command_value(command: &mut ExCommand<'_>) -> Option<Value> {
+    let mut ret = empty_value();
+    eval_argument(&EvaluatorFrame::new(), command, 0, &mut ret).then_some(ret)
+}
+/// Whether the argument of `command` is true. `None` when `skip` only parses it, or it failed.
+pub fn command_condition(command: &mut ExCommand<'_>, skip: bool) -> Option<bool> {
+    let _emsg_skip = EmsgSkipGuard::enter(skip);
+    let mut ret = empty_value();
+    let evaluated = read_argument(&EvaluatorFrame::new(), command, 0, skip, &mut ret);
+    if evaluated && !skip {
+        take_condition(ret)
+    } else {
+        None
+    }
+}
+/// The argument of `command` as an owned string, NULL when the command is skipped or it failed.
+pub fn command_string(command: &mut ExCommand<'_>) -> Option<std::ffi::CString> {
+    let skip = command.skip != 0;
+    let _emsg_skip = EmsgSkipGuard::enter(skip);
+    let mut ret = empty_value();
+    if !eval_argument(&EvaluatorFrame::new(), command, 0, &mut ret) || skip {
+        return None;
+    }
+    let mut buf = [0u8; 65];
+    let text = safe_tv::get_string_buf(&ret, &mut buf).unwrap_or(c"");
+    let string = text.to_owned();
+    safe_tv::clear_val(&mut ret);
+    Some(string)
+}
+/// Whether `value`, which is released, is true; `None` after an error.
+fn take_condition(mut value: Value) -> Option<bool> {
+    let (number, failed) = safe_tv::get_number_checked(&value);
+    safe_tv::clear_val(&mut value);
+    (!failed).then_some(number != 0)
+}
+/// The value of `text`, which must be one expression; `None` after an error.
+pub fn text_value(text: &CStr) -> Option<Value> {
+    let mut ret = empty_value();
+    let mut context = EvalArg::for_command(false);
+    eval0_text(
+        &EvaluatorFrame::new(),
+        text.into(),
+        &mut ret,
+        Some(&mut context),
+    )
+    .0
+    .then_some(ret)
+}
+/// `eval_to_bool()`: whether `text` is true; `None` after an error.
+fn text_condition(text: &CStr) -> Option<bool> {
+    text_value(text).and_then(take_condition)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SimpleFuncCallKind {
+    Lua {
+        name_start: usize,
+        name_len: usize,
+    },
+    Regular {
+        scan_start: usize,
+        parens_off: usize,
+    },
+}
+
+fn classify_simple_func_call(bytes: &[u8]) -> Option<SimpleFuncCallKind> {
+    let offset = bytes.windows(2).position(|s| s == b"()")?;
+    if !bytes[offset + 2..]
+        .iter()
+        .all(|b| matches!(b, b' ' | b'\t'))
+    {
+        return None;
+    }
+    if bytes.starts_with(b"v:lua.") {
+        if offset > 6 {
+            Some(SimpleFuncCallKind::Lua {
+                name_start: 6,
+                name_len: offset - 6,
+            })
         } else {
-            Some(p.offset_from(start) as usize)
+            None
+        }
+    } else {
+        let scan_start = if bytes.starts_with(b"<SNR>") {
+            5 + skip_ascii_digits_bytes(&bytes[5..])
+        } else {
+            0
+        };
+        Some(SimpleFuncCallKind::Regular {
+            scan_start,
+            parens_off: offset,
+        })
+    }
+}
+
+/// Calls the function when `text` is just `name()`; `None` when it has to be parsed.
+fn simple_func_call(text: LineText<'_>, ret: &mut Value) -> Option<bool> {
+    let bytes = text.to_bytes();
+    match classify_simple_func_call(bytes)? {
+        SimpleFuncCallKind::Lua {
+            name_start,
+            name_len,
+        } => {
+            if parser::skip_luafunc_name_bytes(&bytes[name_start..]) != name_len {
+                return None;
+            }
+            let name = &bytes[name_start..name_start + name_len];
+            *ret = Value::number(0);
+            crate::upcalls::reovim_lua_typval_call(name, &mut [], ret);
+            Some(true)
+        }
+        SimpleFuncCallKind::Regular {
+            scan_start,
+            parens_off,
+        } => {
+            let name_end = scan_start + scan_name_end_bytes(&bytes[scan_start..], true);
+            if name_end != parens_off {
+                return None;
+            }
+            userfunc::call_simple_func(&bytes[..parens_off], ret)
         }
     }
 }
-evaluation!(get_name_len, reovim_get_name_len, (e: *const EvaluatorHost, arg: *mut *const u8, alias: *mut *mut u8, evaluate: bool, verbose: bool) -> i32, {
-    // SAFETY: script prefixes and temporary curly expansion preserve original pointer advancement.
-    unsafe {
-        *alias = ptr::null_mut();
-        if **arg == 0x80 && *(*arg).add(1) == 253 && *(*arg).add(2) == 82 {
-            *arg = (*arg).add(3);
-            return get_id_len(&e.expression, arg) + 3;
-        }
-        let mut len = parser::eval_fname_script(e, *arg);
-        if len > 0 {
-            *arg = (*arg).add(len as usize);
-        }
-        if let Some(plain_len) = plain_name_length(*arg) {
-            len = len.wrapping_add(plain_len as i32);
-            *arg = whitespace((*arg).add(plain_len).cast_mut());
-            return len;
-        }
-        let mut start = ptr::null();
-        let mut end = ptr::null();
-        let p = find_name_end(e, *arg, &mut start, &mut end, if len > 0 { 0 } else { 2 });
-        if !start.is_null() {
-            if !evaluate {
-                len = len.wrapping_add(p.offset_from(*arg) as i32);
-                *arg = whitespace(p.cast_mut());
-                return len;
-            }
-            let expanded = make_expanded_name(
-                e,
-                (*arg).sub(len as usize),
-                start.cast_mut(),
-                end.cast_mut(),
-                p.cast_mut(),
-            );
-            if expanded.is_null() {
-                return -1;
-            }
-            *alias = expanded;
-            *arg = whitespace(p.cast_mut());
-            return garray::string_len(expanded) as i32;
-        }
-        len = len.wrapping_add(get_id_len(&e.expression, arg));
-        if len == 0 && verbose && **arg != 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invexpr(), *arg);
-        }
-        len
+/// `cond ? a : b` or `value ?? default`, and everything that binds tighter.
+fn eval1(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+) -> bool {
+    *ret = empty_value();
+    if !eval_logical::<false>(e, cursor, ret, context.as_deref_mut()) {
+        return false;
     }
-});
-evaluation!(make_expanded_name, reovim_make_expanded_name, (e: *const EvaluatorHost, begin: *const u8, expr_start: *mut u8, expr_end: *mut u8, end: *mut u8) -> *mut u8, {
-    // SAFETY: mutable delimiters are restored before recursive expansion; concatenation preserves snprintf's C-string semantics.
-    unsafe {
-        if expr_end.is_null() || end.is_null() {
-            return ptr::null_mut();
-        }
-        *expr_start = 0;
-        *expr_end = 0;
-        let saved = *end;
-        *end = 0;
-        let temp = eval_to_string_eap(e, expr_start.add(1), false, ptr::null_mut(), false);
-        let mut result = ptr::null_mut();
-        if !temp.is_null() {
-            let capacity = (expr_start.offset_from(begin) as usize)
-                .wrapping_add(garray::string_len(temp))
-                .wrapping_add(end.offset_from(expr_end) as usize)
-                .wrapping_add(1);
-            result = crate::value::expression::evaluator::retired::hosts::xmalloc(capacity);
-            let mut dest = result;
-            for part in [begin, temp, expr_end.add(1)] {
-                let len = garray::string_len(part);
-                ptr::copy_nonoverlapping(part, dest, len);
-                dest = dest.add(len);
-            }
-            *dest = 0;
-        }
-        crate::allocation::xfree(temp.cast());
-        *end = saved;
-        *expr_start = b'{';
-        *expr_end = b'}';
-        if !result.is_null() {
-            let mut start = ptr::null();
-            let mut finish = ptr::null();
-            let p = find_name_end(e, result, &mut start, &mut finish, 0);
-            if !start.is_null() {
-                let next = make_expanded_name(
-                    e,
-                    result,
-                    start.cast_mut(),
-                    finish.cast_mut(),
-                    p.cast_mut(),
-                );
-                crate::allocation::xfree(result.cast());
-                result = next;
-            }
-        }
-        result
+    if cursor.peek() != b'?' {
+        return true;
     }
-});
-evaluation!(skip_var_one, reovim_skip_var_one, (e: *const EvaluatorHost, arg: *const u8) -> *const u8, {
-    // SAFETY: registers consume one name byte; other targets share the full bracket/name traversal.
-    unsafe {
-        if *arg == b'@' && *arg.add(1) != 0 {
-            arg.add(2)
+    let falsy = cursor.peek_at(1) == b'?';
+    let mut local = EvalArg::parsing();
+    let used = context.unwrap_or(&mut local);
+    let flags = used.flags;
+    let mut result = false;
+    if flags & 1 != 0 {
+        let mut error = false;
+        if falsy {
+            result = ret.is_true();
         } else {
-            find_name_end(
-                e,
-                if matches!(*arg, b'$' | b'&') {
-                    arg.add(1)
+            let (n, failed) = safe_tv::get_number_checked(ret);
+            result = n != 0;
+            error = failed;
+        }
+        if error || !falsy || !result {
+            safe_tv::clear_val(ret);
+        }
+        if error {
+            return false;
+        }
+    }
+    cursor.advance_white(if falsy { 2 } else { 1 });
+    let parsed = eval_choice(e, cursor, ret, used, falsy, result);
+    used.flags = flags;
+    parsed
+}
+/// The part behind the `?` or `??`; `result` is what the condition was. May leave other flags in
+/// `context`.
+fn eval_choice(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    context: &mut EvalArg,
+    falsy: bool,
+    result: bool,
+) -> bool {
+    let flags = context.flags;
+    let flags_if = |wanted: bool| if wanted { flags } else { flags & !1 };
+    let mut value = empty_value();
+    context.flags = flags_if(result != falsy);
+    if !eval1(e, cursor, &mut value, Some(&mut *context)) {
+        return false;
+    }
+    if !falsy || !result {
+        *ret = core::mem::take(&mut value);
+    }
+    if falsy {
+        return true;
+    }
+    if cursor.peek() == b':' {
+        cursor.advance_white(1);
+        context.flags = flags_if(!result);
+        if eval1(e, cursor, &mut value, Some(context)) {
+            if !result && flags & 1 != 0 {
+                *ret = value;
+            }
+            return true;
+        }
+    } else {
+        safe_tv::emit_error(c"E109: Missing ':' after '?'");
+    }
+    if result {
+        safe_tv::clear_val(ret);
+    }
+    false
+}
+/// Evaluates the expression that `text` starts with.
+fn evaluate_prefix(text: &CStr, ret: &mut Value) -> bool {
+    let mut context = EvalArg::for_command(false);
+    eval1(
+        &EvaluatorFrame::new(),
+        &mut Cursor::new(text),
+        ret,
+        Some(&mut context),
+    )
+}
+thread_local! {
+    /// The flags of the evaluating context that callers outside the parser share.
+    static SHARED_FLAGS: core::cell::Cell<i32> = const { core::cell::Cell::new(1) };
+}
+/// Runs `parse` with the evaluating context that callers outside the parser share. When an
+/// operand of `&&` or `||` fails the context stays switched off, as in C.
+fn with_evaluate_context<R>(parse: impl FnOnce(&mut EvalArg) -> R) -> R {
+    let mut context = EvalArg {
+        flags: SHARED_FLAGS.get(),
+    };
+    let result = parse(&mut context);
+    SHARED_FLAGS.set(context.flags);
+    result
+}
+/// `a && b` or, without `AND`, `a || b`. Short circuit only stops evaluation: every operand is
+/// still parsed.
+fn eval_logical<const AND: bool>(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+) -> bool {
+    let operand = if AND { eval4 } else { eval_logical::<true> };
+    if !operand(e, cursor, ret, context.as_deref_mut()) {
+        return false;
+    }
+    let op = if AND { b'&' } else { b'|' };
+    let at_op = |cursor: &Cursor<'_>| cursor.peek() == op && cursor.peek_at(1) == op;
+    if !at_op(cursor) {
+        return true;
+    }
+    let mut local = EvalArg::parsing();
+    let used = context.unwrap_or(&mut local);
+    let flags = used.flags;
+    let evaluate = flags & 1 != 0;
+    let mut result = AND;
+    if evaluate {
+        let (n, error) = safe_tv::get_number_checked(ret);
+        result = n != 0;
+        safe_tv::clear_val(ret);
+        if error {
+            return false;
+        }
+    }
+    while at_op(cursor) {
+        cursor.advance_white(2);
+        used.flags = if result == AND { flags } else { flags & !1 };
+        let mut second = empty_value();
+        // As in C the flags are only restored on success.
+        if !operand(e, cursor, &mut second, Some(&mut *used)) {
+            return false;
+        }
+        if evaluate && result == AND {
+            let (n, error) = safe_tv::get_number_checked(&second);
+            result = n != 0;
+            safe_tv::clear_val(&mut second);
+            if error {
+                return false;
+            }
+        }
+        if evaluate {
+            ValueMut::from_value(ret).set_number(i64::from(result));
+        }
+    }
+    used.flags = flags;
+    true
+}
+/// `a == b` and the other comparisons.
+fn eval4(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+) -> bool {
+    if !eval5(e, cursor, ret, context.as_deref_mut()) {
+        return false;
+    }
+    let Some(parsed) = parse_compare_op(cursor.bytes()) else {
+        return true;
+    };
+    let ignore_case = match parsed.case_override {
+        CaseOverride::Ignore => true,
+        CaseOverride::Match => false,
+        CaseOverride::Default => userfunc::host_ignorecase(),
+    };
+    cursor.advance_white(parsed.len);
+    let mut second = empty_value();
+    if !eval5(e, cursor, &mut second, context.as_deref_mut()) {
+        safe_tv::clear_val(ret);
+        return false;
+    }
+    if !is_evaluating(context.as_deref()) {
+        return true;
+    }
+    let compared = compare_values(ret, &second, Some(parsed.op), ignore_case);
+    safe_tv::clear_val(&mut second);
+    compared
+}
+#[inline]
+fn eval5_check_lhs(lhs: &Value, op: u8) -> bool {
+    match op {
+        b'.' => safe_tv::check_str(lhs),
+        b'+' if matches!(lhs.kind(), LIST | BLOB | FLOAT) => true,
+        b'-' if lhs.kind() == FLOAT => true,
+        _ => safe_tv::check_num(lhs),
+    }
+}
+
+/// `a + b`, `a - b`, `a . b` and `a .. b`.
+fn eval5(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+) -> bool {
+    if !eval6(e, cursor, ret, context.as_deref_mut(), false) {
+        return false;
+    }
+    loop {
+        let op = cursor.peek();
+        if !matches!(op, b'+' | b'-' | b'.') {
+            return true;
+        }
+        let evaluate = is_evaluating(context.as_deref());
+        // Check the left side first: the right side must not run when it is wrong.
+        if evaluate && ret.as_number().is_none() && !eval5_check_lhs(ret, op) {
+            safe_tv::clear_val(ret);
+            return false;
+        }
+        let long = op == b'.' && cursor.peek_at(1) == b'.';
+        cursor.advance_white(if long { 2 } else { 1 });
+        let mut second = empty_value();
+        if !eval6(e, cursor, &mut second, context.as_deref_mut(), op == b'.') {
+            safe_tv::clear_val(ret);
+            return false;
+        }
+        if !evaluate {
+            continue;
+        }
+        if op != b'.'
+            && let (Some(a), Some(b)) = (ret.as_number(), second.as_number())
+        {
+            let sum = if op == b'+' {
+                a.wrapping_add(b)
+            } else {
+                a.wrapping_sub(b)
+            };
+            *ret = Value::number(sum);
+            continue;
+        }
+        let result = if op == b'.' {
+            eval_concat_str(ret, &mut second)
+        } else if op == b'+' && ret.kind() == BLOB && second.kind() == BLOB {
+            eval_addblob(ret, &second);
+            1
+        } else if op == b'+' && ret.kind() == LIST && second.kind() == LIST {
+            eval_addlist(ret, &second);
+            1
+        } else {
+            eval_addsub_number_val(ret, &mut second, i32::from(op))
+        };
+        if result == 0 {
+            return false;
+        }
+        safe_tv::clear_val(&mut second);
+    }
+}
+/// `a * b`, `a / b` and `a % b`. `want_string` keeps `1.2` from being read as a Float.
+fn eval6(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    want_string: bool,
+) -> bool {
+    if !parser::eval7(e, cursor, ret, context.as_deref_mut(), want_string) {
+        return false;
+    }
+    while let op @ (b'*' | b'/' | b'%') = cursor.peek() {
+        cursor.advance_white(1);
+        let mut second = empty_value();
+        if !parser::eval7(e, cursor, &mut second, context.as_deref_mut(), false) {
+            return false;
+        }
+        if is_evaluating(context.as_deref())
+            && eval_multdiv_number_val(ret, &mut second, i32::from(op)) == 0
+        {
+            return false;
+        }
+    }
+    true
+}
+fn eval_addsub_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
+    let mut fa = 0.0;
+    let mut fb = 0.0;
+    let is_float = a.kind() == FLOAT || b.kind() == FLOAT;
+    let na = if let Some(f) = safe_tv::as_float(a) {
+        fa = f;
+        0
+    } else {
+        let (n, error) = safe_tv::get_number_checked(a);
+        if error {
+            TypvalMut::from_mut(a).clear();
+            TypvalMut::from_mut(b).clear();
+            return 0;
+        }
+        if b.kind() == FLOAT {
+            fa = n as f64;
+        }
+        n
+    };
+    let nb = if let Some(f) = safe_tv::as_float(b) {
+        fb = f;
+        0
+    } else {
+        let (n, error) = safe_tv::get_number_checked(b);
+        if error {
+            TypvalMut::from_mut(a).clear();
+            TypvalMut::from_mut(b).clear();
+            return 0;
+        }
+        if a.kind() == FLOAT {
+            fb = n as f64;
+        }
+        n
+    };
+    TypvalMut::from_mut(a).clear();
+    if is_float {
+        let res = if op == i32::from(b'+') {
+            fa + fb
+        } else {
+            fa - fb
+        };
+        safe_tv::set_float(a, res);
+    } else {
+        let res = if op == i32::from(b'+') {
+            na.wrapping_add(nb)
+        } else {
+            na.wrapping_sub(nb)
+        };
+        ValueMut::from_value(a).set_number(res);
+    }
+    1
+}
+fn eval_multdiv_number_val(a: &mut Value, b: &mut Value, op: i32) -> i32 {
+    let mut floating = false;
+    let mut fa = 0.0;
+    let mut error = false;
+    let na = if let Some(f) = safe_tv::as_float(a) {
+        floating = true;
+        fa = f;
+        0
+    } else {
+        let (n, err) = safe_tv::get_number_checked(a);
+        error = err;
+        n
+    };
+    TypvalMut::from_mut(a).clear();
+    if error {
+        TypvalMut::from_mut(b).clear();
+        return 0;
+    }
+    let nb;
+    let fb;
+    if let Some(f) = safe_tv::as_float(b) {
+        if !floating {
+            fa = na as f64;
+            floating = true;
+        }
+        fb = f;
+        nb = 0;
+    } else {
+        let (n, err) = safe_tv::get_number_checked(b);
+        TypvalMut::from_mut(b).clear();
+        if err {
+            return 0;
+        }
+        nb = n;
+        fb = if floating { nb as f64 } else { 0.0 };
+    }
+    if floating {
+        fa = match op {
+            42 => fa * fb,
+            47 => {
+                if fb == 0.0 {
+                    if fa == 0.0 {
+                        f64::NAN
+                    } else if fa > 0.0 {
+                        f64::INFINITY
+                    } else {
+                        f64::NEG_INFINITY
+                    }
                 } else {
-                    arg
-                },
-                ptr::null_mut(),
-                ptr::null_mut(),
-                3,
-            )
-        }
-    }
-});
-evaluation!(skip_var_list, reovim_skip_var_list, (e: *const EvaluatorHost, arg: *const u8, count: *mut i32, semicolon: *mut i32, silent: bool) -> *const u8, {
-    // SAFETY: count and semicolon state change only after a valid target, preserving exact diagnostic order.
-    unsafe {
-        if *arg != b'[' {
-            return skip_var_one(e, arg);
-        }
-        let mut p = arg;
-        loop {
-            p = whitespace(p.add(1).cast_mut());
-            let end = skip_var_one(e, p);
-            if end == p {
-                if !silent {
-                    (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), p);
-                }
-                return ptr::null();
-            }
-            *count = (*count).wrapping_add(1);
-            p = whitespace(end.cast_mut());
-            match *p {
-                b']' => return p.add(1),
-                b';' => {
-                    if *semicolon == 1 {
-                        if !silent {
-                            (crate::value::typval_retired::reovim_value_message)(e.double_semicolon());
-                        }
-                        return ptr::null();
-                    }
-                    *semicolon = 1;
-                }
-                b',' => {}
-                _ => {
-                    if !silent {
-                        (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), p);
-                    }
-                    return ptr::null();
+                    fa / fb
                 }
             }
+            _ => {
+                safe_tv::emit_error(c"E804: Cannot use '%' with Float");
+                return 0;
+            }
+        };
+        safe_tv::set_float(a, fa);
+    } else {
+        let res = match op {
+            42 => na.wrapping_mul(nb),
+            47 => vim_num_divide(na, nb),
+            _ => vim_num_modulus(na, nb),
+        };
+        ValueMut::from_value(a).set_number(res);
+    }
+    1
+}
+/// Applies `leaders`, the `!`, `-` and `+` before a value, from the last one on. With
+/// `numeric_only` it stops at a `!`; what is left over stays in `leaders`.
+fn eval7_leader(ret: &mut Value, numeric_only: bool, leaders: &mut &[u8]) -> bool {
+    let initial = if let Some(f) = safe_tv::as_float(ret) {
+        UnaryValue::Float(f)
+    } else {
+        let (n, error) = safe_tv::get_number_checked(ret);
+        if error {
+            safe_tv::clear_val(ret);
+            return false;
+        }
+        UnaryValue::Number(n)
+    };
+    let (result, remaining) = apply_unary_leaders(leaders, initial, numeric_only);
+    safe_tv::clear_val(ret);
+    match result {
+        UnaryValue::Float(f) => safe_tv::set_float(ret, f),
+        UnaryValue::Number(n) => ValueMut::from_value(ret).set_number(n),
+    }
+    *leaders = &leaders[..remaining];
+    true
+}
+fn check_can_index_val(ret: &Value, evaluate: bool, verbose: bool) -> i32 {
+    let message = match ret.kind() {
+        FUNC | PARTIAL => c"E695: Cannot index a Funcref",
+        FLOAT => c"E806: Using a Float as a String",
+        BOOL | SPECIAL => c"E909: Cannot index a special variable",
+        UNKNOWN => {
+            if !evaluate {
+                return 1;
+            }
+            safe_tv::emit_error(c"E909: Cannot index a special variable");
+            return 0;
+        }
+        _ => return 1,
+    };
+    if verbose {
+        safe_tv::emit_error(message);
+    }
+    0
+}
+/// The value of the environment variable in `reference` (`$NAME`), `None` when it is not set.
+fn env_value(reference: &CStr) -> Option<Vec<u8>> {
+    if let Some(value) = crate::environment::vim_getenv(&reference[1..]).filter(|v| !v.is_empty()) {
+        return Some(value);
+    }
+    // Expansion gives the reference itself when it finds nothing.
+    let expanded = crate::environment::expand::expand_env_owned(reference);
+    (!expanded.starts_with(b"$")).then_some(expanded)
+}
+/// `$NAME`.
+fn eval_env_var(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> bool {
+    let start = *cursor;
+    cursor.advance(1);
+    cursor.advance(env_name_len(cursor.bytes()));
+    if !evaluate {
+        return true;
+    }
+    let reference = cursor.since(start);
+    if reference.len() == 1 {
+        return false;
+    }
+    let Ok(reference) = CString::new(reference) else {
+        return false;
+    };
+    match env_value(&reference) {
+        Some(value) => ret.set_bytes(&value),
+        None => ret.set_empty_string(),
+    }
+    ret.set_lock(0);
+    true
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NumberLiteralPrefix {
+    Float,
+    BlobHex,
+    SingleDigit(i64),
+    General,
+}
+
+#[inline]
+fn classify_number_literal(bytes: &[u8], want_string: bool) -> NumberLiteralPrefix {
+    if !want_string && looks_like_float_literal(bytes) {
+        NumberLiteralPrefix::Float
+    } else if bytes.len() >= 2 && bytes[0] == b'0' && matches!(bytes[1], b'z' | b'Z') {
+        NumberLiteralPrefix::BlobHex
+    } else if bytes.first().is_some_and(u8::is_ascii_digit)
+        && !bytes
+            .get(1)
+            .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'\'')
+    {
+        NumberLiteralPrefix::SingleDigit(i64::from(bytes[0] - b'0'))
+    } else {
+        NumberLiteralPrefix::General
+    }
+}
+
+/// A Number, Float or `0z` Blob literal; `want_string` reads `1.2` as the start of a concatenation.
+fn eval_number(
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    evaluate: bool,
+    want_string: bool,
+) -> bool {
+    let bytes = cursor.bytes();
+    match classify_number_literal(bytes, want_string) {
+        NumberLiteralPrefix::Float => {
+            let part =
+                |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'+' | b'-');
+            let end = bytes.iter().position(|byte| !part(byte));
+            let number = &bytes[..end.unwrap_or(bytes.len())];
+            let (value, len) = lvalue::with_terminated(number, read_float);
+            cursor.advance(len);
+            if evaluate {
+                safe_tv::set_float(ret, value);
+            }
+        }
+        NumberLiteralPrefix::BlobHex => {
+            let Some((decoded, consumed)) = parse_blob_hex_literal(&bytes[2..], evaluate) else {
+                if evaluate {
+                    safe_tv::emit_error(
+                        c"E973: Blob literal should have an even number of hex characters",
+                    );
+                }
+                return false;
+            };
+            if evaluate {
+                ret.set_blob_bytes(decoded);
+            }
+            cursor.advance(2 + consumed);
+        }
+        NumberLiteralPrefix::SingleDigit(digit) => {
+            // No prefix, separator or overflow is possible for a single decimal digit.
+            if evaluate {
+                ValueMut::from_value(ret).set_number(digit);
+            }
+            cursor.advance(1);
+        }
+        NumberLiteralPrefix::General => {
+            let Some((number, len)) = crate::text::number_literal(bytes) else {
+                if evaluate {
+                    safe_tv::emit_string_error(INVALID_EXPRESSION, cursor.rest());
+                }
+                return false;
+            };
+            cursor.advance(len);
+            if evaluate {
+                ValueMut::from_value(ret).set_number(number);
+            }
         }
     }
-});
-evaluation!(get_copyID, reovim_get_copyID, (_e: *const EvaluatorHost) -> i32, {
+    true
+}
+/// Moves over one expression without evaluating it.
+fn skip_expression(e: &EvaluatorFrame, cursor: &mut Cursor<'_>) -> bool {
+    cursor.skip_white();
+    eval1(e, cursor, &mut empty_value(), None)
+}
+/// How many bytes of `text` the expression at its start has. It is not evaluated.
+pub fn expression_length(text: LineText<'_>) -> usize {
+    let mut cursor = Cursor::new(text);
+    skip_expression(&EvaluatorFrame::new(), &mut cursor);
+    cursor.pos()
+}
+/// Moves over one expression at the start of `text`, returning whether it parsed and how many bytes
+/// were consumed.
+pub(super) fn skip_expr_text(text: &CStr) -> (bool, usize) {
+    let mut cursor = Cursor::new(text);
+    let ok = skip_expression(&EvaluatorFrame::new(), &mut cursor);
+    (ok, cursor.pos())
+}
+fn typval2string(_e: &EvaluatorFrame, tv: &mut Value, join: bool) -> HeapText {
+    if join && tv.kind() == LIST {
+        let mut out = Vec::new();
+        if let Some(list) = safe_tv::list_ref(tv)
+            && !list.is_empty()
+        {
+            for (i, item) in safe_tv::list_values(tv).iter().enumerate() {
+                if reovim_base::editor_globals::got_int() {
+                    break;
+                }
+                if i != 0 {
+                    out.push(b'\n');
+                }
+                encode::append_echo(item, &mut out);
+                safe_tv::fast_breakcheck();
+            }
+            out.push(b'\n');
+        }
+        HeapText::copy_of(&out)
+    } else if matches!(tv.kind(), LIST | DICT) {
+        HeapText::copy_of(&encode::string(tv))
+    } else {
+        let mut buf = [0u8; 65];
+        HeapText::copy_of(tv.str_bytes(&mut buf).unwrap_or_default())
+    }
+}
+/// The errors reported up to a point, to learn whether a failure after it has been reported.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ReportedErrors {
+    did_emsg: i32,
+    called: i32,
+}
+impl ReportedErrors {
+    fn now() -> Self {
+        Self {
+            did_emsg: reovim_base::editor_globals::did_emsg(),
+            called: reovim_base::editor_globals::called_emsg(),
+        }
+    }
+}
+/// [`eval1`] that reports E15 with all of the text when nothing else has been reported since
+/// `before`.
+fn eval1_reporting(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    evaluate: bool,
+    before: ReportedErrors,
+) -> bool {
+    let start = cursor.rest();
+    let mut context = EvalArg::for_command(!evaluate);
+    let parsed = eval1(e, cursor, ret, Some(&mut context));
+    if !parsed && !safe_tv::is_aborting() && ReportedErrors::now() == before {
+        safe_tv::emit_string_error(INVALID_EXPRESSION, start);
+    }
+    parsed
+}
+#[derive(Debug, PartialEq, Eq)]
+enum LitStringOutcome {
+    Parsed {
+        consumed: usize,
+        start: usize,
+        end: usize,
+        unescaped: Option<Vec<u8>>,
+    },
+    StrayCurly,
+    MissingQuote,
+}
+
+fn parse_lit_string(input: LineText<'_>, evaluate: bool, interpolate: bool) -> LitStringOutcome {
+    let bytes = input.to_bytes();
+    let start = usize::from(!interpolate);
+    let mut pos = start;
+    let mut has_escapes = false;
+    while pos < bytes.len() {
+        match bytes[pos] {
+            b'\'' => {
+                if bytes.get(pos + 1) != Some(&b'\'') {
+                    break;
+                }
+                has_escapes = true;
+                pos += 1;
+            }
+            b'{' if interpolate => {
+                if bytes.get(pos + 1) != Some(&b'{') {
+                    break;
+                }
+                has_escapes = true;
+                pos += 1;
+            }
+            b'}' if interpolate => {
+                pos += 1;
+                if bytes.get(pos) != Some(&b'}') {
+                    return LitStringOutcome::StrayCurly;
+                }
+                has_escapes = true;
+            }
+            _ => {}
+        }
+        pos += cluster_at(input, pos).max(1);
+    }
+    let term = bytes.get(pos).copied().unwrap_or(0);
+    if term != b'\'' && !(interpolate && term == b'{') {
+        return LitStringOutcome::MissingQuote;
+    }
+    let end = pos;
+    let consumed = pos + start;
+    if !evaluate || !has_escapes {
+        return LitStringOutcome::Parsed {
+            consumed,
+            start,
+            end,
+            unescaped: None,
+        };
+    }
+    let mut out = Vec::with_capacity(end - start);
+    let mut i = start;
+    while i < end {
+        if bytes[i] == b'\'' || (interpolate && matches!(bytes[i], b'{' | b'}')) {
+            i += 1;
+        }
+        let step = cluster_at(input, i).max(1);
+        let next = (i + step).min(end);
+        out.extend_from_slice(&bytes[i..next]);
+        i = next;
+    }
+    LitStringOutcome::Parsed {
+        consumed,
+        start,
+        end,
+        unescaped: Some(out),
+    }
+}
+
+/// Moves over `'text'`, or with `interpolate` over the part of `$'text{expr}'` up to the next `{`
+/// or the end. The text it stands for is only complete with `evaluate`.
+fn read_lit_string<'a>(
+    cursor: &mut Cursor<'a>,
+    evaluate: bool,
+    interpolate: bool,
+) -> Option<Cow<'a, [u8]>> {
+    let input = cursor.rest();
+    match parse_lit_string(input, evaluate, interpolate) {
+        LitStringOutcome::StrayCurly => {
+            safe_tv::emit_string_error(STRAY_CURLY, input);
+            None
+        }
+        LitStringOutcome::MissingQuote => {
+            safe_tv::emit_string_error(c"E115: Missing quote: %s", input);
+            None
+        }
+        LitStringOutcome::Parsed {
+            consumed,
+            start,
+            end,
+            unescaped,
+        } => {
+            cursor.advance(consumed);
+            Some(unescaped.map_or_else(|| Cow::Borrowed(&input.to_bytes()[start..end]), Cow::Owned))
+        }
+    }
+}
+/// `'text'`.
+fn eval_lit_string(cursor: &mut Cursor<'_>, ret: &mut Value, evaluate: bool) -> bool {
+    let text = read_lit_string(cursor, evaluate, false);
+    if evaluate && let Some(text) = &text {
+        safe_tv::set_string_bytes(ret, text);
+    }
+    text.is_some()
+}
+/// `[item, ...]`.
+fn eval_list(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    // On failure `ret` stays as it is.
+    let mut built = empty_value();
+    let mut target = ValueMut::from_value(&mut built);
+    let mut list = if evaluate {
+        target.alloc_list(-2)
+    } else {
+        None
+    };
+    cursor.advance_white(1);
+    let complete = loop {
+        match cursor.peek() {
+            b']' => break true,
+            0 => {
+                safe_tv::emit_string_error(c"E697: Missing end of List ']': %s", cursor.rest());
+                break false;
+            }
+            _ => {}
+        }
+        let mut item = empty_value();
+        if !eval1(e, cursor, &mut item, context.as_deref_mut()) {
+            break false;
+        }
+        if let Some(list) = &mut list {
+            item.set_lock(0);
+            list.append_owned(item);
+        }
+        let comma = cursor.peek() == b',';
+        if comma {
+            cursor.advance_white(1);
+        }
+        if !comma && cursor.peek() != b']' {
+            safe_tv::emit_string_error(c"E696: Missing comma in List: %s", cursor.rest());
+            break false;
+        }
+    };
+    if complete {
+        cursor.advance_white(1);
+        *ret = built;
+    } else {
+        safe_tv::clear_val(&mut built);
+    }
+    complete
+}
+/// The unquoted key of a `#{key: value}` entry.
+fn read_literal_key(cursor: &mut Cursor<'_>, key: &mut Value) -> bool {
+    let bytes = cursor.bytes();
+    let Some((len, next)) = scan_literal_key_bytes(bytes) else {
+        return false;
+    };
+    safe_tv::set_string_bytes(key, &bytes[..len]);
+    cursor.advance(next);
+    true
+}
+/// `{key: value, ...}`, or with `literal` the `{key: value}` of a `#{}`. `None` when this is the
+/// `{expr}` of a variable name, with the cursor left at the `{`.
+fn eval_dict(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    mut context: Option<&mut EvalArg>,
+    literal: bool,
+) -> Option<bool> {
+    let evaluate = is_evaluating(context.as_deref());
+    if !literal {
+        let mut probe = *cursor;
+        probe.advance_white(1);
+        if probe.peek() != b'}'
+            && eval1(e, &mut probe, &mut empty_value(), None)
+            && probe.peek_after_white() == b'}'
+        {
+            return None;
+        }
+    }
+    // On failure `ret` stays as it is.
+    let mut built = empty_value();
+    let mut target = ValueMut::from_value(&mut built);
+    let dict = if evaluate { target.alloc_dict() } else { None };
+    cursor.advance_white(1);
+    let complete = loop {
+        match cursor.peek() {
+            b'}' => break true,
+            0 => {
+                safe_tv::emit_string_error(
+                    c"E723: Missing end of Dictionary '}': %s",
+                    cursor.rest(),
+                );
+                break false;
+            }
+            _ => {}
+        }
+        let mut key = empty_value();
+        let parsed = if literal {
+            read_literal_key(cursor, &mut key)
+        } else {
+            eval1(e, cursor, &mut key, context.as_deref_mut())
+        };
+        if !parsed {
+            break false;
+        }
+        let added = eval_dict_value(e, cursor, &key, dict, context.as_deref_mut());
+        safe_tv::clear_val(&mut key);
+        if !added {
+            break false;
+        }
+        let comma = cursor.peek() == b',';
+        if comma {
+            cursor.advance_white(1);
+        }
+        if !comma && cursor.peek() != b'}' {
+            safe_tv::emit_string_error(c"E722: Missing comma in Dictionary: %s", cursor.rest());
+            break false;
+        }
+    };
+    if complete {
+        cursor.advance_white(1);
+        *ret = built;
+    } else {
+        safe_tv::clear_val(&mut built);
+    }
+    Some(complete)
+}
+/// The `: value` after a key, added to `dict` when evaluating.
+fn eval_dict_value(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    key: &Value,
+    dict: Option<&OwnedDict>,
+    context: Option<&mut EvalArg>,
+) -> bool {
+    if cursor.peek() != b':' {
+        safe_tv::emit_string_error(c"E720: Missing colon in Dictionary: %s", cursor.rest());
+        return false;
+    }
+    let mut buf = [0u8; 65];
+    let mut entry = None;
+    if let Some(dict) = dict {
+        let Some(key) = safe_tv::get_string_buf(key, &mut buf) else {
+            return false;
+        };
+        entry = Some((dict, key));
+    }
+    cursor.advance_white(1);
+    let mut value = empty_value();
+    if !eval1(e, cursor, &mut value, context) {
+        return false;
+    }
+    let Some((dict, key)) = entry else {
+        return true;
+    };
+    if dict.contains_key(key.to_bytes()) {
+        safe_tv::emit_string_error(c"E721: Duplicate key in Dictionary: \"%s\"", key);
+        safe_tv::clear_val(&mut value);
+        return false;
+    }
+    dict.insert(key.to_bytes(), value);
+    true
+}
+/// `$"text{expr}"` or `$'text{expr}'`. A failing part has reported its error; the parts before it
+/// are the value, and the parser goes on at the `{`, as in C.
+fn eval_interp_string(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    ret: &mut Value,
+    evaluate: bool,
+) {
+    let double_quoted = cursor.peek_at(1) == b'"';
+    cursor.advance(2);
+    let mut out = Vec::with_capacity(80);
+    loop {
+        if double_quoted {
+            let Some(text) = parser::read_string(cursor, evaluate, true) else {
+                break;
+            };
+            // A "\x00" ends this part, not the whole string.
+            let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+            out.extend_from_slice(&text[..len]);
+        } else {
+            let Some(text) = read_lit_string(cursor, evaluate, true) else {
+                break;
+            };
+            out.extend_from_slice(&text);
+        }
+        if cursor.peek() != b'{' {
+            cursor.advance(1);
+            break;
+        }
+        if !parser::eval_interp_expr(e, cursor, &mut out, evaluate) {
+            break;
+        }
+    }
+    if evaluate {
+        safe_tv::set_string_bytes(ret, &out);
+    } else {
+        ValueMut::from_value(ret).set_empty_string();
+    }
+}
+/// Calls the function that `expr` is or names with the first `argc` of `args`. A builtin may use the
+/// slot after those.
+fn eval_expr_callable(expr: &Value, args: &mut [Value], argc: usize, ret: &mut Value) -> bool {
+    assert!(argc < args.len());
+    let mut buf = [0u8; 65];
+    let name = match expr.kind() {
+        PARTIAL => expr.as_partial().map(|bound| bound.name()),
+        FUNC => expr.as_text(),
+        _ => safe_tv::get_string_buf(expr, &mut buf),
+    };
+    let Some(name) = name.filter(|name| !name.is_empty()) else {
+        return false;
+    };
+    let mut call = FuncExec {
+        partial: expr.as_partial().cloned(),
+        ..FuncExec::evaluated()
+    };
+    userfunc::call_func(name.to_bytes(), args, argc, ret, &mut call)
+}
+/// Evaluates the text of `expr`, which is no function, as an expression.
+pub(crate) fn eval_text_of(expr: &Value, ret: &mut Value) -> bool {
+    eval_expr_string(&EvaluatorFrame::new(), expr, ret)
+}
+#[inline]
+fn eval_expr_string(e: &EvaluatorFrame, expr: &Value, ret: &mut Value) -> bool {
+    let mut buf;
+    let text = if let Some(text) = expr.as_heap_text() {
+        LineText::new(text.to_bytes_with_nul())
+    } else {
+        buf = [0u8; 65];
+        let Some(text) = safe_tv::get_string_buf(expr, &mut buf) else {
+            return false;
+        };
+        text.into()
+    };
+    let mut cursor = Cursor::new(text);
+    cursor.skip_white();
+    if !eval1_reporting(e, &mut cursor, ret, true, ReportedErrors::now()) {
+        return false;
+    }
+    if cursor.peek_after_white() != 0 {
+        safe_tv::clear_val(ret);
+        safe_tv::emit_string_error(INVALID_EXPRESSION, cursor.rest());
+        return false;
+    }
+    true
+}
+/// `eval_expr_typval()`: calls `expr` with the first `argc` of `args` when it is a function, or its
+/// text names one and `want_func` says so; evaluates its text otherwise.
+pub fn eval_expr_value(
+    expr: &Value,
+    want_func: bool,
+    args: &mut [Value],
+    argc: usize,
+    ret: &mut Value,
+) -> bool {
+    if want_func || matches!(expr.kind(), PARTIAL | FUNC) {
+        eval_expr_callable(expr, args, argc, ret)
+    } else {
+        eval_text_of(expr, ret)
+    }
+}
+#[inline]
+fn eval_expr_valid_arg_val(tv: &Value) -> bool {
+    let r = TypvalRef::from_ref(tv);
+    !r.is_unknown() && r.as_str_bytes() != Some(b"")
+}
+/// `eval_expr_to_bool()`: whether `expr` gives a true value; `None` after an error.
+fn expression_condition(expr: &Value) -> Option<bool> {
+    let mut ret = empty_value();
+    eval_expr_value(expr, false, &mut [empty_value()], 0, &mut ret)
+        .then(|| take_condition(ret))
+        .flatten()
+}
+/// `eval_to_number()`: the number that `text` gives, -1 after an error, which is not shown.
+pub fn eval_to_number(text: &CStr, simple: bool) -> i64 {
+    let e = &EvaluatorFrame::new();
+    let mut ret = empty_value();
+    let _emsg_off = EmsgOffGuard::enter();
+    let called = if simple {
+        simple_func_call(text.into(), &mut ret)
+    } else {
+        None
+    };
+    let evaluated = called.unwrap_or_else(|| {
+        let mut cursor = Cursor::new(text);
+        cursor.skip_white();
+        with_evaluate_context(|context| eval1(e, &mut cursor, &mut ret, Some(context)))
+    });
+    if !evaluated {
+        return -1;
+    }
+    let number = safe_tv::number_or_minus_one(&ret);
+    safe_tv::clear_val(&mut ret);
+    number
+}
+/// Evaluates `text` as one expression and returns its value as an owned string, `None` on failure.
+fn eval_to_owned_string(
+    e: &EvaluatorFrame,
+    text: &CStr,
+    join: bool,
+    simple: bool,
+) -> Option<HeapText> {
+    let mut ret = empty_value();
+    let mut context = EvalArg::for_command(false);
+    let evaluated = if simple {
+        eval0_simple(e, text.into(), &mut ret, Some(&mut context))
+    } else {
+        eval0_text(e, text.into(), &mut ret, Some(&mut context)).0
+    };
+    if !evaluated {
+        return None;
+    }
+    let string = typval2string(e, &mut ret, join);
+    safe_tv::clear_val(&mut ret);
+    Some(string)
+}
+/// Evaluates `text` as one expression and returns its string value, `None` on failure.
+fn eval_to_string(e: &EvaluatorFrame, text: &CStr) -> Option<HeapText> {
+    eval_to_owned_string(e, text, false, false)
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ContainerKind {
+    Blob,
+    List,
+    Dict,
+}
+
+impl ContainerKind {
+    #[inline]
+    const fn from_pair(a_kind: i32, b_kind: i32) -> Option<Self> {
+        if a_kind == BLOB || b_kind == BLOB {
+            Some(Self::Blob)
+        } else if a_kind == LIST || b_kind == LIST {
+            Some(Self::List)
+        } else if a_kind == DICT || b_kind == DICT {
+            Some(Self::Dict)
+        } else {
+            None
+        }
+    }
+
+    #[inline]
+    const fn mismatch_or_op_error(self, kind_mismatch: bool) -> &'static CStr {
+        match (self, kind_mismatch) {
+            (Self::Blob, true) => c"E977: Can only compare Blob with Blob",
+            (Self::Blob, false) => c"E978: Invalid operation for Blob",
+            (Self::List, true) => c"E691: Can only compare List with List",
+            (Self::List, false) => c"E692: Invalid operation for List",
+            (Self::Dict, true) => c"E735: Can only compare Dictionary with Dictionary",
+            (Self::Dict, false) => c"E736: Invalid operation for Dictionary",
+        }
+    }
+}
+
+#[inline]
+fn compare_number_values(a: &Value, b: &Value, op: Option<CompareOp>) -> bool {
+    let na = safe_tv::number_or_zero(a);
+    let nb = safe_tv::number_or_zero(b);
+    op.is_some_and(|o| o.apply_ord(na, nb))
+}
+
+#[inline]
+fn compare_regex_cstr(sa: &CStr, sb: &CStr, op: Option<CompareOp>, ic: bool) -> bool {
+    let matches = pattern_match(sb, sa, ic);
+    if op == Some(CompareOp::NoMatch) {
+        !matches
+    } else {
+        matches
+    }
+}
+
+/// `typval_compare()`: puts the result of `a op b` in `a`, whose value is released; false after an
+/// error.
+fn compare_values(a: &mut Value, b_ref: &Value, op: Option<CompareOp>, ic: bool) -> bool {
+    let a_ref = &*a;
+    let identity = op.is_some_and(CompareOp::is_identity);
+    let mut n;
+    if identity && a_ref.kind() != b_ref.kind() {
+        n = op == Some(CompareOp::IsNot);
+    } else if let Some(container) = ContainerKind::from_pair(a_ref.kind(), b_ref.kind()) {
+        if identity {
+            n = a_ref.kind() == b_ref.kind() && a_ref.identity() == b_ref.identity();
+            if op == Some(CompareOp::IsNot) {
+                n = !n;
+            }
+        } else if a_ref.kind() != b_ref.kind() || !matches!(op, Some(CompareOp::Eq | CompareOp::Ne))
+        {
+            safe_tv::emit_error(container.mismatch_or_op_error(a_ref.kind() != b_ref.kind()));
+            safe_tv::clear_val(a);
+            return false;
+        } else {
+            n = match container {
+                ContainerKind::Blob => blob_equal(a_ref.as_blob(), b_ref.as_blob()),
+                ContainerKind::List => {
+                    let (a, b) = (a_ref.as_list(), b_ref.as_list());
+                    list_equal(a.map(|a| &**a), b.map(|b| &**b), ic)
+                }
+                ContainerKind::Dict => {
+                    let (a, b) = (a_ref.as_dict(), b_ref.as_dict());
+                    dict_equal(a.map(|a| &**a), b.map(|b| &**b), ic)
+                }
+            };
+            if op == Some(CompareOp::Ne) {
+                n = !n;
+            }
+        }
+    } else if matches!(a_ref.kind(), FUNC | PARTIAL) || matches!(b_ref.kind(), FUNC | PARTIAL) {
+        if !matches!(
+            op,
+            Some(CompareOp::Eq | CompareOp::Ne | CompareOp::Is | CompareOp::IsNot)
+        ) {
+            safe_tv::emit_error(c"E694: Invalid operation for Funcrefs");
+            safe_tv::clear_val(a);
+            return false;
+        }
+        let a_partial = a_ref.as_partial().map(|partial| partial.address());
+        let b_partial = b_ref.as_partial().map(|partial| partial.address());
+        if (a_ref.kind() == PARTIAL && a_partial.is_none())
+            || (b_ref.kind() == PARTIAL && b_partial.is_none())
+        {
+            n = a_ref.identity() == b_ref.identity();
+        } else if identity {
+            n = if a_ref.kind() == FUNC && b_ref.kind() == FUNC {
+                safe_tv::values_equal(a_ref, b_ref, ic)
+            } else {
+                a_ref.kind() == PARTIAL && b_ref.kind() == PARTIAL && a_partial == b_partial
+            };
+        } else {
+            n = safe_tv::values_equal(a_ref, b_ref, ic);
+        }
+        if matches!(op, Some(CompareOp::Ne | CompareOp::IsNot)) {
+            n = !n;
+        }
+    } else if (a_ref.kind() == FLOAT || b_ref.kind() == FLOAT)
+        && !op.is_some_and(CompareOp::is_regex)
+    {
+        n = op.is_some_and(|o| o.apply_ord(safe_tv::get_float(a_ref), safe_tv::get_float(b_ref)));
+    } else if (a_ref.kind() == NUMBER || b_ref.kind() == NUMBER)
+        && !op.is_some_and(CompareOp::is_regex)
+    {
+        n = compare_number_values(a_ref, b_ref, op);
+    } else {
+        let mut ba = [0u8; 65];
+        let mut bb = [0u8; 65];
+        n = if op.is_some_and(CompareOp::is_regex) {
+            let sa = safe_tv::get_string_buf(a_ref, &mut ba).unwrap_or(c"");
+            let sb = safe_tv::get_string_buf(b_ref, &mut bb).unwrap_or(c"");
+            compare_regex_cstr(sa, sb, op, ic)
+        } else {
+            let sa = a_ref.str_bytes(&mut ba).unwrap_or_default();
+            let sb = b_ref.str_bytes(&mut bb).unwrap_or_default();
+            let cmp = if ic {
+                reovim_base::text_unicode::utf_casecmp(sa, sb)
+            } else {
+                sa.cmp(sb) as i32
+            };
+            op.is_some_and(|o| o.apply_ord(cmp, 0))
+        };
+    }
+    safe_tv::clear_val(a);
+    ValueMut::from_value(a).set_number(i64::from(n));
+    true
+}
+/// `pattern_match()`: whether `pattern` matches somewhere in `text`.
+pub fn pattern_match(pattern: &CStr, text: &CStr, ic: bool) -> bool {
+    CompiledRegex::compile(pattern, ic).is_some_and(|mut reg| reg.exec_at(text, 0, 0).is_some())
+}
+
+enum VarErrName<'a> {
+    Bytes(&'a [u8]),
+    CStr(&'a CStr),
+    Translate(&'a CStr),
+}
+
+#[inline]
+fn variable_error(message: &CStr, name: VarErrName<'_>) {
+    let name = match name {
+        VarErrName::Bytes(bytes) => bytes,
+        VarErrName::CStr(text) => text.to_bytes(),
+        VarErrName::Translate(label) => label.to_bytes(),
+    };
+    crate::value::refusal::report(message, name);
+}
+
+/// Reports a variable that cannot get another value: it is read-only or locked.
+fn reports_fixed(variable: &Variable, name: &CStr) -> bool {
+    let ItemState { lock, flags, .. } = variable.state().unwrap_or_default();
+    let flags = i32::from(flags);
+    let report = |message| variable_error(message, VarErrName::CStr(name));
+    if let Some(message) = read_only_error(flags) {
+        report(message);
+        return true;
+    }
+    if crate::value::refusal::refuse_locked(lock, name.to_bytes()) {
+        return true;
+    }
+    locked_error(flags).map(report).is_some()
+}
+fn locked_error(flags: i32) -> Option<&'static CStr> {
+    (flags & 8 != 0).then_some(c"E1122: Variable is locked: %.*s")
+}
+/// Reports a name that a variable with a function in it cannot have.
+fn wrong_func_name(name: &CStr, new_var: bool) -> bool {
+    if requires_capital_funcref_name(name.to_bytes()) {
+        safe_tv::emit_string_error(
+            c"E704: Funcref variable name must start with a capital: %s",
+            name,
+        );
+        return true;
+    }
+    if new_var && userfunc::function_exists(name) {
+        safe_tv::emit_string_error(
+            c"E705: Variable name conflicts with existing function: %s",
+            name,
+        );
+        return true;
+    }
+    false
+}
+/// Whether a function may not be called `name` in `dict`, for `dict` is a scope; says so.
+pub fn refuses_function_name(dict: &Dict, name: &CStr) -> bool {
+    let in_scope = eval_host::is_global_scope(dict)
+        || userfunc::locals_in_view().is_some_and(|locals| ptr::eq(&raw const *locals, dict));
+    in_scope && wrong_func_name(name, true)
+}
+/// Removes the values from `first` to `last`, or to the end.
+fn tv_list_unlet_range(items: &ListItems, first: usize, last: Option<usize>) {
+    let end = last.map_or(items.len(), |last| items.len().min(last + 1));
+    drop(items.remove_range(first, end.saturating_sub(first)));
+}
+/// Puts `value` into the `v:` variable at `index`. The script cannot change the keys of a dictionary.
+pub fn set_vim_var(index: i32, value: Value) {
+    if let Some(dict) = value.as_dict() {
+        dict.set_keys_readonly();
+    }
+    drop(vars::retired::replace_vim_value(index, value));
+}
+/// `prepare_vimvar()`: takes the value of the `v:` variable at `index`. The variable keeps its type, and
+/// is found by its name from now on.
+pub fn prepare_vim_variable(index: i32) -> Value {
+    if vars::retired::show_vim_variable(index) {
+        return empty_value();
+    }
+    let saved = vars::retired::take_vim_value(index);
+    saved.expect("the table has every index that nvim names")
+}
+/// `restore_vimvar()`: puts `saved` back into the `v:` variable at `index`; without a type it is no
+/// longer found.
+pub fn restore_vim_variable(index: i32, saved: Value) {
+    if saved.kind() != UNKNOWN {
+        drop(vars::retired::replace_vim_value(index, saved));
+    } else if !vars::retired::hide_vim_variable(index) {
+        safe_tv::emit_internal_error(c"restore_vimvar()");
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VVarSideEffect {
+    SearchForward(i32),
+    HlSearch { no_hlsearch: bool },
+    None,
+}
+
+#[inline]
+fn classify_vvar_side_effect(name: &[u8], number: i64) -> VVarSideEffect {
+    match name {
+        b"searchforward" => VVarSideEffect::SearchForward(if number != 0 { 47 } else { 63 }),
+        b"hlsearch" => VVarSideEffect::HlSearch {
+            no_hlsearch: number == 0,
+        },
+        _ => VVarSideEffect::None,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NameEndSpan {
+    end: usize,
+    expr_start: Option<usize>,
+    expr_end: Option<usize>,
+}
+
+fn find_name_end_bytes(bytes_with_nul: &[u8], flags: i32) -> NameEndSpan {
+    let mut span = NameEndSpan {
+        end: 0,
+        expr_start: None,
+        expr_end: None,
+    };
+    let first = bytes_with_nul.first().copied().unwrap_or(0);
+    if flags & 2 != 0 && !is_name_start_char(i32::from(first as i8)) && first != b'{' {
+        return span;
+    }
+    let mut magic = 0i32;
+    let mut bracket = 0i32;
+    // A letter, digit or `_` is one column on its own, unless something composes with it.
+    let word = bytes_with_nul
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'_')
+        .count();
+    let mut pos = match bytes_with_nul.get(word) {
+        Some(0x80..) => word.saturating_sub(1),
+        _ => word,
+    };
+    while let Some(&b) = bytes_with_nul.get(pos) {
+        if b == 0 {
+            break;
+        }
+        let next = bytes_with_nul.get(pos + 1).copied().unwrap_or(0);
+        let keep_going = is_name_char(i32::from(b as i8))
+            || b == b'{'
+            || (flags & 1 != 0
+                && (b == b'[' || (b == b'.' && is_dict_char(i32::from(next as i8)))))
+            || magic != 0
+            || bracket != 0;
+        if !keep_going {
+            break;
+        }
+        if b == b'\'' {
+            pos += 1;
+            while pos < bytes_with_nul.len() && !matches!(bytes_with_nul[pos], 0 | b'\'') {
+                pos += cluster_len_cstr(&bytes_with_nul[pos..]);
+            }
+            if bytes_with_nul.get(pos).copied().unwrap_or(0) == 0 {
+                break;
+            }
+        } else if b == b'"' {
+            pos += 1;
+            while pos < bytes_with_nul.len() && !matches!(bytes_with_nul[pos], 0 | b'"') {
+                if bytes_with_nul[pos] == b'\\'
+                    && bytes_with_nul.get(pos + 1).copied().unwrap_or(0) != 0
+                {
+                    pos += 1;
+                }
+                pos += cluster_len_cstr(&bytes_with_nul[pos..]);
+            }
+            if bytes_with_nul.get(pos).copied().unwrap_or(0) == 0 {
+                break;
+            }
+        } else if bracket == 0
+            && magic == 0
+            && b == b':'
+            && ((pos > 1 && bytes_with_nul[pos - 1] != b'}')
+                || (pos == 1 && !b"abglstvw".contains(&bytes_with_nul[0])))
+        {
+            break;
+        }
+        let cur = bytes_with_nul[pos];
+        if magic == 0 {
+            if cur == b'[' {
+                bracket = bracket.wrapping_add(1);
+            } else if cur == b']' {
+                bracket = bracket.wrapping_sub(1);
+            }
+        }
+        if bracket == 0 {
+            if cur == b'{' {
+                magic = magic.wrapping_add(1);
+                if span.expr_start.is_none() {
+                    span.expr_start = Some(pos);
+                }
+            } else if cur == b'}' {
+                magic = magic.wrapping_sub(1);
+                if magic == 0 && span.expr_end.is_none() {
+                    span.expr_end = Some(pos);
+                }
+            }
+        }
+        pos += cluster_len_cstr(&bytes_with_nul[pos..]);
+    }
+    span.end = pos;
+    span
+}
+
+/// Safe Rust fast-path scanner for plain ASCII Vim variable names (`v:val`, `v:key`,
+/// `g:foo`, `foo_bar#baz`). Returns `None` when Unicode or `{curly}` expansion requires
+/// the full parser.
+#[inline]
+pub fn plain_name_length_bytes(bytes: &[u8]) -> Option<usize> {
+    if bytes.starts_with(b"v:val") || bytes.starts_with(b"v:key") {
+        let next = bytes.get(5).copied().unwrap_or(0);
+        if next < 128
+            && next != b'{'
+            && !next.is_ascii_alphanumeric()
+            && !matches!(next, b'_' | b'#')
+        {
+            return Some(5);
+        }
+    }
+    let &first = bytes.first()?;
+    if !first.is_ascii_alphabetic() && first != b'_' {
+        return None;
+    }
+    let mut len = 0;
+    while let Some(&b) = bytes.get(len) {
+        if !(b.is_ascii_alphanumeric() || matches!(b, b'_' | b':' | b'#')) {
+            break;
+        }
+        if b == b':' && (len > 1 || (len == 1 && !b"abglstvw".contains(&first))) {
+            break;
+        }
+        len += 1;
+    }
+    let term = bytes.get(len).copied().unwrap_or(0);
+    if term >= 128 || term == b'{' {
+        None
+    } else {
+        Some(len)
+    }
+}
+
+/// Reads the name at the cursor, including `<SNR>`/`s:` prefixes and `{expr}` parts, and skips
+/// the blanks after it. When not evaluating, `{expr}` parts are only skipped.
+fn read_name<'a>(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'a>,
+    evaluate: bool,
+    verbose: bool,
+) -> Result<Name<'a>, NameError> {
+    let start = *cursor;
+    let text = start.rest();
+    if text.to_bytes().starts_with(&[0x80, 253, 82]) {
+        cursor.advance(3);
+        let (len, next) = scan_id_len_bytes(cursor.bytes());
+        cursor.advance(next);
+        return Ok(Name::Source { text, len: len + 3 });
+    }
+    let prefix = parser::eval_fname_script_bytes(text.to_bytes()) as usize;
+    cursor.advance(prefix);
+    if let Some(len) = plain_name_length_bytes(cursor.bytes()) {
+        cursor.advance_white(len);
+        return Ok(Name::Source {
+            text,
+            len: prefix + len,
+        });
+    }
+    let rest = cursor.rest();
+    let span = find_name_end_bytes(rest.to_bytes_with_nul(), if prefix > 0 { 0 } else { 2 });
+    if span.expr_start.is_some() {
+        let name = if evaluate {
+            expand_curly_name(e, &text.to_bytes()[..prefix], rest.to_bytes(), span)
+                .map(Name::Expanded)
+                .ok_or(NameError::Expansion)?
+        } else {
+            Name::Source {
+                text,
+                len: prefix + span.end,
+            }
+        };
+        cursor.advance_white(span.end);
+        // An empty expansion names nothing.
+        return if name.len() == 0 {
+            Err(NameError::Missing)
+        } else {
+            Ok(name)
+        };
+    }
+    let (len, next) = scan_id_len_bytes(cursor.bytes());
+    cursor.advance(next);
+    if prefix + len > 0 {
+        return Ok(Name::Source {
+            text,
+            len: prefix + len,
+        });
+    }
+    if verbose && cursor.peek() != 0 {
+        safe_tv::emit_string_error(INVALID_EXPRESSION, cursor.rest());
+    }
+    Err(NameError::Missing)
+}
+/// Replaces every `{expr}` of the name at the start of `text` by the value of `expr`; `span` is
+/// what [`find_name_end_bytes`] found there, `prefix` a script prefix that goes before the name.
+/// `None` when a `{` has no `}` or an expression fails (which it has reported).
+fn expand_curly_name(
+    e: &EvaluatorFrame,
+    prefix: &[u8],
+    text: &[u8],
+    span: NameEndSpan,
+) -> Option<CString> {
+    let (start, end) = (span.expr_start?, span.expr_end?);
+    let expr = CString::new(&text[start + 1..end]).ok()?;
+    let value = eval_to_string(e, &expr)?;
+    let mut name = prefix.to_vec();
+    name.extend_from_slice(&text[..start]);
+    name.extend_from_slice(value.to_bytes());
+    name.extend_from_slice(&text[end + 1..span.end]);
+    let name = CString::new(name).ok()?;
+    let next = find_name_end_bytes(name.as_bytes_with_nul(), 0);
+    if next.expr_start.is_some() {
+        expand_curly_name(e, b"", name.as_bytes(), next)
+    } else {
+        Some(name)
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum VarTargetPrefix {
+    Register(usize),
+    NameScan(usize),
+}
+
+#[inline]
+fn classify_var_target_prefix(bytes: &[u8]) -> VarTargetPrefix {
+    match bytes.first().copied() {
+        Some(b'@') if bytes.len() >= 2 => VarTargetPrefix::Register(2),
+        Some(b'$' | b'&') => VarTargetPrefix::NameScan(1),
+        _ => VarTargetPrefix::NameScan(0),
+    }
+}
+
+fn skip_var_one_bytes(bytes_with_nul: &[u8]) -> usize {
+    let bytes = bytes_with_nul.strip_suffix(&[0]).unwrap_or(bytes_with_nul);
+    match classify_var_target_prefix(bytes) {
+        VarTargetPrefix::Register(advance) => advance,
+        VarTargetPrefix::NameScan(offset) => {
+            offset + find_name_end_bytes(&bytes_with_nul[offset..], 3).end
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum SkipVarListError {
+    InvArg(usize),
+    DoubleSemicolon,
+}
+
+fn skip_var_list_bytes(
+    bytes_with_nul: &[u8],
+    count: &mut i32,
+    semicolon: &mut i32,
+) -> Result<usize, SkipVarListError> {
+    if bytes_with_nul.first().copied() != Some(b'[') {
+        return Ok(skip_var_one_bytes(bytes_with_nul));
+    }
+    let mut pos = 0usize;
+    loop {
+        pos += 1;
+        pos += skip_ascii_whitespace_bytes(&bytes_with_nul[pos..]);
+        let offset = skip_var_one_bytes(&bytes_with_nul[pos..]);
+        if offset == 0 {
+            return Err(SkipVarListError::InvArg(pos));
+        }
+        *count = (*count).wrapping_add(1);
+        pos += offset;
+        pos += skip_ascii_whitespace_bytes(&bytes_with_nul[pos..]);
+        match bytes_with_nul.get(pos).copied().unwrap_or(0) {
+            b']' => return Ok(pos + 1),
+            b';' => {
+                if *semicolon == 1 {
+                    return Err(SkipVarListError::DoubleSemicolon);
+                }
+                *semicolon = 1;
+            }
+            b',' => {}
+            _ => return Err(SkipVarListError::InvArg(pos)),
+        }
+    }
+}
+
+/// Skips the target of `:let` or `:for` at the start of `text`, or the `[a, b; rest]` with several:
+/// how many there are and where they end. `silent` leaves out the message when that is not one.
+fn skip_targets(text: LineText<'_>, silent: bool) -> Option<(vars::TargetCount, usize)> {
+    let (mut names, mut semicolon) = (0, 0);
+    match skip_var_list_bytes(text.to_bytes_with_nul(), &mut names, &mut semicolon) {
+        Ok(end) => {
+            let rest = semicolon != 0;
+            return Some((vars::TargetCount { names, rest }, end));
+        }
+        Err(_) if silent => {}
+        Err(SkipVarListError::DoubleSemicolon) => {
+            safe_tv::emit_error(c"E452: Double ; in list of variables");
+        }
+        Err(SkipVarListError::InvArg(at)) => {
+            safe_tv::emit_string_error(c"E475: Invalid argument: %s", text.after(at));
+        }
+    }
+    None
+}
+/// A new mark for one walk over nested values; the odd number after it is free for a second mark.
+pub extern "C-unwind" fn next_copy_id() -> i32 {
     static COPY_ID: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
     COPY_ID
         .fetch_add(2, std::sync::atomic::Ordering::Relaxed)
         .wrapping_add(2)
-});
+}
 pub use crate::value::abi_types::CallbackReader;
-evaluation!(set_ref_in_callback, reovim_set_ref_in_callback, (e: *const EvaluatorHost, callback: *mut Callback, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
-    // SAFETY: only partial callbacks carry a GC value; Lua remains the original impossible branch.
-    unsafe {
-        match (*callback).kind {
-            0 | 1 => false,
-            2 => {
-                let mut tv = core::mem::MaybeUninit::<Value>::uninit();
-                (*tv.as_mut_ptr()).kind = PARTIAL;
-                (*tv.as_mut_ptr()).data.pointer = (*callback).data.pointer;
-                gc::reovim_gc_item(e.gc(), tv.as_mut_ptr(), copy_id, hash_stack.cast(), list_stack.cast())
+/// The callback that a Funcref or a function name in a String stands for.
+fn callback_of_name(arg: &Value) -> Option<Callback> {
+    let name = arg.as_text()?;
+    match name.to_bytes().first() {
+        Some(first) if arg.kind() == STRING && first.is_ascii_digit() => return None,
+        None => return Some(Callback::None),
+        Some(_) => {}
+    }
+    let script_local = (arg.kind() == STRING)
+        .then(|| userfunc::scriptlocal_function_name(name))
+        .flatten();
+    let name = FuncName::new(script_local.as_deref().unwrap_or(name));
+    Some(Callback::Func(name.referenced()))
+}
+/// The callback `arg` stands for, with a reference of its own; `None` after the error E921.
+pub(crate) fn callback_of_value(arg: &Value) -> Option<Callback> {
+    let found = match arg.kind() {
+        PARTIAL => arg
+            .as_partial()
+            .cloned()
+            .map(|partial| Callback::Partial(ManuallyDrop::new(partial))),
+        FUNC | STRING => callback_of_name(arg),
+        SPECIAL => Some(Callback::None),
+        NUMBER if arg.as_number() == Some(0) => Some(Callback::None),
+        _ => lua_table_function(arg).map(|name| Callback::Func(FuncName::new(&name))),
+    };
+    if found.is_none() {
+        safe_tv::emit_error(c"E921: Invalid callback argument");
+    }
+    found
+}
+/// Calls `callback` with all of `args` but the last, which has no value: it ends them for a C
+/// function. The result goes to `ret`. Gives whether it was called; a script reference is called
+/// without arguments, and gives whether its result is true. The function can change the option or the
+/// record that keeps the callback, so the call holds a reference of its own.
+pub fn callback_call(callback: &Callback, args: &mut [Value], ret: &mut Value) -> bool {
+    if i64::from(retired::callback_depth()) > reovim_base::option_values::MAXFUNCDEPTH.get() {
+        safe_tv::emit_error(c"E169: Command too recursive");
+        return false;
+    }
+    let Some(count) = args.len().checked_sub(1) else {
+        return false;
+    };
+    match callback {
+        Callback::None => return false,
+        Callback::Lua(id) => return vars::retired::reovim_evaluator_lua_callback(*id),
+        // Like Lua callbacks: called without arguments, result is its truthiness.
+        Callback::Native(id) => {
+            return crate::script::call_scalar_reported(
+                crate::script::ScriptEngine::Native,
+                *id,
+                &[],
+            )
+            .is_some_and(|result| result.is_truthy());
+        }
+        Callback::Func(_) | Callback::Partial(_) => {}
+    }
+    let mut held = super::callback_duplicate(callback);
+    let (name, partial) = match &held {
+        Callback::Func(function) => {
+            let name = function.as_cstr();
+            match name.to_bytes().strip_prefix(b"v:lua.") {
+                Some(lua) => {
+                    let length = parser::check_luafunc_name_bytes(lua, false);
+                    (&lua[..length as usize], vars::lua_partial())
+                }
+                None => (name.to_bytes(), None),
             }
-            _ => std::process::abort(),
         }
+        Callback::Partial(partial) => (
+            partial.name().to_bytes(),
+            Some(OwnedPartial::clone(partial)),
+        ),
+        _ => return false,
+    };
+    // A Lua name with something behind it is no name.
+    let is_lua = partial.as_ref().is_some_and(vars::is_lua_partial);
+    let called = !(is_lua && name.is_empty()) && {
+        let mut call = FuncExec {
+            partial,
+            ..FuncExec::at_line(eval_host::cursor_line())
+        };
+        retired::add_callback_depth(1);
+        let result = userfunc::call_func(name, args, count, ret, &mut call);
+        retired::add_callback_depth(-1);
+        result
+    };
+    super::callback_release(&mut held);
+    called
+}
+/// `call_vim_function()`: calls the function `name` with all of `args` but the last, which has no value.
+/// `ret` has no value after a failure.
+pub fn call_vim_function(name: &CStr, args: &mut [Value], ret: &mut Value) -> bool {
+    let (name, partial) = match name.to_bytes().strip_prefix(b"v:lua.") {
+        Some(lua) => {
+            let length = parser::check_luafunc_name_bytes(lua, false);
+            if length == 0 {
+                TypvalMut::from_mut(ret).clear();
+                return false;
+            }
+            (&lua[..length as usize], vars::lua_partial())
+        }
+        None => (name.to_bytes(), None),
+    };
+    let mut call = FuncExec {
+        partial,
+        ..FuncExec::at_line(eval_host::cursor_line())
+    };
+    let called = userfunc::call_func(name, args, args.len() - 1, ret, &mut call);
+    if !called {
+        TypvalMut::from_mut(ret).clear();
     }
-});
-evaluation!(set_ref_in_callback_reader, reovim_set_ref_in_callback_reader, (e: *const EvaluatorHost, reader: *mut CallbackReader, copy_id: i32, hash_stack: *mut *mut c_void, list_stack: *mut *mut c_void) -> bool, {
-    // SAFETY: visit the callback before the retained self dictionary, preserving early abort.
-    unsafe {
-        if set_ref_in_callback(
-            e,
-            ptr::addr_of_mut!((*reader).callback),
-            copy_id,
-            hash_stack,
-            list_stack,
-        ) {
-            return true;
-        }
-        if (*reader).dict.is_null() {
-            false
-        } else {
-            let mut tv = core::mem::MaybeUninit::<Value>::uninit();
-            (*tv.as_mut_ptr()).kind = DICT;
-            (*tv.as_mut_ptr()).data.dict = (*reader).dict;
-            gc::reovim_gc_item(e.gc(), tv.as_mut_ptr(), copy_id, hash_stack.cast(), list_stack.cast())
-        }
-    }
-});
-evaluation!(callback_from_typval, reovim_callback_from_typval, (e: *const EvaluatorHost, callback: *mut Callback, arg: *const Value) -> bool, {
-    // SAFETY: callback union writes use the selected kind and retain existing C/Lua registration ownership.
-    unsafe {
-        let mut valid = true;
-        if (*arg).kind == PARTIAL && !(*arg).data.pointer.is_null() {
-            (*callback).data.pointer = (*arg).data.pointer;
-            (*(*arg).data.pointer.cast::<Partial>()).refs += 1;
-            (*callback).kind = 2;
-        } else if (*arg).kind == STRING
-            && !(*arg).data.string.is_null()
-            && (*(*arg).data.string).is_ascii_digit()
+    called
+}
+/// How the source reached the Funcref that `call_func_rettv` calls.
+struct CallSite<'a, 'v> {
+    /// The Dict the Funcref was taken from; becomes `self`.
+    selfdict: Option<OwnedDict>,
+    /// The receiver of a `->` method call.
+    base: Option<&'v mut Value>,
+    /// Where the name after `v:lua.` starts.
+    lua_name: Option<Cursor<'a>>,
+}
+
+/// Calls the Funcref in `ret` with the arguments at the cursor and puts the result there.
+fn call_func_rettv<'a>(
+    e: &EvaluatorFrame,
+    cursor: &mut Cursor<'a>,
+    context: Option<&mut EvalArg>,
+    ret: &mut Value,
+    site: CallSite<'a, '_>,
+) -> bool {
+    let evaluate = is_evaluating(context.as_deref());
+    // Keep the callable alive until the arguments are evaluated and the call is done.
+    let mut function = empty_value();
+    let mut partial = None;
+    let mut name = (b"".as_slice(), 0);
+    if evaluate {
+        function = core::mem::replace(ret, empty_value());
+        if let Some(held) = function.as_partial() {
+            partial = function.as_partial().cloned();
+            name = if parser::is_lua_callable(&function) {
+                let start = site.lua_name.unwrap_or(*cursor);
+                let text = start.rest().to_bytes();
+                match cursor.since(start).len() {
+                    // As in C, where no length means all of the text.
+                    0 => (text, text.len()),
+                    length => (text, length),
+                }
+            } else {
+                let name = held.name().to_bytes();
+                (name, name.len())
+            };
+        } else if let Some(text) = TypvalRef::from_ref(&function)
+            .as_func_name()
+            .filter(|text| !text.is_empty())
         {
-            valid = false;
-        } else if matches!((*arg).kind, FUNC | STRING) {
-            let name = (*arg).data.string;
-            if name.is_null() {
-                valid = false;
-            } else if *name == 0 {
-                (*callback).kind = 0;
-                (*callback).data.pointer = ptr::null_mut();
-            } else {
-                (*callback).data.pointer = ptr::null_mut();
-                if (*arg).kind == STRING {
-                    (*callback).data.pointer = e.scriptlocal_name(name).cast();
-                }
-                if (*callback).data.pointer.is_null() {
-                    (*callback).data.pointer =
-                        duplicate(e.values(), name, garray::string_len(name)).cast();
-                }
-                (crate::value::typval_retired::reovim_value_func_ref)((*callback).data.pointer.cast());
-                (*callback).kind = 1;
-            }
-        } else if crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_table(arg) {
-            let name = crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_register_table(arg);
-            if !name.is_null() {
-                (*callback).data.pointer =
-                    duplicate(e.values(), name, garray::string_len(name)).cast();
-                (*callback).kind = 1;
-            } else {
-                valid = false;
-            }
-        } else if (*arg).kind == SPECIAL || ((*arg).kind == NUMBER && (*arg).data.number == 0) {
-            (*callback).kind = 0;
-            (*callback).data.pointer = ptr::null_mut();
+            name = (text.to_bytes(), text.count_bytes());
         } else {
-            valid = false;
-        }
-        if !valid {
-            (crate::value::typval_retired::reovim_value_message)(c"E921: Invalid callback argument".as_ptr().cast());
-        }
-        valid
-    }
-});
-evaluation!(callback_call, reovim_callback_call, (e: *const EvaluatorHost, callback: *mut Callback, argc: i32, argv: *mut Value, ret: *mut Value) -> bool, {
-    // SAFETY: callback depth is balanced across C dispatch; Lua callbacks keep their separate truthiness service.
-    unsafe {
-        if i64::from(*e.callback_depth()) > *e.max_callback_depth() {
-            (crate::value::typval_retired::reovim_value_message)(e.command_recursive());
+            safe_tv::emit_error(c"E1192: Empty function name");
+            safe_tv::clear_val(&mut function);
             return false;
         }
-        let partial;
-        let mut name;
-        let mut name_len = -1;
-        match (*callback).kind {
-            1 => {
-                name = (*callback).data.pointer.cast::<u8>();
-                // Stop on the first mismatch, including NUL; no full-name scan.
-                if b"v:lua."
-                    .iter()
-                    .enumerate()
-                    .all(|(i, &byte)| *name.add(i) == byte)
-                {
-                    name = name.add(6);
-                    name_len = parser::check_luafunc_name(e, name, false);
-                    if name_len == 0 {
-                        return false;
-                    }
-                    partial = e.lua_partial();
-                } else {
-                    partial = ptr::null_mut();
-                }
-            }
-            2 => {
-                partial = (*callback).data.pointer.cast::<Partial>();
-                name = partial_name(e, partial);
-            }
-            3 => return crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_callback((*callback).data.lua_ref),
-            // Like Lua callbacks: called without arguments, result is its truthiness.
-            5 => {
-                let engine = crate::script::ScriptEngine::from_callback_kind((*callback).kind)
-                    .expect("script kind");
-                return crate::script::call_scalar_reported(engine, (*callback).data.lua_ref, &[])
-                    .is_some_and(|result| result.is_truthy());
-            }
-            0 => return false,
-            _ => unreachable!(),
-        }
-        let line = e.cursor_line();
-        let mut call = FuncExec {
-            firstline: line,
-            lastline: line,
-            partial,
-            ..FuncExec::evaluated()
-        };
-        *e.callback_depth() += 1;
-        let result = e.call_func(name, name_len, ret, argc, argv, &mut call);
-        *e.callback_depth() -= 1;
-        result != 0
     }
-});
-evaluation!(call_vim_function, reovim_call_vim_function, (e: *const EvaluatorHost, name: *const u8, argc: i32, argv: *mut Value, ret: *mut Value) -> i32, {
-    // SAFETY: invalid Lua names follow C's cleanup path; dispatch initializes result before any evaluation.
-    unsafe {
-        let mut name = name;
-        let len;
-        let mut partial = ptr::null_mut();
-        if b"v:lua.".iter().enumerate().all(|(i, &byte)| *name.add(i) == byte) {
-            name = name.add(6);
-            len = parser::check_luafunc_name(e, name, false);
-            if len == 0 {
-                clear_value(e.values(), ret);
-                return 0;
-            }
-            partial = e.lua_partial();
-        } else {
-            len = garray::string_len(name) as i32;
-        }
-        (*ret).kind = UNKNOWN;
-        let line = e.cursor_line();
-        let mut call = FuncExec {
-            firstline: line,
-            lastline: line,
-            partial,
-            ..FuncExec::evaluated()
-        };
-        let result = e.call_func(name, len, ret, argc, argv, &mut call);
-        if result == 0 {
-            clear_value(e.values(), ret);
-        }
-        result
+    let mut call = FuncExec {
+        evaluate,
+        partial,
+        selfdict: site.selfdict,
+        base: site.base,
+        ..FuncExec::at_line(eval_host::cursor_line())
+    };
+    let called = parser::get_func_tv(e, name, ret, cursor, context, &mut call);
+    // `function` is the last holder, as in C: clearing it reports a bound argument without a value.
+    drop(call);
+    if evaluate {
+        safe_tv::clear_val(&mut function);
     }
-});
-evaluation!(call_func_rettv, reovim_call_func_rettv, (e: *const EvaluatorHost, arg: *mut *mut u8, context: *mut EvalArg, ret: *mut Value, evaluate: bool, dict: *mut Dict, base: *mut Value, lua_name: *const u8) -> i32, {
-    // SAFETY: retain the original funcref bytes until argument evaluation finishes, then release them.
-    unsafe {
-        let mut function = core::mem::MaybeUninit::<Value>::uninit();
-        let mut partial = ptr::null_mut();
-        let mut lua = false;
-        let name;
-        if evaluate {
-            ptr::copy_nonoverlapping(ret, function.as_mut_ptr(), 1);
-            (*ret).kind = UNKNOWN;
-            if (*function.as_ptr()).kind == PARTIAL {
-                partial = (*function.as_ptr()).data.pointer.cast::<Partial>();
-                lua = e.is_lua_partial(partial);
-                name = if lua {
-                    lua_name
-                } else {
-                    partial_name(e, partial)
-                };
-            } else {
-                name = (*function.as_ptr()).data.string;
-                if name.is_null() || *name == 0 {
-                    (crate::value::typval_retired::reovim_value_message)(e.empty_func());
-                    clear_value(e.values(), function.as_mut_ptr());
-                    return 0;
-                }
-            }
-        } else {
-            name = e.values().empty();
-        }
-        let line = e.cursor_line();
-        let mut call = FuncExec {
-            firstline: line,
-            lastline: line,
-            evaluate,
-            partial,
-            selfdict: dict,
-            basetv: base,
-            ..FuncExec::evaluated()
-        };
-        let result = parser::get_func_tv(e,
-            name,
-            if lua {
-                (*arg).offset_from(name) as i32
-            } else {
-                -1
-            },
-            ret,
-            arg,
-            context,
-            &mut call,
-        );
-        if evaluate {
-            clear_value(e.values(), function.as_mut_ptr());
-        }
-        result
-    }
-});
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union BuiltinData {
-    float: unsafe extern "C" fn(f64) -> f64,
-    handler: *const c_void,
-    null: *mut c_void,
+    called
 }
-#[repr(C)]
-pub struct Builtin {
-    name: *mut u8,
-    min: u8,
-    max: u8,
-    base: u8,
-    fast: bool,
-    function: unsafe extern "C-unwind" fn(*mut Value, *mut Value, BuiltinData),
-    data: BuiltinData,
+/// The values of a List as command lines.
+struct ListSource {
+    /// The commands may change the list. `None` when it has no value.
+    lines: RefCell<Option<ListWalk>>,
 }
-evaluation!(check_internal_func, reovim_check_internal_func, (e: *const EvaluatorHost, function: *const Builtin, argc: i32) -> i32, {
-    // SAFETY: only immutable function metadata is read before diagnostics.
-    unsafe {
-        let message = if argc < i32::from((*function).min) {
-            e.too_few_args()
-        } else if argc > i32::from((*function).max) {
-            e.too_many_args()
-        } else {
-            return i32::from((*function).base);
-        };
-        (crate::value::typval_retired::reovim_value_string_error)(message, (*function).name);
-        -1
+impl LineSource for ListSource {
+    fn next_line(&self, _prompt: i32, _indent: i32, _join: bool) -> Option<SourceLine> {
+        // A value without a text shows a message, so nobody looks at the list then.
+        let value = self.lines.borrow_mut().as_mut()?.step()?;
+        safe_tv::get_string_buf(&value, &mut [0; 65])
+            .map(|text| SourceLine::copy_of(text.to_bytes()))
     }
-});
-evaluation!(call_internal_func, reovim_call_internal_func, (e: *const EvaluatorHost, name: *const u8, argc: i32, args: *mut Value, ret: *mut Value) -> i32, {
-    // SAFETY: original argument terminator and function-data union pass through unchanged.
-    unsafe {
-        let f = crate::value::expression::evaluator::vars::retired::builtin_lookup(name);
-        if f.is_null() {
-            return 0;
-        }
-        if argc < i32::from((*f).min) {
-            return 2;
-        }
-        if argc > i32::from((*f).max) {
-            return 1;
-        }
-        (*args.add(argc as usize)).kind = UNKNOWN;
-        ((*f).function)(args, ret, (*f).data);
-        5
-    }
-});
-evaluation!(call_internal_method, reovim_call_internal_method, (e: *const EvaluatorHost, name: *const u8, argc: i32, args: *const Value, ret: *mut Value, base: *const Value) -> i32, {
-    // SAFETY: construct borrowed argv on the stack; base insertion does not acquire or release references.
-    unsafe {
-        let f = crate::value::expression::evaluator::vars::retired::builtin_lookup(name);
-        if f.is_null() {
-            return 0;
-        }
-        if (*f).base == 0 {
-            return 8;
-        }
-        if argc + 1 < i32::from((*f).min) {
-            return 2;
-        }
-        if argc + 1 > i32::from((*f).max) {
-            return 1;
-        }
-        let index = if (*f).base == 255 {
-            argc
-        } else {
-            i32::from((*f).base) - 1
-        };
-        if argc < index {
-            return 2;
-        }
-        let mut argv = core::mem::MaybeUninit::<[Value; 21]>::uninit();
-        let out = argv.as_mut_ptr().cast::<Value>();
-        ptr::copy_nonoverlapping(args, out, index as usize);
-        ptr::copy_nonoverlapping(base, out.add(index as usize), 1);
-        ptr::copy_nonoverlapping(
-            args.add(index as usize),
-            out.add(index as usize + 1),
-            (argc - index) as usize,
-        );
-        (*out.add(argc as usize + 1)).kind = UNKNOWN;
-        ((*f).function)(out, ret, (*f).data);
-        5
-    }
-});
-#[repr(C)]
-pub struct ListLineCookie {
-    list: *const List,
-    item: *const ListItem,
 }
-evaluation!(get_list_line, reovim_get_list_line, (e: *const EvaluatorHost, _character: i32, cookie: *mut c_void, _indent: i32, _concat: bool) -> *mut u8, {
-    // SAFETY: advance the original list cookie even when checked conversion fails.
-    unsafe {
-        let cookie = cookie.cast::<ListLineCookie>();
-        let item = (*cookie).item;
-        if item.is_null() {
-            return ptr::null_mut();
-        }
-        let mut buf = [0u8; 65];
-        let s = value_string(e.values(), ptr::addr_of!((*item).value), buf.as_mut_ptr());
-        (*cookie).item = (*item).next;
-        if s.is_null() {
-            ptr::null_mut()
-        } else {
-            duplicate(e.values(), s, garray::string_len(s))
-        }
-    }
-});
 #[inline]
-unsafe fn unchecked_string(e: &EvaluatorFrame<'_>, tv: *const Value, buf: *mut u8) -> *const u8 {
-    // SAFETY: C's unchecked getter turns conversion failure into the immutable empty string.
-    unsafe {
-        let s = value_string(e.values(), tv, buf);
-        if s.is_null() { e.values().empty() } else { s }
+fn escape_mask_bytes(esc: &[u8]) -> [u64; 4] {
+    let mut mask = [0u64; 4];
+    for i in 0..esc.len() {
+        let b = esc[i];
+        let c = if b < 128 {
+            Some(b)
+        } else if matches!(b, 0xc2 | 0xc3) && i + 1 < esc.len() && esc[i + 1] & 0xc0 == 0x80 {
+            Some(((b & 3) << 6) | (esc[i + 1] & 63))
+        } else {
+            None
+        };
+        if let Some(c) = c {
+            mask[usize::from(c) >> 6] |= 1u64 << (c & 63);
+        }
+    }
+    mask
+}
+
+#[inline]
+const fn mask_contains(mask: &[u64; 4], b: u8) -> bool {
+    mask[(b as usize) >> 6] & (1u64 << (b & 63)) != 0
+}
+
+#[inline]
+fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
+    reovim_base::grapheme::cluster_len(bytes, arabic).max(1)
+}
+
+fn escape_bytes_with(src: &[u8], escapes: &[u8], arabic: bool) -> Vec<u8> {
+    let mask = escape_mask_bytes(escapes);
+    if mask == [0; 4] {
+        return src.to_vec();
+    }
+    let mut out = Vec::with_capacity(src.len());
+    if mask[2] | mask[3] == 0 {
+        let mut run = 0usize;
+        for pos in 0..src.len() {
+            let b = src[pos];
+            let selected = b < 128
+                && mask_contains(&mask, b)
+                && (src.get(pos + 1).copied().unwrap_or(0) < 128
+                    || cluster_len_bytes(&src[pos..], arabic) == 1);
+            if selected {
+                out.extend_from_slice(&src[run..pos]);
+                out.push(b'\\');
+                run = pos;
+            }
+        }
+        out.extend_from_slice(&src[run..]);
+        return out;
+    }
+    let mut pos = 0usize;
+    while pos < src.len() {
+        let n = cluster_len_bytes(&src[pos..], arabic);
+        if n == 1 && mask_contains(&mask, src[pos]) {
+            out.push(b'\\');
+        }
+        out.extend_from_slice(&src[pos..pos + n]);
+        pos += n;
+    }
+    out
+}
+
+pub fn reovim_f_char2nr(args: &mut [Value], ret: &mut Value) {
+    if let Some(arg1) = args.get(1)
+        && arg1.kind() != UNKNOWN
+        && !safe_tv::check_num(arg1)
+    {
+        return;
+    }
+    let mut buf = [0u8; 65];
+    let text = args[0].str_bytes(&mut buf).unwrap_or_default();
+    let ch = crate::utf8::decode_with_length_slice(text).1;
+    safe_tv::set_number(ret, i64::from(ch));
+}
+
+pub fn reovim_f_escape(args: &mut [Value], ret: &mut Value) {
+    let mut first = [0u8; 65];
+    let mut second = [0u8; 65];
+    let s = args
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut first))
+        .unwrap_or(c"");
+    let escapes = args
+        .get(1)
+        .and_then(|v| safe_tv::get_string_buf(v, &mut second))
+        .unwrap_or(c"");
+    let out = escape_bytes_with(
+        s.to_bytes(),
+        escapes.to_bytes(),
+        crate::value::mbyte::arabic_shaping(),
+    );
+    ValueMut::from_value(ret).set_bytes(&out);
+}
+
+pub fn reovim_f_eval(args: &mut [Value], ret: &mut Value) {
+    let frame = EvaluatorFrame::new();
+    let mut buf = [0u8; 65];
+    let s = args
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut buf));
+    let mut end = c"";
+    let evaluated = s.is_some_and(|text| {
+        let mut cursor = Cursor::new(text);
+        cursor.skip_white();
+        let start = cursor.rest();
+        let ok = with_evaluate_context(|context| eval1(&frame, &mut cursor, ret, Some(context)));
+        if !ok && !safe_tv::is_aborting() {
+            safe_tv::emit_string_error(INVALID_EXPRESSION, start);
+        }
+        end = cursor.rest().into();
+        ok
+    });
+    if !evaluated {
+        reovim_base::editor_globals::set_need_clr_eos(false);
+        ValueMut::from_value(ret).set_number(0);
+    } else if !end.is_empty() {
+        safe_tv::emit_string_error(TRAILING_CHARACTERS, end);
     }
 }
-evaluation!(f_char2nr, reovim_f_char2nr, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: optional numeric validation precedes conversion of the required string.
-    unsafe {
-        if (*args.add(1)).kind != UNKNOWN && !tv_check_num(&e.expression, args.add(1)) {
+
+pub fn reovim_f_str2float(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let mut buf = [0u8; 65];
+    let s = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+    let mut number = Cursor::new(s);
+    let (negative, offset) = str2float_prefix(number.bytes());
+    number.advance(offset);
+    let (mut val, _) = super::read_float(number.rest().into());
+    if negative {
+        val *= -1.0;
+    }
+    safe_tv::set_float(ret, val);
+}
+pub fn reovim_f_submatch(args: &mut [Value], ret: &mut Value) {
+    use super::safe_tv;
+    let (index_i64, error) = safe_tv::get_number_checked(&args[0]);
+    if error {
+        return;
+    }
+    let index = index_i64 as i32;
+    if !(0..10).contains(&index) {
+        safe_tv::emit_arg_error(c"E935: Invalid submatch number: %d", index);
+        return;
+    }
+    let list = if let Some(arg1) = args.get(1).filter(|v| v.kind() != UNKNOWN) {
+        let (v, err) = safe_tv::get_number_checked(arg1);
+        if err {
             return;
         }
-        let mut buf = [0u8; 65];
-        let s = unchecked_string(e, args, buf.as_mut_ptr());
-        (*ret).data.number = i64::from(crate::utf8::reovim_utf_ptr2char(s));
-    }
-});
-unsafe extern "C" fn evaluator_escape_remove(p: *const u8) -> bool {
-    unsafe { crate::value::expression::text::reovim_rem_backslash(lifecycle::text_host(), p) }
-}
-evaluation!(f_escape, reovim_f_escape, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: both temporary number buffers stay live through the directly connected Rust escape kernel.
-    unsafe {
-        let mut first = [0u8; 65];
-        let mut second = [0u8; 65];
-        let s = unchecked_string(e, args, first.as_mut_ptr());
-        let escapes = unchecked_string(e, args.add(1), second.as_mut_ptr());
-        (*ret).data.string = crate::text_unicode::reovim_text_escape(
-            s,
-            escapes,
-            92,
-            false,
-            evaluator_escape_remove,
-            crate::value::expression::evaluator::retired::hosts::utf8proc_grapheme_break_stateful,
-            *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0 && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0,
-            crate::value::expression::evaluator::retired::hosts::xmalloc,
+        v as i32
+    } else {
+        0
+    };
+    if list == 0 {
+        let owned = crate::regex::reg_submatch(index);
+        ret.set_owned_string(owned);
+    } else {
+        let out = crate::regex::collect_submatch_lines(
+            index,
+            |cap| crate::value::shared::OwnedList::with_capacity(cap as isize),
+            |list, line| list.append_bytes(line),
         );
-        (*ret).kind = STRING;
+        *ret = out.map_or(Value::empty(LIST), Value::from);
     }
-});
-evaluation!(f_eval, reovim_f_eval, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: restore the defined numeric default on failure, retaining the parser's diagnostic order.
-    unsafe {
+}
+
+/// Evaluates a `substitute()` funcref/partial `expr` while the active `SubMatch` is installed,
+/// returning the replacement bytes (or `None` when the callback yields an unknown/unconvertible
+/// value).
+fn eval_substitute_callback(expr: &Value) -> Option<Vec<u8>> {
+    /// Populates the 10-entry capture list for user functions that accept the match argument.
+    fn fill_groups(argument: &mut Value) {
+        if let Some(list) = argument.as_list() {
+            crate::regex::with_submatch_groups(|group| match group {
+                Some(bytes) => list.append_bytes(bytes),
+                None => list.append_text(None),
+            });
+        }
+    }
+
+    let matched = crate::value::shared::OwnedList::with_capacity(10);
+    matched.lock.set(2);
+    let mut ret = Value::empty(crate::value::STRING);
+    let mut args = [matched.into(), Value::unknown()];
+    let name = expr.as_partial().map_or_else(
+        || reovim_features::safe_facade::TypvalRef::from_ref(expr).as_func_name(),
+        |partial| Some(partial.name()),
+    );
+    if let Some(name) = name {
+        let mut call = FuncExec {
+            last_argument: Some(fill_groups),
+            partial: expr.as_partial().cloned(),
+            ..FuncExec::evaluated()
+        };
+        let name = name.to_bytes();
+        userfunc::call_func(name, &mut args, 1, &mut ret, &mut call);
+    }
+    drop(args);
+    let out = if ret.kind() == 0 {
+        None
+    } else {
         let mut buf = [0u8; 65];
-        let s = value_string(e.values(), args, buf.as_mut_ptr());
-        let mut p = if s.is_null() {
-            ptr::null_mut()
-        } else {
-            whitespace(s.cast_mut())
-        };
-        let start = p;
-        if s.is_null() || eval1(e, &mut p, ret, e.evaluate_context()) == 0 {
-            if !start.is_null() && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
-                (crate::value::typval_retired::reovim_value_string_error)(e.invexpr(), start);
-            }
-            *e.need_clear_eos() = false;
-            (*ret).kind = NUMBER;
-            (*ret).data.number = 0;
-        } else if *p != 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg(), p);
+        ret.text(&mut buf).map(|text| text.to_bytes().to_vec())
+    };
+    ret.clear();
+    out
+}
+
+pub fn reovim_f_substitute(args: &mut [Value], ret: &mut Value) {
+    let mut textbuf = [0u8; 65];
+    let mut patbuf = [0u8; 65];
+    let mut subbuf = [0u8; 65];
+    let mut flagbuf = [0u8; 65];
+    let (head, tail) = args.split_at_mut(args.len().min(2));
+    let (sub_slice, flag_slice) = tail.split_at_mut(tail.len().min(1));
+    let text = head
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut textbuf));
+    let pat = head
+        .get(1)
+        .and_then(|v| safe_tv::get_string_buf(v, &mut patbuf));
+    let flags = flag_slice
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut flagbuf));
+    let mut callback_eval;
+    let new = match sub_slice.first() {
+        Some(v) if matches!(v.kind(), FUNC | PARTIAL) => {
+            callback_eval = || eval_substitute_callback(v);
+            Some(crate::regex::Replacement::Callback(&mut callback_eval))
         }
+        Some(v) => safe_tv::get_string_buf(v, &mut subbuf).map(crate::regex::Replacement::Source),
+        None => None,
+    };
+    let mut out = ValueMut::from_value(ret);
+    if let (Some(text), Some(pat), Some(new), Some(flags)) = (text, pat, new, flags) {
+        let all = flags.to_bytes().first() == Some(&b'g');
+        out.set_bytes(&crate::value::string_sub::do_string_sub(
+            text, pat, new, all,
+        ));
+    } else {
+        out.set_empty_string();
     }
-});
-evaluation!(f_printf, reovim_f_printf, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: two formatting passes share a live format buffer; preexisting error state is merged after both passes.
-    unsafe {
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        let saved = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
-        *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = 0;
-        let mut buf = [0u8; 65];
-        let fmt = unchecked_string(e, args, buf.as_mut_ptr());
-        let len = e.format_values(ptr::null_mut(), 0, fmt, args.add(1));
-        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == 0 {
-            let out = crate::value::expression::evaluator::retired::hosts::xmalloc(len as usize + 1);
-            (*ret).data.string = out;
-            e.format_values(out, len as usize + 1, fmt, args.add(1));
-        }
-        *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() |= saved;
-    }
-});
-evaluation!(f_str2float, reovim_f_str2float, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: sign is handled outside string2float exactly as in the builtin.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let mut p = whitespace(unchecked_string(e, args, buf.as_mut_ptr()).cast_mut());
-        let negative = *p == b'-';
-        if matches!(*p, b'+' | b'-') {
-            p = whitespace(p.add(1));
-        }
-        string2float(&e.expression, p, ptr::addr_of_mut!((*ret).data.float));
-        if negative {
-            (*ret).data.float *= -1.0;
-        }
-        (*ret).kind = FLOAT;
-    }
-});
-evaluation!(f_submatch, reovim_f_submatch, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: checked indexes are narrowed with C int semantics before dispatching string or list ownership.
-    unsafe {
-        let mut error = false;
-        let index = value_number(e.values(), args, &mut error) as i32;
-        if error {
-            return;
-        }
-        if !(0..10).contains(&index) {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_argument_error(
-                c"E935: Invalid submatch number: %d".as_ptr().cast(),
-                index,
-            );
-            return;
-        }
-        let list = if (*args.add(1)).kind != UNKNOWN {
-            value_number(e.values(), args.add(1), &mut error) as i32
-        } else {
-            0
-        };
-        if error {
-            return;
-        }
-        if list == 0 {
-            (*ret).kind = STRING;
-            (*ret).data.string = e.submatch_string(index);
-        } else {
-            (*ret).kind = LIST;
-            (*ret).data.list = e.submatch_list(index);
-        }
-    }
-});
-evaluation!(f_substitute, reovim_f_substitute, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: conversions retain all buffers until substitution service returns; callback expressions remain borrowed.
-    unsafe {
-        let mut textbuf = [0u8; 65];
-        let mut patbuf = [0u8; 65];
-        let mut subbuf = [0u8; 65];
-        let mut flagbuf = [0u8; 65];
-        let text = value_string(e.values(), args, textbuf.as_mut_ptr());
-        let pat = value_string(e.values(), args.add(1), patbuf.as_mut_ptr());
-        let flags = value_string(e.values(), args.add(3), flagbuf.as_mut_ptr());
-        let function = matches!((*args.add(2)).kind, FUNC | PARTIAL);
-        let expr = if function {
-            args.add(2)
-        } else {
-            ptr::null_mut()
-        };
-        let sub = if function {
-            ptr::null()
-        } else {
-            value_string(e.values(), args.add(2), subbuf.as_mut_ptr())
-        };
-        (*ret).kind = STRING;
-        (*ret).data.string = if text.is_null()
-            || pat.is_null()
-            || (sub.is_null() && expr.is_null())
-            || flags.is_null()
-        {
-            ptr::null_mut()
-        } else {
-            parser::do_string_sub(e,
-                text.cast_mut(),
-                garray::string_len(text),
-                pat.cast_mut(),
-                sub.cast_mut(),
-                expr,
-                flags.cast_mut(),
-                ptr::null_mut(),
-            )
-        };
-    }
-});
-evaluation!(f_exists, reovim_f_exists, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: each namespace preserves original expansion/lookup and trailing-input handling.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let mut p = unchecked_string(e, args, buf.as_mut_ptr());
-        let n = match *p {
-            b'$' => {
-                if e.environment_exists(p.add(1), false) {
-                    1
-                } else {
-                    let expanded = crate::value::expression::evaluator::vars::retired::reovim_evaluator_expand_env(p);
-                    let exists = !expanded.is_null() && *expanded != b'$';
-                    crate::allocation::xfree(expanded.cast());
-                    i32::from(exists)
-                }
-            }
-            b'&' | b'+' => {
-                let result = parser::eval_option(e, &mut p, ptr::null_mut(), true);
-                i32::from(result != 0 && *whitespace(p.cast_mut()) == 0)
-            }
-            b'*' => {
-                let bytes = std::ffi::CStr::from_ptr(p.cast()).to_bytes();
-                i32::from(if bytes.starts_with(b"*v:lua.") {
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_exists(p.add(7))
-                } else {
-                    e.function_exists(p.add(1), false)
-                })
-            }
-            b':' => crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_exists(p.add(1)),
-            b'#' => i32::from(if *p.add(1) == b'#' {
-                crate::autocmd::retired::autocmd_supported(p.add(2))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ExistsTarget<'a> {
+    Env { full: &'a CStr, name: &'a CStr },
+    Option(&'a CStr),
+    LuaFunc(&'a CStr),
+    Func(&'a CStr),
+    Command(&'a CStr),
+    AutocmdEvent(&'a CStr),
+    Autocmd(&'a CStr),
+    Var(&'a CStr),
+}
+
+fn classify_exists_target(cstr: &CStr) -> ExistsTarget<'_> {
+    let bytes_with_nul = cstr.to_bytes_with_nul();
+    let slice_from =
+        |offset: usize| CStr::from_bytes_with_nul(&bytes_with_nul[offset..]).unwrap_or(c"");
+    let bytes = cstr.to_bytes();
+    match bytes.first().copied() {
+        Some(b'$') => ExistsTarget::Env {
+            full: cstr,
+            name: slice_from(1),
+        },
+        Some(b'&' | b'+') => ExistsTarget::Option(cstr),
+        Some(b'*') => {
+            if bytes.starts_with(b"*v:lua.") {
+                ExistsTarget::LuaFunc(slice_from(7))
             } else {
-                crate::autocmd::retired::au_exists(p.add(1))
-            }),
-            _ => i32::from(parser::var_exists(e, p)),
-        };
-        (*ret).data.number = i64::from(n);
+                ExistsTarget::Func(slice_from(1))
+            }
+        }
+        Some(b':') => ExistsTarget::Command(slice_from(1)),
+        Some(b'#') => {
+            if bytes.get(1) == Some(&b'#') {
+                ExistsTarget::AutocmdEvent(slice_from(2))
+            } else {
+                ExistsTarget::Autocmd(slice_from(1))
+            }
+        }
+        _ => ExistsTarget::Var(cstr),
     }
-});
-evaluation!(f_dictwatcheradd, reovim_f_dictwatcheradd, (e: *const EvaluatorHost, args: *mut Value, _ret: *mut Value) -> (), {
-    // SAFETY: validate each argument in C order and transfer callback ownership into the watcher.
-    unsafe {
-        if e.secure() {
-            return;
+}
+
+pub fn reovim_f_exists(args: &mut [Value], ret: &mut Value) {
+    let mut buf = [0u8; 65];
+    let cstr = args
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut buf))
+        .unwrap_or(c"");
+    let target = classify_exists_target(cstr);
+    let frame = EvaluatorFrame::new();
+    let n = match target {
+        ExistsTarget::Env { full, name } => {
+            if crate::environment::access::env_exists(name, false) {
+                1
+            } else {
+                let expanded = crate::environment::expand::expand_env_owned(full);
+                i32::from(expanded.first() != Some(&b'$'))
+            }
         }
-        if (*args).kind != DICT {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), c"dict".as_ptr().cast());
-            return;
+        ExistsTarget::Option(opt) => {
+            let mut cursor = Cursor::new(opt);
+            let known = parser::eval_option(&mut cursor, None, true);
+            i32::from(known && cursor.peek_after_white() == 0)
         }
-        if (*args).data.dict.is_null() {
-            variable_error(
-                e,
-                e.readonly_var(),
-                c"dictwatcheradd() argument".as_ptr().cast(),
-                crate::value::TV_TRANSLATE,
-            );
-            return;
+        ExistsTarget::LuaFunc(name) => i32::from(crate::upcalls::reovim_lua_func_exists(name)),
+        ExistsTarget::Func(name) => i32::from(userfunc::function_exists(name)),
+        ExistsTarget::Command(cmd) => {
+            crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_exists(
+                cmd.to_bytes(),
+            )
         }
-        if !matches!((*args.add(1)).kind, STRING | NUMBER) {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), c"key".as_ptr().cast());
-            return;
-        }
-        let mut buf = [0u8; 65];
-        let key = value_string(e.values(), args.add(1), buf.as_mut_ptr());
-        if key.is_null() {
-            return;
-        }
-        let mut callback = core::mem::MaybeUninit::<Callback>::uninit();
-        if !callback_from_typval(e, callback.as_mut_ptr(), args.add(2)) {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), c"funcref".as_ptr().cast());
-            return;
-        }
-        tv_dict_watcher_add(
-            &e.expression,
-            (*args).data.dict,
-            key,
-            garray::string_len(key),
-            callback.as_ptr(),
+        ExistsTarget::AutocmdEvent(ev) => i32::from(crate::autocmd::retired::autocmd_supported(ev)),
+        ExistsTarget::Autocmd(pat) => i32::from(crate::autocmd::retired::au_exists(pat)),
+        ExistsTarget::Var(var) => i32::from(parser::var_exists(&frame, var)),
+    };
+    ValueMut::from_value(ret).set_number(i64::from(n));
+}
+
+pub fn reovim_f_dictwatcheradd(args: &mut [Value], _ret: &mut Value) {
+    if safe_tv::is_secure() {
+        return;
+    }
+    if args[0].kind() != DICT {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"dict");
+        return;
+    }
+    if args[0].as_dict().is_none() {
+        variable_error(
+            c"E46: Cannot change read-only variable \"%.*s\"",
+            VarErrName::Translate(c"dictwatcheradd() argument"),
         );
+        return;
     }
-});
-evaluation!(f_dictwatcherdel, reovim_f_dictwatcherdel, (e: *const EvaluatorHost, args: *mut Value, _ret: *mut Value) -> (), {
-    // SAFETY: temporary callback owns its reference through matching and is freed whether or not a watcher exists.
-    unsafe {
-        if e.secure() {
-            return;
-        }
-        if (*args).kind != DICT {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), c"dict".as_ptr().cast());
-            return;
-        }
-        if !matches!((*args.add(2)).kind, FUNC | STRING) {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), c"funcref".as_ptr().cast());
-            return;
-        }
-        let mut buf = [0u8; 65];
-        let key = value_string(e.values(), args.add(1), buf.as_mut_ptr());
-        if key.is_null() {
-            return;
-        }
-        let mut callback = core::mem::MaybeUninit::<Callback>::uninit();
-        if !callback_from_typval(e, callback.as_mut_ptr(), args.add(2)) {
-            return;
-        }
-        if !tv_dict_watcher_remove(
-            &e.expression,
-            (*args).data.dict,
-            key,
-            garray::string_len(key),
-            callback.as_ptr(),
-        ) {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"Couldn't find a watcher matching key and callback"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-        callback_free(&e.expression, callback.as_mut_ptr());
+    if !matches!(args[1].kind(), STRING | NUMBER) {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"key");
+        return;
     }
-});
-evaluation!(f_call, reovim_f_call, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: translated function names and Lua registrations retain original ownership until dispatch completes.
-    unsafe {
-        if tv_check_for_list_arg(&e.expression, args, 1) == 0 || (*args.add(1)).data.list.is_null()
-        {
-            return;
-        }
-        let mut owned = false;
-        let mut partial = ptr::null_mut();
-        let mut buf = [0u8; 65];
-        let mut name = match (*args).kind {
-            FUNC => (*args).data.string,
-            PARTIAL => {
-                partial = (*args).data.pointer.cast::<Partial>();
-                partial_name(e, partial)
-            }
-            _ => {
-                if crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_table(args) {
-                    owned = true;
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_register_table(args)
-                } else {
-                    unchecked_string(e, args, buf.as_mut_ptr()).cast_mut()
-                }
-            }
-        };
-        if name.is_null() || *name == 0 {
-            return;
-        }
-        let mut free = ptr::null_mut();
-        if (*args).kind == STRING {
-            let mut p = name;
-            free = e.translate_function(&mut p, false, 3);
-            if free.is_null() {
-                e.function_error(e.unknown_func(), name);
+    let mut buf = [0u8; 65];
+    let Some(key) = safe_tv::get_string_buf(&args[1], &mut buf) else {
+        return;
+    };
+    let Some(callback) = callback_of_value(&args[2]) else {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"funcref");
+        return;
+    };
+    safe_tv::with_dict(&args[0], |dict| {
+        dict.add_watcher(key.to_bytes(), callback);
+    });
+}
+
+pub fn reovim_f_dictwatcherdel(args: &mut [Value], _ret: &mut Value) {
+    if safe_tv::is_secure() {
+        return;
+    }
+    if args[0].kind() != DICT {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"dict");
+        return;
+    }
+    if !matches!(args[2].kind(), FUNC | STRING) {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"funcref");
+        return;
+    }
+    let mut buf = [0u8; 65];
+    let Some(key) = safe_tv::get_string_buf(&args[1], &mut buf) else {
+        return;
+    };
+    let Some(mut callback) = callback_of_value(&args[2]) else {
+        return;
+    };
+    let removed = safe_tv::with_dict(&args[0], |dict| {
+        dict.remove_watcher(key.to_bytes(), &callback)
+    });
+    callback_release(&mut callback);
+    if removed != Some(true) {
+        safe_tv::emit_error(c"Couldn't find a watcher matching key and callback");
+    }
+}
+
+pub fn reovim_f_call(args: &mut [Value], ret: &mut Value) {
+    if !check_list_arg(args, 1) || TypvalRef::from_ref(&args[1]).as_list().is_none() {
+        return;
+    }
+    let mut buf = [0u8; 65];
+    let registered = lua_table_function(&args[0]);
+    let partial = args[0].as_partial().cloned();
+    let name = match args[0].kind() {
+        FUNC => args[0].as_text(),
+        PARTIAL => args[0].as_partial().map(|partial| partial.name()),
+        // One that can not be called gives nothing, without an error.
+        _ if vars::retired::reovim_evaluator_lua_table(&args[0]) => registered.as_deref(),
+        _ => safe_tv::get_string_buf(&args[0], &mut buf),
+    };
+    let Some(name) = name.filter(|name| !name.is_empty()) else {
+        return;
+    };
+    let translated = (args[0].kind() == STRING).then(|| userfunc::leading_function_name(name, 3).0);
+    let name = match &translated {
+        Some(translated) => match translated.as_deref() {
+            Some(translated) => translated,
+            None => {
+                userfunc::emit_funcname_error(c"E117: Unknown function: %s", name);
                 return;
             }
-            name = free;
-        }
-        let mut dict = ptr::null_mut();
-        let valid = if (*args.add(2)).kind != UNKNOWN {
-            let valid = tv_check_for_dict_arg(&e.expression, args, 2) != 0;
-            if valid {
-                dict = (*args.add(2)).data.dict;
-            }
-            valid
-        } else {
-            true
-        };
-        if valid {
-            parser::func_call(e, name, args.add(1), partial, dict, ret);
-        }
-        if owned {
-            (crate::value::typval_retired::reovim_value_func_unref)(name);
-        }
-        crate::allocation::xfree(free.cast());
+        },
+        None => name,
+    };
+    let has_dict = args.get(2).is_some_and(|arg| arg.kind() != UNKNOWN);
+    if !has_dict || safe_tv::check_dict_arg(args, 2) {
+        let selfdict = args
+            .get(2)
+            .filter(|_| has_dict)
+            .and_then(Value::as_dict)
+            .cloned();
+        parser::func_call(name, &args[1], partial, selfdict, ret);
     }
-});
-evaluation!(f_luaeval, reovim_f_luaeval, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: checked source converts into the exact borrowed String span accepted by Lua.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let text = value_string(e.values(), args, buf.as_mut_ptr());
-        if !text.is_null() {
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_lua_eval(text, garray::string_len(text), args.add(1), ret);
-        }
+    if let Some(registered) = &registered {
+        userfunc::func_unref(registered);
     }
-});
+}
+
+/// A new function that calls `value`, when that is a Lua table that can be called. The caller has its
+/// reference.
+fn lua_table_function(value: &Value) -> Option<CString> {
+    if !vars::retired::reovim_evaluator_lua_table(value) {
+        return None;
+    }
+    vars::retired::reovim_evaluator_lua_register_table(value)
+}
+
+pub fn reovim_f_luaeval(args: &mut [Value], ret: &mut Value) {
+    let mut buf = [0u8; 65];
+    let (arg0_slice, rest_args) = args.split_at_mut(args.len().min(1));
+    let Some(text) = arg0_slice
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut buf))
+    else {
+        return;
+    };
+    let mut fallback = empty_value();
+    let arg_val = rest_args.first_mut().unwrap_or(&mut fallback);
+    crate::upcalls::reovim_lua_typval_eval(text.to_bytes(), arg_val, ret);
+}
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Position {
     pub line: i32,
     pub column: i32,
     added: i32,
 }
-evaluation!(list2fpos, reovim_list2fpos, (e: *const EvaluatorHost, arg: *mut Value, position: *mut Position, number: *mut i32, wanted: *mut i32, charcol: bool) -> i32, {
-    // SAFETY: preserve int narrowing and optional fnum/coladd/curswant fields, including zero-line cursor fallback.
-    unsafe {
-        if (*arg).kind != LIST {
-            return 0;
+
+/// Safe `const` empty [`ApiObject`] (replaces `MaybeUninit::<ApiObject>::uninit()`).
+#[inline]
+pub(super) const fn empty_api_object() -> crate::decoration::ApiObject {
+    crate::decoration::ApiObject {
+        kind: 0,
+        data: crate::decoration::ApiData { integer: 0 },
+    }
+}
+
+/// Safe `const` empty [`parser::ScriptContext`] (replaces `MaybeUninit::<ScriptContext>::uninit()`).
+#[inline]
+pub(super) const fn empty_script_context() -> parser::ScriptContext {
+    parser::ScriptContext {
+        id: 0,
+        sequence: 0,
+        line: 0,
+        channel: 0,
+    }
+}
+fn list2fpos_val(
+    arg: &Value,
+    position: &mut Position,
+    number: Option<&mut i32>,
+    wanted: Option<&mut i32>,
+    curbuf_nr: i32,
+    resolve_charcol: Option<&dyn Fn(i32, i32, i32) -> Option<i32>>,
+) -> bool {
+    let Some(list) = as_list_ref(arg) else {
+        return false;
+    };
+    let has_buffer = number.is_some();
+    let (min_len, max_len) = if has_buffer { (3, 5) } else { (2, 4) };
+    if list.len() < min_len || list.len() > max_len {
+        return false;
+    }
+    let mut iter = list.iter();
+    let mut next_nr = || {
+        iter.next()
+            .map_or(-1, |v| safe_tv::number_or_minus_one(v.as_raw()) as i32)
+    };
+    let mut buf_nr = curbuf_nr;
+    if let Some(num_out) = number {
+        let mut n = next_nr();
+        if n < 0 {
+            return false;
         }
-        let list = (*arg).data.list;
-        let len = list_len(list);
-        let has_buffer = !number.is_null();
-        if list.is_null()
-            || len < if has_buffer { 3 } else { 2 }
-            || len > if has_buffer { 5 } else { 4 }
-        {
-            return 0;
+        if n == 0 {
+            n = curbuf_nr;
         }
-        let mut i = 0;
-        if has_buffer {
-            let mut n = list_find_nr(e.values(), list, i, ptr::null_mut()) as i32;
-            i += 1;
-            if n < 0 {
-                return 0;
-            }
-            if n == 0 {
-                n = e.buffer_number();
-            }
-            *number = n;
+        *num_out = n;
+        buf_nr = n;
+    }
+    let line = next_nr();
+    if line < 0 {
+        return false;
+    }
+    position.line = line;
+    let mut column = next_nr();
+    if column < 0 {
+        return false;
+    }
+    if let Some(resolve) = resolve_charcol {
+        let Some(byte_col) = resolve(buf_nr, line, column) else {
+            return false;
+        };
+        column = byte_col;
+    }
+    position.column = column;
+    position.added = next_nr().max(0);
+    if let Some(wanted_out) = wanted {
+        *wanted_out = next_nr();
+    }
+    true
+}
+
+thread_local! {
+    static VARIABLE_INDEX: core::cell::Cell<i32> = const { core::cell::Cell::new(-1) };
+}
+
+pub fn reovim_get_expr_name(
+    expand: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    if index == 0 {
+        VARIABLE_INDEX.set(-1);
+    }
+    if VARIABLE_INDEX.get() < 0
+        && vars::retired::reovim_evaluator_function_completion(expand, index, take)
+    {
+        return true;
+    }
+    let next = VARIABLE_INDEX.get().wrapping_add(1);
+    VARIABLE_INDEX.set(next);
+    vars::variable_completion(expand, next, take)
+}
+#[inline]
+fn is_valid_rand_seed(arg: &Value) -> bool {
+    safe_tv::list_ref(arg).is_some_and(|l| {
+        if l.len() != 4 {
+            return false;
         }
-        let line = list_find_nr(e.values(), list, i, ptr::null_mut()) as i32;
-        i += 1;
-        if line < 0 {
-            return 0;
-        }
-        (*position).line = line;
-        let mut column = list_find_nr(e.values(), list, i, ptr::null_mut()) as i32;
-        i += 1;
-        if column < 0 {
-            return 0;
-        }
-        if charcol {
-            let buffer = e.find_buffer(if has_buffer {
-                *number
-            } else {
-                e.buffer_number()
+        l.items.all_of(NUMBER)
+    })
+}
+
+thread_local! {
+    /// The state of the generator that `rand()` without a seed uses, once it did.
+    static RANDOM: core::cell::Cell<Option<[u32; 4]>> = const { core::cell::Cell::new(None) };
+}
+
+pub fn reovim_f_rand(args: &mut [Value], ret: &mut Value) {
+    let seed_arg = args.first().filter(|v| v.kind() != UNKNOWN);
+    let result = match seed_arg {
+        None => {
+            let mut words = RANDOM.get().unwrap_or_else(|| {
+                let mut seed = safe_tv::random_seed_u32();
+                core::array::from_fn(|_| super::splitmix32_step(&mut seed))
             });
-            if buffer.is_null() || !e.buffer_loaded(buffer) {
-                return 0;
-            }
-            column = parser::buf_charidx_to_byteidx(e,
-                buffer,
-                if line == 0 { e.cursor_line() } else { line },
-                column,
-            )
-            .wrapping_add(1);
+            let next = super::xoshiro128starstar_step(&mut words);
+            RANDOM.set(Some(words));
+            next
         }
-        (*position).column = column;
-        let extra = list_find_nr(e.values(), list, i, ptr::null_mut()) as i32;
-        (*position).added = extra.max(0);
-        if !wanted.is_null() {
-            *wanted = list_find_nr(e.values(), list, i + 1, ptr::null_mut()) as i32;
-        }
-        1
-    }
-});
-evaluation!(get_expr_name, reovim_get_expr_name, (e: *const EvaluatorHost, expand: *mut c_void, index: i32) -> *mut u8, {
-    static mut VARIABLE_INDEX: i32 = -1;
-    // SAFETY: completion is serialized on the editor thread; static index follows the original cursor protocol.
-    unsafe {
-        let cursor = ptr::addr_of_mut!(VARIABLE_INDEX);
-        if index == 0 {
-            *cursor = -1;
-        }
-        if *cursor < 0 {
-            let name = crate::value::expression::evaluator::vars::retired::reovim_evaluator_function_completion(expand, index);
-            if !name.is_null() {
-                return name;
-            }
-        }
-        *cursor = (*cursor).wrapping_add(1);
-        e.variable_completion(expand, *cursor)
-    }
-});
-#[repr(C)]
-pub struct RandomState {
-    words: [u32; 4],
-    initialized: bool,
-}
-evaluation!(f_rand, reovim_f_rand, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: RNG state belongs to the main editor thread; user seeds retain original list lookup/cache effects.
-    unsafe {
-        let result;
-        if (*args).kind == UNKNOWN {
-            let state = e.random();
-            if !(*state).initialized {
-                let mut seed = 0;
-                crate::value::expression::evaluator::retired::hosts::reovim_expression_seed(&mut seed);
-                for i in 0..4 {
-                    (*state).words[i] = splitmix32(&e.expression, &mut seed);
-                }
-                (*state).initialized = true;
-            }
-            let p = ptr::addr_of_mut!((*state).words).cast::<u32>();
-            result = shuffle_xoshiro128starstar(&e.expression, p, p.add(1), p.add(2), p.add(3));
-        } else if (*args).kind == LIST && list_len((*args).data.list) == 4 {
-            let list = (*args).data.list;
-            let mut slots = [ptr::null_mut(); 4];
-            let mut seed = [0u32; 4];
-            for (i, slot) in slots.iter_mut().enumerate() {
-                let item = list_find(e.values(), list, i as i32);
-                *slot = ptr::addr_of_mut!((*item).value);
-            }
-            if slots.iter().all(|&v| (*v).kind == NUMBER) {
-                for i in 0..4 {
-                    seed[i] = (*slots[i]).data.number as u32;
-                }
-                let p = seed.as_mut_ptr();
-                result = shuffle_xoshiro128starstar(&e.expression, p, p.add(1), p.add(2), p.add(3));
-                for i in 0..4 {
-                    (*slots[i]).data.number = i64::from(seed[i]);
-                }
-            } else {
-                let mut buf = [0u8; 65];
-                (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), unchecked_string(e, args, buf.as_mut_ptr()));
-                (*ret).kind = NUMBER;
-                (*ret).data.number = -1;
-                return;
-            }
-        } else {
-            let mut buf = [0u8; 65];
-            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), unchecked_string(e, args, buf.as_mut_ptr()));
-            (*ret).kind = NUMBER;
-            (*ret).data.number = -1;
-            return;
-        }
-        (*ret).kind = NUMBER;
-        (*ret).data.number = i64::from(result);
-    }
-});
-#[repr(C)]
-pub struct LValue {
-    name: *const u8,
-    len: usize,
-    expanded: *mut u8,
-    tv: *mut Value,
-    item: *mut ListItem,
-    list: *mut List,
-    range: bool,
-    empty_end: bool,
-    first: i32,
-    last: i32,
-    dict: *mut Dict,
-    dict_item: *mut DictItem,
-    key: *mut u8,
-    blob: *mut Blob,
-}
-evaluation!(do_lock_var, reovim_do_lock_var, (e: *const EvaluatorHost, value: *mut LValue, _name_end: *mut u8, command: *mut c_void, deep: i32) -> i32, {
-    // SAFETY: list range indices and variable flags are updated in original callback order.
-    unsafe {
-        let lock = crate::value::expression::evaluator::vars::retired::reovim_evaluator_command_lock(command);
-        if (*value).tv.is_null() {
-            let name = (*value).name;
-            if *name == b'$' {
-                (crate::value::typval_retired::reovim_value_string_error)(e.lock_unlock(), name);
-                return 0;
-            }
-            let item = find_var(e, name, (*value).len, ptr::null_mut(), 1);
-            if item.is_null() {
-                return 0;
-            }
-            if (*item).flags & 4 != 0 && !matches!((*item).value.kind, DICT | LIST) {
-                (crate::value::typval_retired::reovim_value_string_error)(e.lock_unlock(), name);
-                return 0;
-            }
-            if lock {
-                (*item).flags |= 8;
-            } else {
-                (*item).flags &= !8;
-            }
-            if deep != 0 {
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_item_lock(ptr::addr_of_mut!((*item).value), deep, lock, false);
-            }
-        } else if deep != 0 {
-            if (*value).range {
-                let mut item = (*value).item;
-                while !item.is_null() && ((*value).empty_end || (*value).last >= (*value).first) {
-                    crate::value::expression::evaluator::vars::retired::reovim_evaluator_item_lock(ptr::addr_of_mut!((*item).value), deep, lock, false);
-                    item = (*item).next;
-                    (*value).first = (*value).first.wrapping_add(1);
-                }
-            } else if !(*value).list.is_null() {
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_item_lock(ptr::addr_of_mut!((*(*value).item).value), deep, lock, false);
-            } else {
-                crate::value::expression::evaluator::vars::retired::reovim_evaluator_item_lock(
-                    ptr::addr_of_mut!((*(*value).dict_item).value),
-                    deep,
-                    lock,
-                    false,
-                );
-            }
-        }
-        1
-    }
-});
-pub use crate::value::abi_types::{NativeString, OptionData, OptionValue};
-evaluation!(tv_to_optval, reovim_tv_to_optval, (e: *const EvaluatorHost, tv: *mut Value, index: i32, option: *const u8, error: *mut bool) -> OptionValue, {
-    // SAFETY: active option union member follows queried native type; borrowed strings are copied for ownership.
-    unsafe {
-        let mut result = OptionValue {
-            kind: -1,
-            data: OptionData {
-                string: NativeString {
-                    data: ptr::null_mut(),
-                    len: 0,
-                },
-            },
-        };
-        let mut failed = false;
-        let tty = crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(option);
-        let boolean = !tty && crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_type(index, 0);
-        let number = !tty && crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_type(index, 1);
-        let string = tty || crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_type(index, 2);
-        if !tty && crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_func(index) && matches!((*tv).kind, FUNC | PARTIAL) {
-            let data = e.encode_string(tv, ptr::null_mut());
-            failed = data.is_null();
-            result = OptionValue {
-                kind: 2,
-                data: OptionData {
-                    string: NativeString {
-                        data,
-                        len: if data.is_null() {
-                            0
-                        } else {
-                            garray::string_len(data)
-                        },
-                    },
-                },
-            };
-        } else if boolean || number {
-            let n = if number {
-                value_number(e.values(), tv, &mut failed)
-            } else {
-                e.bool_check(tv, &mut failed)
-            };
-            if !failed && (*tv).kind == STRING && n == 0 {
-                let s = (*tv).data.string;
-                let mut idx = 0;
-                if !s.is_null() {
-                    while *s.add(idx) == b'0' {
-                        idx += 1;
+        Some(arg) => {
+            let stepped = if is_valid_rand_seed(arg) {
+                safe_tv::with_list_items(arg, |items| {
+                    let mut seed = [0u32; 4];
+                    for (at, word) in seed.iter_mut().enumerate() {
+                        *word = items
+                            .get(at)
+                            .map_or(0, |value| safe_tv::number_or_minus_one(&value))
+                            as u32;
                     }
-                }
-                if idx == 0 || *s.add(idx) != 0 {
-                    failed = true;
-                    e.two_string_error(
-                        c"E521: Number required: &%s = '%s'".as_ptr().cast(),
-                        option,
-                        if s.is_null() { e.values().empty() } else { s },
+                    let val = super::xoshiro128starstar_step(&mut seed);
+                    for (at, word) in seed.into_iter().enumerate() {
+                        drop(items.put(at, i64::from(word).into()));
+                    }
+                    val
+                })
+            } else {
+                None
+            };
+            match stepped {
+                Some(val) => val,
+                None => {
+                    let mut buf = [0u8; 65];
+                    safe_tv::emit_string_error(
+                        c"E475: Invalid argument: %s",
+                        safe_tv::get_string_buf(arg, &mut buf).unwrap_or(c""),
                     );
+                    ValueMut::from_value(ret).set_number(-1);
+                    return;
                 }
             }
-            result = if number {
-                OptionValue {
-                    kind: 1,
-                    data: OptionData { number: n },
-                }
-            } else {
-                OptionValue {
-                    kind: 0,
-                    data: OptionData {
-                        boolean: if n == 0 {
-                            0
-                        } else if n >= 1 {
-                            1
-                        } else {
-                            -1
-                        },
-                    },
-                }
+        }
+    };
+    ValueMut::from_value(ret).set_number(i64::from(result));
+}
+/// Locks or unlocks `lv`, `deep` levels down. False when there is nothing to lock there.
+fn lock_lvalue(lv: &lvalue::LValue<'_>, lock: bool, deep: i32) -> bool {
+    let name = lv.name.text();
+    let lock_slot = |slot: lvalue::Slot<'_>| {
+        item_lock(|lock| slot.relock(lock), deep, lock, false);
+    };
+    match &lv.target {
+        lvalue::Target::Environment => {
+            safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
+            return false;
+        }
+        lvalue::Target::Whole | lvalue::Target::Variable => {
+            let Some(variable) = find_variable(lv.name.bytes(), false) else {
+                return false;
             };
-        } else if string {
-            if !matches!((*tv).kind, BOOL | SPECIAL) {
-                let mut buf = [0u8; 65];
-                let s = value_string(e.values(), tv, buf.as_mut_ptr());
-                failed = s.is_null();
-                let len = if s.is_null() {
-                    0
-                } else {
-                    garray::string_len(s)
-                };
-                result = OptionValue {
-                    kind: 2,
-                    data: OptionData {
-                        string: NativeString {
-                            data: if s.is_null() {
-                                ptr::null_mut()
-                            } else {
-                                duplicate(e.values(), s, len)
-                            },
-                            len,
-                        },
-                    },
-                };
-            } else if !tty {
-                failed = true;
-                (crate::value::typval_retired::reovim_value_message)(e.string_required());
+            let state = variable.state().unwrap_or_default();
+            if state.flags & DictItem::FIXED != 0 && !matches!(state.kind, DICT | LIST) {
+                safe_tv::emit_string_error(E_LOCK_UNLOCK, name);
+                return false;
             }
-        } else {
-            std::process::abort();
+            variable.set_locked(lock);
+            item_lock(|lock| variable.relock(lock), deep, lock, false);
         }
-        if !error.is_null() {
-            *error = failed;
+        _ if deep == 0 && lv.is_place() => {}
+        lvalue::Target::ListRange { list, first, last } => {
+            let len = safe_tv::list_ref(list).map_or(0, |list| list.items.len());
+            let end = last.map_or(len, |last| len.min(last + 1));
+            for at in *first..end {
+                lock_slot(lvalue::Slot::ListItem { list, at });
+            }
         }
-        result
+        lvalue::Target::ListItem { .. } | lvalue::Target::Item { .. } | lvalue::Target::Lua => {
+            if let Some(slot) = lv.slot() {
+                lock_slot(slot);
+            }
+        }
+        // `:lockvar` does not resolve to a missing key.
+        lvalue::Target::BlobIndex { .. }
+        | lvalue::Target::BlobRange { .. }
+        | lvalue::Target::NewKey { .. } => {
+            return false;
+        }
     }
-});
-evaluation!(optval_as_tv, reovim_optval_as_tv, (_e: *const EvaluatorHost, value: OptionValue, numeric_bool: bool) -> Value, {
-    // SAFETY: native option tag selects exactly one initialized union member.
-    unsafe {
-        let mut ret = Value {
-            kind: SPECIAL,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        match value.kind {
-            -1 => {}
-            0 => {
-                if numeric_bool {
-                    ret.kind = NUMBER;
-                    ret.data.number = i64::from(value.data.boolean);
-                } else if value.data.boolean != -1 {
-                    ret.kind = BOOL;
-                    ret.data.small = i32::from(value.data.boolean == 1);
-                }
-            }
-            1 => {
-                ret.kind = NUMBER;
-                ret.data.number = value.data.number;
-            }
-            2 => {
-                ret.kind = STRING;
-                ret.data.string = value.data.string.data;
-            }
-            _ => unreachable!(),
-        }
-        ret
-    }
-});
-evaluation!(set_option_from_tv, reovim_set_option_from_tv, (e: *const EvaluatorHost, name: *const u8, tv: *mut Value) -> (), {
-    // SAFETY: owned option storage is released after set, including error paths.
-    unsafe {
-        let index = e.option_find(name);
-        if index == -1 {
-            (crate::value::typval_retired::reovim_value_string_error)(e.unknown_option(), name);
-            return;
-        }
-        let mut failed = false;
-        let value = tv_to_optval(e, tv, index, name, &mut failed);
-        if !failed {
-            let message = e.option_set(name, index, value);
-            if !message.is_null() {
-                (crate::value::typval_retired::reovim_value_message)(message);
-            }
-        }
-        e.option_free(value);
-    }
-});
-pub use crate::value::abi_types::{AutoCommandSave, BufferReference};
-#[repr(C)]
-pub struct WindowSwitch {
-    window: *mut c_void,
-    tab: *mut c_void,
-    same: bool,
-    visual: bool,
+    true
 }
+const E_LOCK_UNLOCK: &CStr = c"E940: Cannot lock or unlock variable %s";
+pub use crate::value::abi_types::NativeString;
 #[inline]
-unsafe fn set_scoped_variable(e: &EvaluatorFrame<'_>, scope: u8, name: *const u8, tv: *mut Value) {
-    // SAFETY: prefix buffer has space for scope, ':', the full name and NUL.
-    unsafe {
-        let len = garray::string_len(name);
-        let full = crate::value::expression::evaluator::retired::hosts::xmalloc(len + 3);
-        *full = scope;
-        *full.add(1) = b':';
-        ptr::copy_nonoverlapping(name, full.add(2), len + 1);
-        e.set_var(full, len + 2, tv, true);
-        crate::allocation::xfree(full.cast());
+const fn coerce_optval_bool(n: i64) -> i32 {
+    if n == 0 {
+        0
+    } else if n >= 1 {
+        1
+    } else {
+        -1
     }
 }
-evaluation!(f_setbufvar, reovim_f_setbufvar, (e: *const EvaluatorHost, args: *mut Value, _ret: *mut Value) -> (), {
-    // SAFETY: buffer context changes restore after option/variable callbacks, exactly in C order.
-    unsafe {
-        if e.secure() || !tv_check_str_or_nr(&e.expression, args) {
-            return;
-        }
-        let mut buf = [0u8; 65];
-        let name = value_string(e.values(), args.add(1), buf.as_mut_ptr());
-        let buffer = crate::value::expression::evaluator::vars::retired::reovim_evaluator_value_buffer(args, false);
-        if buffer.is_null() || name.is_null() {
-            return;
-        }
-        if *name == b'&' {
-            let mut saved = core::mem::MaybeUninit::<AutoCommandSave>::uninit();
-            e.prepare_buffer(saved.as_mut_ptr(), buffer);
-            set_option_from_tv(e, name.add(1), args.add(2));
-            e.restore_buffer(saved.as_mut_ptr());
-        } else {
-            let original = *e.current_buffer();
-            *e.current_buffer() = buffer;
-            set_scoped_variable(e, b'b', name, args.add(2));
-            *e.current_buffer() = original;
-        }
+
+#[inline]
+fn optval_bool_to_value(boolean: i32, numeric_bool: bool) -> Value {
+    if numeric_bool {
+        Value::number(i64::from(boolean))
+    } else if boolean != -1 {
+        Value::boolean(boolean == 1)
+    } else {
+        Value::null()
     }
-});
-evaluation!(f_settabvar, reovim_f_settabvar, (e: *const EvaluatorHost, args: *mut Value, _ret: *mut Value) -> (), {
-    // SAFETY: saved tabs are restored only if still live after variable callbacks.
-    unsafe {
-        if e.secure() {
-            return;
-        }
-        let tab = e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32);
-        let mut buf = [0u8; 65];
-        let name = value_string(e.values(), args.add(1), buf.as_mut_ptr());
-        if name.is_null() || tab.is_null() {
-            return;
-        }
-        let original = *e.current_tab();
-        let last = *e.last_tab();
-        e.goto_tab(tab, false, false);
-        set_scoped_variable(e, b't', name, args.add(2));
-        if e.valid_tab(original) {
-            e.goto_tab(original, false, false);
-            if e.valid_tab(last) {
-                *e.last_tab() = last;
-            }
-        }
-    }
-});
-evaluation!(setwinvar, reovim_setwinvar, (e: *const EvaluatorHost, args: *mut Value, offset: i32) -> (), {
-    // SAFETY: window switching can fail; the saved switch state is restored whenever a switch was attempted.
-    unsafe {
-        if e.secure() {
-            return;
-        }
-        let tab = if offset == 1 {
-            e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32)
-        } else {
-            *e.current_tab()
-        };
-        let win = e.find_window(args.add(offset as usize), tab);
-        let mut buf = [0u8; 65];
-        let name = value_string(e.values(), args.add(offset as usize + 1), buf.as_mut_ptr());
-        let tv = args.add(offset as usize + 2);
-        if win.is_null() || name.is_null() {
-            return;
-        }
-        let switch = tab != *e.current_tab() || win != *e.current_window();
-        let mut saved = core::mem::MaybeUninit::<WindowSwitch>::uninit();
-        if !switch || e.switch_window(saved.as_mut_ptr(), win, tab, true) != 0 {
-            if *name == b'&' {
-                set_option_from_tv(e, name.add(1), tv);
-            } else {
-                set_scoped_variable(e, b'w', name, tv);
-            }
-        }
-        if switch {
-            e.restore_window(saved.as_mut_ptr(), true);
-        }
-    }
-});
-evaluation!(get_var_from, reovim_get_var_from, (e: *const EvaluatorHost, name: *const u8, ret: *mut Value, default: *mut Value, scope: i32, tab: *mut c_void, win: *mut c_void, buffer: *mut c_void) -> (), {
-    // SAFETY: optional context switching brackets all lookups and restores even when a lookup fails.
-    unsafe {
-        let mut done = false;
-        let change_buffer = !buffer.is_null() && scope == 98;
-        *e.emsg_off() += 1;
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        if !name.is_null() && !tab.is_null() && !win.is_null() && (scope != 98 || !buffer.is_null())
-        {
-            let switch = (tab != *e.current_tab() || win != *e.current_window()) && !change_buffer;
-            let mut saved = core::mem::MaybeUninit::<WindowSwitch>::uninit();
-            if !switch || e.switch_window(saved.as_mut_ptr(), win, tab, true) != 0 {
-                if *name == b'&' && scope != 116 {
-                    let original = *e.current_buffer();
-                    if change_buffer {
-                        *e.current_buffer() = buffer;
-                    }
-                    if *name.add(1) == 0 {
-                        let dict = e.buffer_window_options(scope == 98);
-                        if !dict.is_null() {
-                            (*ret).kind = DICT;
-                            (*ret).data.dict = dict;
-                            (*dict).refs += 1;
-                            done = true;
-                        }
-                    } else {
-                        let mut n = name;
-                        if parser::eval_option(e, &mut n, ret, true) != 0 {
-                            done = true;
-                        }
-                    }
-                    *e.current_buffer() = original;
-                } else {
-                    let target = if scope == 98 {
-                        buffer
-                    } else if scope == 119 {
-                        win
-                    } else {
-                        tab
-                    };
-                    if *name == 0 {
-                        let item = e.target_item(scope, target);
-                        copy_temporary(e.values(), ptr::addr_of!((*item).value), ret);
-                        done = true;
-                    } else {
-                        let dict = e.target_dict(scope, target);
-                        let item = find_var_in_ht(
-                            e,
-                            ptr::addr_of_mut!((*dict).table),
-                            scope,
-                            name,
-                            garray::string_len(name),
-                            0,
-                        );
-                        if !item.is_null() {
-                            copy_temporary(e.values(), ptr::addr_of!((*item).value), ret);
-                            done = true;
-                        }
-                    }
-                }
-            }
-            if switch {
-                e.restore_window(saved.as_mut_ptr(), true);
-            }
-        }
-        if !done && (*default).kind != UNKNOWN {
-            copy_temporary(e.values(), default, ret);
-        }
-        *e.emsg_off() -= 1;
-    }
-});
-evaluation!(getwinvar, reovim_getwinvar, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value, offset: i32) -> (), {
-    // SAFETY: target resolution retains C's tab-number narrowing and checked name conversion.
-    unsafe {
-        let tab = if offset == 1 {
-            e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32)
-        } else {
-            *e.current_tab()
-        };
-        let win = e.find_window(args.add(offset as usize), tab);
-        let mut buf = [0u8; 65];
-        let name = value_string(e.values(), args.add(offset as usize + 1), buf.as_mut_ptr());
-        get_var_from(
-            e,
-            name,
-            ret,
-            args.add(offset as usize + 2),
-            119,
-            tab,
-            win,
-            ptr::null_mut(),
+}
+
+fn set_option_from_tv(name: &CStr, tv: &mut Value) {
+    let index = crate::options::lookup::find(name.to_bytes());
+    if index == -1 {
+        crate::message::semsg_fmt(
+            c"E355: Unknown option: %s",
+            &[crate::message::FormatArg::Str(name)],
         );
+        return;
     }
-});
-evaluation!(f_gettabvar, reovim_f_gettabvar, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: choose firstwin for current or empty tab as C does before scoped lookup.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let name = value_string(e.values(), args.add(1), buf.as_mut_ptr());
-        let tab = e.find_tab(value_number(e.values(), args, ptr::null_mut()) as i32);
-        let win = if tab.is_null() {
-            ptr::null_mut()
-        } else {
-            let first = e.first_tab_window(tab);
-            if tab == *e.current_tab() || first.is_null() {
-                *e.first_window()
-            } else {
-                first
-            }
-        };
-        get_var_from(e, name, ret, args.add(2), 116, tab, win, ptr::null_mut());
+    let option = OptionRef::new(name, index, 2);
+    if let Ok(Some(value)) = option.convert(tv) {
+        option.set(&value);
     }
-});
-evaluation!(f_json_decode, reovim_f_json_decode, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: list encoding owns a temporary buffer; checked string buffers remain borrowed until decoding finishes.
-    unsafe {
-        let mut buf = [0u8; 65];
-        let mut free = ptr::null_mut();
-        let mut len = 0;
-        let text;
-        if (*args).kind == LIST {
-            if !e.encode_list_buffer((*args).data.list, &mut len, &mut free) {
-                (crate::value::typval_retired::reovim_value_message)(c"E474: Failed to convert list to string".as_ptr().cast());
-                return;
-            }
-            text = if free.is_null() {
-                debug_assert_eq!(len, 0);
-                e.values().empty()
-            } else {
-                free
-            };
-        } else {
-            let s = value_string(e.values(), args, buf.as_mut_ptr());
-            if s.is_null() {
-                return;
-            }
-            text = s;
-            len = garray::string_len(s);
-        }
-        if crate::value::expression::evaluator::vars::retired::reovim_evaluator_json_decode(text, len, ret) == 0 {
-            crate::value::expression::evaluator::retired::hosts::reovim_expression_prefix_error(
-                c"E474: Failed to parse %.*s".as_ptr().cast(),
-                len as i32,
-                text,
-            );
-            (*ret).kind = NUMBER;
-            (*ret).data.number = 0;
-        }
-        debug_assert_ne!((*ret).kind, UNKNOWN);
-        crate::allocation::xfree(free.cast());
-    }
-});
-#[repr(C)]
-pub struct PackerBuffer {
-    pub(crate) start: *mut u8,
-    pub(crate) position: *mut u8,
-    pub(crate) end: *mut u8,
-    pub(crate) data: *mut c_void,
-    pub(crate) number: i64,
-    pub(crate) flush: unsafe extern "C" fn(*mut PackerBuffer),
 }
-evaluation!(f_msgpackdump, reovim_f_msgpackdump, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: packer buffer ownership transfers to blob or is released after list encoding.
-    unsafe {
-        if (*args).kind != LIST {
-            (crate::value::typval_retired::reovim_value_string_error)(e.list_argument(), c"msgpackdump()".as_ptr().cast());
-            return;
-        }
-        let mut packer = e.packer_init();
-        let msg = crate::value::typval_retired::reovim_value_translate(c"msgpackdump() argument, index %i".as_ptr().cast());
-        let mut buf = [0u8; b"msgpackdump() argument, index \0".len() * 4 + 65];
-        let mut index = 0i32;
-        let mut item = first((*args).data.list);
-        while !item.is_null() {
-            e.format_index(buf.as_mut_ptr(), buf.len(), msg, index);
-            index = index.wrapping_add(1);
-            if parser::encode_messagepack(e, &mut packer, ptr::addr_of_mut!((*item).value), buf.as_ptr()) == 0 {
-                break;
-            }
-            item = (*item).next;
-        }
-        let data = packer.start;
-        let len = packer.position.offset_from(data) as usize;
-        let mut namebuf = [0u8; 65];
-        let blob = (*args.add(1)).kind != UNKNOWN
-            && std::ffi::CStr::from_ptr(
-                unchecked_string(e, args.add(1), namebuf.as_mut_ptr()).cast(),
-            )
-            .to_bytes()
-                == b"B";
-        if blob {
-            let b = blob_alloc_ret(e.values(), ret);
-            (*b).array.data = data;
-            (*b).array.len = len as i32;
-            (*b).array.maxlen = packer.end.offset_from(packer.start) as i32;
-        } else {
-            let list = list_alloc_ret(e.values(), ret, -3);
-            crate::value::expression::evaluator::retired::hosts::encode_list_write(list.cast(), data, len);
-            crate::allocation::xfree(data.cast());
-        }
-    }
-});
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union MpackData {
-    pointer: *mut c_void,
-    unsigned: u64,
-    signed: i64,
-    float: f64,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union TokenData {
-    value: [u32; 2],
-    chunk: *const u8,
-    extension: i32,
-}
-#[repr(C)]
-pub struct Token {
-    kind: i32,
-    len: u32,
-    data: TokenData,
-}
-#[repr(C)]
-pub struct TokenBuffer {
-    pending: [u8; 9],
-    token: Token,
-    position: usize,
-    len: usize,
-    passthrough: u32,
-}
-#[repr(C)]
-pub struct MpackNode {
-    token: Token,
-    position: usize,
-    key_visited: i32,
-    data: [MpackData; 2],
-}
-#[repr(C)]
-pub struct MpackParser {
-    data: MpackData,
-    size: u32,
-    capacity: u32,
-    status: i32,
-    exiting: i32,
-    buffer: TokenBuffer,
-    items: [MpackNode; 33],
-}
-#[repr(C)]
-pub struct ListReader {
-    list: *const List,
-    item: *const ListItem,
-    offset: usize,
-    len: usize,
-}
-evaluation!(f_msgpackparse, reovim_f_msgpackparse, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: return list is allocated after validation, and parser kernels append owned complete values.
-    unsafe {
-        if !matches!((*args).kind, LIST | BLOB) {
-            (crate::value::typval_retired::reovim_value_string_error)(e.list_blob_argument(), c"msgpackparse()".as_ptr().cast());
-            return;
-        }
-        let list = list_alloc_ret(e.values(), ret, -3);
-        if (*args).kind == LIST {
-            msgpackparse_unpack_list(e, (*args).data.list, list);
-        } else {
-            msgpackparse_unpack_blob(e, (*args).data.blob, list);
-        }
-    }
-});
-evaluation!(emsg_mpack_error, reovim_emsg_mpack_error, (e: *const EvaluatorHost, status: i32) -> (), {
-    // SAFETY: only documented parser failures produce diagnostics; other statuses are ignored.
-    unsafe {
-        let detail = match status {
-            2 => c"Failed to parse msgpack string",
-            1 => c"Incomplete msgpack string",
-            3 => c"object was too deep to unpack",
-            _ => return,
-        };
-        (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), detail.as_ptr().cast());
-    }
-});
-evaluation!(msgpackparse_unpack_blob, reovim_msgpackparse_unpack_blob, (e: *const EvaluatorHost, blob: *const Blob, output: *mut List) -> (), {
-    // SAFETY: input spans remain live through external msgpack parsing, then complete value ownership moves to the output.
-    unsafe {
-        let len = blob_len(blob);
-        if len == 0 {
-            return;
-        }
-        let mut data = (*blob).array.data.cast_const();
-        let mut remaining = len as usize;
-        while remaining != 0 {
-            let mut tv = core::mem::MaybeUninit::<Value>::uninit();
-            let status = crate::value::expression::evaluator::vars::retired::reovim_evaluator_unpack_value(&mut data, &mut remaining, tv.as_mut_ptr());
-            if status != 0 {
-                emsg_mpack_error(e, status);
-                return;
-            }
-            list_append_owned(e.values(), output, tv.assume_init());
-        }
-    }
-});
-evaluation!(msgpackparse_unpack_list, reovim_msgpackparse_unpack_list, (e: *const EvaluatorHost, list: *const List, output: *mut List) -> (), {
-    // SAFETY: parser and token storage stay on the stack; partial read/parse states retain the same compaction and cleanup branches.
-    unsafe {
-        if list_len(list) == 0 {
-            return;
-        }
-        if (*first(list)).value.kind != STRING {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), c"List item is not a string".as_ptr().cast());
-            return;
-        }
-        let mut reader = e.list_reader_init(list);
-        let buffer = e.alloc_block();
-        let mut size = 0usize;
-        let mut current = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        let mut parser = core::mem::MaybeUninit::<MpackParser>::uninit();
-        crate::value::expression::evaluator::vars::retired::mpack_parser_init(parser.as_mut_ptr(), 0);
-        (*parser.as_mut_ptr()).data.pointer = ptr::addr_of_mut!(current).cast();
-        let mut status = 0;
-        let mut read_failed = false;
-        loop {
-            let mut read = 0;
-            let result = e.list_read(&mut reader, buffer.add(size), 4096 - size, &mut read);
-            if result == 0 {
-                (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), c"List item is not a string".as_ptr().cast());
-                read_failed = true;
-                break;
-            }
-            size += read;
-            let mut p = buffer.cast_const();
-            while size != 0 {
-                status = crate::value::expression::evaluator::vars::retired::reovim_evaluator_parse_value(parser.as_mut_ptr(), &mut p, &mut size);
-                if status == 0 {
-                    list_append_owned(e.values(), output, current);
-                    current.kind = UNKNOWN;
-                } else {
-                    break;
-                }
-            }
-            if result == 1 {
-                break;
-            }
-            if status == 1 {
-                if size != 0 && p > buffer.cast_const() {
-                    ptr::copy(p, buffer, size);
-                }
-            } else if status != 0 {
-                break;
-            }
-        }
-        if !read_failed && status != 0 {
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_parser_error_free(parser.as_mut_ptr());
-            emsg_mpack_error(e, status);
-        }
-        e.free_block(buffer);
-    }
-});
-evaluation!(f_get, reovim_f_get, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: preserve default precedence, partial identity and owning argument-array copies.
-    unsafe {
-        let mut source = ptr::null_mut();
-        match (*args).kind {
-            BLOB => {
-                let mut error = false;
-                let mut idx = value_number(e.values(), args.add(1), &mut error) as i32;
-                if !error {
-                    (*ret).kind = NUMBER;
-                    let b = (*args).data.blob;
-                    let len = blob_len(b);
-                    if idx < 0 {
-                        idx = len.wrapping_add(idx);
-                    }
-                    if idx < 0 || idx >= len {
-                        (*ret).data.number = -1;
-                    } else {
-                        (*ret).data.number = i64::from(*(*b).array.data.add(idx as usize));
-                        source = ret;
-                    }
-                }
-            }
-            LIST => {
-                let l = (*args).data.list;
-                if !l.is_null() {
-                    let mut error = false;
-                    let idx = value_number(e.values(), args.add(1), &mut error) as i32;
-                    let item = list_find(e.values(), l, idx);
-                    if !error && !item.is_null() {
-                        source = ptr::addr_of_mut!((*item).value);
-                    }
-                }
-            }
-            DICT => {
-                let d = (*args).data.dict;
-                if !d.is_null() {
-                    let mut buf = [0u8; 65];
-                    let name = unchecked_string(e, args.add(1), buf.as_mut_ptr());
-                    let item = dict_find(e.values(), d, name, -1);
-                    if !item.is_null() {
-                        source = ptr::addr_of_mut!((*item).value);
-                    }
-                }
-            }
-            FUNC | PARTIAL => {
-                let mut temporary = core::mem::MaybeUninit::<Partial>::zeroed();
-                let partial = if (*args).kind == PARTIAL {
-                    (*args).data.pointer.cast::<Partial>()
-                } else {
-                    (*temporary.as_mut_ptr()).name = (*args).data.string;
-                    temporary.as_mut_ptr()
-                };
-                if !partial.is_null() {
-                    let mut buf = [0u8; 65];
-                    let what = unchecked_string(e, args.add(1), buf.as_mut_ptr());
-                    let bytes = std::ffi::CStr::from_ptr(what.cast()).to_bytes();
-                    let mut is_dict = false;
-                    match bytes {
-                        b"func" | b"name" => {
-                            let mut name = partial_name(e, partial).cast_const();
-                            (*ret).kind = if *what == b'f' { FUNC } else { STRING };
-                            if (*ret).kind == FUNC {
-                                (crate::value::typval_retired::reovim_value_func_ref)(name);
-                            }
-                            if *what == b'n'
-                                && (*partial).name.is_null()
-                                && !(*partial).func.is_null()
-                            {
-                                name = e.printable_function((*partial).func);
-                            }
-                            (*ret).data.string =
-                                duplicate(e.values(), name, garray::string_len(name));
-                        }
-                        b"dict" => {
-                            is_dict = true;
-                            let dict = (*partial).dict;
-                            if !dict.is_null() {
-                                (*ret).kind = DICT;
-                                (*ret).data.dict = dict;
-                                (*dict).refs += 1;
-                            }
-                        }
-                        b"args" => {
-                            let list = list_alloc_ret(e.values(), ret, (*partial).argc as isize);
-                            for i in 0..(*partial).argc {
-                                list_append_tv(e.values(), list, (*partial).argv.add(i as usize));
-                            }
-                        }
-                        b"arity" => {
-                            let mut required = 0i32;
-                            let mut optional = 0i32;
-                            let mut varargs = false;
-                            parser::get_func_arity(e,
-                                partial_name(e, partial),
-                                &mut required,
-                                &mut optional,
-                                &mut varargs,
-                            );
-                            dict_alloc_ret(e.values(), ret);
-                            let dict = (*ret).data.dict;
-                            let supplied = (*partial).argc;
-                            if supplied >= required.wrapping_add(optional) {
-                                required = 0;
-                                optional = 0;
-                            } else if supplied > required {
-                                optional = optional.wrapping_sub(supplied.wrapping_sub(required));
-                                required = 0;
-                            } else {
-                                required = required.wrapping_sub(supplied);
-                            }
-                            dict_add_nr(
-                                e.values(),
-                                dict,
-                                c"required".as_ptr().cast(),
-                                8,
-                                i64::from(required),
-                            );
-                            dict_add_nr(
-                                e.values(),
-                                dict,
-                                c"optional".as_ptr().cast(),
-                                8,
-                                i64::from(optional),
-                            );
-                            dict_add_bool(
-                                e.values(),
-                                dict,
-                                c"varargs".as_ptr().cast(),
-                                7,
-                                i32::from(varargs),
-                            );
-                        }
-                        _ => {
-                            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), what);
-                        }
-                    }
-                    if !is_dict {
-                        return;
-                    }
-                }
-            }
-            _ => {
-                (crate::value::typval_retired::reovim_value_string_error)(e.list_dict_blob(), c"get()".as_ptr().cast());
-            }
-        }
-        if source.is_null() {
-            if (*args.add(2)).kind != UNKNOWN {
-                copy_temporary(e.values(), args.add(2), ret);
-            }
-        } else {
-            copy_temporary(e.values(), source, ret);
-        }
-    }
-});
-evaluation!(common_function, reovim_common_function, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value, funcref: bool) -> (), {
-    // SAFETY: partials acquire independent copied argument, dict and function references; all owned names are balanced.
-    unsafe {
-        let mut arg_partial = ptr::null_mut();
-        let mut string = false;
-        let mut buf = [0u8; 65];
-        let mut name = match (*args).kind {
-            FUNC => (*args).data.string,
-            PARTIAL if !(*args).data.pointer.is_null() => {
-                arg_partial = (*args).data.pointer.cast::<Partial>();
-                partial_name(e, arg_partial)
-            }
-            _ => {
-                string = true;
-                unchecked_string(e, args, buf.as_mut_ptr()).cast_mut()
-            }
-        };
-        let mut translated = ptr::null_mut();
-        if (string
-            && !std::ffi::CStr::from_ptr(name.cast())
-                .to_bytes()
-                .contains(&b'#'))
-            || funcref
-        {
-            let mut p = name;
-            translated = e.save_function(&mut p, false, 15);
-            if *p != 0 {
-                name = ptr::null_mut();
-            }
-        }
-        if name.is_null()
-            || *name == 0
-            || (string && (*name).is_ascii_digit())
-            || (funcref && translated.is_null())
-        {
-            let detail = if string {
-                unchecked_string(e, args, buf.as_mut_ptr())
-            } else {
-                name
-            };
-            (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), detail);
-        } else if !translated.is_null()
-            && if funcref {
-                e.find_function(translated).is_null()
-            } else {
-                !e.translated_exists(translated)
-            }
-        {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E700: Unknown function: %s".as_ptr().cast(), name);
-        } else {
-            let bytes = std::ffi::CStr::from_ptr(name.cast()).to_bytes();
-            let owned = if bytes.starts_with(b"s:") || bytes.starts_with(b"<SID>") {
-                e.scriptlocal_name(name)
-            } else {
-                duplicate(e.values(), name, bytes.len())
-            };
-            let mut dict_index = 0;
-            let mut arg_index = 0;
-            let mut list = ptr::null_mut();
-            let mut valid = true;
-            if (*args.add(1)).kind != UNKNOWN {
-                if (*args.add(2)).kind != UNKNOWN {
-                    arg_index = 1;
-                    dict_index = 2;
-                } else if (*args.add(1)).kind == DICT {
-                    dict_index = 1;
-                } else {
-                    arg_index = 1;
-                }
-                if dict_index > 0 {
-                    if tv_check_for_dict_arg(&e.expression, args, dict_index) == 0 {
-                        valid = false;
-                    } else if (*args.add(dict_index as usize)).data.dict.is_null() {
-                        dict_index = 0;
-                    }
-                }
-                if valid && arg_index > 0 {
-                    if (*args.add(arg_index as usize)).kind != LIST {
-                        (crate::value::typval_retired::reovim_value_message)(
-                            c"E923: Second argument of function() must be a list or a dict"
-                                .as_ptr()
-                                .cast(),
-                        );
-                        valid = false;
-                    } else {
-                        list = (*args.add(arg_index as usize)).data.list;
-                        let len = list_len(list);
-                        if len == 0 {
-                            arg_index = 0;
-                        } else if len > 20 {
-                            e.function_error(e.too_many_args(), name);
-                            valid = false;
-                        }
-                    }
-                }
-            }
-            if !valid {
-                crate::allocation::xfree(owned.cast());
-            } else if dict_index > 0 || arg_index > 0 || !arg_partial.is_null() || funcref {
-                let partial = crate::allocation::xcalloc(1, size_of::<Partial>()).cast::<Partial>();
-                if arg_index > 0 || (!arg_partial.is_null() && (*arg_partial).argc > 0) {
-                    let old = if arg_partial.is_null() {
-                        0
-                    } else {
-                        (*arg_partial).argc
-                    };
-                    let len = list_len(list);
-                    (*partial).argc = old.wrapping_add(len);
-                    (*partial).argv =
-                        crate::allocation::xmalloc(size_of::<Value>() * (*partial).argc as usize).cast();
-                    let mut index = 0;
-                    while index < old {
-                        copy_temporary(
-                            e.values(),
-                            (*arg_partial).argv.add(index as usize),
-                            (*partial).argv.add(index as usize),
-                        );
-                        index += 1;
-                    }
-                    if len > 0 {
-                        let mut item = first(list);
-                        while !item.is_null() {
-                            copy_temporary(
-                                e.values(),
-                                ptr::addr_of!((*item).value),
-                                (*partial).argv.add(index as usize),
-                            );
-                            index += 1;
-                            item = (*item).next;
-                        }
-                    }
-                }
-                if dict_index > 0 {
-                    (*partial).dict = (*args.add(dict_index as usize)).data.dict;
-                    (*(*partial).dict).refs += 1;
-                } else if !arg_partial.is_null() {
-                    (*partial).dict = (*arg_partial).dict;
-                    (*partial).auto = (*arg_partial).auto;
-                    if !(*partial).dict.is_null() {
-                        (*(*partial).dict).refs += 1;
-                    }
-                }
-                (*partial).refs = 1;
-                if !arg_partial.is_null() && !(*arg_partial).func.is_null() {
-                    (*partial).func = (*arg_partial).func;
-                    e.function_ref((*partial).func);
-                    crate::allocation::xfree(owned.cast());
-                } else if funcref {
-                    (*partial).func = e.find_function(translated);
-                    e.function_ref((*partial).func);
-                    crate::allocation::xfree(owned.cast());
-                } else {
-                    (*partial).name = owned;
-                    (crate::value::typval_retired::reovim_value_func_ref)(owned);
-                }
-                (*ret).kind = PARTIAL;
-                (*ret).data.pointer = partial.cast();
-            } else {
-                (*ret).kind = FUNC;
-                (*ret).data.string = owned;
-                (crate::value::typval_retired::reovim_value_func_ref)(owned);
-            }
-        }
-        crate::allocation::xfree(translated.cast());
-    }
-});
-evaluation!(f_split, reovim_f_split, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: regex buffer stays live while advancing zero-width matches by graphemes; cpoptions always restores.
-    unsafe {
-        let saved = *e.cpoptions();
-        *e.cpoptions() = e.empty_option();
-        let mut buf = [0u8; 65];
-        let mut patbuf = [0u8; 65];
-        let mut text = unchecked_string(e, args, buf.as_mut_ptr());
-        let mut pattern = ptr::null();
-        let mut error = false;
-        let mut keep = false;
-        if (*args.add(1)).kind != UNKNOWN {
-            pattern = value_string(e.values(), args.add(1), patbuf.as_mut_ptr());
-            if pattern.is_null() {
-                error = true;
-            }
-            if (*args.add(2)).kind != UNKNOWN {
-                keep = e.bool_check(args.add(2), &mut error) != 0;
-            }
-        }
-        if pattern.is_null() || *pattern == 0 {
-            pattern = c"[\\x01- ]\\+".as_ptr().cast();
-        }
-        let list = list_alloc_ret(e.values(), ret, -3);
-        if !error {
-            let program = e.regex_compile(pattern, 3);
-            if !program.is_null() {
-                let mut reg = RegMatch {
-                    program,
-                    start: [ptr::null_mut(); 10],
-                    end: [ptr::null_mut(); 10],
-                    column: 0,
-                    ignorecase: false,
-                };
-                let mut column = 0;
-                while *text != 0 || keep {
-                    let matches = *text != 0 && e.regex_exec(&mut reg, text, column);
-                    let end = if matches {
-                        reg.start[0].cast_const()
-                    } else {
-                        text.add(garray::string_len(text))
-                    };
-                    if keep
-                        || end > text
-                        || (list_len(list) > 0
-                            && *text != 0
-                            && matches
-                            && end < reg.end[0].cast_const())
-                    {
-                        list_append_string(e.values(), list, text, end.offset_from(text));
-                    }
-                    if !matches {
-                        break;
-                    }
-                    column = if reg.end[0].cast_const() > text {
-                        0
-                    } else {
-                        cluster(&e.expression, reg.end[0]) as i32
-                    };
-                    text = reg.end[0];
-                }
-                e.regex_free(reg.program);
-            }
-        }
-        *e.cpoptions() = saved;
-    }
-});
+pub use crate::value::abi_types::AutoCommandSave;
 #[inline]
-unsafe fn submatches(e: &EvaluatorFrame<'_>, args: *const Value, index: usize) -> Result<bool, ()> {
-    // SAFETY: optional dict key accepts BOOL exclusively, unlike general numeric truth conversion.
-    unsafe {
-        if (*args.add(index)).kind != UNKNOWN {
-            let dict = (*args.add(index)).data.dict;
-            if !dict.is_null() {
-                let item = dict_find(e.values(), dict, c"submatches".as_ptr().cast(), 10);
-                if !item.is_null() {
-                    if (*item).value.kind != BOOL {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            e.invalid_argument_value(),
-                            c"submatches".as_ptr().cast(),
-                        );
-                        return Err(());
-                    }
-                    return Ok((*item).value.data.small == 1);
-                }
-            }
-        }
-        Ok(false)
+fn strip_option_prefix(name: &CStr) -> Option<&CStr> {
+    let opt_bytes = name.to_bytes_with_nul().strip_prefix(b"&")?;
+    CStr::from_bytes_with_nul(opt_bytes).ok()
+}
+
+#[inline]
+fn format_scoped_var_name<'a>(
+    scope: u8,
+    name_bytes: &[u8],
+    stack: &'a mut [u8; 128],
+    heap: &'a mut Vec<u8>,
+) -> &'a CStr {
+    let full_len = name_bytes.len() + 2;
+    if full_len < stack.len() {
+        stack[0] = scope;
+        stack[1] = b':';
+        stack[2..full_len].copy_from_slice(name_bytes);
+        stack[full_len] = 0;
+        CStr::from_bytes_until_nul(&stack[..=full_len]).unwrap_or_default()
+    } else {
+        heap.clear();
+        heap.reserve(full_len + 1);
+        heap.push(scope);
+        heap.push(b':');
+        heap.extend_from_slice(name_bytes);
+        heap.push(0);
+        CStr::from_bytes_until_nul(heap).unwrap_or_default()
     }
 }
-evaluation!(get_matches_in_str, reovim_get_matches_in_str, (e: *const EvaluatorHost, text: *const u8, reg: *mut RegMatch, output: *mut List, index: i32, submatches: bool, buffer: bool) -> (), {
-    // SAFETY: match pointers borrow text; dictionaries and submatch lists transfer retained ownership to output.
-    unsafe {
-        let len = garray::string_len(text);
-        let mut start = 0i32;
-        loop {
-            if !e.regex_exec(reg, text, start) {
-                break;
+
+pub fn reovim_f_json_decode(args: &mut [Value], ret: &mut Value) {
+    let mut buf = [0u8; 65];
+    let owned_list_bytes: Vec<u8>;
+    let text_bytes: &[u8] = if args[0].kind() == LIST {
+        if let Some(list_ref) = args[0].as_list() {
+            let Some(encoded) = encode::lines_to_bytes(list_ref) else {
+                safe_tv::emit_error(c"E474: Failed to convert list to string");
+                return;
+            };
+            owned_list_bytes = encoded;
+            if owned_list_bytes.is_empty() {
+                b""
+            } else {
+                &owned_list_bytes
             }
-            let dict = dict_alloc(e.values());
-            list_append_dict(e.values(), output, dict);
-            let key = if buffer { c"lnum" } else { c"idx" };
-            dict_add_nr(
-                e.values(),
-                dict,
-                key.as_ptr().cast(),
-                key.to_bytes().len(),
-                i64::from(index),
-            );
-            dict_add_nr(
-                e.values(),
-                dict,
-                c"byteidx".as_ptr().cast(),
-                7,
-                i64::from((*reg).start[0].offset_from(text) as i32),
-            );
-            dict_add_str_len(
-                e.values(),
-                dict,
-                c"text".as_ptr().cast(),
-                4,
-                (*reg).start[0],
-                (*reg).end[0].offset_from((*reg).start[0]) as i32,
-            );
-            if submatches {
-                let list = list_alloc(e.values(), 9);
-                dict_add_list(e.values(), dict, c"submatches".as_ptr().cast(), 10, list);
-                for i in 1..10 {
-                    if (*reg).end[i].is_null() {
-                        list_append_string(e.values(), list, e.values().empty(), 0);
-                    } else {
-                        list_append_string(
-                            e.values(),
-                            list,
-                            (*reg).start[i],
-                            (*reg).end[i].offset_from((*reg).start[i]),
-                        );
-                    }
-                }
-            }
-            start = (*reg).end[0].offset_from(text) as i32;
-            if start >= len as i32 || text.offset(start as isize) <= (*reg).start[0].cast_const() {
-                break;
-            }
+        } else {
+            b""
         }
-    }
-});
-evaluation!(f_matchstrlist, reovim_f_matchstrlist, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: validation precedes option override; list traversal preserves original index gaps for nonstring items.
-    unsafe {
-        (*ret).data.number = -1;
-        let output = list_alloc_ret(e.values(), ret, -1);
-        if tv_check_for_list_arg(&e.expression, args, 0) == 0
-            || tv_check_for_string_arg(&e.expression, args, 1) == 0
-            || ((*args.add(2)).kind != UNKNOWN
-                && tv_check_for_dict_arg(&e.expression, args, 2) == 0)
-        {
-            return;
-        }
-        let list = (*args).data.list;
-        if list.is_null() {
-            return;
-        }
-        let mut buf = [0u8; 65];
-        let pattern = value_string(e.values(), args.add(1), buf.as_mut_ptr());
-        if pattern.is_null() {
-            return;
-        }
-        let saved = *e.cpoptions();
-        *e.cpoptions() = e.empty_option();
-        let program = e.regex_compile(pattern, 3);
-        if !program.is_null() {
-            let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
-            (*reg.as_mut_ptr()).program = program;
-            (*reg.as_mut_ptr()).ignorecase = *e.ignorecase() != 0;
-            if let Ok(sub) = submatches(e, args, 2) {
-                let mut index = 0i32;
-                let mut item = first(list);
-                while !item.is_null() {
-                    let value = ptr::addr_of!((*item).value);
-                    if (*value).kind == STRING && !(*value).data.string.is_null() {
-                        get_matches_in_str(
-                            e,
-                            (*value).data.string,
-                            reg.as_mut_ptr(),
-                            output,
-                            index,
-                            sub,
-                            false,
-                        );
-                    }
-                    index = index.wrapping_add(1);
-                    item = (*item).next;
-                }
-            }
-            e.regex_free((*reg.as_ptr()).program);
-        }
-        *e.cpoptions() = saved;
-    }
-});
-evaluation!(f_matchbufline, reovim_f_matchbufline, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value) -> (), {
-    // SAFETY: validate loaded buffer and line bounds before compiling; match results retain byte indexes and submatch ownership.
-    unsafe {
-        (*ret).data.number = -1;
-        let output = list_alloc_ret(e.values(), ret, -1);
-        if e.check_buffer_arg(args, 0) == 0
-            || tv_check_for_string_arg(&e.expression, args, 1) == 0
-            || e.check_lnum_arg(args, 2) == 0
-            || e.check_lnum_arg(args, 3) == 0
-            || ((*args.add(4)).kind != UNKNOWN
-                && tv_check_for_dict_arg(&e.expression, args, 4) == 0)
-        {
-            return;
-        }
-        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
-        let buffer = crate::value::expression::evaluator::vars::retired::reovim_evaluator_value_buffer(args, false);
-        if buffer.is_null() {
-            if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() == before {
-                let mut buf = [0u8; 65];
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    e.invalid_buffer_name(),
-                    unchecked_string(e, args, buf.as_mut_ptr()),
-                );
-            }
-            return;
-        }
-        if !e.buffer_loaded(buffer) {
-            (crate::value::typval_retired::reovim_value_message)(e.buffer_not_loaded());
-            return;
-        }
-        let mut buf = [0u8; 65];
-        let pattern = unchecked_string(e, args.add(1), buf.as_mut_ptr());
-        let before = *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>();
-        let mut start = tv_get_lnum_buf(&e.expression, args.add(2), buffer);
-        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() > before {
-            return;
-        }
-        if start < 1 {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invalid_argument_value(), c"lnum".as_ptr().cast());
-            return;
-        }
-        let mut end = tv_get_lnum_buf(&e.expression, args.add(3), buffer);
-        if *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() > before {
-            return;
-        }
-        if end < 1 || end < start {
-            (crate::value::typval_retired::reovim_value_string_error)(e.invalid_argument_value(), c"end_lnum".as_ptr().cast());
-            return;
-        }
-        end = end.min(crate::value::expression::evaluator::retired::hosts::reovim_expression_line_count(buffer) as i32);
-        let Ok(sub) = submatches(e, args, 4) else {
+    } else {
+        let Some(s) = safe_tv::get_string_buf(&args[0], &mut buf) else {
             return;
         };
-        let saved = *e.cpoptions();
-        *e.cpoptions() = e.empty_option();
-        let program = e.regex_compile(pattern, 3);
-        if !program.is_null() {
-            let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
-            (*reg.as_mut_ptr()).program = program;
-            (*reg.as_mut_ptr()).ignorecase = *e.ignorecase() != 0;
-            while start <= end {
-                let text = e.get_buffer_line(buffer, start);
-                get_matches_in_str(e, text, reg.as_mut_ptr(), output, start, sub, true);
-                start = start.wrapping_add(1);
-            }
-            e.regex_free((*reg.as_ptr()).program);
-        }
-        *e.cpoptions() = saved;
+        s.to_bytes()
+    };
+    let decoded = crate::value::decode::json::decode_json_slice(text_bytes, ret);
+    if decoded == 0 {
+        crate::value::refusal::report(c"E474: Failed to parse %.*s", text_bytes);
+        ValueMut::from_value(ret).set_number(0);
     }
-});
-evaluation!(find_some_match, reovim_find_some_match, (e: *const EvaluatorHost, args: *mut Value, ret: *mut Value, kind: i32) -> (), {
-    // SAFETY: selected regex pointers borrow live input/encoded item storage; all option overrides and owned temporaries restore on exit.
-    unsafe {
-        let saved = *e.cpoptions();
-        *e.cpoptions() = e.empty_option();
-        (*ret).data.number = -1;
-        match kind {
-            2 => {
-                list_alloc_ret(e.values(), ret, -3);
-            }
-            4 => {
-                let list = list_alloc_ret(e.values(), ret, 4);
-                list_append_string(e.values(), list, e.values().empty(), 0);
-                for _ in 0..3 {
-                    list_append_number(e.values(), list, -1);
-                }
-            }
-            3 => {
-                (*ret).kind = STRING;
-                (*ret).data.string = ptr::null_mut();
-            }
-            _ => {}
+    debug_assert_ne!(ret.kind(), UNKNOWN);
+}
+/// `msgpackdump()`.
+pub fn reovim_f_msgpackdump(args: &mut [Value], ret: &mut Value) {
+    if args[0].kind() != LIST {
+        safe_tv::emit_string_error(c"E686: Argument of %s must be a List", c"msgpackdump()");
+        return;
+    }
+    let mut packed = Vec::new();
+    let mut buf = [0u8; 1025];
+    for (index, item) in safe_tv::list_values(&args[0]).iter().enumerate() {
+        let label =
+            safe_tv::format_number(&mut buf, b"msgpackdump() argument, index %i", index as i64);
+        if !encode::msgpack(item, label, &mut packed) {
+            break;
         }
-        let mut list = ptr::null_mut();
-        let mut item = ptr::null_mut();
-        let mut index = 0i32;
-        let mut free: *mut u8 = ptr::null_mut();
-        let mut textbuf = [0u8; 65];
-        let mut patbuf = [0u8; 65];
-        'work: {
-            let mut text;
-            let mut expr;
-            let mut len = 0i64;
-            if (*args).kind == LIST {
-                list = (*args).data.list;
-                if list.is_null() {
-                    break 'work;
-                }
-                item = first(list);
-                text = ptr::null();
-                expr = ptr::null();
-            } else {
-                text = unchecked_string(e, args, textbuf.as_mut_ptr());
-                expr = text;
-                len = garray::string_len(text) as i64;
+    }
+    // Read after the list: its errors come first.
+    let mut namebuf = [0u8; 65];
+    let is_blob = args
+        .get(1)
+        .filter(|kind| kind.kind() != UNKNOWN)
+        .and_then(|kind| safe_tv::get_string_buf(kind, &mut namebuf))
+        .is_some_and(|kind| kind == c"B");
+    if is_blob {
+        ret.set_blob_bytes(packed);
+    } else if let Some(list) = ret.alloc_list(-3) {
+        encode::append_lines(list, &packed);
+    }
+}
+/// The text of a List of Strings: a NL between its lines, and a NUL for each NL in them.
+struct ListReader<'a, I: Iterator<Item = &'a Value>> {
+    lines: core::iter::Peekable<I>,
+    /// What is left of the line that is read.
+    rest: &'a [u8],
+}
+impl<'a, I: Iterator<Item = &'a Value>> ListReader<'a, I> {
+    /// Fills `out` and gives the number of bytes, and whether there are more. `None` when a value
+    /// of the List is no String.
+    fn read(&mut self, out: &mut [u8]) -> Option<(usize, bool)> {
+        let mut used = 0;
+        loop {
+            let copied = encode::copy_line(self.rest, &mut out[used..]);
+            self.rest = &self.rest[copied..];
+            used += copied;
+            if used == out.len() {
+                return Some((used, !self.rest.is_empty() || self.lines.peek().is_some()));
             }
-            let pattern = value_string(e.values(), args.add(1), patbuf.as_mut_ptr());
-            if pattern.is_null() {
-                break 'work;
+            let Some(next) = self.lines.next() else {
+                return Some((used, false));
+            };
+            out[used] = b'\n';
+            used += 1;
+            self.rest = TypvalRef::from_ref(next).as_str_bytes()?;
+        }
+    }
+}
+pub fn reovim_f_msgpackparse(args: &mut [Value], ret: &mut Value) {
+    if !matches!(args[0].kind(), LIST | BLOB) {
+        safe_tv::emit_string_error(
+            c"E899: Argument of %s must be a List or Blob",
+            c"msgpackparse()",
+        );
+        return;
+    }
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(list) = ret_val.alloc_list(-3) else {
+        return;
+    };
+    if args[0].kind() == LIST {
+        msgpackparse_unpack_list(&args[0], list);
+    } else {
+        msgpackparse_unpack_blob(&args[0], list);
+    }
+}
+fn emsg_mpack_error(status: i32) {
+    let detail = match status {
+        2 => c"Failed to parse msgpack string",
+        1 => c"Incomplete msgpack string",
+        3 => c"object was too deep to unpack",
+        _ => return,
+    };
+    safe_tv::emit_string_error(c"E475: Invalid argument: %s", detail);
+}
+fn msgpackparse_unpack_blob(blob_val: &Value, output: &OwnedList) {
+    let bytes = blob_val.blob_bytes();
+    if bytes.is_empty() {
+        return;
+    }
+    let mut rest = bytes.as_slice();
+    while !rest.is_empty() {
+        let mut tv = empty_value();
+        let status = crate::value::decode::msgpack::mpack_unpack_slice(&mut rest, &mut tv);
+        if status != 0 {
+            emsg_mpack_error(status);
+            return;
+        }
+        output.append_owned(tv);
+    }
+}
+fn msgpackparse_unpack_list(list_val: &Value, output: &OwnedList) {
+    let values = safe_tv::list_values(list_val);
+    let mut lines = values.iter().peekable();
+    let Some(first_item) = lines.next() else {
+        return;
+    };
+    let Some(rest) = TypvalRef::from_ref(first_item).as_str_bytes() else {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"List item is not a string");
+        return;
+    };
+    let mut reader = ListReader { lines, rest };
+    let mut block = [0u8; 4096];
+    let mut size = 0usize;
+    let mut current = empty_value();
+    let mut parser = crate::value::decode::msgpack::BlockReader::default();
+    let mut status = 0;
+    loop {
+        let Some((read, more)) = reader.read(&mut block[size..]) else {
+            safe_tv::emit_string_error(c"E475: Invalid argument: %s", c"List item is not a string");
+            return;
+        };
+        size += read;
+        let mut input = &block[..size];
+        while !input.is_empty() {
+            status = parser.read(&mut input, &mut current);
+            if status != 0 {
+                break;
             }
-            let mut column = 0i32;
-            let mut nth = 1i64;
-            if (*args.add(2)).kind != UNKNOWN {
-                let mut error = false;
-                let mut start = value_number(e.values(), args.add(2), &mut error);
-                if error {
-                    break 'work;
-                }
-                if !list.is_null() {
-                    let mut n = start as i32;
-                    let length = list_len(list);
-                    if n < 0 {
-                        n = n.wrapping_add(length);
+            output.append_owned(core::mem::replace(&mut current, empty_value()));
+        }
+        if !more {
+            break;
+        }
+        if status == 1 {
+            let parsed = size - input.len();
+            size = input.len();
+            block.copy_within(parsed..parsed + size, 0);
+        } else if status != 0 {
+            break;
+        } else {
+            size = 0;
+        }
+    }
+    if status != 0 {
+        safe_tv::clear_val(&mut current);
+        emsg_mpack_error(status);
+    }
+}
+#[inline]
+fn get_blob_byte(bytes: &[u8], idx_i64: i64) -> Option<u8> {
+    let len = bytes.len() as i32;
+    let mut idx = idx_i64 as i32;
+    if idx < 0 {
+        idx = len.wrapping_add(idx);
+    }
+    if idx < 0 || idx >= len {
+        None
+    } else {
+        Some(bytes[idx as usize])
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PartialQuery {
+    Func,
+    Name,
+    Dict,
+    Args,
+    Arity,
+}
+
+impl PartialQuery {
+    #[inline]
+    fn from_bytes(bytes: &[u8]) -> Option<Self> {
+        match bytes {
+            b"func" => Some(Self::Func),
+            b"name" => Some(Self::Name),
+            b"dict" => Some(Self::Dict),
+            b"args" => Some(Self::Args),
+            b"arity" => Some(Self::Arity),
+            _ => None,
+        }
+    }
+}
+
+pub fn reovim_f_get(args: &mut [Value], ret: &mut Value) {
+    let mut source: Option<Value> = None;
+    let mut found = false;
+    match args[0].kind() {
+        BLOB => {
+            let (idx_i64, error) = safe_tv::get_number_checked(&args[1]);
+            if !error {
+                match get_blob_byte(&args[0].blob_bytes(), idx_i64) {
+                    Some(byte) => {
+                        ValueMut::from_value(ret).set_number(i64::from(byte));
+                        found = true;
                     }
-                    index = if n < 0 || n >= length { -1 } else { n };
-                    if index == -1 {
-                        break 'work;
-                    }
-                    item = list_find(e.values(), list, index);
-                } else {
-                    if start < 0 {
-                        start = 0;
-                    }
-                    if start > len {
-                        break 'work;
-                    }
-                    if (*args.add(3)).kind != UNKNOWN {
-                        column = start as i32;
-                    } else {
-                        text = text.add(start as usize);
-                        len -= start;
-                    }
-                }
-                if (*args.add(3)).kind != UNKNOWN {
-                    nth = value_number(e.values(), args.add(3), &mut error);
-                }
-                if error {
-                    break 'work;
-                }
-            }
-            let program = e.regex_compile(pattern, 3);
-            if program.is_null() {
-                break 'work;
-            }
-            let mut reg = core::mem::MaybeUninit::<RegMatch>::uninit();
-            (*reg.as_mut_ptr()).program = program;
-            (*reg.as_mut_ptr()).ignorecase = *e.ignorecase() != 0;
-            let regp = reg.as_mut_ptr();
-            let mut matched;
-            loop {
-                if !list.is_null() {
-                    if item.is_null() {
-                        matched = false;
-                        break;
-                    }
-                    crate::allocation::xfree(free.cast());
-                    free = parser::encode_tv2echo(e,
-                        ptr::addr_of_mut!((*item).value),
-                        ptr::null_mut(),
-                    );
-                    text = free;
-                    expr = text;
-                    if text.is_null() {
-                        matched = false;
-                        break;
-                    }
-                }
-                matched = e.regex_exec(regp, text, column);
-                if matched {
-                    nth = nth.wrapping_sub(1);
-                    if nth <= 0 {
-                        break;
-                    }
-                }
-                if list.is_null() && !matched {
-                    break;
-                }
-                if !list.is_null() {
-                    item = (*item).next;
-                    index = index.wrapping_add(1);
-                } else {
-                    let begin = (*regp).start[0];
-                    column = begin.add(cluster(&e.expression, begin)).offset_from(text) as i32;
-                    if column > len as i32 || text.offset(column as isize) <= begin.cast_const() {
-                        matched = false;
-                        break;
-                    }
+                    None => ValueMut::from_value(ret).set_number(-1),
                 }
             }
-            if matched {
-                match kind {
-                    4 => {
-                        let output = (*ret).data.list;
-                        let first = first(output);
-                        let second = (*first).next;
-                        let third = (*second).next;
-                        let fourth = (*third).next;
-                        crate::allocation::xfree((*first).value.data.string.cast());
-                        let begin = (*regp).start[0];
-                        let end = (*regp).end[0];
-                        (*first).value.data.string =
-                            duplicate(e.values(), begin, end.offset_from(begin) as usize);
-                        (*third).value.data.number = begin.offset_from(expr) as i64;
-                        (*fourth).value.data.number = end.offset_from(expr) as i64;
-                        if !list.is_null() {
-                            (*second).value.data.number = i64::from(index);
+        }
+        LIST => {
+            // nvim does not read the index for a null list.
+            if as_list_ref(&args[0]).is_some()
+                && let (idx, false) = safe_tv::get_number_checked(&args[1])
+            {
+                let value = args[0].as_list().and_then(|list| list.find(idx as i32));
+                source = value.map(Value::known);
+            }
+        }
+        DICT => {
+            if let Some(dict) = args[0].as_dict() {
+                let mut buf = [0u8; 65];
+                let name = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
+                let value = dict.find_value(name.to_bytes());
+                source = value.map(Value::known);
+            }
+        }
+        FUNC | PARTIAL => {
+            let mut buf = [0u8; 65];
+            let what_cstr = safe_tv::get_string_buf(&args[1], &mut buf).unwrap_or(c"");
+            let query = PartialQuery::from_bytes(what_cstr.to_bytes());
+            let partial = args[0].as_partial();
+            let name = partial
+                .map(|partial| partial.name())
+                .or_else(|| args[0].as_text());
+            // A partial that is null has nothing to tell.
+            let of_function = args[0].kind() == FUNC || partial.is_some();
+            if of_function {
+                let name = name.unwrap_or(c"");
+                match query {
+                    Some(PartialQuery::Func) => {
+                        ret.put(FunctionName::new(name).into());
+                    }
+                    Some(PartialQuery::Name) => {
+                        let shown = match partial.map(|partial| &partial.function) {
+                            Some(PartialFunction::Bound(function)) => function.display_name(),
+                            _ => name,
+                        };
+                        ret.put(shown.into());
+                    }
+                    Some(PartialQuery::Dict) => {
+                        if let Some(dict) = partial.and_then(|partial| partial.dict.clone()) {
+                            *ret = dict.into();
                         }
                     }
-                    2 => {
-                        for i in 0..10 {
-                            let end = (*regp).end[i];
-                            if end.is_null() {
-                                list_append_string(e.values(), (*ret).data.list, ptr::null(), 0);
-                            } else {
-                                let start = (*regp).start[i];
-                                list_append_string(
-                                    e.values(),
-                                    (*ret).data.list,
-                                    start,
-                                    end.offset_from(start),
-                                );
+                    Some(PartialQuery::Args) => {
+                        let bound = partial.map_or(&[][..], |partial| &partial.args);
+                        if let Some(list) =
+                            ValueMut::from_value(ret).alloc_list(bound.len() as isize)
+                        {
+                            for arg in bound {
+                                list.append_clone(arg);
                             }
                         }
                     }
-                    3 => {
-                        if !list.is_null() {
-                            copy_temporary(e.values(), ptr::addr_of!((*item).value), ret);
-                        } else {
-                            let start = (*regp).start[0];
-                            (*ret).data.string = duplicate(
-                                e.values(),
-                                start,
-                                (*regp).end[0].offset_from(start) as usize,
-                            );
+                    Some(PartialQuery::Arity) => {
+                        let (required, optional, varargs) =
+                            parser::func_arity(name).unwrap_or_default();
+                        let (required, optional) = adjust_partial_arity(
+                            required,
+                            optional,
+                            partial.map_or(0, |partial| partial.args.len() as i32),
+                        );
+                        if let Some(dict) = ValueMut::from_value(ret).alloc_dict() {
+                            dict.add_number(b"required", i64::from(required));
+                            dict.add_number(b"optional", i64::from(optional));
+                            dict.add_bool(b"varargs", varargs);
                         }
                     }
-                    _ => {
-                        (*ret).data.number = if !list.is_null() {
-                            i64::from(index)
-                        } else {
-                            let matchp = if kind == 0 {
-                                (*regp).start[0]
-                            } else {
-                                (*regp).end[0]
-                            };
-                            (matchp.offset_from(text) as i64)
-                                .wrapping_add(text.offset_from(expr) as i64)
-                        };
+                    None => {
+                        safe_tv::emit_string_error(c"E475: Invalid argument: %s", what_cstr);
+                    }
+                }
+                // Without a dictionary to give, the default counts.
+                let no_dict = partial.is_none_or(|partial| partial.dict.is_none());
+                if query != Some(PartialQuery::Dict) || !no_dict {
+                    return;
+                }
+            }
+        }
+        _ => {
+            safe_tv::emit_string_error(
+                c"E896: Argument of %s must be a List, Dictionary or Blob",
+                c"get()",
+            );
+        }
+    }
+    if let Some(value) = source {
+        *ret = value;
+    } else if !found && let Some(default) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
+        safe_tv::copy_temporary(default, ret);
+    }
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CommonFuncArgError {
+    InvalidDict,
+    NotListOrDict,
+    TooManyArgs,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CommonFuncArgsPlan {
+    arg_index: Option<usize>,
+    dict_index: Option<usize>,
+    list_len: i32,
+}
+
+fn plan_common_function_args(args: &[Value]) -> Result<CommonFuncArgsPlan, CommonFuncArgError> {
+    if args.len() < 2 {
+        return Ok(CommonFuncArgsPlan {
+            arg_index: None,
+            dict_index: None,
+            list_len: 0,
+        });
+    }
+    let (mut arg_index, mut dict_index) = if args.len() >= 3 {
+        (Some(1), Some(2))
+    } else if args[1].kind() == DICT {
+        (None, Some(1))
+    } else {
+        (Some(1), None)
+    };
+    if let Some(d_idx) = dict_index {
+        if !safe_tv::check_dict_arg(args, d_idx) {
+            return Err(CommonFuncArgError::InvalidDict);
+        }
+        if safe_tv::dict_ref(&args[d_idx]).is_none() {
+            dict_index = None;
+        }
+    }
+    let mut list_len = 0i32;
+    if let Some(a_idx) = arg_index {
+        if args[a_idx].kind() != LIST {
+            return Err(CommonFuncArgError::NotListOrDict);
+        }
+        list_len = safe_tv::list_ref(&args[a_idx]).map_or(0, |list| list.len());
+        if list_len == 0 {
+            arg_index = None;
+        } else if list_len > 20 {
+            return Err(CommonFuncArgError::TooManyArgs);
+        }
+    }
+    Ok(CommonFuncArgsPlan {
+        arg_index,
+        dict_index,
+        list_len,
+    })
+}
+
+fn common_function(args: &mut [Value], ret: &mut Value, funcref: bool) {
+    let arg_partial = args[0].as_partial();
+    let mut buf = [0u8; 65];
+    let of_function = match arg_partial {
+        Some(bound) => Some(bound.name()),
+        None => args[0].as_text().filter(|_| args[0].kind() == FUNC),
+    };
+    let string = args[0].kind() != FUNC && arg_partial.is_none();
+    let given = match of_function {
+        None if string => safe_tv::get_string_buf(&args[0], &mut buf).or(Some(c"")),
+        name => name,
+    };
+    let mut name = given;
+    let mut translated = None;
+    if let Some(text) = given
+        && ((string && !text.to_bytes().contains(&b'#')) || funcref)
+    {
+        let (found, whole) = userfunc::whole_function_name(text);
+        translated = found;
+        if !whole {
+            name = None;
+        }
+    }
+    let usable = name.filter(|name| {
+        let first = name.to_bytes().first();
+        first.is_some_and(|first| !string || !first.is_ascii_digit())
+            && (!funcref || translated.is_some())
+    });
+    let Some(name) = usable else {
+        // nvim converts the value once more, so a wrong type is reported twice.
+        let mut again = [0u8; 65];
+        let detail = if string {
+            safe_tv::get_string_buf(&args[0], &mut again).or(Some(c""))
+        } else {
+            name
+        };
+        safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, detail.unwrap_or(c"[NULL]"));
+        return;
+    };
+    if translated.as_ref().is_some_and(|name| {
+        if funcref {
+            !crate::value::function::exists(name.to_bytes())
+        } else {
+            !userfunc::translated_function_exists(name.to_bytes())
+        }
+    }) {
+        safe_tv::emit_string_error(c"E700: Unknown function: %s", name);
+    } else {
+        let script_local = userfunc::scriptlocal_function_name(name);
+        let written = script_local.as_deref().unwrap_or(name);
+        let plan = match plan_common_function_args(args) {
+            Ok(plan) => Some(plan),
+            Err(CommonFuncArgError::InvalidDict) => None,
+            Err(CommonFuncArgError::NotListOrDict) => {
+                safe_tv::emit_error(
+                    c"E923: Second argument of function() must be a list or a dict",
+                );
+                None
+            }
+            Err(CommonFuncArgError::TooManyArgs) => {
+                userfunc::emit_funcname_error(c"E118: Too many arguments for function: %s", name);
+                None
+            }
+        };
+        if let Some(plan) = plan {
+            if plan.dict_index.is_some()
+                || plan.arg_index.is_some()
+                || arg_partial.is_some()
+                || funcref
+            {
+                let old_function = arg_partial.map(|old| &old.function);
+                let function = if let Some(old @ PartialFunction::Bound(_)) = old_function {
+                    old.clone()
+                } else if funcref
+                    && let Some(found) = translated
+                        .as_ref()
+                        .and_then(|name| crate::value::function::find(name.to_bytes()))
+                {
+                    PartialFunction::Bound(found)
+                } else {
+                    PartialFunction::Named(FunctionName::new(written))
+                };
+                let mut partial = Partial::of(function);
+                let bound = arg_partial.map_or(&[][..], |old| &old.args);
+                partial
+                    .args
+                    .reserve_exact(bound.len() + plan.list_len as usize);
+                partial.args.extend(bound.iter().map(Value::duplicate));
+                if let Some(a_idx) = plan.arg_index {
+                    let more = safe_tv::list_values(&args[a_idx]);
+                    partial.args.extend(more.iter().map(Value::duplicate));
+                }
+                if let Some(d_idx) = plan.dict_index {
+                    partial.dict = args[d_idx].as_dict().cloned();
+                } else if let Some(old) = arg_partial {
+                    partial.dict.clone_from(&old.dict);
+                    partial.auto = old.auto;
+                }
+                *ret = partial.into();
+            } else {
+                ret.put(FunctionName::new(written).into());
+            }
+        }
+    }
+}
+pub fn reovim_f_split(args: &mut [Value], ret: &mut Value) {
+    let mut buf = [0u8; 65];
+    let mut patbuf = [0u8; 65];
+    let text_cstr = args
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut buf))
+        .unwrap_or(c"");
+    let text_bytes = text_cstr.to_bytes();
+    let mut error = false;
+    let mut keep = false;
+    let mut pat_opt: Option<&CStr> = None;
+    if let Some(arg1) = args.get(1).filter(|v| v.kind() != UNKNOWN) {
+        pat_opt = safe_tv::get_string_buf(arg1, &mut patbuf);
+        if pat_opt.is_none() {
+            error = true;
+        }
+        if let Some(arg2) = args.get(2).filter(|v| v.kind() != UNKNOWN) {
+            let (v, err) = safe_tv::get_bool_checked(arg2);
+            if err {
+                error = true;
+            } else {
+                keep = v != 0;
+            }
+        }
+    }
+    let pattern = pat_opt
+        .filter(|p| !p.to_bytes().is_empty())
+        .unwrap_or(c"[\\x01- ]\\+");
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(list) = ret_val.alloc_list(-3) else {
+        return;
+    };
+    if error {
+        return;
+    }
+    let Some(mut reg) = CompiledRegex::compile(pattern, false) else {
+        return;
+    };
+    let mut pos = 0usize;
+    let mut column = 0i32;
+    let mut has_items = false;
+    while pos < text_bytes.len() || keep {
+        let matched = if pos < text_bytes.len() {
+            reg.exec_at(text_cstr, pos, column)
+        } else {
+            None
+        };
+        let end = matched.map_or(text_bytes.len(), |(m_start, _)| m_start);
+        let match_end = matched.map_or(pos, |(_, m_end)| m_end);
+        if keep
+            || end > pos
+            || (has_items && pos < text_bytes.len() && matched.is_some() && end < match_end)
+        {
+            list.append_bytes(&text_bytes[pos..end]);
+            has_items = true;
+        }
+        let Some((_, m_end)) = matched else {
+            break;
+        };
+        column = if m_end > pos {
+            0
+        } else {
+            cluster_at(text_cstr.into(), m_end) as i32
+        };
+        pos = m_end;
+    }
+}
+#[inline]
+fn submatches(opt: Option<&Value>) -> Result<bool, ()> {
+    let Some(opt) = opt.filter(|v| v.kind() != UNKNOWN) else {
+        return Ok(false);
+    };
+    let Some(raw_dict) = safe_tv::dict_ref(opt) else {
+        return Ok(false);
+    };
+    let dict = reovim_features::safe_facade::DictRef::from_ref(raw_dict);
+    let Some(val) = dict.find("submatches") else {
+        return Ok(false);
+    };
+    if val.as_raw().kind() != BOOL {
+        safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"submatches");
+        return Err(());
+    }
+    Ok(matches!(
+        val.as_raw().scalar_snapshot(),
+        Some(crate::value::ScalarSnapshot::Bool(1))
+    ))
+}
+/// Appends the matches in `text`.
+fn get_matches_in_str(
+    text: &CStr,
+    reg: &mut CompiledRegex,
+    output: &OwnedList,
+    index: i32,
+    submatches: bool,
+    buffer: bool,
+) {
+    let bytes = text.to_bytes();
+    let mut start = 0i32;
+    while let Some(caps) = reg.exec_captures_at(text, 0, start) {
+        let Some((m_start, m_end)) = caps[0] else {
+            break;
+        };
+        let dict = crate::value::shared::OwnedDict::new();
+        let key: &[u8] = if buffer { b"lnum" } else { b"idx" };
+        dict.add_number(key, i64::from(index));
+        dict.add_number(b"byteidx", m_start as i64);
+        safe_tv::dict_add_bytes(&dict, b"text", &bytes[m_start..m_end]);
+        if submatches {
+            dict.add_new_list(b"submatches", 9, |list| {
+                for cap in &caps[1..10] {
+                    match *cap {
+                        Some((s, e)) => list.append_bytes(&bytes[s..e]),
+                        None => list.append_bytes(&[]),
+                    }
+                }
+            });
+        }
+        output.append_dict(dict);
+        // `\zs` in a look-behind can put a match before `start`, where it comes back for ever.
+        let place = m_start.max(start as usize);
+        start = m_end as i32;
+        if start >= bytes.len() as i32 || m_end <= place {
+            break;
+        }
+    }
+}
+pub fn reovim_f_matchstrlist(args: &mut [Value], ret: &mut Value) {
+    // An error leaves an empty list, not -1.
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(output) = ret_val.alloc_list(-1) else {
+        return;
+    };
+    if !check_list_arg(args, 0)
+        || !safe_tv::check_string_arg(args, 1)
+        || (args.get(2).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_dict_arg(args, 2))
+    {
+        return;
+    }
+    let Some(list) = as_list_ref(&args[0]) else {
+        return;
+    };
+    let mut buf = [0u8; 65];
+    let Some(pattern) = safe_tv::get_string_buf(&args[1], &mut buf) else {
+        return;
+    };
+    let Some(mut reg) = CompiledRegex::compile(pattern, userfunc::host_ignorecase()) else {
+        return;
+    };
+    let Ok(sub) = submatches(args.get(2)) else {
+        return;
+    };
+    let mut index = 0i32;
+    for item in list.iter() {
+        if item.as_nonnull_str_bytes().is_some() {
+            let text = safe_tv::get_string(item.as_raw());
+            get_matches_in_str(&text, &mut reg, output, index, sub, false);
+        }
+        index = index.wrapping_add(1);
+    }
+}
+pub fn reovim_f_matchbufline(args: &mut [Value], ret: &mut Value) {
+    // An error leaves an empty list, not -1.
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(output) = ret_val.alloc_list(-1) else {
+        return;
+    };
+    if !check_string_or_number_arg(args, 0)
+        || !safe_tv::check_string_arg(args, 1)
+        || !check_string_or_number_arg(args, 2)
+        || !check_string_or_number_arg(args, 3)
+        || (args.get(4).is_some_and(|v| v.kind() != UNKNOWN) && !safe_tv::check_dict_arg(args, 4))
+    {
+        return;
+    }
+    let mut patbuf = [0u8; 65];
+    let pattern = safe_tv::get_string_buf(&args[1], &mut patbuf).unwrap_or(c"");
+    let before = reovim_base::editor_globals::did_emsg();
+    let Some(live_buf) = buffer_builtins::reovim_tv_get_buf(&args[0], 0) else {
+        if reovim_base::editor_globals::did_emsg() == before {
+            let mut buf = [0u8; 65];
+            safe_tv::emit_string_error(
+                c"E158: Invalid buffer name: %s",
+                safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c""),
+            );
+        }
+        return;
+    };
+    if !live_buf.is_loaded() {
+        safe_tv::emit_error(c"E681: Buffer is not loaded");
+        return;
+    }
+    let before = reovim_base::editor_globals::did_emsg();
+    let mut start = tv_get_lnum_buf(&args[2], Some(live_buf));
+    if reovim_base::editor_globals::did_emsg() > before {
+        return;
+    }
+    if start < 1 {
+        safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"lnum");
+        return;
+    }
+    let mut end = tv_get_lnum_buf(&args[3], Some(live_buf));
+    if reovim_base::editor_globals::did_emsg() > before {
+        return;
+    }
+    if end < 1 || end < start {
+        safe_tv::emit_string_error(c"E475: Invalid value for argument %s", c"end_lnum");
+        return;
+    }
+    end = end.min(live_buf.read(reovim_state::typed_refs::buf::LINES));
+    let Ok(sub) = submatches(args.get(4)) else {
+        return;
+    };
+    let Some(mut reg) = CompiledRegex::compile(pattern, userfunc::host_ignorecase()) else {
+        return;
+    };
+    while start <= end {
+        crate::storage::memline::with_buf_line_cstr(live_buf, start, |line| {
+            let text = CStr::from_bytes_until_nul(line).unwrap_or(c"");
+            get_matches_in_str(text, &mut reg, output, start, sub, true);
+        });
+        start = start.wrapping_add(1);
+    }
+}
+enum MatchHit<'a> {
+    ListItem {
+        item: &'a Value,
+        index: i32,
+        caps: [Option<(usize, usize)>; 10],
+        encoded_bytes: Vec<u8>,
+    },
+    Str {
+        caps: [Option<(usize, usize)>; 10],
+        bytes: &'a [u8],
+    },
+}
+
+fn write_match_outcome(
+    ret: &mut Value,
+    match_kind: MatchKind,
+    is_nonnull_list: bool,
+    hit: Option<MatchHit<'_>>,
+) {
+    match match_kind {
+        MatchKind::MatchList => {
+            if let Some(out) = ValueMut::from_value(ret).alloc_list(-3)
+                && let Some(hit) = hit
+            {
+                let (caps, bytes) = match &hit {
+                    MatchHit::ListItem {
+                        caps,
+                        encoded_bytes,
+                        ..
+                    } => (caps, encoded_bytes.as_slice()),
+                    MatchHit::Str { caps, bytes } => (caps, *bytes),
+                };
+                for cap in caps {
+                    match *cap {
+                        Some((s, e)) => out.append_bytes(&bytes[s..e]),
+                        None => out.append_bytes(b""),
                     }
                 }
             }
-            e.regex_free((*regp).program);
         }
-        if kind == 4 && list.is_null() && !(*ret).data.list.is_null() {
-            let output = (*ret).data.list;
-            list_item_remove(e.values(), output, (*first(output)).next);
+        MatchKind::MatchStrPos => {
+            let cap_len = if is_nonnull_list { 4 } else { 3 };
+            if let Some(out) = ValueMut::from_value(ret).alloc_list(cap_len) {
+                match hit {
+                    Some(MatchHit::ListItem {
+                        index,
+                        caps,
+                        encoded_bytes,
+                        ..
+                    }) => {
+                        let (s, e) = caps[0].unwrap_or((0, 0));
+                        out.append_bytes(&encoded_bytes[s..e]);
+                        out.append_number(i64::from(index));
+                        out.append_number(s as i64);
+                        out.append_number(e as i64);
+                    }
+                    Some(MatchHit::Str { caps, bytes }) => {
+                        let (s, e) = caps[0].unwrap_or((0, 0));
+                        out.append_bytes(&bytes[s..e]);
+                        if is_nonnull_list {
+                            out.append_number(-1);
+                        }
+                        out.append_number(s as i64);
+                        out.append_number(e as i64);
+                    }
+                    None => {
+                        out.append_bytes(b"");
+                        if is_nonnull_list {
+                            out.append_number(-1);
+                        }
+                        out.append_number(-1);
+                        out.append_number(-1);
+                    }
+                }
+            }
         }
-        crate::allocation::xfree(free.cast());
-        *e.cpoptions() = saved;
+        MatchKind::MatchStr => match hit {
+            Some(MatchHit::ListItem { item, .. }) => safe_tv::copy_temporary(item, ret),
+            Some(MatchHit::Str { caps, bytes }) => {
+                let (s, e) = caps[0].unwrap_or((0, 0));
+                safe_tv::set_string_bytes(ret, &bytes[s..e]);
+            }
+            None => ValueMut::from_value(ret).set_empty_string(),
+        },
+        MatchKind::Match | MatchKind::MatchEnd => {
+            let num = match hit {
+                Some(MatchHit::ListItem { index, .. }) => i64::from(index),
+                Some(MatchHit::Str { caps, .. }) => {
+                    let (s, e) = caps[0].unwrap_or((0, 0));
+                    if match_kind == MatchKind::Match {
+                        s as i64
+                    } else {
+                        e as i64
+                    }
+                }
+                None => -1,
+            };
+            ValueMut::from_value(ret).set_number(num);
+        }
     }
-});
+}
+
+fn find_some_match(_e: &EvaluatorFrame, args: &mut [Value], ret: &mut Value, kind: i32) {
+    let match_kind = MatchKind::from_raw(kind);
+    let list_len_opt = (args[0].kind() == LIST)
+        .then(|| safe_tv::list_ref(&args[0]).map(|list| list.len()))
+        .flatten();
+    let is_nonnull_list = list_len_opt.is_some();
+
+    let mut textbuf = [0u8; 65];
+    let mut patbuf = [0u8; 65];
+    let text_cstr = if args[0].kind() == LIST {
+        c""
+    } else {
+        safe_tv::get_string_buf(&args[0], &mut textbuf).unwrap_or(c"")
+    };
+    let text_bytes = text_cstr.to_bytes();
+
+    let mut index = 0i32;
+    let mut start_offset = 0usize;
+    let mut column = 0i32;
+    let mut nth = 1i64;
+    let mut valid = args[0].kind() != LIST || is_nonnull_list;
+
+    let pat_cstr = if valid {
+        match safe_tv::get_string_buf(&args[1], &mut patbuf) {
+            Some(pat) => Some(pat),
+            None => {
+                valid = false;
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    if valid && let Some(arg2) = args.get(2) {
+        let (mut start, error) = safe_tv::get_number_checked(arg2);
+        if error {
+            valid = false;
+        } else if let Some(length) = list_len_opt {
+            let mut n = start as i32;
+            if n < 0 {
+                n = n.wrapping_add(length);
+            }
+            if n < 0 || n >= length {
+                valid = false;
+            } else {
+                index = n;
+            }
+        } else {
+            if start < 0 {
+                start = 0;
+            }
+            if start > text_bytes.len() as i64 {
+                valid = false;
+            } else if args.len() >= 4 {
+                column = start as i32;
+            } else {
+                start_offset = start as usize;
+            }
+        }
+        if valid && let Some(arg3) = args.get(3) {
+            let (v, err) = safe_tv::get_number_checked(arg3);
+            nth = v;
+            if err {
+                valid = false;
+            }
+        }
+    }
+
+    let mut reg_opt = if valid {
+        pat_cstr.and_then(|pat| CompiledRegex::compile(pat, userfunc::host_ignorecase()))
+    } else {
+        None
+    };
+
+    let values = if is_nonnull_list {
+        safe_tv::list_values(&args[0])
+    } else {
+        Default::default()
+    };
+    let hit = if let Some(reg) = reg_opt.as_mut() {
+        if is_nonnull_list {
+            let mut matched_hit = None;
+            let mut encoded = Vec::new();
+            if let Some(at) = values.position(i64::from(index)) {
+                for item in values.iter_from(at) {
+                    encoded.clear();
+                    encode::append_echo(item, &mut encoded);
+                    encoded.push(0);
+                    let text = CStr::from_bytes_until_nul(&encoded).unwrap_or(c"");
+                    if let Some(caps) = reg.exec_captures_at(text, 0, column) {
+                        nth = nth.saturating_sub(1);
+                        if nth <= 0 {
+                            matched_hit = Some(MatchHit::ListItem {
+                                item,
+                                index,
+                                caps,
+                                encoded_bytes: core::mem::take(&mut encoded),
+                            });
+                            break;
+                        }
+                    }
+                    index = index.wrapping_add(1);
+                }
+            }
+            matched_hit
+        } else {
+            let mut matched_hit = None;
+            while let Some(caps) = reg.exec_captures_at(text_cstr, start_offset, column) {
+                nth = nth.saturating_sub(1);
+                if nth <= 0 {
+                    matched_hit = Some(MatchHit::Str {
+                        caps,
+                        bytes: text_bytes,
+                    });
+                    break;
+                }
+                let begin_off = caps[0].map_or(start_offset, |(s, _)| s);
+                let step = cluster_at(text_cstr.into(), begin_off);
+                let next_off = begin_off + step;
+                if next_off > text_bytes.len() || step == 0 {
+                    break;
+                }
+                column = (next_off - start_offset) as i32;
+            }
+            matched_hit
+        }
+    } else {
+        None
+    };
+
+    write_match_outcome(ret, match_kind, is_nonnull_list, hit);
+}
 
 pub mod builtins;
 
-impl EvaluatorHost {
-    #[inline]
-    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut c_void {
-        unsafe { crate::value::window::reovim_find_tabpage(a0, self.window_owner()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn valid_tab(&self, a0: *mut c_void) -> bool {
-        unsafe { crate::value::window::reovim_valid_tabpage(a0, self.window_owner()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn goto_tab(&self, a0: *mut c_void, a1: bool, a2: bool) {
-        unsafe { crate::value::window::reovim_goto_tabpage_tp(a0, a1, a2, self.window_owner()) }
-    }
-    pub(crate) unsafe fn scope_dict(&self, a0: i32) -> *mut Dict {
-        unsafe {
-            match a0 as u8 {
-                b'b' => *(*self.current_buffer())
-                    .byte_add(crate::value::window::BUFFER_VARS)
-                    .cast::<*mut Dict>(),
-                b'w' => *(*self.current_window())
-                    .byte_add(crate::value::window::WIN_VARS)
-                    .cast::<*mut Dict>(),
-                b't' => *(*self.current_tab())
-                    .byte_add(crate::value::window::TAB_VARS)
-                    .cast::<*mut Dict>(),
-                b'a' => userfunc::reovim_user_get_funccal_args_dict(gc::user_host()),
-                b'l' => userfunc::reovim_user_get_funccal_local_dict(gc::user_host()),
-                _ => std::process::abort(),
-            }
-        }
-    }
-    pub(crate) unsafe fn scope_item(&self, a0: i32) -> *mut DictItem {
-        unsafe {
-            match a0 as u8 {
-                b'b' => (*self.current_buffer())
-                    .byte_add(gc::BUFFER_OFFSETS[1])
-                    .cast::<DictItem>(),
-                b'w' => (*self.current_window())
-                    .byte_add(crate::value::window::WIN_WINVAR)
-                    .cast::<DictItem>(),
-                b't' => (*self.current_tab())
-                    .byte_add(crate::value::window::TAB_WINVAR)
-                    .cast::<DictItem>(),
-                b'g' => (*lifecycle::var_runtime_host()).global_scope(),
-                b'v' => (*lifecycle::var_runtime_host()).vim_scope(),
-                b'a' => userfunc::reovim_user_get_funccal_args_var(gc::user_host()),
-                b'l' => userfunc::reovim_user_get_funccal_local_var(gc::user_host()),
-                b's' => crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(*self.script_id())
-                    .byte_sub(offset_of!(vars::ScriptVars, dict))
-                    .byte_add(offset_of!(vars::ScriptVars, item))
-                    .cast::<DictItem>(),
-                _ => std::process::abort(),
-            }
-        }
-    }
-    pub(crate) unsafe fn scoped_var(&self, a0: *const u8, a1: usize, a2: i32) -> *mut DictItem {
-        unsafe { userfunc::reovim_user_find_var_in_scoped_ht(gc::user_host(), a0, a1, a2) }
-    }
-    pub(crate) unsafe fn variable_slot(&self, a0: i32) -> *mut DictItem {
-        unsafe {
-            ptr::addr_of_mut!((*(*lifecycle::var_runtime_host()).vimvars().add(a0 as usize)).item)
-                .cast::<DictItem>()
-        }
-    }
-    pub(crate) unsafe fn function_exists(&self, a0: *const u8, a1: bool) -> bool {
-        unsafe { userfunc::reovim_user_function_exists(gc::user_host(), a0, a1) }
-    }
-    pub(crate) unsafe fn command_fill(&self, a0: *mut c_void, a1: *mut EvalArg) {
-        unsafe {
-            let ea = a0.cast::<userfunc::ExCommand>();
-            (*a1).getline = (*ea).getline;
-            (*a1).cookie = (*ea).cookie;
-        }
-    }
-    pub(crate) unsafe fn command_restore(&self, a0: *mut c_void, a1: *mut u8) {
-        unsafe {
-            let ea = a0.cast::<userfunc::ExCommand>();
-            crate::allocation::xfree((*ea).command_line_free.cast());
-            (*ea).command_line_free = *(*ea).command_line;
-            *(*ea).command_line = a1;
-        }
-    }
-    pub(crate) unsafe fn command_next(&self, a0: *mut c_void, a1: *mut u8) {
-        unsafe {
-            (*a0.cast::<userfunc::ExCommand>()).next = a1;
-        }
-    }
-    pub(crate) unsafe fn command_skip(&self, a0: *const c_void) -> bool {
-        unsafe { (*a0.cast::<userfunc::ExCommand>()).skip != 0 }
-    }
-    pub(crate) unsafe fn ends_command(&self, a0: i32) -> bool {
+pub mod eval_host {
+    pub use super::vars::retired::eval_host_fns::*;
+    use super::*;
+
+    pub(crate) fn ends_command(a0: i32) -> bool {
         crate::completion::user::reovim_ends_excmd(a0) != 0
     }
-    pub(crate) unsafe fn next_command(&self, a0: *mut u8) -> *mut u8 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_check_nextcmd(a0) }
-    }
-    pub(crate) unsafe fn isalnum(&self, a0: i32) -> i32 {
+    pub(crate) fn isalnum(a0: i32) -> i32 {
         i32::from((0..=127).contains(&a0) && (a0 as u8).is_ascii_alphanumeric())
     }
-    pub(crate) unsafe fn getenv(&self, a0: *const u8) -> *mut u8 {
-        unsafe { crate::environment::reovim_vim_getenv(a0) }
+    pub(crate) fn cursor_line() -> i32 {
+        crate::value::window::host::curwin_live()
+            .map_or(0, |w| w.read(reovim_state::typed_refs::win::CURSOR).line)
     }
-    pub(crate) unsafe fn simple_lua(&self, a0: *const u8, a1: usize, a2: *mut Value) -> i32 {
-        unsafe { userfunc::reovim_user_call_simple_luafunc(gc::user_host(), a0, a1, a2) }
-    }
-    pub(crate) unsafe fn simple_func(&self, a0: *const u8, a1: usize, a2: *mut Value) -> i32 {
-        unsafe { userfunc::reovim_user_call_simple_func(gc::user_host(), a0, a1, a2) }
-    }
-    pub unsafe fn call_func(
-        &self,
-        a0: *const u8,
-        a1: i32,
-        a2: *mut Value,
-        a3: i32,
-        a4: *mut Value,
-        a5: *mut FuncExec,
-    ) -> i32 {
-        unsafe { userfunc::reovim_user_call_func(gc::user_host(), a0, a1, a2, a3, a4, a5) }
-    }
-    pub(crate) unsafe fn regex_compile(&self, a0: *const u8, a1: i32) -> *mut c_void {
-        unsafe { crate::regex::reovim_vim_regcomp(a0, a1, lifecycle::regex_host()).cast() }
-    }
-    pub(crate) unsafe fn regex_exec(&self, a0: *mut RegMatch, a1: *const u8, a2: i32) -> bool {
-        unsafe {
-            crate::regex::boundaries::reovim_regex_exec_newlines(
-                a0.cast(),
-                a1,
-                a2,
-                lifecycle::regex_boundary_host(),
-            )
-        }
-    }
-    pub(crate) unsafe fn regex_free(&self, a0: *mut c_void) {
-        unsafe {
-            crate::regex::boundaries::reovim_regex_free_program(
-                a0.cast(),
-                lifecycle::regex_boundary_host(),
-            );
-        }
-    }
-    pub(crate) unsafe fn function_name(&self, a0: *const c_void) -> *mut u8 {
-        unsafe {
-            ptr::addr_of!((*a0.cast::<userfunc::Function>()).name)
-                .cast::<u8>()
-                .cast_mut()
-        }
-    }
-    pub(crate) unsafe fn function_unref(&self, a0: *mut c_void) {
-        unsafe { userfunc::reovim_user_func_ptr_unref(gc::user_host(), a0.cast()) }
-    }
-    pub(crate) unsafe fn interp_expr(&self, a0: *mut u8, a1: *mut GArray, a2: bool) -> *mut u8 {
-        unsafe { parser::reovim_eval_one_expr_in_str(self, a0, a1, a2) }
-    }
-    pub(crate) unsafe fn cursor_line(&self) -> i32 {
-        unsafe {
-            (*(*self.current_window())
-                .byte_add((*self.window_owner()).win_cursor())
-                .cast::<crate::value::mbyte::Position>())
-            .line
-        }
-    }
-    pub(crate) unsafe fn lua_name_check(&self, a0: *const u8, a1: bool) -> i32 {
-        unsafe { parser::reovim_check_luafunc_name(self, a0, a1) }
-    }
-    pub(crate) unsafe fn lua_partial(&self) -> *mut Partial {
-        unsafe {
-            let vr = lifecycle::var_runtime_host();
-            vars::reovim_vars_get_partial(101_i32, vr)
-        }
-    }
-    pub(crate) unsafe fn is_lua_partial(&self, a0: *mut Partial) -> bool {
-        unsafe { a0 == self.lua_partial() }
-    }
-    pub(crate) unsafe fn scriptlocal_name(&self, a0: *const u8) -> *mut u8 {
-        unsafe { userfunc::reovim_user_get_scriptlocal_funcname(gc::user_host(), a0.cast_mut()) }
-    }
-    pub(crate) unsafe fn format_values(
-        &self,
-        a0: *mut u8,
-        a1: usize,
-        a2: *const u8,
-        a3: *mut Value,
-    ) -> i32 {
-        // SAFETY: Caller guarantees `a0` has `a1` writable bytes, `a2` is a valid C format string,
-        // and `a3` points to a valid `Value` argument array.
-        unsafe { crate::format::output::reovim_vsnprintf_typval(a0, a1, a2, ptr::null_mut(), a3) }
-    }
-    pub(crate) unsafe fn submatch_string(&self, a0: i32) -> *mut u8 {
-        unsafe { crate::regex::reovim_reg_submatch(a0, lifecycle::regex_host()) }
-    }
-    pub(crate) unsafe fn submatch_list(&self, a0: i32) -> *mut List {
-        unsafe { crate::regex::reovim_reg_submatch_list(a0, lifecycle::regex_host()) }
-    }
-    pub(crate) unsafe fn secure(&self) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() }
-    }
-    pub(crate) unsafe fn environment_exists(&self, a0: *const u8, a1: bool) -> bool {
-        unsafe { crate::environment::reovim_os_env_exists(a0, a1) }
-    }
-    pub(crate) unsafe fn function_error(&self, a0: *const u8, a1: *const u8) {
-        unsafe { userfunc::reovim_user_emsg_funcname(gc::user_host(), a0, a1) }
-    }
-    pub(crate) unsafe fn translate_function(&self, a0: *mut *mut u8, a1: bool, a2: i32) -> *mut u8 {
-        unsafe {
-            userfunc::reovim_user_trans_function_name(
-                gc::user_host(),
-                a0,
-                a1,
-                a2,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        }
-    }
-    pub(crate) unsafe fn buffer_number(&self) -> i32 {
-        unsafe {
-            *(*self.current_buffer())
-                .byte_add(crate::value::window::BUF_NUMBER)
-                .cast::<i32>()
-        }
-    }
-    pub(crate) unsafe fn find_buffer(&self, a0: i32) -> *mut c_void {
-        unsafe { crate::value::window::reovim_buflist_findnr(a0, self.window_owner()) }
-    }
-    pub(crate) unsafe fn buffer_loaded(&self, a0: *mut c_void) -> bool {
-        unsafe {
-            !(*a0
-                .byte_add(crate::value::window::BUFFER_MEMFILE)
-                .cast::<*mut c_void>())
-            .is_null()
-        }
-    }
-    pub(crate) unsafe fn variable_completion(&self, a0: *mut c_void, a1: i32) -> *mut u8 {
-        unsafe { vars::reovim_vars_complete(a0, a1, lifecycle::var_runtime_host()) }
-    }
-    pub(crate) unsafe fn option_find(&self, a0: *const u8) -> i32 {
-        unsafe { crate::options::lookup::reovim_find_option(a0) }
-    }
-    pub(crate) unsafe fn bool_check(&self, a0: *const Value, a1: *mut bool) -> i64 {
-        unsafe {
-            crate::value::control::reovim_value_bool_checked(
-                lifecycle::value_control_host(),
-                a0,
-                a1,
-            )
-        }
-    }
-    pub(crate) unsafe fn two_string_error(&self, a0: *const u8, a1: *const u8, a2: *const u8) {
-        unsafe {
-            let fmt = crate::value::typval_retired::reovim_value_translate(a0);
-            crate::message::semsg_fmt(
-                fmt,
-                &[
-                    crate::message::FormatArg::Str(a1),
-                    crate::message::FormatArg::Str(a2),
-                ],
-            );
-        }
-    }
-    pub(crate) unsafe fn option_set(&self, a0: *const u8, a1: i32, a2: OptionValue) -> *const u8 {
-        unsafe {
-            crate::options::reovim_set_option_value_handle_tty(
-                a0,
-                a1,
-                core::mem::transmute::<OptionValue, crate::options::OptionValue>(a2),
-                2,
-                lifecycle::option_host(),
-            )
-        }
-    }
-    pub(crate) unsafe fn option_free(&self, a0: OptionValue) {
-        unsafe {
-            crate::options::reovim_optval_free(
-                core::mem::transmute::<OptionValue, crate::options::OptionValue>(a0),
-                lifecycle::option_host(),
-            );
-        }
-    }
-    pub(crate) unsafe fn find_window(&self, a0: *const Value, a1: *mut c_void) -> *mut c_void {
-        unsafe {
-            crate::value::window::reovim_find_win_by_nr(a0.cast_mut(), a1, self.window_owner())
-        }
-    }
-    pub(crate) unsafe fn first_tab_window(&self, a0: *mut c_void) -> *mut c_void {
-        unsafe {
-            *a0.byte_add(crate::value::window::TAB_FIRST)
-                .cast::<*mut c_void>()
-        }
-    }
-    pub(crate) unsafe fn prepare_buffer(&self, a0: *mut AutoCommandSave, a1: *mut c_void) {
-        unsafe {
-            crate::autocmd::context::reovim_autocmd_prepare(
-                a0,
-                a1,
-                lifecycle::autocmd_context_host(),
-            );
-        }
-    }
-    pub(crate) unsafe fn restore_buffer(&self, a0: *mut AutoCommandSave) {
-        unsafe {
-            crate::autocmd::context::reovim_autocmd_restore(a0, lifecycle::autocmd_context_host());
-        }
-    }
-    pub(crate) unsafe fn switch_window(
-        &self,
-        a0: *mut WindowSwitch,
-        a1: *mut c_void,
-        a2: *mut c_void,
-        a3: bool,
-    ) -> i32 {
-        unsafe {
-            crate::value::window::reovim_switch_win(a0.cast(), a1, a2, a3, self.window_owner())
-        }
-    }
-    pub(crate) unsafe fn restore_window(&self, a0: *mut WindowSwitch, a1: bool) {
-        unsafe {
-            crate::value::window::reovim_restore_win(a0.cast(), a1, self.window_owner());
-        }
-    }
-    pub(crate) unsafe fn set_var(&self, a0: *const u8, a1: usize, a2: *mut Value, a3: bool) {
-        unsafe { vars::reovim_vars_set(a0, a1, a2, a3, lifecycle::var_runtime_host()) }
-    }
-    pub(crate) unsafe fn buffer_window_options(&self, a0: bool) -> *mut Dict {
-        unsafe {
-            crate::options::reovim_get_winbuf_options(i32::from(a0), lifecycle::option_host())
-        }
-    }
-    pub(crate) unsafe fn target_item(&self, a0: i32, a1: *mut c_void) -> *mut DictItem {
-        unsafe {
-            match a0 as u8 {
-                b'b' => a1.byte_add(gc::BUFFER_OFFSETS[1]).cast::<DictItem>(),
-                b'w' => a1
-                    .byte_add(crate::value::window::WIN_WINVAR)
-                    .cast::<DictItem>(),
-                _ => a1
-                    .byte_add(crate::value::window::TAB_WINVAR)
-                    .cast::<DictItem>(),
-            }
-        }
-    }
-    pub(crate) unsafe fn target_dict(&self, a0: i32, a1: *mut c_void) -> *mut Dict {
-        unsafe {
-            match a0 as u8 {
-                b'b' => *a1
-                    .byte_add(crate::value::window::BUFFER_VARS)
-                    .cast::<*mut Dict>(),
-                b'w' => *a1
-                    .byte_add(crate::value::window::WIN_VARS)
-                    .cast::<*mut Dict>(),
-                _ => *a1
-                    .byte_add(crate::value::window::TAB_VARS)
-                    .cast::<*mut Dict>(),
-            }
-        }
-    }
-    pub(crate) unsafe fn encode_list_buffer(
-        &self,
-        a0: *const List,
-        a1: *mut usize,
-        a2: *mut *mut u8,
-    ) -> bool {
-        unsafe { parser::reovim_encode_vim_list_to_buf(self, a0, a1, a2) }
-    }
-    pub(crate) unsafe fn packer_init(&self) -> PackerBuffer {
-        unsafe {
-            core::mem::transmute::<crate::event::packer::Buffer, PackerBuffer>(
-                crate::event::packer::reovim_rpc_packer_string_buffer(lifecycle::packer_host()),
-            )
-        }
-    }
-    pub(crate) unsafe fn format_index(&self, a0: *mut u8, a1: usize, a2: *const u8, a3: i32) {
-        unsafe {
-            let mut values = [
-                Value {
-                    kind: NUMBER,
-                    lock: 0,
-                    data: Payload {
-                        number: i64::from(a3),
-                    },
-                },
-                Value {
-                    kind: UNKNOWN,
-                    lock: 0,
-                    data: Payload { number: 0 },
-                },
-            ];
-            crate::format::output::reovim_vsnprintf_typval(
-                a0,
-                a1,
-                a2,
-                ptr::null_mut(),
-                values.as_mut_ptr(),
-            );
-        }
-    }
-    pub(crate) unsafe fn list_reader_init(&self, a0: *const List) -> ListReader {
-        unsafe { parser::reovim_encode_init_lrstate(self, a0) }
-    }
-    pub(crate) unsafe fn list_read(
-        &self,
-        a0: *mut ListReader,
-        a1: *mut u8,
-        a2: usize,
-        a3: *mut usize,
-    ) -> i32 {
-        unsafe { parser::reovim_encode_read_from_list(self, a0, a1, a2, a3) }
-    }
-    pub(crate) unsafe fn alloc_block(&self) -> *mut u8 {
-        unsafe { crate::allocation::reovim_alloc_block(crate::allocation::host()).cast() }
-    }
-    pub(crate) unsafe fn free_block(&self, a0: *mut u8) {
-        unsafe { crate::allocation::reovim_free_block(a0.cast(), crate::allocation::host()) }
-    }
-    pub(crate) unsafe fn printable_function(&self, a0: *const c_void) -> *const u8 {
-        unsafe {
-            userfunc::reovim_user_printable_func_name(gc::user_host(), a0.cast_mut().cast())
-                .cast_const()
-        }
-    }
-    pub(crate) unsafe fn save_function(&self, a0: *mut *mut u8, a1: bool, a2: i32) -> *mut u8 {
-        unsafe {
-            userfunc::reovim_user_save_function_name(gc::user_host(), a0, a1, a2, ptr::null_mut())
-        }
-    }
-    pub(crate) unsafe fn find_function(&self, a0: *const u8) -> *mut c_void {
-        unsafe { userfunc::reovim_user_find_func(gc::user_host(), a0).cast() }
-    }
-    pub(crate) unsafe fn translated_exists(&self, a0: *const u8) -> bool {
-        unsafe { userfunc::reovim_user_translated_function_exists(gc::user_host(), a0) }
-    }
-    pub(crate) unsafe fn function_ref(&self, a0: *mut c_void) {
-        unsafe { userfunc::reovim_user_func_ptr_ref(gc::user_host(), a0.cast()) }
-    }
-    pub(crate) unsafe fn get_buffer_line(&self, a0: *mut c_void, a1: i32) -> *const u8 {
-        unsafe { crate::storage::memline::reovim_ml_get_buf(a0, a1, lifecycle::memline_host()) }
-    }
-    pub(crate) unsafe fn check_buffer_arg(&self, a0: *const Value, a1: i32) -> i32 {
-        unsafe {
-            crate::value::control::reovim_value_check_buffer(
-                lifecycle::value_control_host(),
-                a0,
-                a1,
-            )
-        }
-    }
-    pub(crate) unsafe fn check_lnum_arg(&self, a0: *const Value, a1: i32) -> i32 {
-        unsafe {
-            crate::value::control::reovim_value_check_lnum(lifecycle::value_control_host(), a0, a1)
-        }
-    }
-    pub(crate) unsafe fn encode_string(&self, a0: *mut Value, a1: *mut usize) -> *mut u8 {
-        unsafe { parser::reovim_encode_tv2string(self, a0, a1) }
-    }
+    pub(crate) use crate::autocmd::context::{
+        reovim_autocmd_prepare as prepare_buffer, reovim_autocmd_restore as restore_buffer,
+    };
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as secure;
+    pub(crate) use crate::value::window::reovim_buflist_findnr as find_buffer;
 }
 
 pub mod direct {
-    use super::{List, reovim_get_copyID, reovim_set_vim_var_list, reovim_set_vim_var_string};
+    pub use super::next_copy_id as get_copy_id;
+}
+#[cfg(test)]
+mod plain_name_tests {
+    use super::{EvalArg, eval_host, is_evaluating, plain_name_length_bytes};
 
-    pub unsafe fn get_copy_id() -> i32 {
-        unsafe { reovim_get_copyID(crate::host_tables::evaluator()) }
+    #[test]
+    fn plain_name_length_fast_paths_and_fallbacks() {
+        assert_eq!(plain_name_length_bytes(b"v:val + 1"), Some(5));
+        assert_eq!(plain_name_length_bytes(b"v:key)"), Some(5));
+        assert_eq!(plain_name_length_bytes(b"v:val_extra"), Some(11));
+        assert_eq!(plain_name_length_bytes(b"g:foo#bar "), Some(9));
+        assert_eq!(plain_name_length_bytes(b"x:bad"), Some(1));
+        assert_eq!(plain_name_length_bytes(b"foo{bar}"), None);
+        assert_eq!(plain_name_length_bytes(b"123"), None);
+        assert_eq!(plain_name_length_bytes(b""), None);
     }
 
-    pub unsafe fn set_vim_var_list(index: i32, list: *mut List) {
-        unsafe { reovim_set_vim_var_list(crate::host_tables::evaluator(), index, list) }
+    #[test]
+    fn is_evaluating_checks_option_and_flag_bit() {
+        assert!(!is_evaluating(None));
+        let mut arg = EvalArg::parsing();
+        assert!(!is_evaluating(Some(&arg)));
+        arg.flags = 1;
+        assert!(is_evaluating(Some(&arg)));
     }
 
-    pub unsafe fn set_vim_var_string(index: i32, string: *const u8, len: isize) {
-        unsafe { reovim_set_vim_var_string(crate::host_tables::evaluator(), index, string, len) }
+    #[test]
+    fn skip_ascii_whitespace_and_digits_scan_byte_slices() {
+        assert_eq!(super::skip_ascii_whitespace_bytes(b" \t  abc"), 4);
+        assert_eq!(super::skip_ascii_whitespace_bytes(b"abc"), 0);
+        assert_eq!(super::skip_ascii_whitespace_bytes(b"   "), 3);
+        assert_eq!(super::skip_ascii_digits_bytes(b"12345abc"), 5);
+        assert_eq!(super::skip_ascii_digits_bytes(b"abc"), 0);
+        assert_eq!(super::skip_ascii_digits_bytes(b"09"), 2);
+    }
+
+    #[test]
+    fn simple_func_call_and_var_target_prefix_classifiers() {
+        use super::{
+            SimpleFuncCallKind, VarTargetPrefix, classify_simple_func_call,
+            classify_var_target_prefix,
+        };
+        assert_eq!(
+            classify_simple_func_call(b"v:lua.foo.bar()  "),
+            Some(SimpleFuncCallKind::Lua {
+                name_start: 6,
+                name_len: 7
+            })
+        );
+        assert_eq!(classify_simple_func_call(b"v:lua.()"), None);
+        assert_eq!(
+            classify_simple_func_call(b"<SNR>42_Foo()\t"),
+            Some(SimpleFuncCallKind::Regular {
+                scan_start: 7,
+                parens_off: 11
+            })
+        );
+        assert_eq!(
+            classify_simple_func_call(b"Foo()"),
+            Some(SimpleFuncCallKind::Regular {
+                scan_start: 0,
+                parens_off: 3
+            })
+        );
+        assert_eq!(classify_simple_func_call(b"Foo() + 1"), None);
+        assert_eq!(classify_simple_func_call(b"Foo(1)"), None);
+
+        assert_eq!(
+            classify_var_target_prefix(b"@a"),
+            VarTargetPrefix::Register(2)
+        );
+        assert_eq!(
+            classify_var_target_prefix(b"@"),
+            VarTargetPrefix::NameScan(0)
+        );
+        assert_eq!(
+            classify_var_target_prefix(b"$HOME"),
+            VarTargetPrefix::NameScan(1)
+        );
+        assert_eq!(
+            classify_var_target_prefix(b"&tabstop"),
+            VarTargetPrefix::NameScan(1)
+        );
+        assert_eq!(
+            classify_var_target_prefix(b"g:foo"),
+            VarTargetPrefix::NameScan(0)
+        );
+    }
+
+    #[test]
+    fn compare_op_parsing_and_ordering() {
+        use super::{CaseOverride, CompareOp, ParsedCompareOp, parse_compare_op};
+
+        assert_eq!(
+            parse_compare_op(b"==# 1"),
+            Some(ParsedCompareOp {
+                op: CompareOp::Eq,
+                len: 3,
+                case_override: CaseOverride::Match,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b"!=? 'a'"),
+            Some(ParsedCompareOp {
+                op: CompareOp::Ne,
+                len: 3,
+                case_override: CaseOverride::Ignore,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b"=~ 'pat'"),
+            Some(ParsedCompareOp {
+                op: CompareOp::Match,
+                len: 2,
+                case_override: CaseOverride::Default,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b"!~# 'pat'"),
+            Some(ParsedCompareOp {
+                op: CompareOp::NoMatch,
+                len: 3,
+                case_override: CaseOverride::Match,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b">= 0"),
+            Some(ParsedCompareOp {
+                op: CompareOp::Ge,
+                len: 2,
+                case_override: CaseOverride::Default,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b"> 0"),
+            Some(ParsedCompareOp {
+                op: CompareOp::Gt,
+                len: 1,
+                case_override: CaseOverride::Default,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b"<= 0"),
+            Some(ParsedCompareOp {
+                op: CompareOp::Le,
+                len: 2,
+                case_override: CaseOverride::Default,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b"< 0"),
+            Some(ParsedCompareOp {
+                op: CompareOp::Lt,
+                len: 1,
+                case_override: CaseOverride::Default,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b"is x"),
+            Some(ParsedCompareOp {
+                op: CompareOp::Is,
+                len: 2,
+                case_override: CaseOverride::Default,
+            })
+        );
+        assert_eq!(
+            parse_compare_op(b"isnot# x"),
+            Some(ParsedCompareOp {
+                op: CompareOp::IsNot,
+                len: 6,
+                case_override: CaseOverride::Match,
+            })
+        );
+        assert_eq!(parse_compare_op(b"is_var"), None);
+        assert_eq!(parse_compare_op(b"isnot2"), None);
+        assert_eq!(parse_compare_op(b"= 1"), None);
+        assert_eq!(parse_compare_op(b""), None);
+
+        assert!(CompareOp::Eq.apply_ord(5, 5));
+        assert!(CompareOp::Ne.apply_ord(5, 6));
+        assert!(CompareOp::Gt.apply_ord(6, 5));
+        assert!(CompareOp::Ge.apply_ord(5, 5));
+        assert!(CompareOp::Lt.apply_ord(4, 5));
+        assert!(CompareOp::Le.apply_ord(5, 5));
+        assert!(CompareOp::Is.apply_ord(7, 7));
+        assert!(CompareOp::IsNot.apply_ord(7, 8));
+        assert!(!CompareOp::Match.apply_ord(1, 1));
+    }
+
+    #[test]
+    fn float_blob_unary_funcref_and_arity_helpers() {
+        use super::{
+            MatchKind, UnaryValue, adjust_partial_arity, apply_unary_leaders, is_all_zero_ascii,
+            looks_like_float_literal, parse_blob_hex_literal, requires_capital_funcref_name,
+        };
+
+        assert!(looks_like_float_literal(b"1.5"));
+        assert!(looks_like_float_literal(b"123.456e-7 + 1"));
+        assert!(looks_like_float_literal(b"0.0E+2"));
+        assert!(!looks_like_float_literal(b"1."));
+        assert!(!looks_like_float_literal(b"1.5e+"));
+        assert!(!looks_like_float_literal(b"1.5.2"));
+        assert!(!looks_like_float_literal(b"1.5a"));
+        assert!(!looks_like_float_literal(b"42"));
+
+        assert_eq!(
+            parse_blob_hex_literal(b"de.ad.BE.ef + 1", true),
+            Some((vec![0xde, 0xad, 0xbe, 0xef], 11))
+        );
+        assert_eq!(
+            parse_blob_hex_literal(b"deadbeef", false),
+            Some((vec![], 8))
+        );
+        assert_eq!(parse_blob_hex_literal(b"abc", true), None);
+        assert_eq!(parse_blob_hex_literal(b"", true), Some((vec![], 0)));
+
+        assert_eq!(
+            apply_unary_leaders(b"!--", UnaryValue::Number(5), false),
+            (UnaryValue::Number(0), 0)
+        );
+        assert_eq!(
+            apply_unary_leaders(b"-!", UnaryValue::Float(0.0), false),
+            (UnaryValue::Number(-1), 0)
+        );
+        assert_eq!(
+            apply_unary_leaders(b"!--", UnaryValue::Number(5), true),
+            (UnaryValue::Number(5), 1)
+        );
+
+        assert!(requires_capital_funcref_name(b"foo"));
+        assert!(!requires_capital_funcref_name(b"Foo"));
+        assert!(!requires_capital_funcref_name(b"s:foo"));
+        assert!(!requires_capital_funcref_name(b"b:foo"));
+        assert!(!requires_capital_funcref_name(b"g:Foo"));
+        assert!(requires_capital_funcref_name(b"g:foo"));
+        assert!(!requires_capital_funcref_name(b"auto#foo"));
+
+        assert!(is_all_zero_ascii(b"0"));
+        assert!(is_all_zero_ascii(b"000"));
+        assert!(!is_all_zero_ascii(b""));
+        assert!(!is_all_zero_ascii(b"01"));
+        assert!(!is_all_zero_ascii(b"abc"));
+
+        assert_eq!(adjust_partial_arity(2, 3, 1), (1, 3));
+        assert_eq!(adjust_partial_arity(2, 3, 3), (0, 2));
+        assert_eq!(adjust_partial_arity(2, 3, 5), (0, 0));
+        assert_eq!(adjust_partial_arity(2, 3, 7), (0, 0));
+
+        assert_eq!(MatchKind::from_raw(0), MatchKind::Match);
+        assert_eq!(MatchKind::from_raw(1), MatchKind::MatchEnd);
+        assert_eq!(MatchKind::from_raw(2), MatchKind::MatchList);
+        assert_eq!(MatchKind::from_raw(3), MatchKind::MatchStr);
+        assert_eq!(MatchKind::from_raw(4), MatchKind::MatchStrPos);
+    }
+
+    #[test]
+    fn safe_eval_arithmetic_and_validation_helpers() {
+        use super::{
+            FLOAT, NUMBER, STRING, Value, check_can_index_val, eval_addsub_number_val,
+            eval_expr_valid_arg_val, eval_multdiv_number_val,
+        };
+
+        let num = |n: i64| Value::number(n);
+        let flt = |f: f64| Value::float(f);
+
+        let mut a = num(10);
+        let mut b = num(25);
+        assert_eq!(eval_addsub_number_val(&mut a, &mut b, i32::from(b'+')), 1);
+        assert_eq!(a.kind(), NUMBER);
+        assert_eq!(
+            crate::value::expression::safe_tv::number_or_minus_one(&a),
+            35
+        );
+
+        let mut fa = flt(1.5);
+        let mut nb = num(2);
+        assert_eq!(eval_addsub_number_val(&mut fa, &mut nb, i32::from(b'-')), 1);
+        assert_eq!(fa.kind(), FLOAT);
+        assert_eq!(crate::value::expression::safe_tv::as_float(&fa), Some(-0.5));
+
+        let mut ma = num(6);
+        let mut mb = num(7);
+        assert_eq!(
+            eval_multdiv_number_val(&mut ma, &mut mb, i32::from(b'*')),
+            1
+        );
+        assert_eq!(
+            crate::value::expression::safe_tv::number_or_minus_one(&ma),
+            42
+        );
+
+        let mut fdiv = flt(3.0);
+        let mut z = flt(0.0);
+        assert_eq!(
+            eval_multdiv_number_val(&mut fdiv, &mut z, i32::from(b'/')),
+            1
+        );
+        assert_eq!(
+            crate::value::expression::safe_tv::as_float(&fdiv),
+            Some(f64::INFINITY)
+        );
+
+        let unk = Value::unknown();
+        assert!(!eval_expr_valid_arg_val(&unk));
+        let empty_str = Value::empty(crate::value::STRING);
+        assert!(!eval_expr_valid_arg_val(&empty_str));
+        assert!(eval_expr_valid_arg_val(&num(0)));
+
+        assert_eq!(check_can_index_val(&unk, false, false), 1);
+        assert_eq!(check_can_index_val(&flt(1.0), true, false), 0);
+        assert_eq!(check_can_index_val(&num(1), true, true), 1);
+    }
+
+    #[test]
+    fn eval5_lhs_and_lit_string_and_common_func_arg_plan_helpers() {
+        use super::{
+            BLOB, CommonFuncArgError, CommonFuncArgsPlan, FLOAT, LIST, LitStringOutcome, NUMBER,
+            STRING, Value, eval5_check_lhs, parse_lit_string, plan_common_function_args,
+        };
+
+        let num = Value::number(1);
+        let flt = Value::float(1.5);
+        let null_list = Value::empty(crate::value::LIST);
+        let null_blob = Value::empty(crate::value::BLOB);
+        let empty_str = Value::empty(crate::value::STRING);
+
+        assert!(eval5_check_lhs(&num, b'+'));
+        assert!(eval5_check_lhs(&flt, b'+'));
+        assert!(eval5_check_lhs(&flt, b'-'));
+        assert!(eval5_check_lhs(&null_list, b'+'));
+        assert!(eval5_check_lhs(&null_blob, b'+'));
+        assert!(eval5_check_lhs(&empty_str, b'.'));
+        assert!(eval5_check_lhs(&flt, b'.'));
+
+        assert_eq!(
+            parse_lit_string(c"'hello'".into(), true, false),
+            LitStringOutcome::Parsed {
+                consumed: 7,
+                start: 1,
+                end: 6,
+                unescaped: None,
+            }
+        );
+        assert_eq!(
+            parse_lit_string(c"'a''b'".into(), true, false),
+            LitStringOutcome::Parsed {
+                consumed: 6,
+                start: 1,
+                end: 5,
+                unescaped: Some(b"a'b".to_vec()),
+            }
+        );
+        assert_eq!(
+            parse_lit_string(c"'unterminated".into(), true, false),
+            LitStringOutcome::MissingQuote
+        );
+        assert_eq!(
+            parse_lit_string(c"a{{b}}c{d}".into(), true, true),
+            LitStringOutcome::Parsed {
+                consumed: 7,
+                start: 0,
+                end: 7,
+                unescaped: Some(b"a{b}c".to_vec()),
+            }
+        );
+        assert_eq!(
+            parse_lit_string(c"bad}brace'".into(), true, true),
+            LitStringOutcome::StrayCurly
+        );
+
+        assert_eq!(
+            plan_common_function_args(&[Value::empty(crate::value::STRING)]),
+            Ok(CommonFuncArgsPlan {
+                arg_index: None,
+                dict_index: None,
+                list_len: 0,
+            })
+        );
+        assert_eq!(
+            plan_common_function_args(&[Value::empty(crate::value::STRING), null_list]),
+            Ok(CommonFuncArgsPlan {
+                arg_index: None,
+                dict_index: None,
+                list_len: 0,
+            })
+        );
+        assert_eq!(
+            plan_common_function_args(&[Value::empty(crate::value::STRING), num]),
+            Err(CommonFuncArgError::NotListOrDict)
+        );
+    }
+
+    #[test]
+    fn safe_name_end_cluster_number_and_blob_helpers() {
+        use super::{
+            LIST, NUMBER, NumberLiteralPrefix, Value, classify_number_literal, cluster_at,
+            cluster_len_cstr, find_name_end_bytes, format_scoped_var_name, get_blob_byte,
+            is_valid_rand_seed, str2float_prefix, strip_option_prefix,
+        };
+
+        assert_eq!(cluster_len_cstr(b""), 0);
+        assert_eq!(cluster_len_cstr(b"\0"), 1);
+        assert_eq!(cluster_at(c"abc".into(), 0), 1);
+        assert_eq!(cluster_at(c"abc".into(), 99), 1);
+        assert_eq!(cluster_at(c"e\u{0301}x".into(), 0), 3);
+
+        let simple = find_name_end_bytes(b"g:foo#bar + 1\0", 3);
+        assert_eq!(simple.end, 9);
+        assert_eq!(simple.expr_start, None);
+        assert_eq!(simple.expr_end, None);
+
+        let curly = find_name_end_bytes(b"s:pre_{a + 1}.key['x'] \0", 3);
+        assert_eq!(curly.end, 22);
+        assert_eq!(curly.expr_start, Some(6));
+        assert_eq!(curly.expr_end, Some(12));
+
+        let invalid_start = find_name_end_bytes(b"1abc\0", 2);
+        assert_eq!(invalid_start.end, 0);
+
+        let no_dict = find_name_end_bytes(b"foo.bar\0", 0);
+        assert_eq!(no_dict.end, 3);
+        // An accent belongs to the letter before it, and ends a name only behind another byte.
+        let accents = find_name_end_bytes("ab\u{301}c x\0".as_bytes(), 0);
+        assert_eq!(accents.end, "ab\u{301}c".len());
+        assert_eq!(find_name_end_bytes("a\u{e9}\0".as_bytes(), 0).end, 1);
+        assert_eq!(find_name_end_bytes(b"x:y\0", 0).end, 1);
+        assert_eq!(find_name_end_bytes(b"ab:c\0", 0).end, 2);
+
+        assert_eq!(str2float_prefix(b" \t- \t12.5"), (true, 5));
+        assert_eq!(str2float_prefix(b"+3.0"), (false, 1));
+        assert_eq!(str2float_prefix(b"1.0"), (false, 0));
+
+        assert_eq!(
+            classify_number_literal(b"1.5", false),
+            NumberLiteralPrefix::Float
+        );
+        assert_eq!(
+            classify_number_literal(b"1.5", true),
+            NumberLiteralPrefix::SingleDigit(1)
+        );
+        assert_eq!(
+            classify_number_literal(b"0zdead", false),
+            NumberLiteralPrefix::BlobHex
+        );
+        assert_eq!(
+            classify_number_literal(b"7 + 1", false),
+            NumberLiteralPrefix::SingleDigit(7)
+        );
+        assert_eq!(
+            classify_number_literal(b"42", false),
+            NumberLiteralPrefix::General
+        );
+
+        assert_eq!(strip_option_prefix(c"&tabstop"), Some(c"tabstop"));
+        assert_eq!(strip_option_prefix(c"foo"), None);
+
+        let mut stack = [0u8; 128];
+        let mut heap = Vec::new();
+        assert_eq!(
+            format_scoped_var_name(b'b', b"foo", &mut stack, &mut heap),
+            c"b:foo"
+        );
+        let long_name = vec![b'x'; 140];
+        let long_out = format_scoped_var_name(b'w', &long_name, &mut stack, &mut heap);
+        assert_eq!(
+            long_out.to_bytes().strip_prefix(b"w:"),
+            Some(long_name.as_slice())
+        );
+
+        assert_eq!(get_blob_byte(b"\x10\x20\x30", 1), Some(0x20));
+        assert_eq!(get_blob_byte(b"\x10\x20\x30", -1), Some(0x30));
+        assert_eq!(get_blob_byte(b"\x10\x20\x30", 3), None);
+        assert_eq!(get_blob_byte(b"\x10\x20\x30", -4), None);
+
+        let num = Value::number(1);
+        assert!(!is_valid_rand_seed(&num));
+        let null_list = Value::empty(crate::value::LIST);
+        assert!(!is_valid_rand_seed(&null_list));
+    }
+
+    #[test]
+    fn exists_target_container_kind_and_partial_query_helpers() {
+        use super::{
+            BLOB, CompareOp, ContainerKind, DICT, ExistsTarget, LIST, NUMBER, PartialQuery, Value,
+            classify_exists_target, compare_number_values,
+        };
+
+        assert_eq!(
+            classify_exists_target(c"$HOME"),
+            ExistsTarget::Env {
+                full: c"$HOME",
+                name: c"HOME",
+            }
+        );
+        assert_eq!(
+            classify_exists_target(c"&tabstop"),
+            ExistsTarget::Option(c"&tabstop")
+        );
+        assert_eq!(
+            classify_exists_target(c"+incsearch"),
+            ExistsTarget::Option(c"+incsearch")
+        );
+        assert_eq!(
+            classify_exists_target(c"*v:lua.my_mod.fn"),
+            ExistsTarget::LuaFunc(c"my_mod.fn")
+        );
+        assert_eq!(
+            classify_exists_target(c"*MyFunc"),
+            ExistsTarget::Func(c"MyFunc")
+        );
+        assert_eq!(
+            classify_exists_target(c":MyCmd"),
+            ExistsTarget::Command(c"MyCmd")
+        );
+        assert_eq!(
+            classify_exists_target(c"##BufEnter"),
+            ExistsTarget::AutocmdEvent(c"BufEnter")
+        );
+        assert_eq!(
+            classify_exists_target(c"#MyGroup"),
+            ExistsTarget::Autocmd(c"MyGroup")
+        );
+        assert_eq!(
+            classify_exists_target(c"g:foo"),
+            ExistsTarget::Var(c"g:foo")
+        );
+        assert_eq!(classify_exists_target(c""), ExistsTarget::Var(c""));
+
+        assert_eq!(
+            ContainerKind::from_pair(BLOB, NUMBER),
+            Some(ContainerKind::Blob)
+        );
+        assert_eq!(
+            ContainerKind::from_pair(NUMBER, LIST),
+            Some(ContainerKind::List)
+        );
+        assert_eq!(
+            ContainerKind::from_pair(DICT, DICT),
+            Some(ContainerKind::Dict)
+        );
+        assert_eq!(ContainerKind::from_pair(NUMBER, NUMBER), None);
+        assert_eq!(
+            ContainerKind::Blob.mismatch_or_op_error(true),
+            c"E977: Can only compare Blob with Blob"
+        );
+        assert_eq!(
+            ContainerKind::List.mismatch_or_op_error(false),
+            c"E692: Invalid operation for List"
+        );
+        assert_eq!(
+            ContainerKind::Dict.mismatch_or_op_error(true),
+            c"E735: Can only compare Dictionary with Dictionary"
+        );
+
+        assert!(CompareOp::Lt.apply_ord(3i64, 7i64));
+        assert!(!CompareOp::Gt.apply_ord(3i64, 7i64));
+        assert!(CompareOp::Eq.apply_ord(5i64, 5i64));
+
+        assert_eq!(PartialQuery::from_bytes(b"func"), Some(PartialQuery::Func));
+        assert_eq!(PartialQuery::from_bytes(b"name"), Some(PartialQuery::Name));
+        assert_eq!(PartialQuery::from_bytes(b"dict"), Some(PartialQuery::Dict));
+        assert_eq!(PartialQuery::from_bytes(b"args"), Some(PartialQuery::Args));
+        assert_eq!(
+            PartialQuery::from_bytes(b"arity"),
+            Some(PartialQuery::Arity)
+        );
+        assert_eq!(PartialQuery::from_bytes(b"other"), None);
+    }
+
+    #[test]
+    fn safe_escape_var_scope_vvar_and_optval_helpers() {
+        use super::{
+            BOOL, NUMBER, SPECIAL, VVarSideEffect, classify_vvar_side_effect, coerce_optval_bool,
+            escape_bytes_with, optval_bool_to_value,
+        };
+
+        assert_eq!(escape_bytes_with(b"hello", b"", false), b"hello");
+        assert_eq!(escape_bytes_with(b"a\\b c", b"\\ ", false), b"a\\\\b\\ c");
+        assert_eq!(
+            escape_bytes_with("e\u{0301}!".as_bytes(), b"e!", false),
+            "e\u{0301}\\!".as_bytes()
+        );
+        assert_eq!(
+            escape_bytes_with(b"\xe9!", "\u{00e9}".as_bytes(), false),
+            b"\\\xe9!"
+        );
+        assert_eq!(
+            escape_bytes_with("\u{00e9}!".as_bytes(), "\u{00e9}".as_bytes(), false),
+            "\u{00e9}!".as_bytes()
+        );
+
+        assert_eq!(
+            classify_vvar_side_effect(b"searchforward", 1),
+            VVarSideEffect::SearchForward(47)
+        );
+        assert_eq!(
+            classify_vvar_side_effect(b"searchforward", 0),
+            VVarSideEffect::SearchForward(63)
+        );
+        assert_eq!(
+            classify_vvar_side_effect(b"hlsearch", 0),
+            VVarSideEffect::HlSearch { no_hlsearch: true }
+        );
+        assert_eq!(
+            classify_vvar_side_effect(b"errmsg", 1),
+            VVarSideEffect::None
+        );
+
+        assert_eq!(coerce_optval_bool(0), 0);
+        assert_eq!(coerce_optval_bool(42), 1);
+        assert_eq!(coerce_optval_bool(-1), -1);
+
+        let num_bool = optval_bool_to_value(-1, true);
+        assert_eq!(num_bool.kind(), NUMBER);
+        assert_eq!(
+            crate::value::expression::safe_tv::number_or_minus_one(&num_bool),
+            -1
+        );
+
+        let unset_bool = optval_bool_to_value(-1, false);
+        assert_eq!(unset_bool.kind(), SPECIAL);
+
+        let true_bool = optval_bool_to_value(1, false);
+        assert_eq!(true_bool.kind(), BOOL);
+    }
+
+    #[test]
+    fn skip_var_list_bytes_and_list2fpos_val_are_pure_safe() {
+        use super::{
+            LIST, NUMBER, Position, SkipVarListError, Value, list2fpos_val, skip_var_list_bytes,
+        };
+
+        let mut count = 0;
+        let mut semicolon = 0;
+        assert_eq!(
+            skip_var_list_bytes(b"g:foo + 1\0", &mut count, &mut semicolon),
+            Ok(5)
+        );
+        assert_eq!((count, semicolon), (0, 0));
+
+        assert_eq!(
+            skip_var_list_bytes(b"[ a , b ; rest ] = x\0", &mut count, &mut semicolon),
+            Ok(16)
+        );
+        assert_eq!((count, semicolon), (3, 1));
+
+        let mut s2 = 0;
+        let mut c2 = 0;
+        assert_eq!(
+            skip_var_list_bytes(b"[a; b; c]\0", &mut c2, &mut s2),
+            Err(SkipVarListError::DoubleSemicolon)
+        );
+        assert_eq!(
+            skip_var_list_bytes(b"[a 1]\0", &mut c2, &mut s2),
+            Err(SkipVarListError::InvArg(3))
+        );
+
+        let mut pos = Position::default();
+        let num = Value::number(1);
+        let null_list = Value::empty(crate::value::LIST);
+        assert!(!list2fpos_val(&num, &mut pos, None, None, 1, None));
+        assert!(!list2fpos_val(&null_list, &mut pos, None, None, 1, None));
     }
 }
-pub use vars::retired::reovim_evaluator_host;

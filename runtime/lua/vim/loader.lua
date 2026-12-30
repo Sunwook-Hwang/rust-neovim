@@ -4,7 +4,7 @@ local uri_encode = vim.uri_encode --- @type function
 
 --- @type (fun(modename: string): fun()|string)[]
 local loaders = package.loaders
-local _loadfile = loadfile
+local _loadfile, embedded = loadfile, type(loadfile) == 'function' and debug.getinfo(loadfile, 'S').what == 'C' and vim.rvim and vim.rvim.load_embedded_stdlib -- rvim: not for a wrapper of the user
 
 local VERSION = 4
 local is_appimage = (os.getenv('APPIMAGE') ~= nil)
@@ -257,16 +257,7 @@ end
 --- @return function?, string?  error_message
 local function loadfile_cached(filename, mode, env)
   local modpath = normalize(filename)
-  if mode == nil and env == nil then
-    local rvim_load = vim.rvim and vim.rvim.load_embedded_stdlib
-    if rvim_load then
-      local ef = rvim_load(modpath)
-      if ef then
-        return ef
-      end
-    end
-  end
-  local stat = fs_stat_cached(modpath)
+  local built_in = embedded and not (mode or env) and embedded(modpath) if built_in then return built_in end local stat = fs_stat_cached(modpath) -- rvim: a file of the runtime is in the program
   local cname = cache_filename(modpath)
   if stat then
     local e_hash, e_chunk = read_cachefile(cname)

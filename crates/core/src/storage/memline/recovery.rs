@@ -1,517 +1,606 @@
 //! Swap recovery walks borrowed block trees and appends directly through Rust memline.
-use super::{discovery, lifecycle, native, *};
-use crate::{
-    allocation,
-    storage::{buffer, change},
+use super::{
+    discovery, lifecycle,
+    native::{self, RecoveryAutocmd, RecoveryMarker, RecoveryMessage, RecoveryMsgKind},
+    *,
 };
+use crate::storage::{buffer, change};
 use core::ffi::CStr;
-unsafe fn missing(line: &mut i32, kind: i32) {
-    unsafe {
-        let m = &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let m = (*m).lines();
-        let n = *line;
-        *line += 1;
-        reovim_ml_append_current(n, native::recovery_text(kind), 0, 1, m);
+use memfile::{BlockId, BlockNr, MemFile, OpenMode};
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, buf};
+use std::ffi::CString;
+
+#[inline]
+fn extract_encoding_trailer(filename: &[u8; 900]) -> Option<&[u8]> {
+    if filename[898] & 8 == 0 {
+        return None;
     }
+    let prefix = &filename[..898];
+    let start = prefix.iter().rposition(|&b| b == 0).map_or(0, |i| i + 1);
+    Some(&prefix[start..])
 }
-unsafe fn changed() {
-    unsafe {
-        let c = &native::reovim_storage_change_host;
-        let m = &*c.memline();
-        change::reovim_change_internal(*m.current(), &raw const native::reovim_storage_change_host);
-        buffer::reovim_buffer_increment_tick(*m.current(), c.buffer().cast());
+
+#[inline]
+fn is_direct_swap_extension(name: &[u8]) -> bool {
+    let Some(tail) = name.len().checked_sub(4).map(|i| &name[i..]) else {
+        return false;
+    };
+    tail[0] == b'.'
+        && tail[1].eq_ignore_ascii_case(&b's')
+        && (b'a'..=b'w').contains(&tail[2].to_ascii_lowercase())
+        && tail[3].is_ascii_alphabetic()
+}
+
+/// Appends `text` below `line`, which then is the new line.
+fn append(line: &mut i32, text: &CStr) {
+    let n = *line;
+    *line = n.saturating_add(1);
+    append_read_line(n, text.to_bytes_with_nul(), true);
+}
+
+fn missing(line: &mut i32, marker: RecoveryMarker) {
+    append(line, marker.as_cstr());
+}
+
+fn changed() {
+    change::reovim_change_internal(reovim_base::live_state::current_buffer_ptr());
+    buffer::reovim_buffer_increment_tick(reovim_base::live_state::current_buffer_ptr());
+}
+
+fn current_buffer<'a>() -> LiveBuffer<'a> {
+    crate::value::window::host::curbuf_live().expect("live curbuf")
+}
+
+fn current_buffer_mut<'a>() -> LiveBufferMut<'a> {
+    crate::value::window::host::curbuf_live_mut().expect("live curbuf")
+}
+
+fn current_is_empty() -> bool {
+    current_buffer().has_no_lines()
+}
+
+/// The full name of the file that is recovered.
+fn original_name() -> Option<CString> {
+    let buffer = current_buffer();
+    buffer
+        .has_text(buf::FULL_NAME)
+        .then(|| CString::new(buffer.read_cstr_bytes(buf::FULL_NAME)).unwrap_or_default())
+}
+
+/// The swap file to recover from, chosen by the user if there are several.
+fn choose_swap_file(check_extension: bool) -> Option<SwapChoice> {
+    let buffer = BufferNumber::of(current_buffer());
+    let name = CString::new(current_buffer().read_cstr_bytes(buf::FNAME)).unwrap_or_default();
+    if check_extension && is_direct_swap_extension(name.to_bytes()) {
+        return Some(SwapChoice { name, direct: true });
     }
+    let find = |listing, ordinal, chosen: &mut Option<CString>| {
+        discovery::reovim_storage_find_recovery(Some(&name), listing, None, ordinal, chosen)
+    };
+    let mut chosen = None;
+    let count = find(false, 0, &mut chosen);
+    if count == 0 {
+        native::recovery_message(RecoveryMessage::NoSwapFileFound(&name));
+        return None;
+    }
+    let ordinal = if count == 1 {
+        1
+    } else {
+        find(true, 0, &mut chosen);
+        if !native::recovery_external() {
+            native::recovery_message(RecoveryMessage::Newline);
+        }
+        let ordinal = native::recovery_choose();
+        // Code that ran while the user was asked can have wiped the buffer out or renamed it: the
+        // swap files are not the ones of the current file then. nvim looks for a freed name.
+        let live = buffer.get()?;
+        if live.read_cstr_bytes(buf::FNAME) != name.to_bytes() {
+            return None;
+        }
+        ordinal
+    };
+    if !(1..=count).contains(&ordinal) {
+        return None;
+    }
+    find(false, ordinal, &mut chosen);
+    chosen.map(|name| SwapChoice {
+        name,
+        direct: false,
+    })
 }
-/// # Safety
-/// Host provides the pinned Native buffer layout and storage/UI/file primitives.
-pub(crate) unsafe fn reovim_storage_recover(check_extension: bool) {
-    unsafe {
-        let l = &native::REOVIM_STORAGE_LIFECYCLE_HOST.0;
-        let m = &*l.lines();
-        let f = &*m.memfile();
-        let a = f.allocation();
-        let mut temporary = ptr::null_mut();
-        let mut file = ptr::null_mut();
-        let mut used = ptr::null_mut();
-        let mut block: *mut Block = ptr::null_mut();
-        let mut serious = true;
-        *(&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>() = true;
-        let called_main = (*lines(*m.current(), m)).file.is_null();
-        'recover: {
-            let mut name = *field::<*mut u8>(*m.current(), native::BUF_FNAME);
-            if name.is_null() {
-                name = c"".as_ptr().cast_mut().cast();
+
+struct SwapChoice {
+    name: CString,
+    /// The swap file itself was edited, so the name of the original file is in it.
+    direct: bool,
+}
+
+/// Locks block `number`. Nothing but the recovery uses `file`, so the blocks stay locked.
+fn get_block(file: &mut MemFile, number: i64, pages: u32) -> Option<BlockId> {
+    file.get(BlockNr(number), pages).unwrap_or_else(|error| {
+        error.report();
+        None
+    })
+}
+
+fn open_swap_file(name: &CStr) -> Option<MemFile> {
+    let file = MemFile::open(
+        Some(crate::storage::memfile::swap_names(name.to_owned())),
+        OpenMode::Recover,
+    );
+    if file.is_err() {
+        native::recovery_message(RecoveryMessage::CannotOpen(name));
+    }
+    file.ok()
+}
+
+/// Reads block 0 and takes the page size from it; `None` after a message if the file is not usable.
+fn read_header(file: &mut MemFile, name: &CStr) -> Option<ZeroBlock> {
+    file.set_page_size(1048);
+    native::recovery_kind(RecoveryMsgKind::Error);
+    let header = get_block(file, 0, 1);
+    let Some(mut zero) = header.and_then(|id| ZeroBlock::read(file.block(id).data())) else {
+        native::recovery_message(RecoveryMessage::UnableToReadBlock0(name));
+        return None;
+    };
+    if zero.version[..7] == *b"VIM 3.0" {
+        native::recovery_message(RecoveryMessage::Vim30(name));
+        return None;
+    }
+    if !zero_block_has_valid_id(&zero) {
+        native::recovery_message(RecoveryMessage::NotSwapFile(name));
+        return None;
+    }
+    if zero_block_magic_wrong(&zero) != 0 {
+        native::recovery_message(RecoveryMessage::CannotUseOnComputer {
+            name,
+            block: &mut zero,
+        });
+        return None;
+    }
+    let page_size = le4_to_long(zero.page_size) as u32;
+    if page_size != file.page_size() && !file.adopt_page_size(page_size) {
+        native::recovery_message(RecoveryMessage::PageSizeTooSmall(name));
+        return None;
+    }
+    Some(zero)
+}
+
+/// Gives the current buffer the name of the original file that is in block 0.
+fn use_name_in_header(zero: &ZeroBlock) -> bool {
+    let mut expanded = vec![0u8; lifecycle::PATH_CAPACITY];
+    native::expand(
+        &CString::new(zero.file_name()).unwrap_or_default(),
+        &mut expanded,
+    );
+    CStr::from_bytes_until_nul(&expanded)
+        .is_ok_and(|name| native::recovery_name(current_buffer(), name) != 0)
+}
+
+fn show_file_names(swap: &CStr, zero: &ZeroBlock) {
+    native::recovery_kind(RecoveryMsgKind::Warning);
+    reovim_base::editor_globals::set_msg_ext_skip_flush(true);
+    native::recovery_message(RecoveryMessage::UsingSwapFile(&native::home_name(swap)));
+    let original = native::special_name(current_buffer())
+        .unwrap_or_else(|| native::home_name(&original_name().unwrap_or_default()));
+    native::recovery_message(RecoveryMessage::OriginalFile(&original));
+    reovim_base::editor_globals::set_msg_ext_skip_flush(false);
+    let mtime = i64::from(le4_to_long(zero.mtime) as i32);
+    if let Some(original) = original_name().as_deref().and_then(native::storage_stat)
+        && (native::storage_stat(swap).is_some_and(|swap| original.seconds > swap.seconds)
+            || original.seconds != mtime)
+    {
+        native::recovery_message(RecoveryMessage::OriginalFileChanged);
+    }
+    native::ui_flush();
+}
+
+/// The place in the tree of blocks, and what was found there so far.
+struct TreeWalk<'a> {
+    file: &'a mut MemFile,
+    name: &'a CStr,
+    /// Pointer blocks above the current block and the entry taken in each.
+    stack: Vec<(i64, i32)>,
+    number: i64,
+    pages: u32,
+    /// The entry to use next if the current block is a pointer block.
+    index: i32,
+    /// How many lines the pointer block above says there are.
+    line_count: i32,
+    /// The last line that was added.
+    line: i32,
+    errors: i32,
+    /// The original file cannot be read.
+    cannot_open: bool,
+}
+
+impl TreeWalk<'_> {
+    fn error(&mut self, marker: RecoveryMarker) {
+        self.errors += 1;
+        missing(&mut self.line, marker);
+    }
+
+    /// Adds the lines of all blocks to the current buffer. Returns false after a message if there is
+    /// nothing to recover from.
+    fn run(&mut self) -> bool {
+        while !reovim_base::editor_globals::got_int() {
+            let block = get_block(self.file, self.number, self.pages);
+            let pointer = block
+                .and_then(|id| PointerHeader::read(self.file.block(id).data()))
+                .filter(|header| header.id == POINTER);
+            match (block, pointer) {
+                (None, _) => {
+                    if self.number == 1 {
+                        native::recovery_message(RecoveryMessage::UnableToReadBlock1(self.name));
+                        return false;
+                    }
+                    self.error(RecoveryMarker::ManyLinesMissing);
+                }
+                (Some(id), Some(header)) => {
+                    if self.pointer_block(id, header) {
+                        native::line_breakcheck();
+                        continue;
+                    }
+                }
+                (Some(id), None) => {
+                    if !self.data_block(id) {
+                        return false;
+                    }
+                }
             }
-            let len = string_len(name) as i32;
-            let direct = check_extension
-                && len >= 4
-                && *name.offset(len as isize - 4) == b'.'
-                && (*name.offset(len as isize - 3)).eq_ignore_ascii_case(&b's')
-                && (b'a'..=b'w').contains(&(*name.offset(len as isize - 2)).to_ascii_lowercase())
-                && (*name.offset(len as isize - 1)).is_ascii_alphabetic();
-            if direct {
-                used = allocation::reovim_xstrdup(name, a);
-            } else {
-                let count = discovery::reovim_storage_find_recovery(
-                    name,
-                    false,
-                    ptr::null_mut(),
+            let Some((number, index)) = self.stack.pop() else {
+                break;
+            };
+            self.number = number;
+            self.index = index + 1;
+            self.pages = 1;
+            native::line_breakcheck();
+        }
+        true
+    }
+
+    fn entry(&self, id: BlockId, index: i32) -> Option<Entry> {
+        let at = mem::offset_of!(PointerBlock, entries) + index as usize * mem::size_of::<Entry>();
+        let bytes = self.file.block(id).data().get(at..)?;
+        bytes.first_chunk().map(Entry::read)
+    }
+
+    /// Goes on with entry `self.index` of a pointer block; false if it has no such entry.
+    fn pointer_block(&mut self, id: BlockId, mut header: PointerHeader) -> bool {
+        let room = self.file.page_size() as usize - mem::offset_of!(PointerBlock, entries);
+        let maximum = (room / mem::size_of::<Entry>()) as u16;
+        if header.maximum != maximum || header.count > maximum {
+            header.maximum = maximum;
+            header.count = header.count.min(maximum);
+            // The block is looked at again after each of its entries.
+            header.write(self.file.block_mut(id).data_mut());
+            native::recovery_message(RecoveryMessage::PointerBlockCorrupted);
+        }
+        let count = i32::from(header.count);
+        if self.index == 0 && self.line_count != 0 {
+            self.line_count = (0..count)
+                .filter_map(|i| self.entry(id, i))
+                .fold(self.line_count, |rest, entry| {
+                    rest.wrapping_sub(entry.count)
+                });
+            if self.line_count != 0 {
+                self.error(RecoveryMarker::LineCountWrong);
+            }
+        }
+        if count == 0 {
+            self.error(RecoveryMarker::EmptyBlock);
+            return false;
+        }
+        if self.index >= count {
+            return false;
+        }
+        let Some(entry) = self.entry(id, self.index) else {
+            return false;
+        };
+        if entry.number < 0 {
+            self.original_lines(id, count, entry);
+            self.index += 1;
+            return true;
+        }
+        self.line_count = entry.count;
+        let pages = entry.pages as u32;
+        // As in nvim the largest number gets past this; there is no such block then.
+        let end = entry.number.wrapping_add(i64::from(pages));
+        // A block that is below itself has no end: nvim goes round until its memory is full.
+        let below_itself = entry.number == self.number
+            || self.stack.iter().any(|&(above, _)| above == entry.number);
+        if below_itself
+            || pages < 1
+            || end > self.file.block_count() + 1
+            || pages.checked_mul(self.file.page_size()).is_none()
+        {
+            self.error(RecoveryMarker::IllegalBlockNumber);
+            self.index += 1;
+            self.pages = 1;
+            return true;
+        }
+        self.stack.push((self.number, self.index));
+        self.number = entry.number;
+        self.pages = pages;
+        self.index = 0;
+        true
+    }
+
+    /// Reads lines that are only in the original file: those of `entry`, which is at `self.index`,
+    /// and of the entries that continue it. Every read starts at the top of the file, so they are
+    /// read at once; what stops the read stops it for each of them.
+    fn original_lines(&mut self, id: BlockId, count: i32, entry: Entry) {
+        let first = self.index;
+        if !self.cannot_open {
+            self.line_count = entry.count;
+            while self.index + 1 < count
+                && let Some(next) = self.entry(id, self.index + 1)
+                && next.number < 0
+                && next.count > 0
+                && i64::from(next.old_line)
+                    == i64::from(entry.old_line) + i64::from(self.line_count)
+                && let Some(together) = self.line_count.checked_add(next.count)
+            {
+                self.line_count = together;
+                self.index += 1;
+            }
+            self.cannot_open = self.line_count <= 0
+                || entry.old_line < 1
+                || native::recovery_read(
+                    original_name().as_deref(),
+                    self.line,
+                    entry.old_line - 1,
+                    self.line_count,
                     0,
-                    ptr::null_mut(),
-                );
-                if count == 0 {
-                    native::recovery_message(0, name, ptr::null_mut());
-                    break 'recover;
-                }
-                let ordinal = if count == 1 {
-                    1
-                } else {
-                    discovery::reovim_storage_find_recovery(
-                        name,
-                        true,
-                        ptr::null_mut(),
-                        0,
-                        ptr::null_mut(),
-                    );
-                    if !native::recovery_external() {
-                        native::recovery_message(1, ptr::null(), ptr::null_mut());
-                    }
-                    let n = native::recovery_choose();
-                    if n < 1 || n > count {
-                        break 'recover;
-                    }
-                    n
-                };
-                discovery::reovim_storage_find_recovery(
-                    name,
-                    false,
-                    ptr::null_mut(),
-                    ordinal,
-                    &mut used,
-                );
+                ) != 1;
+            if !self.cannot_open {
+                // nvim ends when the count of a damaged entry is too large to add.
+                self.line = self.line.saturating_add(self.line_count);
             }
-            if used.is_null() {
-                break 'recover;
+        }
+        if self.cannot_open {
+            for _ in first..=self.index {
+                self.error(RecoveryMarker::LinesMissing);
             }
-            if called_main
-                && lifecycle::reovim_storage_open(
-                    *m.current(),
-                    &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                ) == 0
-            {
-                native::getout(1);
+        }
+    }
+
+    /// Adds the lines of a block that is no pointer block. Returns false after a message if this is
+    /// block 1 and not a data block either.
+    fn data_block(&mut self, id: BlockId) -> bool {
+        let header = DataHeader::read(self.file.block(id).data());
+        let Some(mut header) = header.filter(|header| header.id == DATA) else {
+            if self.number == 1 {
+                native::recovery_message(RecoveryMessage::Block1IdWrong(self.name));
+                return false;
             }
-            temporary = allocation::reovim_xmalloc(12752usize, a);
-            let state = lines(temporary, m);
-            (*state).capacity = 0;
-            (*state).stack = ptr::null_mut();
-            (*state).top = 0;
-            (*state).number = 0;
-            (*state).byte_offset = 0;
-            (*state).locked = ptr::null_mut();
-            (*state).flags = 0;
-            let copy = allocation::reovim_xstrdup(used, a);
-            file = memfile::reovim_mf_open(used, 0i32, m.memfile());
-            used = copy;
-            if file.is_null() || (*file).fd < 0 {
-                native::recovery_message(2, used, ptr::null_mut());
-                break 'recover;
-            }
-            (*state).file = file;
-            (*file).page_size = 1048u32;
-            native::recovery_kind(0);
-            block = memfile::reovim_mf_get(file, 0, 1, m.memfile());
-            if block.is_null() {
-                native::recovery_message(3, (*file).name, ptr::null_mut());
-                break 'recover;
-            }
-            let mut zero: *mut ZeroBlock = (*block).data.cast();
-            if (&(*zero).version)[..7] == *b"VIM 3.0" {
-                native::recovery_message(4, (*file).name, zero);
-                break 'recover;
-            }
-            if !reovim_ml_check_id(zero) {
-                native::recovery_message(5, (*file).name, zero);
-                break 'recover;
-            }
-            if reovim_ml_magic_wrong(zero) != 0 {
-                native::recovery_message(6, (*file).name, zero);
-                break 'recover;
-            }
-            let page = reovim_ml_bytes_to_long((*zero).page_size.as_ptr()) as u32;
-            if (*file).page_size != page {
-                let previous = (*file).page_size;
-                memfile::reovim_mf_page_size(file, page);
-                if (*file).page_size < previous {
-                    native::recovery_message(7, (*file).name, zero);
-                    break 'recover;
-                }
-                let size = crate::ffi::libc_ext::lseek((*file).fd, 0, 2);
-                (*file).maximum = if size <= 0 {
-                    0
-                } else {
-                    size / i64::from((*file).page_size)
-                };
-                (*file).infile = (*file).maximum;
-                let data = allocation::reovim_xmalloc((*file).page_size as usize, a);
-                ptr::copy_nonoverlapping((*block).data, data, previous as usize);
-                allocation::reovim_xfree((*block).data, a);
-                (*block).data = data;
-                zero = data.cast();
-            }
-            if direct {
-                native::expand(
-                    (*zero).filename.as_ptr(),
-                    (&raw mut native::NameBuff).cast::<u8>(),
-                    lifecycle::PATH_CAPACITY,
-                );
-                if native::recovery_name(*m.current(), (&raw mut native::NameBuff).cast::<u8>())
-                    == 0
-                {
-                    break 'recover;
-                }
-            }
-            native::recovery_kind(1);
-            *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = true;
-            crate::environment::home::home_replace_c(
-                ptr::null(),
-                (*file).name,
-                (&raw mut native::NameBuff).cast::<u8>(),
-                lifecycle::PATH_CAPACITY,
-                true,
-            );
-            native::recovery_message(8, (&raw mut native::NameBuff).cast::<u8>(), ptr::null_mut());
-            let special = native::recovery_special(*m.current());
-            if !special.is_null() {
-                crate::text::reovim_text_strlcpy(
-                    (&raw mut native::NameBuff).cast::<u8>(),
-                    special,
-                    lifecycle::PATH_CAPACITY,
-                );
-            } else {
-                crate::environment::home::home_replace_c(
-                    ptr::null(),
-                    *field::<*mut u8>(*m.current(), lifecycle::B_FFNAME),
-                    (&raw mut native::NameBuff).cast::<u8>(),
-                    lifecycle::PATH_CAPACITY,
-                    true,
-                );
-            }
-            native::recovery_message(9, (&raw mut native::NameBuff).cast::<u8>(), ptr::null_mut());
-            *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = false;
-            let mut original = lifecycle::FileStat::default();
-            let mut swap = lifecycle::FileStat::default();
-            let full = *field::<*mut u8>(*m.current(), lifecycle::B_FFNAME);
-            let mtime = reovim_ml_bytes_to_long((*zero).mtime.as_ptr()) as i32;
-            if !full.is_null()
-                && super::native::storage_stat(full, &mut original)
-                && ((super::native::storage_stat((*file).name, &mut swap)
-                    && original.seconds > swap.seconds)
-                    || original.seconds != i64::from(mtime))
-            {
-                native::recovery_message(10, ptr::null(), ptr::null_mut());
-            }
-            native::ui_flush();
-            let format = (*zero).filename[898] & 3;
-            let encoding = if (*zero).filename[898] & 8 != 0 {
-                let start = (*zero).filename.as_ptr();
-                let mut p = start.add(898);
-                while p > start && *p.sub(1) != 0 {
-                    p = p.sub(1);
-                }
-                allocation::reovim_xstrnsave(p, start.add(898).offset_from(p) as usize, a)
-            } else {
-                ptr::null_mut()
+            self.error(RecoveryMarker::BlockMissing);
+            return true;
+        };
+        let total = self.pages.wrapping_mul(self.file.page_size());
+        let mut damaged = false;
+        if total != header.end {
+            self.error(RecoveryMarker::LinesMessedUp);
+            damaged = true;
+            // The block is looked at again if another entry names it too.
+            header.end = total;
+            header.write(self.file.block_mut(id).data_mut());
+        }
+        if i64::from(self.line_count) != header.count {
+            self.error(RecoveryMarker::LinesInsertedDeleted);
+            damaged = true;
+        }
+        let data = self.file.block_mut(id).data_mut();
+        // The block is shorter than `total` if another entry gave it fewer pages.
+        let end = data.len().min(total as usize);
+        let data = &mut data[..end];
+        // Every line ends in the block, whatever is in it.
+        if let Some(last) = data.last_mut() {
+            *last = 0;
+        }
+        let indices = mem::offset_of!(DataBlock, indices);
+        let mut questions = false;
+        for i in 0..usize::try_from(header.count).unwrap_or(0) {
+            let at = indices + i * mem::size_of::<u32>();
+            let slot = data.get(at..).and_then(<[u8]>::first_chunk);
+            let Some(slot) = slot.filter(|_| at < header.start as usize) else {
+                self.errors += 1;
+                missing(&mut self.line, RecoveryMarker::MayBeMissing);
+                break;
             };
-            memfile::reovim_mf_put(file, block, false, false, m.memfile());
-            block = ptr::null_mut();
-            while (*lines(*m.current(), m)).flags & 1 == 0 {
-                reovim_ml_delete_current(1, 0, m);
-            }
-            let full = *field::<*mut u8>(*m.current(), lifecycle::B_FFNAME);
-            let original_status = if full.is_null() {
-                2i32
-            } else {
-                native::recovery_read(full, 0, 0, i32::MAX, 1i32)
-            };
-            if format != 0 {
-                native::recovery_format(i32::from(format) - 1);
-            }
-            if !encoding.is_null() {
-                native::recovery_encoding(encoding);
-                allocation::reovim_xfree(encoding.cast(), a);
-            }
-            change::reovim_change_unchanged(
-                *m.current(),
-                true,
-                true,
-                &raw const native::reovim_storage_change_host,
-            );
-            let mut number = 1i64;
-            let mut pages = 1u32;
-            let mut line = 0i32;
-            let mut line_count = 0i32;
-            let mut index = 0i32;
-            let mut errors = 0i32;
-            (*state).top = 0;
-            (*state).stack = ptr::null_mut();
-            (*state).capacity = 0;
-            let mut cannot_open = (*field::<*mut u8>(*m.current(), lifecycle::B_FFNAME)).is_null();
-            serious = false;
-            loop {
-                if *(&raw const crate::startup::globals_retired::got_int).cast::<bool>() {
-                    break;
-                }
-                if !block.is_null() {
-                    memfile::reovim_mf_put(file, block, false, false, m.memfile());
-                }
-                block = memfile::reovim_mf_get(file, number, pages, m.memfile());
-                if block.is_null() {
-                    if number == 1 {
-                        native::recovery_message(11, (*file).name, ptr::null_mut());
-                        break 'recover;
-                    }
-                    errors += 1;
-                    missing(&mut line, 0);
-                } else {
-                    let pointer = (*block).data.cast::<PointerBlock>();
-                    if (*pointer).id == POINTER {
-                        let maximum = (((*file).page_size as usize
-                            - mem::offset_of!(PointerBlock, entries))
-                            / mem::size_of::<Entry>()) as u16;
-                        let mut damaged = false;
-                        if (*pointer).maximum != maximum {
-                            damaged = true;
-                            (*pointer).maximum = maximum;
-                        }
-                        if (*pointer).count > (*pointer).maximum {
-                            damaged = true;
-                            (*pointer).count = (*pointer).maximum;
-                        }
-                        if damaged {
-                            native::recovery_message(12, ptr::null(), ptr::null_mut());
-                        }
-                        let entries = ptr::addr_of!((*pointer).entries).cast::<Entry>();
-                        if index == 0 && line_count != 0 {
-                            for i in 0..(*pointer).count as usize {
-                                line_count -= (*entries.add(i)).count;
-                            }
-                            if line_count != 0 {
-                                errors += 1;
-                                missing(&mut line, 1);
-                            }
-                        }
-                        if (*pointer).count == 0 {
-                            missing(&mut line, 2);
-                            errors += 1;
-                        } else if index < i32::from((*pointer).count) {
-                            let entry = entries.add(index as usize);
-                            if (*entry).number < 0 {
-                                if !cannot_open {
-                                    line_count = (*entry).count;
-                                    let old = (*entry).old_line;
-                                    if line_count <= 0
-                                        || old < 1
-                                        || native::recovery_read(
-                                            *field::<*mut u8>(*m.current(), lifecycle::B_FFNAME),
-                                            line,
-                                            old - 1,
-                                            line_count,
-                                            0,
-                                        ) != 1
-                                    {
-                                        cannot_open = true;
-                                    } else {
-                                        line += line_count;
-                                    }
-                                }
-                                if cannot_open {
-                                    errors += 1;
-                                    missing(&mut line, 3);
-                                }
-                                index += 1;
-                                native::line_breakcheck();
-                                continue;
-                            }
-                            let top = reovim_ml_add_stack(temporary, m);
-                            let stack = (*state).stack.add(top as usize);
-                            (*stack).number = number;
-                            (*stack).index = index;
-                            number = (*entry).number;
-                            line_count = (*entry).count;
-                            pages = (*entry).pages as u32;
-                            if pages < 1 || number + i64::from(pages) > (*file).maximum + 1 {
-                                errors += 1;
-                                missing(&mut line, 4);
-                                index = (*stack).index + 1;
-                                number = (*stack).number;
-                                pages = 1;
-                                (*state).top -= 1;
-                                native::line_breakcheck();
-                                continue;
-                            }
-                            index = 0;
-                            native::line_breakcheck();
-                            continue;
-                        }
-                    } else {
-                        let data = (*block).data.cast::<DataBlock>();
-                        if (*data).id != DATA {
-                            if number == 1 {
-                                native::recovery_message(13, (*file).name, ptr::null_mut());
-                                break 'recover;
-                            }
-                            errors += 1;
-                            missing(&mut line, 5);
-                        } else {
-                            let mut damaged = false;
-                            let total = pages.wrapping_mul((*file).page_size);
-                            if total != (*data).end {
-                                missing(&mut line, 6);
-                                errors += 1;
-                                damaged = true;
-                                (*data).end = total;
-                            }
-                            *data.cast::<u8>().add((*data).end as usize - 1) = 0;
-                            if i64::from(line_count) != (*data).count {
-                                missing(&mut line, 7);
-                                errors += 1;
-                                damaged = true;
-                            }
-                            let mut questions = false;
-                            let mut i = 0i32;
-                            while i64::from(i) < (*data).count {
-                                let slot =
-                                    ptr::addr_of!((*data).indices).cast::<u32>().add(i as usize);
-                                if slot.cast::<u8>()
-                                    >= data.cast::<u8>().add((*data).start as usize)
-                                {
-                                    errors += 1;
-                                    missing(&mut line, 8);
-                                    break;
-                                }
-                                let start = (*slot & MASK) as i32;
-                                let text = if start <= mem::offset_of!(DataBlock, indices) as i32
-                                    || start >= (*data).end as i32
-                                {
-                                    errors += 1;
-                                    if questions {
-                                        i += 1;
-                                        continue;
-                                    }
-                                    questions = true;
-                                    c"???".as_ptr().cast_mut().cast()
-                                } else {
-                                    questions = false;
-                                    data.cast::<u8>().add(start as usize)
-                                };
-                                let n = line;
-                                line += 1;
-                                reovim_ml_append_current(n, text, 0, 1, m);
-                                i += 1;
-                            }
-                            if damaged {
-                                missing(&mut line, 9);
-                            }
-                        }
-                    }
-                }
-                if (*state).top == 0 {
-                    break;
-                }
-                (*state).top -= 1;
-                let stack = (*state).stack.add((*state).top as usize);
-                number = (*stack).number;
-                index = (*stack).index + 1;
-                pages = 1;
-                native::line_breakcheck();
-            }
-            if original_status != 1 || (*lines(*m.current(), m)).count != line * 2 + 1 {
-                if !((*lines(*m.current(), m)).count == 2 && *reovim_ml_get(1, m) == 0) {
-                    changed();
-                }
-            } else {
-                for n in 1..=line {
-                    let text = reovim_ml_get(n, m);
-                    let size = reovim_ml_get_length(*m.current(), n, m) as usize;
-                    let copy = allocation::reovim_xstrnsave(text, size, a);
-                    let other = reovim_ml_get(n + line, m);
-                    let differs = CStr::from_ptr(copy.cast()) != CStr::from_ptr(other.cast());
-                    allocation::reovim_xfree(copy.cast(), a);
-                    if differs {
-                        changed();
-                        break;
-                    }
+            let start = (u32::from_ne_bytes(*slot) & MASK) as usize;
+            let text = data
+                .get(start..)
+                .filter(|_| start > indices)
+                .and_then(|text| CStr::from_bytes_until_nul(text).ok());
+            if text.is_none() {
+                self.errors += 1;
+                if questions {
+                    continue;
                 }
             }
-            while (*lines(*m.current(), m)).count > line && (*lines(*m.current(), m)).flags & 1 == 0
-            {
-                reovim_ml_delete_current((*lines(*m.current(), m)).count, 0, m);
-            }
-            *field::<i32>(*m.current(), lifecycle::B_FLAGS) |= 1i32;
-            native::check_cursor(*(*l.window()).current_win());
-            let got_int = *(&raw const crate::startup::globals_retired::got_int).cast::<bool>();
-            *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() =
-                !got_int;
-            *(&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>() = false;
-            if got_int {
-                native::recovery_message(14, ptr::null(), ptr::null_mut());
-            } else if errors != 0 {
-                *l.no_wait() += 1;
-                native::recovery_kind(0);
-                native::recovery_message(15, ptr::null(), ptr::null_mut());
-                *l.no_wait() -= 1;
-                native::recovery_message(16, ptr::null(), ptr::null_mut());
-            } else {
-                native::recovery_kind(1);
-                native::recovery_message(
-                    if *field::<i32>(*m.current(), lifecycle::B_CHANGED) != 0 {
-                        17
-                    } else {
-                        18
-                    },
-                    ptr::null(),
-                    ptr::null_mut(),
-                );
-                native::recovery_message(19, ptr::null(), ptr::null_mut());
-                if lifecycle::reovim_storage_process_running(
-                    zero,
-                    used,
-                    &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-                ) != 0
-                {
-                    native::recovery_message(20, ptr::null(), zero);
-                }
-                if !native::recovery_external() {
-                    native::recovery_message(21, ptr::null(), ptr::null_mut());
-                }
-                *(&raw mut crate::startup::globals_retired::cmdline_row).cast::<i32>() =
-                    *(&raw const crate::startup::globals_retired::msg_row).cast::<i32>();
-            }
-            native::recovery_redraw();
+            questions = text.is_none();
+            append(&mut self.line, text.unwrap_or(c"???"));
         }
-        *(&raw mut crate::startup::globals_retired::msg_ext_skip_flush).cast::<bool>() = false;
-        allocation::reovim_xfree(used.cast(), a);
-        *(&raw mut crate::startup::globals_retired::recoverymode).cast::<bool>() = false;
-        if !file.is_null() {
-            if !block.is_null() {
-                memfile::reovim_mf_put(file, block, false, false, m.memfile());
-            }
-            memfile::reovim_mf_close(file, false, m.memfile());
+        if damaged {
+            missing(&mut self.line, RecoveryMarker::End);
         }
-        if !temporary.is_null() {
-            allocation::reovim_xfree((*lines(temporary, m)).stack.cast(), a);
-            allocation::reovim_xfree(temporary, a);
+        true
+    }
+}
+
+/// Whether the recovered lines differ from those of the original file, which are below them.
+fn differs_from_original(lines: i32) -> bool {
+    let mut buf = current_buffer_mut();
+    // The second line of a pair can take the place of the first one in memory.
+    let mut recovered = Vec::new();
+    (1..=lines).any(|n| {
+        recovered.clear();
+        recovered.extend_from_slice(line_text(&ml_get_line_bytes(&mut buf, n)));
+        recovered != line_text(&ml_get_line_bytes(&mut buf, n + lines))
+    })
+}
+
+fn show_result(errors: i32, zero: &ZeroBlock, swap: &CStr) {
+    if reovim_base::editor_globals::got_int() {
+        native::recovery_message(RecoveryMessage::Interrupted);
+        return;
+    }
+    if errors != 0 {
+        reovim_base::editor_globals::adjust_no_wait_return(1);
+        native::recovery_kind(RecoveryMsgKind::Error);
+        native::recovery_message(RecoveryMessage::ErrorsDetectedHeader);
+        reovim_base::editor_globals::adjust_no_wait_return(-1);
+        native::recovery_message(RecoveryMessage::ErrorsDetectedFooter);
+        return;
+    }
+    native::recovery_kind(RecoveryMsgKind::Warning);
+    native::recovery_message(if current_buffer().read(buf::CHANGED) != 0 {
+        RecoveryMessage::CompletedModified
+    } else {
+        RecoveryMessage::CompletedUnchanged
+    });
+    native::recovery_message(RecoveryMessage::DeleteSwapHint);
+    if lifecycle::reovim_storage_process_running(zero, Some(swap)) != 0 {
+        native::recovery_message(RecoveryMessage::ProcessStillRunning(zero));
+    }
+    if !native::recovery_external() {
+        native::recovery_message(RecoveryMessage::TrailingBlankLines);
+    }
+    reovim_base::editor_globals::set_cmdline_row(reovim_base::editor_globals::msg_row());
+}
+
+/// Replaces the text of the current buffer with that of its swap file. Returns false after a message
+/// if there is no usable swap file.
+fn recover(check_extension: bool) -> bool {
+    let Some(SwapChoice { name: swap, direct }) = choose_swap_file(check_extension) else {
+        return false;
+    };
+    let open_buffer = !current_buffer().is_loaded();
+    if open_buffer && !lifecycle::open(&mut current_buffer_mut()) {
+        native::getout(1);
+    }
+    let recovered = open_swap_file(&swap).is_some_and(|mut file| {
+        let recovered = recover_from(&mut file, &swap, direct);
+        if let Err(error) = crate::storage::memfile::close(file, false) {
+            error.report();
         }
-        if serious && called_main {
-            lifecycle::reovim_storage_close(
-                *m.current(),
-                1,
-                &raw const native::REOVIM_STORAGE_LIFECYCLE_HOST.0,
-            );
-        } else {
-            native::recovery_post(0, *m.current());
-            native::recovery_post(1, *m.current());
+        recovered
+    });
+    if !recovered && open_buffer {
+        lifecycle::close(&mut current_buffer_mut(), true);
+    }
+    recovered
+}
+
+/// Returns false after a message if `file` is not a swap file that can be used.
+fn recover_from(file: &mut MemFile, swap: &CStr, direct: bool) -> bool {
+    let Some(zero) = read_header(file, swap) else {
+        return false;
+    };
+    if direct && !use_name_in_header(&zero) {
+        return false;
+    }
+    show_file_names(swap, &zero);
+    while !current_is_empty() {
+        reovim_ml_delete_current(1, 0);
+    }
+    // The original file is read first, to see at the end whether the recovered text differs.
+    let original_status = original_name().map_or(2, |name| {
+        native::recovery_read(Some(&name), 0, 0, i32::MAX, 1)
+    });
+    let format = zero.filename[898] & 3;
+    if format != 0 {
+        native::recovery_format(i32::from(format) - 1);
+    }
+    if let Some(encoding) = extract_encoding_trailer(&zero.filename) {
+        native::recovery_encoding(&CString::new(encoding).unwrap_or_default());
+    }
+    crate::value::window::host::unchanged_buffer(current_buffer());
+    let mut walk = TreeWalk {
+        file,
+        name: swap,
+        stack: Vec::new(),
+        number: 1,
+        pages: 1,
+        index: 0,
+        line_count: 0,
+        line: 0,
+        errors: 0,
+        cannot_open: original_name().is_none(),
+    };
+    if !walk.run() {
+        return true;
+    }
+    let TreeWalk { line, errors, .. } = walk;
+    let count = current_buffer().line_count();
+    if original_status != 1 || count != line.wrapping_mul(2).wrapping_add(1) {
+        if !(count == 2 && reovim_ml_length(1) == 0) {
+            changed();
         }
+    } else if differs_from_original(line) {
+        changed();
+    }
+    while current_buffer().line_count() > line && !current_is_empty() {
+        reovim_ml_delete_current(current_buffer().line_count(), 0);
+    }
+    let mut buffer = current_buffer_mut();
+    let flags = buffer.read(buf::FLAGS);
+    buffer.write(buf::FLAGS, flags | 1);
+    crate::value::window::host::check_cursor_live(
+        crate::value::window::host::curwin_live().expect("live curwin"),
+    );
+    reovim_base::editor_globals::set_msg_ext_skip_flush(!reovim_base::editor_globals::got_int());
+    reovim_base::editor_globals::set_recoverymode(false);
+    show_result(errors, &zero, swap);
+    native::recovery_redraw();
+    true
+}
+
+pub(crate) fn reovim_storage_recover(check_extension: bool) {
+    reovim_base::editor_globals::set_recoverymode(true);
+    let had_text = current_buffer().is_loaded();
+    let recovered = recover(check_extension);
+    reovim_base::editor_globals::set_msg_ext_skip_flush(false);
+    reovim_base::editor_globals::set_recoverymode(false);
+    if recovered || had_text {
+        native::recovery_post(RecoveryAutocmd::BufReadPost, current_buffer());
+        native::recovery_post(RecoveryAutocmd::BufWinEnter, current_buffer());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extract_encoding_trailer_reads_nul_delimited_suffix_when_flag_set() {
+        let mut name = [0u8; 900];
+        name[..8].copy_from_slice(b"/tmp/foo");
+        assert_eq!(extract_encoding_trailer(&name), None);
+
+        name[898 - 5..898].copy_from_slice(b"utf-8");
+        name[898] = 8;
+        assert_eq!(extract_encoding_trailer(&name), Some(&b"utf-8"[..]));
+
+        name[898 - 5..898].fill(0);
+        assert_eq!(extract_encoding_trailer(&name), Some(&b""[..]));
+    }
+
+    #[test]
+    fn direct_swap_extension_and_recovery_markers_match_contract() {
+        assert!(is_direct_swap_extension(b".foo.swp"));
+        assert!(is_direct_swap_extension(b"foo.SWA"));
+        assert!(is_direct_swap_extension(b".saa"));
+        assert!(!is_direct_swap_extension(b".foo.sxp"));
+        assert!(!is_direct_swap_extension(b".foo.sw1"));
+        assert!(!is_direct_swap_extension(b"swp"));
+
+        assert_eq!(
+            RecoveryMarker::ManyLinesMissing.as_cstr(),
+            c"???MANY LINES MISSING"
+        );
+        assert_eq!(RecoveryMarker::End.as_cstr(), c"???END");
     }
 }

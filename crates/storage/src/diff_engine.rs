@@ -1,6 +1,7 @@
 //! Shared ABI for the bundled xdiff engine and the editor buffer adapter.
 use crate::linematch::File;
 use core::ffi::{c_long, c_ulong, c_void};
+use reovim_base::typed_refs::LiveBuffer;
 #[repr(C)]
 pub struct Parameters {
     pub flags: c_ulong,
@@ -22,212 +23,186 @@ pub struct Emit {
     pub out_hunk: *mut c_void,
     pub out_line: Option<unsafe extern "C-unwind" fn(*mut c_void, *mut File, i32) -> i32>,
 }
-pub unsafe fn xdl_diff(
-    a: *mut File,
-    b: *mut File,
-    parameters: *const Parameters,
-    configuration: *const Configuration,
-    emit: *mut Emit,
-) -> i32 {
-    unsafe {
-        let slice_a = if (*a).size <= 0 || (*a).data.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts((*a).data, (*a).size as usize)
-        };
-        let slice_b = if (*b).size <= 0 || (*b).data.is_null() {
-            &[][..]
-        } else {
-            core::slice::from_raw_parts((*b).data, (*b).size as usize)
-        };
+use reovim_base::diff_external::Hunk;
+use reovim_base::text_unicode::reovim_text_charlen;
 
-        let mut anchor_slices: Vec<&[u8]> = Vec::new();
-        if !(*parameters).anchors.is_null() && (*parameters).anchor_count > 0 {
-            anchor_slices.reserve((*parameters).anchor_count);
-            for i in 0..(*parameters).anchor_count {
-                let p = *(*parameters).anchors.add(i);
-                if !p.is_null() {
-                    anchor_slices.push(CStr::from_ptr(p.cast()).to_bytes());
-                }
-            }
-        }
-        #[allow(clippy::unnecessary_cast)]
-        let params = xdiff::Params {
-            flags: (*parameters).flags as u64,
-            anchors: &anchor_slices,
-        };
-        #[allow(clippy::unnecessary_cast)]
-        let cfg = xdiff::EmitConfig {
-            ctxlen: (*configuration).context as isize,
-            interhunkctxlen: (*configuration).interhunk as isize,
-            flags: (*configuration).flags as u64,
-        };
-        let priv_ptr = (*emit).private;
+const MAX_DIFF_FILE_SIZE: i32 = 1024 * 1024 * 1023;
 
-        if let Some(hunk_cb) = (*configuration).hunk {
-            match xdiff::diff_hunks(slice_a, slice_b, &params, &cfg, |sa, ca, sb, cb| {
-                hunk_cb(sa, ca, sb, cb, priv_ptr)
-            }) {
-                Ok(()) => 0,
-                Err(_) => -1,
-            }
-        } else if let Some(line_cb) = (*emit).out_line {
-            match xdiff::diff_unified(slice_a, slice_b, &params, &cfg, |segs| {
-                let mut files = [
-                    File {
-                        data: ptr::null_mut(),
-                        size: 0,
-                    },
-                    File {
-                        data: ptr::null_mut(),
-                        size: 0,
-                    },
-                    File {
-                        data: ptr::null_mut(),
-                        size: 0,
-                    },
-                ];
-                let count = segs.len().min(files.len());
-                for i in 0..count {
-                    files[i] = File {
-                        data: segs[i].as_ptr().cast_mut(),
-                        size: segs[i].len() as i32,
-                    };
-                }
-                line_cb(priv_ptr, files.as_mut_ptr(), count as i32)
-            }) {
-                Ok(()) => 0,
-                Err(_) => -1,
-            }
-        } else {
-            0
-        }
+#[inline]
+fn fold_ascii_byte(byte: u8) -> u8 {
+    if byte == b'\n' {
+        0
+    } else {
+        byte.to_ascii_lowercase()
     }
 }
 
-use crate::allocation::xmalloc;
-use crate::garray::GArray;
-use core::{ffi::CStr, ptr};
-use reovim_base::text_unicode::reovim_text_charlen;
+#[cfg(test)]
+fn copy_escaped_line(source: &[u8], destination: &mut [u8]) {
+    for (to, &from) in destination.iter_mut().zip(source) {
+        *to = if from == b'\n' { 0 } else { from };
+    }
+}
 
-unsafe fn folded_line(source: &[u8], destination: &mut [u8]) {
+fn map_diff_flags(algorithm: i32, flags: i32) -> u64 {
+    let mut xdiff_flags = algorithm as u64;
+    for (diff, xdiff) in [
+        (0x008, 1 << 2),
+        (0x010, 1 << 1),
+        (0x020, 1 << 3),
+        (0x002, 1 << 7),
+    ] {
+        if flags & diff != 0 {
+            xdiff_flags |= xdiff;
+        }
+    }
+    xdiff_flags
+}
+
+fn validate_file_sizes(a_size: i32, b_size: i32) -> bool {
+    a_size <= MAX_DIFF_FILE_SIZE && b_size <= MAX_DIFF_FILE_SIZE
+}
+
+fn folded_line(source: &[u8], destination: &mut [u8], arabic: bool) {
     let mut i = 0;
     while i < source.len() {
         let byte = source[i];
         if byte.is_ascii() && source.get(i + 1).is_none_or(u8::is_ascii) {
-            destination[i] = if byte == b'\n' {
-                0
-            } else {
-                byte.to_ascii_lowercase()
-            };
+            destination[i] = fold_ascii_byte(byte);
             i += 1;
             continue;
         }
-        unsafe {
-            // source is an editor string with a readable NUL immediately after the slice.
-            let p = source.as_ptr().add(i);
-            let cluster = crate::upcalls::reovim_upcall_l2_diff_cluster(p) as usize;
-            let code = if byte == b'\n' {
-                0
-            } else {
-                reovim_base::utf8::reovim_utf_ptr2char(p)
-            };
-            let mut bytes = [0u8; 8];
-            let len = reovim_base::unicode::reovim_utf_char2bytes(
-                crate::upcalls::reovim_upcall_l2_diff_fold(code),
-                bytes.as_mut_ptr(),
-            );
-            destination[i..i + cluster].copy_from_slice(&source[i..i + cluster]);
-            if len == reovim_text_charlen(code) {
-                let n = cluster.min(len as usize);
-                destination[i..i + n].copy_from_slice(&bytes[..n]);
-            }
-            i += cluster;
+        let code = if byte == b'\n' {
+            0
+        } else {
+            reovim_base::utf8::decode_with_length_slice(&source[i..]).1
+        };
+        let cluster = reovim_base::grapheme::cluster_len(&source[i..], arabic);
+        let folded = reovim_base::diff_text::fold(code);
+        let mut bytes = [0u8; 6];
+        let len = reovim_base::unicode::char2bytes_slice(folded, &mut bytes) as i32;
+        destination[i..i + cluster].copy_from_slice(&source[i..i + cluster]);
+        if len == reovim_text_charlen(code) {
+            let n = cluster.min(len as usize);
+            destination[i..i + n].copy_from_slice(&bytes[..n]);
         }
+        i += cluster;
     }
 }
 
-pub unsafe extern "C" fn reovim_diff_write_buffer(
-    buffer: *mut c_void,
-    out: *mut File,
+/// Serializes lines `start..=end` (or through the last line when `end < 0`) of `buf` for xdiff
+/// and linematch. Each line ends at its first NUL (`memline::line_text`).
+///
+/// Returns `None` on `i32` size overflow, `Some(None)` when `buf` has no lines or `end < start`,
+/// and `Some(Some(bytes))` otherwise.
+pub fn write_buffer(
+    buf: LiveBuffer<'_>,
     start: i32,
     end: i32,
     ignore_case: bool,
-) -> bool {
-    unsafe {
-        let mut line_count = 0i32;
-        let mut line_flags = 0i32;
-        crate::upcalls::reovim_upcall_l2_diff_ml_lines_info(
-            buffer,
-            &mut line_count,
-            &mut line_flags,
-        );
-        let end = if end < 0 { line_count } else { end };
-        out.write(File {
-            data: ptr::null_mut(),
-            size: 0,
-        });
-        if line_flags & 1 != 0 || end < start {
-            return true;
-        }
-        let mut size = 0i32;
-        for n in start..=end {
-            let len = crate::upcalls::reovim_upcall_l2_diff_ml_get_length(buffer, n);
-            let Some(next) = size.checked_add(len).and_then(|s| s.checked_add(1)) else {
-                return false;
-            };
-            size = next;
-        }
-        let data = xmalloc(size as usize).cast::<u8>();
-        let mut dest = core::slice::from_raw_parts_mut(data, size as usize);
-        for n in start..=end {
-            let src =
-                CStr::from_ptr(crate::upcalls::reovim_upcall_l2_mf_ml_get_buf(buffer, n).cast())
-                    .to_bytes();
-            let (line, rest) = dest.split_at_mut(src.len());
-            if ignore_case {
-                folded_line(src, line);
-            } else {
-                for (to, &from) in line.iter_mut().zip(src) {
-                    *to = if from == b'\n' { 0 } else { from };
-                }
-            }
-            rest[0] = b'\n';
-            dest = &mut rest[1..];
-        }
-        out.write(File { data, size });
-        true
+) -> Option<Option<Vec<u8>>> {
+    let end = if end < 0 { buf.line_count() } else { end };
+    if buf.has_no_lines() || end < start {
+        return Some(None);
     }
+    let mut size = 0i32;
+    for n in start..=end {
+        let len = crate::memline::with_buf_line(buf, n, |raw| {
+            crate::memline::line_text(raw).len() as i32
+        });
+        size = size.checked_add(len).and_then(|s| s.checked_add(1))?;
+    }
+    let mut out = Vec::with_capacity(size as usize);
+    let arabic = ignore_case && crate::upcalls::arabic_shaping();
+    for n in start..=end {
+        crate::memline::with_buf_line(buf, n, |raw| {
+            let src = crate::memline::line_text(raw);
+            if ignore_case {
+                let start_len = out.len();
+                out.resize(start_len + src.len(), 0);
+                folded_line(src, &mut out[start_len..], arabic);
+            } else if memchr::memchr(b'\n', src).is_none() {
+                out.extend_from_slice(src);
+            } else {
+                out.extend(src.iter().map(|&b| if b == b'\n' { 0 } else { b }));
+            }
+            out.push(b'\n');
+        });
+    }
+    Some(Some(out))
 }
 
-pub unsafe extern "C" fn reovim_diff_file_internal(
-    a: *mut File,
-    b: *mut File,
-    result: *mut GArray,
+/// Runs bundled xdiff on `a` and `b`, invoking `found` with each 1-based hunk.
+/// Returns `false` if either input exceeds `MAX_DIFF_FILE_SIZE` or xdiff reports an error.
+pub fn diff_texts(
+    a: &[u8],
+    b: &[u8],
     algorithm: i32,
     flags: i32,
+    mut found: impl FnMut(Hunk),
 ) -> bool {
-    const MAX_SIZE: i32 = 1024 * 1024 * 1023;
-    unsafe {
-        if (*a).size > MAX_SIZE || (*b).size > MAX_SIZE {
-            return false;
-        }
-        let mut params: Parameters = core::mem::zeroed();
-        params.flags = algorithm as c_ulong;
-        for (diff, xdiff) in [
-            (0x008, 1 << 2),
-            (0x010, 1 << 1),
-            (0x020, 1 << 3),
-            (0x002, 1 << 7),
-        ] {
-            if flags & diff != 0 {
-                params.flags |= xdiff;
-            }
-        }
-        let mut config: Configuration = core::mem::zeroed();
-        config.hunk = Some(crate::upcalls::reovim_upcall_l2_diff_xdiff_out);
-        let mut emit: Emit = core::mem::zeroed();
-        emit.private = result.cast();
-        xdl_diff(a, b, &params, &config, &mut emit) >= 0
+    let Ok(a_size) = i32::try_from(a.len()) else {
+        return false;
+    };
+    let Ok(b_size) = i32::try_from(b.len()) else {
+        return false;
+    };
+    if !validate_file_sizes(a_size, b_size) {
+        return false;
+    }
+    let params = xdiff::Params {
+        flags: map_diff_flags(algorithm, flags),
+        anchors: &[],
+    };
+    let cfg = xdiff::EmitConfig {
+        ctxlen: 0,
+        interhunkctxlen: 0,
+        flags: 0,
+    };
+    xdiff::diff_hunks(a, b, &params, &cfg, |sa, ca, sb, cb| {
+        found(Hunk {
+            old_line: sa + 1,
+            old_count: ca,
+            new_line: sb + 1,
+            new_count: cb,
+        });
+        0
+    })
+    .is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn diff_flags_and_size_validation() {
+        assert_eq!(map_diff_flags(0, 0), 0);
+        assert_eq!(
+            map_diff_flags(1, 0x008 | 0x010 | 0x020 | 0x002),
+            1 | (1 << 2) | (1 << 1) | (1 << 3) | (1 << 7)
+        );
+        assert!(validate_file_sizes(0, MAX_DIFF_FILE_SIZE));
+        assert!(!validate_file_sizes(MAX_DIFF_FILE_SIZE + 1, 0));
+        assert!(!validate_file_sizes(0, MAX_DIFF_FILE_SIZE + 1));
+    }
+
+    #[test]
+    fn escape_and_ascii_fold_helpers() {
+        assert_eq!(fold_ascii_byte(b'A'), b'a');
+        assert_eq!(fold_ascii_byte(b'\n'), 0);
+        assert_eq!(fold_ascii_byte(b'z'), b'z');
+
+        let mut dst = [0u8; 5];
+        copy_escaped_line(b"a\nb\nc", &mut dst);
+        assert_eq!(&dst, b"a\0b\0c");
+    }
+
+    #[test]
+    fn folded_line_handles_ascii_newlines_unicode_and_combining() {
+        let src = "Ab\nÉe\u{0301}Z".as_bytes();
+        let mut dst = vec![0u8; src.len()];
+        folded_line(src, &mut dst, false);
+        assert_eq!(dst, "ab\0ée\u{0301}z".as_bytes());
     }
 }

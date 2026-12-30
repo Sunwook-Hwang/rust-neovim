@@ -60,6 +60,11 @@ pub trait ParserCallbacks {
     fn pm(&mut self, _frag: StringFragment<'_>) {}
     fn sos(&mut self, _frag: StringFragment<'_>) {}
     fn resize(&mut self, _rows: i32, _cols: i32) {}
+    /// True when [`Parser::feed`] has to stop at the end of the sequence it just reported, so that
+    /// its caller can act on it.
+    fn pause(&self) -> bool {
+        false
+    }
 }
 
 /// Parser states, in libvterm order: every state from `OscCommand` on is a
@@ -213,8 +218,15 @@ impl Parser {
         cb.resize(rows, cols);
     }
 
-    /// Parses `bytes` (`vterm_input_write`).
-    pub fn feed(&mut self, bytes: &[u8], cb: &mut impl ParserCallbacks) {
+    /// Ends the sequence that made [`Parser::feed`] stop. libvterm leaves the state of a sequence
+    /// only after its callback, so what a callback writes is still read in that state.
+    pub fn end_sequence(&mut self) {
+        self.state = State::Normal;
+    }
+
+    /// Parses `bytes` (`vterm_input_write`). Returns how many it consumed when it stopped for
+    /// [`ParserCallbacks::pause`]; [`Parser::end_sequence`] comes before the next bytes then.
+    pub fn feed(&mut self, bytes: &[u8], cb: &mut impl ParserCallbacks) -> Option<usize> {
         let len = bytes.len();
         let mut string_start: Option<usize> = if self.state >= State::Osc {
             Some(0)
@@ -371,6 +383,9 @@ impl Parser {
                             break;
                         } else if (0x40..=0x7e).contains(&c) {
                             self.do_csi(c, cb);
+                            if cb.pause() {
+                                return Some(pos + 1);
+                            }
                         }
                         // else: invalid CSI
                         self.state = State::Normal;
@@ -423,6 +438,9 @@ impl Parser {
                                 terminator,
                                 cb,
                             );
+                            if cb.pause() {
+                                return Some(pos + 1);
+                            }
                             self.state = State::Normal;
                             string_start = None;
                         }
@@ -507,6 +525,7 @@ impl Parser {
                 self.string_fragment(&bytes[start..start + string_len], false, Terminator::St, cb);
             }
         }
+        None
     }
 }
 

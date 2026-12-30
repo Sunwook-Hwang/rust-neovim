@@ -1,99 +1,164 @@
 //! Ex exception state and message ownership on Native storage.
-use crate::value::{Value, reovim_tv_free};
-use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct Message {
-    pub next: *mut Message,
-    pub message: *mut u8,
-    pub throw_message: *mut u8,
-    pub source: *mut u8,
-    pub source_line: i32,
-    pub multiline: bool,
-}
-#[repr(C)]
+use crate::value::Value;
+use std::rc::Rc;
+/// The exception and error state of the commands that run.
 pub struct ExceptionState {
-    pub current: *mut c_void,
-    pub thrown: bool,
-    pub rethrow: bool,
-    pub try_level: i32,
-    pub errors: i32,
+    current: Option<Rc<lifecycle::Exception>>,
+    thrown: bool,
+    rethrow: bool,
+    try_level: i32,
+    errors: i32,
 }
-#[repr(C)]
-pub struct ExceptionHost(pub u8);
-macro_rules! export {
-    ($name:ident,($($argument:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=> {
-        /// # Safety
-        /// Arguments, Native slots and services follow the original Ex contract.
-        pub unsafe extern "C-unwind" fn $name($($argument:$typ,)*host:*const ExceptionHost)->$ret {
-            unsafe {let $h=&*host;$body}
-        }
-    };
+pub extern "C-unwind" fn reovim_aborting() -> bool {
+    (reovim_base::editor_globals::did_emsg() != 0 && reovim_base::editor_globals::force_abort())
+        || reovim_base::editor_globals::got_int()
+        || reovim_base::editor_globals::did_throw()
 }
-export!(reovim_aborting,()->bool,h,{(*h.errors()!=0 && *h.force_abort()) || *h.interrupted() || *h.thrown()});
-export!(reovim_update_force_abort,()->(),h,{if *h.cause_abort() {*h.force_abort()=true;}});
-export!(reovim_should_abort,(result:i32)->bool,h,{(result==0 && *h.try_level()!=0 && *h.silent()==0) || reovim_aborting(h)});
-export!(reovim_aborted_in_try,()->bool,h,{*h.force_abort()});
-export!(reovim_discard_pending_return,(value:*mut Value)->(),h,{reovim_tv_free(h.values(),value);});
-export!(reovim_free_msglist,(messages:*mut Message)->(),h,{
-    let mut messages = messages;
-    while !messages.is_null() {
-        let next=(*messages).next;
-        (*h.allocation()).free((*messages).message.cast());
-        (*h.allocation()).free((*messages).source.cast());
-        (*h.allocation()).free(messages.cast());
-        messages=next;
+pub extern "C-unwind" fn reovim_update_force_abort() {
+    if retired::exc::get_cause_abort() {
+        reovim_base::editor_globals::set_force_abort(true);
     }
-});
-export!(reovim_free_global_msglist,()->(),h,{
-    reovim_free_msglist(**h.messages(),h);
-    **h.messages()=ptr::null_mut();
-});
-export!(reovim_exception_state_save,(state:*mut ExceptionState)->(),h,{
-    (*state).current= *h.current();
-    (*state).thrown= *h.thrown();
-    (*state).rethrow= *h.rethrow();
-    (*state).try_level= *h.try_level();
-    (*state).errors= *h.errors();
-});
-export!(reovim_exception_state_restore,(state:*const ExceptionState)->(),h,{
-    if *h.thrown() {(h.handle_throw())();}
-    *h.current()=(*state).current;
-    *h.thrown()=(*state).thrown;
-    *h.rethrow()=(*state).rethrow;
-    *h.try_level()=(*state).try_level;
-    *h.errors()=(*state).errors;
-});
-export!(reovim_exception_state_clear,()->(),h,{
-    *h.current()=ptr::null_mut();*h.thrown()=false;*h.rethrow()=false;*h.try_level()=0;*h.errors()=0;
-});
-unsafe fn stack_field<T>(stack: *mut c_void, index: usize, h: &ExceptionHost) -> *mut T {
-    unsafe { stack.cast::<u8>().add(*h.stack_offsets().add(index)).cast() }
 }
-export!(reovim_rewind_conditionals,(stack:*mut c_void,index:i32,kind:i32,level:*mut i32)->(),h,{
-    while *stack_field::<i32>(stack,0,h)>index {
-        let position=*stack_field::<i32>(stack,0,h) as usize;
-        if *stack_field::<i32>(stack,1,h).add(position)&kind!=0 {*level-=1;}
-        if *stack_field::<i32>(stack,1,h).add(*stack_field::<i32>(stack,0,h) as usize)&16!=0 {
-            (h.free_for())(*stack_field::<*mut c_void>(stack,2,h).add(*stack_field::<i32>(stack,0,h) as usize));
-        }
-        *stack_field::<i32>(stack,0,h)-=1;
+pub extern "C-unwind" fn reovim_should_abort(result: i32) -> bool {
+    (result == 0
+        && reovim_base::editor_globals::trylevel() != 0
+        && reovim_base::editor_globals::emsg_silent() == 0)
+        || reovim_aborting()
+}
+pub extern "C-unwind" fn reovim_aborted_in_try() -> bool {
+    reovim_base::editor_globals::force_abort()
+}
+/// Frees the value of a `:return` that does not go on; null does nothing.
+pub(crate) fn reovim_discard_pending_return(value: Option<Value>) {
+    if let Some(mut value) = value {
+        crate::safe_facade::TypvalMut::from_mut(&mut value).clear();
     }
-});
-export!(reovim_get_end_emsg,(stack:*mut c_void)->*const u8,h,{
-    let flags=*stack_field::<i32>(stack,1,h).add(*stack_field::<i32>(stack,0,h) as usize);
-    (h.end_error())(if flags&8!=0 {0}else if flags&16!=0 {1}else {2})
-});
-export!(reovim_has_loop_cmd,(text:*const u8)->bool,h,{
-    let _ = h;
-    let mut text = text;
+}
+impl ExceptionState {
+    /// Takes the state of the commands that run now, so that others start without one.
+    pub fn set_aside() -> Self {
+        let state = Self {
+            current: replace_current_exception(None),
+            thrown: reovim_base::editor_globals::did_throw(),
+            rethrow: reovim_base::editor_globals::need_rethrow(),
+            try_level: reovim_base::editor_globals::trylevel(),
+            errors: reovim_base::editor_globals::did_emsg(),
+        };
+        reovim_base::editor_globals::set_did_throw(false);
+        reovim_base::editor_globals::set_need_rethrow(false);
+        reovim_base::editor_globals::set_trylevel(0);
+        reovim_base::editor_globals::set_did_emsg(0);
+        state
+    }
+
+    /// Goes on with this state. An exception that the other commands left is reported.
+    pub fn restore(self) {
+        if reovim_base::editor_globals::did_throw() {
+            retired::handle_did_throw();
+        }
+        set_current_exception(self.current);
+        reovim_base::editor_globals::set_did_throw(self.thrown);
+        reovim_base::editor_globals::set_need_rethrow(self.rethrow);
+        reovim_base::editor_globals::set_trylevel(self.try_level);
+        reovim_base::editor_globals::set_did_emsg(self.errors);
+    }
+}
+/// Which nesting counter `rewind_conditionals` decrements while popping `ConditionalStack`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RewindTarget {
+    /// Pop `:while`/`:for` flags (`8 | 16 = 24`) and decrement `stack.loop_level`.
+    Loop,
+    /// Pop `:try` flags (`256`) and decrement `stack.try_level`.
+    Try,
+}
+
+/// Closes the conditionals inside the outermost `keep` ones.
+pub fn rewind_conditionals(
+    stack: &mut conditionals::ConditionalStack,
+    keep: usize,
+    target: RewindTarget,
+) {
+    while stack.len() > keep {
+        let Some(level) = stack.pop() else { break };
+        match target {
+            RewindTarget::Loop if level.is(conditionals::flag::LOOP) => stack.loop_level -= 1,
+            RewindTarget::Try if level.is(conditionals::flag::TRY) => stack.try_level -= 1,
+            _ => {}
+        }
+    }
+}
+
+/// The error for a conditional that is still open where another one ends.
+pub(crate) fn missing_end(open: &conditionals::Conditional) -> &'static core::ffi::CStr {
+    if open.is(conditionals::flag::WHILE) {
+        c"E170: Missing :endwhile"
+    } else if open.is(conditionals::flag::FOR) {
+        c"E170: Missing :endfor"
+    } else {
+        c"E171: Missing :endif"
+    }
+}
+
+pub use messages::{current_exception, replace_current_exception};
+
+#[inline]
+pub fn set_current_exception(exception: Option<Rc<lifecycle::Exception>>) {
+    drop(replace_current_exception(exception));
+}
+
+/// Whether `text` starts with a command name that is no modifier, as most lines do. The other
+/// answer only means that it takes a closer look.
+#[inline(always)]
+pub const fn is_no_modifier(text: &[u8]) -> bool {
+    match text {
+        [b'b' | b't', b'o', ..]
+        | [b'a', b'b', b'o', ..]
+        | [b'b', b'e', b'l', ..]
+        | [b'b', b'r', b'o', ..]
+        | [b'c', b'o', b'n', ..]
+        | [b'f', b'i', b'l', ..]
+        | [b'h', b'i', b'd', ..]
+        | [b'h', b'o', b'r', ..]
+        | [b'k', b'e', b'e', ..]
+        | [b'l', b'e', b'f', ..]
+        | [b'l', b'o', b'c', ..]
+        | [b'n', b'o', b'a' | b's', ..]
+        | [b'r', b'i', b'g', ..]
+        | [b's', b'a', b'n', ..]
+        | [b's', b'i', b'l', ..]
+        | [b't', b'a', b'b', ..]
+        | [b'u', b'n', b's', ..]
+        | [b'v', b'e', b'r', ..] => false,
+        [first, ..] => first.is_ascii_alphabetic(),
+        [] => false,
+    }
+}
+
+/// Pure Safe Rust check for whether an Ex command line begins with `:while` or `:for`
+/// after optional whitespace, leading colons, and command modifiers.
+///
+/// Only lines outside of a loop are asked. Kept apart, it takes no register of the command loop.
+#[inline(never)]
+pub fn has_loop_cmd(mut text: &[u8]) -> bool {
     loop {
-        while matches!(*text,b' '|b'\t'|b':') {text=text.add(1);}
-        let length=reovim_modifier_len(text);
-        if length==0 {break;}
-        text=text.add(length as usize);
+        while let Some(&b) = text.first() {
+            if matches!(b, b' ' | b'\t' | b':') {
+                text = &text[1..];
+            } else {
+                break;
+            }
+        }
+        if is_no_modifier(text) {
+            break;
+        }
+        let length = modifier_len(text);
+        if length == 0 {
+            break;
+        }
+        text = &text[length..];
     }
-    (*text==b'w' && *text.add(1)==b'h') || (*text==b'f' && *text.add(1)==b'o' && *text.add(2)==b'r')
-});
+    text.starts_with(b"wh") || text.starts_with(b"for")
+}
 
 const MODIFIERS: &[(&[u8], usize, bool)] = &[
     (b"aboveleft", 3, false),
@@ -122,64 +187,100 @@ const MODIFIERS: &[(&[u8], usize, bool)] = &[
     (b"vertical", 4, false),
 ];
 
-/// # Safety
-/// Source is a valid Native NUL-terminated command string.
-pub unsafe extern "C" fn reovim_modifier_len(source: *const u8) -> i32 {
-    unsafe {
-        let mut text = source;
-        if (*source).is_ascii_digit() {
-            text = source.add(1);
-            while (*text).is_ascii_digit() {
-                text = text.add(1);
-            }
-            while matches!(*text, b' ' | b'\t') {
-                text = text.add(1);
-            }
-        }
-        let candidates = match *text {
-            b'a' => 0..1,
-            b'b' => 1..4,
-            b'c' => 4..5,
-            b'f' => 5..6,
-            b'h' => 6..8,
-            b'k' => 8..12,
-            b'l' => 12..14,
-            b'n' => 14..16,
-            b'r' => 16..17,
-            b's' => 17..19,
-            b't' => 19..21,
-            b'u' => 21..22,
-            b'v' => 22..24,
-            _ => return 0,
-        };
-        for &(name, minimum, has_count) in &MODIFIERS[candidates] {
-            let mut matched = 0;
-            while matched < name.len() && *text.add(matched) == name[matched] {
-                matched += 1;
-            }
-            if matched >= minimum
-                && !(*text.add(matched)).is_ascii_alphabetic()
-                && (text == source || has_count)
-            {
-                return matched as i32 + text.offset_from(source) as i32;
-            }
-        }
-        0
+/// Returns the byte length of a leading Ex command modifier (with optional
+/// leading count for count-accepting modifiers), or `0` if `source` does not
+/// start with a valid modifier.
+pub fn modifier_len(source: &[u8]) -> usize {
+    let mut offset = 0usize;
+    if source.first().is_some_and(u8::is_ascii_digit) {
+        offset = source.iter().take_while(|b| b.is_ascii_digit()).count();
+        offset += source[offset..]
+            .iter()
+            .take_while(|b| matches!(b, b' ' | b'\t'))
+            .count();
     }
+    let rest = &source[offset..];
+    let Some(&first) = rest.first() else {
+        return 0;
+    };
+    let candidates = match first {
+        b'a' => 0..1,
+        b'b' => 1..4,
+        b'c' => 4..5,
+        b'f' => 5..6,
+        b'h' => 6..8,
+        b'k' => 8..12,
+        b'l' => 12..14,
+        b'n' => 14..16,
+        b'r' => 16..17,
+        b's' => 17..19,
+        b't' => 19..21,
+        b'u' => 21..22,
+        b'v' => 22..24,
+        _ => return 0,
+    };
+    for &(name, minimum, has_count) in &MODIFIERS[candidates] {
+        let matched = rest
+            .iter()
+            .zip(name.iter())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let followed_by_alpha = rest.get(matched).is_some_and(u8::is_ascii_alphabetic);
+        if matched >= minimum && !followed_by_alpha && (offset == 0 || has_count) {
+            return offset + matched;
+        }
+    }
+    0
 }
 
 pub mod lifecycle;
+pub mod messages;
 
 pub mod pending;
 
 pub mod cleanup;
-
 pub mod commands;
+pub use crate::value::conditionals;
+pub mod upcalls;
 
 pub mod try_commands;
 
 pub mod retired;
 
-pub unsafe fn aborting() -> bool {
-    unsafe { reovim_aborting(&raw const self::retired::reovim_ex_exception_host) }
+pub use reovim_aborting as aborting;
+
+#[cfg(test)]
+mod modifier_len_tests {
+    use super::{has_loop_cmd, modifier_len};
+
+    #[test]
+    fn recognizes_abbreviations_and_rejects_short_or_trailing_alpha() {
+        assert_eq!(modifier_len(b""), 0);
+        assert_eq!(modifier_len(b"echo 1"), 0);
+        assert_eq!(modifier_len(b"sil echo 1"), 3);
+        assert_eq!(modifier_len(b"silent! echo 1"), 6);
+        assert_eq!(modifier_len(b"si echo 1"), 0);
+        assert_eq!(modifier_len(b"silentx echo 1"), 0);
+        assert_eq!(modifier_len(b"vert split"), 4);
+        assert_eq!(modifier_len(b"noautocmd w"), 9);
+        assert_eq!(modifier_len(b"noa w"), 3);
+    }
+
+    #[test]
+    fn enforces_count_prefix_rules() {
+        assert_eq!(modifier_len(b"3tab split"), 4);
+        assert_eq!(modifier_len(b"12 \t verbose echo"), 12);
+        assert_eq!(modifier_len(b"2silent echo"), 0);
+        assert_eq!(modifier_len(b"123"), 0);
+    }
+
+    #[test]
+    fn has_loop_cmd_skips_modifiers_and_matches_while_or_for() {
+        assert!(has_loop_cmd(b"while 1"));
+        assert!(has_loop_cmd(b"  ::silent for x in [1]"));
+        assert!(has_loop_cmd(b"noautocmd wh x"));
+        assert!(!has_loop_cmd(b"echo 1"));
+        assert!(!has_loop_cmd(b"fo"));
+        assert!(!has_loop_cmd(b""));
+    }
 }

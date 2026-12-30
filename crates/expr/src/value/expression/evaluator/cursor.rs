@@ -1,198 +1,733 @@
 //! Position builtin state handling uses Rust position conversion directly.
 use super::*;
-#[repr(C)]
-pub struct CursorHost(pub u8);
-/// `offsetof(win_T, w_cursor / w_curswant / w_set_curswant / w_virtcol / w_valid)`.
-const WIN_CURSOR_OFFSETS: [usize; 5] = [136, 148, 152, 596, 540];
-/// `offsetof(tabpage_T, tp_firstwin)`, `offsetof(win_T, w_next)`.
-const TAB_WIN_LIST_OFFSETS: [usize; 2] = [40, 112];
+use crate::value::ValueMut;
+use crate::value::ValueRef;
+use crate::value::expression::safe_tv;
+use crate::value::window::find_win_by_nr_or_id_live;
+use reovim_base::arena::TabpageId;
+use reovim_features::safe_facade::TypvalRef;
+use reovim_state::typed_refs::{BufferTag, Field, LiveBuffer, LiveWindow, buf, win};
+
 /// `VALID_VIRTCOL` bit of `win_T.w_valid` (formerly `CursorHost::virtual_valid`).
 const VALID_VIRTCOL: i32 = 4;
-/// `offsetof(buf_T, b_visual_mode_eval)` (formerly `CursorHost::visual_mode`).
-const BUFFER_VISUAL_MODE_EVAL: usize = 1456;
-use crate::value::window::{BUF_NUMBER, WIN_DIFF};
-macro_rules! cursor{
- ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($h:&CursorHost,$($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Native window layouts, values and mutable cursor state obey builtin contracts.
-  pub unsafe extern "C" fn $symbol(host:*const CursorHost,$($arg:$ty),*)->$ret{unsafe{$name(&*host,$($arg),*)}}
- };
+
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor as check_cursor;
+pub(crate) use crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant as update_wanted;
+
+#[derive(Clone, Copy)]
+enum BufIndexConv {
+    ByteToChar,
+    CharToByte,
 }
-unsafe fn values(_h: &CursorHost) -> &ValueHost {
-    &crate::value::typval_retired::reovim_value_host
+
+fn first_win_in_tab<'a>(tp: TabpageId) -> Option<LiveWindow<'a>> {
+    if reovim_base::live_state::current_tab() == Some(tp) {
+        crate::value::window::host::firstwin_live()
+    } else {
+        tp.first_win()
+    }
 }
-unsafe fn field<T>(_h: &CursorHost, w: *mut u8, i: usize) -> *mut T {
-    unsafe { w.add(WIN_CURSOR_OFFSETS[i]).cast() }
+
+fn find_tab_live(n: i32) -> Option<TabpageId> {
+    if n == 0 {
+        return reovim_base::live_state::current_tab();
+    }
+    if n < 0 {
+        return None;
+    }
+    TabpageId::all().nth((n - 1) as usize)
 }
-cursor!(getpos_both,reovim_getpos_both,(h,args:*mut Value,ret:*mut Value,current:bool,charcol:bool)->(),{
- unsafe{
-  let v=values(h);let mut fp=ptr::null_mut();let mut pos=core::mem::MaybeUninit::<Position>::uninit();let mut window=*h.current();let mut number=-1;
-  if current{if (*args).kind!=UNKNOWN{window=funcs_retired::native::find_win_by_nr_or_id(args);if !window.is_null(){fp=field::<Position>(h,window,0);}}else{fp=field::<Position>(h,*h.current(),0);}
-   if !fp.is_null() && charcol{ptr::copy_nonoverlapping(fp,pos.as_mut_ptr(),1);let buffer=*window.add(position::OFFSETS[0]).cast::<*mut c_void>();(*pos.as_mut_ptr()).column=parser::reovim_buf_byteidx_to_charidx(h.evaluator(),buffer,(*fp).line,(*fp).column);fp=pos.as_mut_ptr();}}
-  else{fp=position::reovim_var2fpos(h.position(),args,true,&mut number,charcol,*h.current());}
-  let list=crate::value::reovim_tv_list_alloc_ret(v,ret,4+isize::from(current));crate::value::reovim_tv_list_append_number(v,list,if number!=-1{i64::from(number)}else{0});
-  crate::value::reovim_tv_list_append_number(v,list,if fp.is_null(){0}else{i64::from((*fp).line)});crate::value::reovim_tv_list_append_number(v,list,if fp.is_null(){0}else{i64::from(if (*fp).column==i32::MAX{i32::MAX}else{(*fp).column+1})});crate::value::reovim_tv_list_append_number(v,list,if fp.is_null(){0}else{i64::from((*fp).added)});
-  if current{let cw=*h.current();let saved_set=*field::<bool>(h,cw,2);let saved_wanted=*field::<i32>(h,cw,1);let saved_virtual=*field::<i32>(h,cw,3);if window==*h.current(){h.update_wanted();}
-   crate::value::reovim_tv_list_append_number(v,list,if window.is_null(){0}else{let wanted=*field::<i32>(h,window,1);i64::from(if wanted==i32::MAX{wanted}else{wanted+1})});
-   if window==*h.current() && saved_set{let cw=*h.current();*field::<bool>(h,cw,2)=saved_set;*field::<i32>(h,cw,1)=saved_wanted;*field::<i32>(h,cw,3)=saved_virtual;*field::<i32>(h,cw,4)&=!VALID_VIRTCOL;}
-  }
- }
-});
-cursor!(set_position,reovim_set_position,(h,args:*mut Value,ret:*mut Value,charpos:bool)->(),{
- unsafe{
-  let v=values(h);let mut wanted=-1;(*ret).data.number= -1;let mut buf=[0u8;65];let name=crate::value::reovim_tv_get_string_buf_chk(v,args,buf.as_mut_ptr());if name.is_null(){return;}
-  let mut pos=core::mem::MaybeUninit::<Position>::uninit();let mut number=0;if reovim_list2fpos(h.evaluator(),args.add(1),pos.as_mut_ptr(),&mut number,&mut wanted,charpos)!=1{return;}let mut pos=pos.assume_init();if pos.column!=i32::MAX{pos.column-=1;if pos.column<0{pos.column=0;}}
-  if *name==b'.' && *name.add(1)==0{let cw=*h.current();field::<Position>(h,cw,0).write(pos);if wanted>=0{*field::<i32>(h,*h.current(),1)=wanted-1;*field::<bool>(h,*h.current(),2)=false;}h.check_cursor((*h.current()).cast());(*ret).data.number=0;}
-  else if *name==b'\'' && *name.add(1)!=0 && *name.add(2)==0{if cursor_funcs_retired::reovim_cursor_set_mark(i32::from(*name.add(1)),&mut pos,number)==1{(*ret).data.number=0;}}
-  else{(crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());}
- }
-});
-cursor!(f_getcharpos,reovim_f_getcharpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(h,args,ret,false,true)}});
-cursor!(f_getcurpos,reovim_f_getcurpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(h,args,ret,true,false)}});
-cursor!(f_getcursorcharpos,reovim_f_getcursorcharpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(h,args,ret,true,true)}});
-cursor!(f_getpos,reovim_f_getpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{getpos_both(h,args,ret,false,false)}});
-cursor!(f_setcharpos,reovim_f_setcharpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{set_position(h,args,ret,true)}});
-cursor!(f_setpos,reovim_f_setpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{set_position(h,args,ret,false)}});
 
-cursor!(set_cursorpos,reovim_set_cursorpos,(h,args:*mut Value,ret:*mut Value,charcol:bool)->(),{
- unsafe{
-  let v=values(h);let mut added=0;let mut set_wanted=true;(*ret).data.number= -1;let mut line;let mut column;
-  if (*args).kind==LIST{let mut pos=core::mem::MaybeUninit::<Position>::uninit();let mut wanted=-1;if reovim_list2fpos(h.evaluator(),args,pos.as_mut_ptr(),ptr::null_mut(),&mut wanted,charcol)==0{(crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());return;}let pos=pos.assume_init();line=pos.line;column=pos.column;added=pos.added;if wanted>=0{*field::<i32>(h,*h.current(),1)=wanted-1;set_wanted=false;}}
-  else if matches!((*args).kind,NUMBER|STRING) && matches!((*args.add(1)).kind,NUMBER|STRING){line=crate::value::expression::reovim_tv_get_lnum((*h.evaluator()).expression(),args);if line<0{let mut buf=[0u8;65];let p=crate::value::reovim_tv_get_string_buf_chk(v,args,buf.as_mut_ptr());(crate::value::typval_retired::reovim_value_string_error)(c"E475: Invalid argument: %s".as_ptr().cast(),if p.is_null(){v.empty()}else{p});}else if line==0{line=(*field::<Position>(h,*h.current(),0)).line;}
-   column=crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut()) as i32;if charcol{column=parser::reovim_buf_charidx_to_byteidx(h.evaluator(),*h.current_buffer(),line,column)+1;}
-if (*args.add(2)).kind!=UNKNOWN{added=crate::value::reovim_tv_get_number_chk(v,args.add(2),ptr::null_mut()) as i32;}}
-  else{(crate::value::typval_retired::reovim_value_message)(c"E474: Invalid argument".as_ptr().cast());return;}
-  if line<0 || column<0 || added<0{return;}
-if line>0{(*field::<Position>(h,*h.current(),0)).line=line;}
-if column!=i32::MAX{column-=1;if column<0{column=0;}}
-  (*field::<Position>(h,*h.current(),0)).column=column;(*field::<Position>(h,*h.current(),0)).added=added;h.check_cursor((*h.current()).cast());funcs_retired::native::mb_adjust_cursor();*field::<bool>(h,*h.current(),2)=set_wanted;(*ret).data.number=0;
- }
-});
-cursor!(f_cursor,reovim_f_cursor,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{set_cursorpos(h,args,ret,false)}});
-cursor!(f_setcursorcharpos,reovim_f_setcursorcharpos,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{set_cursorpos(h,args,ret,true)}});
+fn win_by_id_live<'a>(id: i32) -> Option<LiveWindow<'a>> {
+    reovim_base::live_state::all_windows().find(|w| w.handle() == id)
+}
 
-cursor!(get_col,reovim_get_col,(h,args:*mut Value,ret:*mut Value,charcol:bool)->(),{
- unsafe{
-  let e=(*h.evaluator()).expression();let v=values(h);if crate::value::expression::reovim_tv_check_for_string_or_list_arg(e,args,0)==0 || ((*args.add(1)).kind!=UNKNOWN && crate::value::expression::reovim_tv_check_for_number_arg(e,args,1)==0){return;}
-  let mut window=*h.current();if (*args.add(1)).kind!=UNKNOWN{let mut tab=ptr::null_mut();window=funcs_retired::native::win_id2wp_tp(crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut()) as i32,&mut tab);if window.is_null() || tab.is_null(){return;}h.check_cursor(window.cast());}
-  let buffer=*window.add(position::OFFSETS[0]).cast::<*mut u8>();let mut col=0;let mut number=*buffer.add(BUF_NUMBER).cast::<i32>();let fp=position::reovim_var2fpos(h.position(),args,false,&mut number,charcol,window);
-  if !fp.is_null() && number==*buffer.add(BUF_NUMBER).cast::<i32>(){if (*fp).column==i32::MAX{if (*fp).line<=*buffer.add(position::OFFSETS[4]).cast::<i32>(){col=crate::storage::memline::native::ml_get_buf_len(buffer.cast(),(*fp).line)+1;}else{col=i32::MAX;}}
-   else{col=(*fp).column+1;if funcs_retired::native::virtual_active(window.cast()) && fp==field::<Position>(h,window,0){let cursor=field::<Position>(h,window,0);let text=crate::storage::memline::native::ml_get_buf(buffer.cast(),(*cursor).line).offset((*cursor).column as isize);if (*cursor).added >= h.chartab_size(window,text,*field::<i32>(h,window,3)-(*cursor).added)&& *text!=0{let length=funcs_retired::native::utfc_ptr2len(text);if *text.offset(length as isize)==0{col+=length;}}}}
-  }(*ret).data.number=i64::from(col);
- }
-});
-cursor!(get_optional_window,reovim_get_optional_window,(h,args:*mut Value,index:i32)->*mut u8,{
- unsafe{let arg=args.offset(index as isize);if (*arg).kind==UNKNOWN{return *h.current();}let window=funcs_retired::native::find_win_by_nr_or_id(arg);if window.is_null(){(crate::value::typval_retired::reovim_value_message)(c"E957: Invalid window number".as_ptr().cast());return ptr::null_mut();}window}
-});
+fn find_buf_live<'a>(buf_nr: i32) -> Option<LiveBuffer<'a>> {
+    let lookup = if buf_nr == 0 {
+        crate::value::window::host::curwin_live().map_or(0, |w| w.read(win::ALT_FNUM))
+    } else {
+        buf_nr
+    };
+    (lookup > 0)
+        .then(|| crate::value::window::host::buffers_live_iter().find(|b| b.number() == lookup))
+        .flatten()
+}
 
-cursor!(f_line,reovim_f_line,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{
-  let v=values(h);let mut number=0;let mut fp=ptr::null_mut();if (*args.add(1)).kind!=UNKNOWN{let id=crate::value::reovim_tv_get_number_chk(v,args.add(1),ptr::null_mut()) as i32;let mut tab=ptr::null_mut();let window=funcs_retired::native::win_id2wp_tp(id,&mut tab);if !window.is_null() && !tab.is_null(){if **h.split_keep()!=b'c' || (*window.add(WIN_DIFF).cast::<i32>()!=0 && *(*h.current()).add(WIN_DIFF).cast::<i32>()!=0){*h.skip_top()=true;}h.check_cursor(window.cast());fp=position::reovim_var2fpos(h.position(),args,true,&mut number,false,window);*h.skip_top()=false;}}
-  else{fp=position::reovim_var2fpos(h.position(),args,true,&mut number,false,*h.current());}(*ret).data.number=if fp.is_null(){0}else{i64::from((*fp).line)};
- }
-});
-cursor!(f_line2byte,reovim_f_line2byte,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let line=crate::value::expression::reovim_tv_get_lnum((*h.evaluator()).expression(),args);let buffer=(*h.current_buffer()).cast::<u8>();(*ret).data.number=if line<1 || line>*buffer.add(position::OFFSETS[4]).cast::<i32>()+1{-1}else{i64::from(funcs_retired::native::ml_find_line_or_offset(buffer.cast(),line,ptr::null_mut(),false))};if (*ret).data.number>=0{(*ret).data.number+=1;}}
-});
-cursor!(f_byte2line,reovim_f_byte2line,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let mut offset=(crate::value::reovim_tv_get_number_chk(values(h),args,ptr::null_mut()) as i32).wrapping_sub(1);(*ret).data.number=if offset<0{-1}else{i64::from(funcs_retired::native::ml_find_line_or_offset(*h.current_buffer(),0,&mut offset,false))};}
-});
-cursor!(f_charcol,reovim_f_charcol,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{get_col(h,args,ret,true)}});
-cursor!(f_col,reovim_f_col,(h,args:*mut Value,ret:*mut Value)->(),{unsafe{get_col(h,args,ret,false)}});
+use crate::value::expression::tv_get_lnum;
 
-unsafe fn blank_line(h: &CursorHost, line: i32) -> bool {
-    unsafe {
-        let mut p = crate::storage::memline::native::ml_get_buf(*h.current_buffer(), line);
-        while matches!(*p, b' ' | b'\t') {
-            p = p.add(1);
+/// The position in the list `arg` and the number of its buffer, see [`list2fpos`].
+pub fn list_position(arg: &Value) -> Option<(reovim_base::Position, i32)> {
+    let mut position = Position::default();
+    let mut buffer = 0;
+    list2fpos(arg, &mut position, Some(&mut buffer), None, false).then(|| {
+        let position = reovim_base::Position {
+            line: position.line,
+            col: position.column,
+            extra: position.added,
+        };
+        (position, buffer)
+    })
+}
+
+/// `list2fpos()`: reads the position in the list `arg`; false when it is none.
+pub fn list2fpos(
+    arg: &Value,
+    pos: &mut Position,
+    number: Option<&mut i32>,
+    wanted: Option<&mut i32>,
+    charcol: bool,
+) -> bool {
+    let curbuf_nr = crate::value::window::host::curbuf_live().map_or(0, |b| b.number());
+    let resolve = |buf_nr: i32, line: i32, column: i32| -> Option<i32> {
+        let buf = find_buf_live(buf_nr)?;
+        if !buf.is_loaded() {
+            return None;
         }
-        *p == 0
+        let target_line = if line == 0 {
+            super::eval_host::cursor_line()
+        } else {
+            line
+        };
+        Some(buf_convert_idx(buf, target_line, column, BufIndexConv::CharToByte).wrapping_add(1))
+    };
+    super::list2fpos_val(
+        arg,
+        pos,
+        number,
+        wanted,
+        curbuf_nr,
+        charcol.then_some(&resolve as &dyn Fn(i32, i32, i32) -> Option<i32>),
+    )
+}
+
+#[inline]
+fn check_cursor_win(win: LiveWindow<'_>) {
+    check_cursor(win);
+}
+
+fn ml_find_line_or_offset_buf(buf: LiveBuffer<'_>, line: i32, offset: Option<&mut i32>) -> i32 {
+    crate::storage::memline::find_line_or_offset(buf, line, offset, false)
+}
+
+/// Pure Safe Rust grapheme cluster length at the start of `bytes` (`utfc_ptr2len` equivalent).
+#[inline]
+fn cluster_len_bytes(bytes: &[u8], arabic: bool) -> usize {
+    reovim_base::grapheme::cluster_len(bytes, arabic)
+}
+
+fn buf_convert_idx(buf: LiveBuffer<'_>, line: i32, col: i32, conv: BufIndexConv) -> i32 {
+    if !buf.is_loaded() {
+        return -1;
+    }
+    let arabic = crate::value::mbyte::arabic_shaping();
+    let clamped_line = line.min(buf.line_count());
+    crate::storage::memline::with_buf_line(buf, clamped_line, |bytes| match conv {
+        BufIndexConv::ByteToChar => {
+            parser::byteidx_to_charidx_bytes(bytes, col, |rest| cluster_len_bytes(rest, arabic))
+        }
+        BufIndexConv::CharToByte => {
+            parser::charidx_to_byteidx_bytes(bytes, col, |rest| cluster_len_bytes(rest, arabic))
+        }
+    })
+}
+
+/// Parsed target for `setpos()` / `setcharpos()`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PositionTarget {
+    Cursor,
+    Mark(u8),
+}
+
+/// Pure Safe Rust parser for `setpos()` / `setcharpos()` target names (`"."` or `"'X"`).
+#[inline]
+pub(crate) fn parse_position_target(name: &[u8]) -> Option<PositionTarget> {
+    match name {
+        b"." => Some(PositionTarget::Cursor),
+        [b'\'', mark] => Some(PositionTarget::Mark(*mark)),
+        _ => None,
     }
 }
-cursor!(f_nextnonblank,reovim_f_nextnonblank,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let mut line=crate::value::expression::reovim_tv_get_lnum((*h.evaluator()).expression(),args);loop{let count=*(*h.current_buffer()).cast::<u8>().add(position::OFFSETS[4]).cast::<i32>();if line<0 || line>count{line=0;break;}
-if !blank_line(h,line){break;}line+=1;}(*ret).data.number=i64::from(line);}
-});
-cursor!(f_prevnonblank,reovim_f_prevnonblank,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let mut line=crate::value::expression::reovim_tv_get_lnum((*h.evaluator()).expression(),args);if line<1 || line>*(*h.current_buffer()).cast::<u8>().add(position::OFFSETS[4]).cast::<i32>(){line=0;}else{while line>=1 && blank_line(h,line){line-=1;}}(*ret).data.number=i64::from(line);}
-});
-cursor!(f_gettagstack,reovim_f_gettagstack,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let mut window=*h.current();crate::value::reovim_tv_dict_alloc_ret(values(h),ret);if (*args).kind!=UNKNOWN{window=funcs_retired::native::find_win_by_nr_or_id(args);if window.is_null(){return;}}funcs_retired::native::get_tagstack(window,(*ret).data.dict);}
-});
-cursor!(f_settagstack,reovim_f_settagstack,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let e=(*h.evaluator()).expression();let v=values(h);let mut action=b'r';(*ret).data.number= -1;let window=funcs_retired::native::find_win_by_nr_or_id(args);if window.is_null(){return;}
-if crate::value::expression::reovim_tv_check_for_dict_arg(e,args,1)==0{return;}let d=(*args.add(1)).data.dict;if d.is_null(){return;}
-  if (*args.add(2)).kind!=UNKNOWN{if crate::value::expression::reovim_tv_check_for_string_arg(e,args,2)==0{return;}let mut buf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(v,args.add(2),buf.as_mut_ptr());if text.is_null(){return;}
-if matches!(*text,b'r'|b'a'|b't') && *text.add(1)==0{action= *text;}else{(crate::value::typval_retired::reovim_value_string_error)(c"E962: Invalid action: '%s'".as_ptr().cast(),text);return;}}
-  if funcs_retired::native::set_tagstack(window,d,i32::from(action))==1{(*ret).data.number=0;}
- }
-});
-cursor!(f_tabpagebuflist,reovim_f_tabpagebuflist,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let v=values(h);let mut window=ptr::null_mut();if (*args).kind==UNKNOWN{window= *h.first_window();}else{let tab=h.find_tab(crate::value::reovim_tv_get_number_chk(v,args,ptr::null_mut()) as i32);if !tab.is_null(){window=if tab.cast::<c_void>()==*h.current_tab(){*h.first_window()}else{*tab.add(TAB_WIN_LIST_OFFSETS[0]).cast::<*mut u8>()};}}
-  if !window.is_null(){crate::value::reovim_tv_list_alloc_ret(v,ret,-3);while !window.is_null(){let buffer=*window.add(position::OFFSETS[0]).cast::<*mut u8>();crate::value::reovim_tv_list_append_number(v,(*ret).data.list,i64::from(*buffer.add(BUF_NUMBER).cast::<i32>()));window= *window.add(TAB_WIN_LIST_OFFSETS[1]).cast::<*mut u8>();}}
- }
-});
-cursor!(f_visualmode,reovim_f_visualmode,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{let _v=values(h);let mode=*(*h.current_buffer()).cast::<u8>().add(BUFFER_VISUAL_MODE_EVAL).cast::<i32>();let buf=[mode as u8,0];(*ret).kind=STRING;let size=garray::string_len(buf.as_ptr())+1;let text=crate::allocation::xmalloc(size).cast::<u8>();ptr::copy_nonoverlapping(buf.as_ptr(),text,size);(*ret).data.string=text;if crate::value::expression::reovim_non_zero_arg((*h.evaluator()).expression(),args){*(*h.current_buffer()).cast::<u8>().add(BUFFER_VISUAL_MODE_EVAL).cast::<i32>()=0;}}
-});
-cursor!(f_shiftwidth,reovim_f_shiftwidth,(h,args:*mut Value,ret:*mut Value)->(),{
- unsafe{(*ret).data.number=0;if (*args).kind!=UNKNOWN{let col=crate::value::reovim_tv_get_number_chk(values(h),args,ptr::null_mut()) as i32;if col<0{return;}(*ret).data.number=i64::from(funcs_retired::native::get_sw_value_col(*h.current_buffer(),col,false));return;}(*ret).data.number=i64::from(funcs_retired::native::get_sw_value(*h.current_buffer()));}
-});
 
-impl CursorHost {
-    #[inline(always)]
-    fn evaluator(&self) -> *const EvaluatorHost {
-        &raw const funcs_retired::native::reovim_evaluator_host
+/// Pure Safe Rust parser for `settagstack()` action strings (`"r"`, `"a"`, `"t"`).
+#[inline]
+pub(crate) fn parse_tagstack_action(action: &[u8]) -> Option<u8> {
+    match action {
+        [b @ (b'r' | b'a' | b't')] => Some(*b),
+        _ => None,
     }
-    #[inline(always)]
-    fn position(&self) -> *const position::PositionHost {
-        &raw const funcs_retired::native::reovim_position_host
+}
+
+/// Pure Safe Rust blank-line predicate (`' '` and `'\t'` only).
+#[inline]
+pub(crate) fn is_blank_bytes(line: &[u8]) -> bool {
+    line.iter().all(|&b| matches!(b, b' ' | b'\t'))
+}
+
+/// Pure Safe Rust conversion from 0-based column (or `i32::MAX` sentinel) to 1-based Vimscript column.
+#[inline]
+pub(crate) const fn format_one_based_col(col: i32) -> i64 {
+    if col == i32::MAX {
+        i32::MAX as i64
+    } else {
+        (col + 1) as i64
     }
-    #[inline(always)]
-    fn current(&self) -> *const *mut u8 {
-        (&raw const funcs_retired::native::curwin).cast()
+}
+
+/// Pure Safe Rust conversion from 1-based Vimscript column (or `i32::MAX` sentinel) to clamped 0-based column.
+#[inline]
+pub(crate) const fn clamp_one_based_col(col: i32) -> i32 {
+    if col == i32::MAX {
+        i32::MAX
+    } else if col <= 1 {
+        0
+    } else {
+        col - 1
     }
-    #[inline(always)]
-    fn current_buffer(&self) -> *const *mut c_void {
-        (&raw const funcs_retired::native::curbuf).cast()
+}
+
+/// Pure Safe Rust bounds check for `line2byte(line)` against buffer line count.
+#[inline]
+pub(crate) const fn is_valid_line_for_byte(line: i32, line_count: i32) -> bool {
+    line >= 1 && line <= line_count + 1
+}
+
+fn getpos_both(args: &mut [Value], ret: &mut Value, current_only: bool, charcol: bool) {
+    let curwin = crate::value::window::host::curwin_live();
+    let mut window = curwin;
+    let mut number = -1;
+    let resolved_pos = if current_only {
+        window = match args.first() {
+            Some(arg0) => find_win_by_nr_or_id_live(Some(ValueRef::from_value(arg0))),
+            None => curwin,
+        };
+        window.map(|w| {
+            let cur = w.read(win::CURSOR);
+            let mut pos = Position {
+                line: cur.line,
+                column: cur.col,
+                added: cur.extra,
+            };
+            if charcol && let Some(buf) = w.buffer() {
+                pos.column = buf_convert_idx(buf, pos.line, pos.column, BufIndexConv::ByteToChar);
+            }
+            pos
+        })
+    } else {
+        curwin
+            .and_then(|cw| position::var2fpos(&args[0], true, charcol, cw))
+            .map(|(position, file)| {
+                number = file.unwrap_or(number);
+                position
+            })
+    };
+
+    let (line, col, added) = match resolved_pos {
+        None => (0, 0, 0),
+        Some(pos) => (
+            i64::from(pos.line),
+            format_one_based_col(pos.column),
+            i64::from(pos.added),
+        ),
+    };
+
+    let curswant = if current_only {
+        let is_curwin = window.is_some() && window == curwin;
+        let saved = curwin.map(|cw| {
+            (
+                cw.read(win::SET_CURSWANT),
+                cw.read(win::CURSWANT),
+                cw.read(win::VIRTUAL_COLUMN),
+            )
+        });
+        if is_curwin {
+            update_wanted();
+        }
+        let val = window.map_or(0, |w| format_one_based_col(w.read(win::CURSWANT)));
+        if is_curwin
+            && let Some((saved_set, saved_wanted, saved_virtual)) = saved
+            && saved_set != 0
+            && let Some(mut cw) = crate::value::window::host::curwin_live_mut()
+        {
+            cw.write(win::SET_CURSWANT, saved_set);
+            cw.write(win::CURSWANT, saved_wanted);
+            cw.write(win::VIRTUAL_COLUMN, saved_virtual);
+            let valid = cw.read(win::VALID);
+            cw.write(win::VALID, valid & !VALID_VIRTCOL);
+        }
+        Some(val)
+    } else {
+        None
+    };
+
+    let mut list = safe_tv::ListOut::alloc_ret(ret, 4 + isize::from(current_only));
+    list.push_number(if number != -1 { i64::from(number) } else { 0 });
+    list.push_number(line);
+    list.push_number(col);
+    list.push_number(added);
+    if let Some(val) = curswant {
+        list.push_number(val);
     }
-    #[inline(always)]
-    fn split_keep(&self) -> *const *const u8 {
-        (&raw const funcs_retired::native::p_spk).cast()
+}
+
+fn set_position(args: &mut [Value], ret: &mut Value, charpos: bool) {
+    safe_tv::set_number(ret, -1);
+    let [arg0, arg1, ..] = args else {
+        return;
+    };
+    let mut buf = [0u8; 65];
+    let Some(name) = safe_tv::get_string_buf(arg0, &mut buf) else {
+        return;
+    };
+    let mut pos = Position::default();
+    let mut number = 0;
+    let mut wanted = -1;
+    if !list2fpos(
+        arg1,
+        &mut pos,
+        Some(&mut number),
+        Some(&mut wanted),
+        charpos,
+    ) {
+        return;
     }
-    #[inline(always)]
-    fn skip_top(&self) -> *mut bool {
-        (&raw mut funcs_retired::native::skip_update_topline).cast()
+    pos.column = clamp_one_based_col(pos.column);
+    match parse_position_target(name.to_bytes()) {
+        Some(PositionTarget::Cursor) => {
+            if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+                cw.write(
+                    win::CURSOR,
+                    reovim_base::Position {
+                        line: pos.line,
+                        col: pos.column,
+                        extra: pos.added,
+                    },
+                );
+                if wanted >= 0 {
+                    cw.write(win::CURSWANT, wanted - 1);
+                    cw.write(win::SET_CURSWANT, 0);
+                }
+                check_cursor_win(cw.as_ref());
+            }
+            safe_tv::set_number(ret, 0);
+        }
+        Some(PositionTarget::Mark(mark)) => {
+            if cursor_funcs_retired::set_mark(i32::from(mark), &pos, number) == 1 {
+                safe_tv::set_number(ret, 0);
+            }
+        }
+        None => safe_tv::emit_error(c"E474: Invalid argument"),
     }
-    #[inline(always)]
-    fn current_tab(&self) -> *const *mut c_void {
-        (&raw const funcs_retired::native::curtab).cast()
+}
+
+pub fn reovim_f_getcharpos(args: &mut [Value], ret: &mut Value) {
+    getpos_both(args, ret, false, true);
+}
+
+pub fn reovim_f_getcurpos(args: &mut [Value], ret: &mut Value) {
+    getpos_both(args, ret, true, false);
+}
+
+pub fn reovim_f_getcursorcharpos(args: &mut [Value], ret: &mut Value) {
+    getpos_both(args, ret, true, true);
+}
+
+pub fn reovim_f_getpos(args: &mut [Value], ret: &mut Value) {
+    getpos_both(args, ret, false, false);
+}
+
+pub fn reovim_f_setcharpos(args: &mut [Value], ret: &mut Value) {
+    set_position(args, ret, true);
+}
+
+pub fn reovim_f_setpos(args: &mut [Value], ret: &mut Value) {
+    set_position(args, ret, false);
+}
+
+fn set_cursorpos(args: &mut [Value], ret: &mut Value, charcol: bool) {
+    safe_tv::set_number(ret, -1);
+    let mut added = 0;
+    let mut set_wanted = true;
+    let mut line;
+    let mut column;
+    if args[0].kind() == LIST {
+        let mut pos = Position::default();
+        let mut wanted = -1;
+        if !list2fpos(&args[0], &mut pos, None, Some(&mut wanted), charcol) {
+            safe_tv::emit_error(c"E474: Invalid argument");
+            return;
+        }
+        line = pos.line;
+        column = pos.column;
+        added = pos.added;
+        if wanted >= 0 {
+            if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+                cw.write(win::CURSWANT, wanted - 1);
+            }
+            set_wanted = false;
+        }
+    } else if args.len() >= 2
+        && matches!(args[0].kind(), NUMBER | STRING)
+        && matches!(args[1].kind(), NUMBER | STRING)
+    {
+        line = tv_get_lnum(&args[0]);
+        if line < 0 {
+            let mut buf = [0u8; 65];
+            let text = safe_tv::get_string_buf(&args[0], &mut buf).unwrap_or(c"");
+            safe_tv::emit_string_error(c"E475: Invalid argument: %s", text);
+        } else if line == 0 {
+            line =
+                crate::value::window::host::curwin_live().map_or(0, |cw| cw.read(win::CURSOR).line);
+        }
+        column = safe_tv::number_or_minus_one(&args[1]) as i32;
+        if charcol && let Some(cb) = crate::value::window::host::curbuf_live() {
+            column = buf_convert_idx(cb, line, column, BufIndexConv::CharToByte) + 1;
+        }
+        if let Some(arg2) = args.get(2) {
+            added = safe_tv::number_or_minus_one(arg2) as i32;
+        }
+    } else {
+        safe_tv::emit_error(c"E474: Invalid argument");
+        return;
     }
-    #[inline(always)]
-    fn first_window(&self) -> *const *mut u8 {
-        (&raw const funcs_retired::native::firstwin).cast()
+    if line < 0 || column < 0 || added < 0 {
+        return;
     }
-    #[inline]
-    pub(crate) unsafe fn update_wanted(&self) {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_update_curswant() }
+    if let Some(mut cw) = crate::value::window::host::curwin_live_mut() {
+        let mut cursor = cw.read(win::CURSOR);
+        if line > 0 {
+            cursor.line = line;
+        }
+        cursor.col = clamp_one_based_col(column);
+        cursor.extra = added;
+        cw.write(win::CURSOR, cursor);
+        check_cursor_win(cw.as_ref());
+        funcs_retired::native::mb_adjust_cursor();
+        cw.write(win::SET_CURSWANT, i32::from(set_wanted));
     }
-    #[inline]
-    pub(crate) unsafe fn check_cursor(&self, a0: *mut c_void) {
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_check_cursor(a0) }
+    safe_tv::set_number(ret, 0);
+}
+
+pub fn reovim_f_cursor(args: &mut [Value], ret: &mut Value) {
+    set_cursorpos(args, ret, false);
+}
+
+pub fn reovim_f_setcursorcharpos(args: &mut [Value], ret: &mut Value) {
+    set_cursorpos(args, ret, true);
+}
+
+fn get_col(args: &mut [Value], ret: &mut Value, charcol: bool) {
+    if !matches!(args[0].kind(), STRING | LIST) {
+        safe_tv::emit_arg_error(c"E1222: String or List required for argument %d", 1);
+        return;
     }
-    #[inline]
-    pub(crate) unsafe fn chartab_size(&self, a0: *mut u8, a1: *mut u8, a2: i32) -> i32 {
-        // SAFETY: Caller obeys L5 plines win_chartabsize ABI contract.
-        unsafe { crate::upcalls_l5_cursor::reovim_upcall_l5c_win_chartabsize(a0.cast(), a1, a2) }
+    if args.len() >= 2 && !safe_tv::check_number_arg(args, 1) {
+        return;
     }
-    #[inline]
-    pub(crate) unsafe fn find_tab(&self, a0: i32) -> *mut u8 {
-        unsafe {
-            crate::value::window::reovim_find_tabpage(a0, crate::host_tables::window()).cast()
+    let window = if let Some(arg1) = args.get(1) {
+        let Some(win) = win_by_id_live(safe_tv::number_or_zero(arg1) as i32) else {
+            return;
+        };
+        check_cursor_win(win);
+        win
+    } else {
+        let Some(win) = crate::value::window::host::curwin_live() else {
+            return;
+        };
+        win
+    };
+    let Some(buf) = window.buffer() else {
+        return;
+    };
+    let buf_num = buf.number();
+    let mut col = 0;
+    if let Some((pos, file)) = position::var2fpos(&args[0], false, charcol, window)
+        && file.is_none_or(|file| file == buf_num)
+    {
+        if pos.column == i32::MAX {
+            col = if pos.line <= buf.line_count() {
+                crate::storage::memline::buf_line_len(buf, pos.line) + 1
+            } else {
+                i32::MAX
+            };
+        } else {
+            col = pos.column + 1;
         }
     }
+    safe_tv::set_number(ret, i64::from(col));
+}
+
+/// The window that argument `index` names, the current one without it; null after an error message.
+pub fn reovim_get_optional_window(args: &[Value], index: usize) -> *mut u8 {
+    let Some(arg) = args.get(index) else {
+        return crate::value::window::host::curwin_live()
+            .map_or(ptr::null_mut(), |w| w.as_ptr().cast());
+    };
+    let Some(win) = find_win_by_nr_or_id_live(Some(ValueRef::from_value(arg))) else {
+        safe_tv::emit_error(c"E957: Invalid window number");
+        return ptr::null_mut();
+    };
+    win.as_ptr().cast()
+}
+
+pub fn reovim_f_line(args: &mut [Value], ret: &mut Value) {
+    let curwin = crate::value::window::host::curwin_live();
+    let win_id = args.get(1).map(|arg1| safe_tv::number_or_zero(arg1) as i32);
+    let line = if let Some(id) = win_id {
+        if let Some(win) = win_by_id_live(id) {
+            let split_keep_not_cursor = reovim_base::option_values::SPLITKEEP.first_byte() != b'c';
+            if split_keep_not_cursor
+                || (win.read(win::DIFF) != 0 && curwin.is_some_and(|cw| cw.read(win::DIFF) != 0))
+            {
+                reovim_base::editor_globals::set_skip_update_topline(true);
+            }
+            check_cursor_win(win);
+            let lnum = position::var2fpos(&args[0], true, false, win).map_or(0, |(p, _)| p.line);
+            reovim_base::editor_globals::set_skip_update_topline(false);
+            lnum
+        } else {
+            0
+        }
+    } else {
+        curwin.map_or(0, |cw| {
+            position::var2fpos(&args[0], true, false, cw).map_or(0, |(p, _)| p.line)
+        })
+    };
+    safe_tv::set_number(ret, i64::from(line));
+}
+
+pub fn reovim_f_line2byte(args: &mut [Value], ret: &mut Value) {
+    let line = tv_get_lnum(&args[0]);
+    let mut byte_off = match crate::value::window::host::curbuf_live() {
+        Some(buf) if is_valid_line_for_byte(line, buf.line_count()) => {
+            i64::from(ml_find_line_or_offset_buf(buf, line, None))
+        }
+        _ => -1,
+    };
+    if byte_off >= 0 {
+        byte_off += 1;
+    }
+    safe_tv::set_number(ret, byte_off);
+}
+
+pub fn reovim_f_byte2line(args: &mut [Value], ret: &mut Value) {
+    let mut offset = (safe_tv::number_or_zero(&args[0]) as i32).wrapping_sub(1);
+    let line = if offset < 0 {
+        -1
+    } else {
+        crate::value::window::host::curbuf_live().map_or(-1, |buf| {
+            ml_find_line_or_offset_buf(buf, 0, Some(&mut offset))
+        })
+    };
+    safe_tv::set_number(ret, i64::from(line));
+}
+
+pub fn reovim_f_charcol(args: &mut [Value], ret: &mut Value) {
+    get_col(args, ret, true);
+}
+
+pub fn reovim_f_col(args: &mut [Value], ret: &mut Value) {
+    get_col(args, ret, false);
+}
+
+fn blank_line(buf: LiveBuffer<'_>, line: i32) -> bool {
+    crate::storage::memline::with_buf_line(buf, line, is_blank_bytes)
+}
+
+fn scan_nonblank_line(arg: &Value, forward: bool) -> i32 {
+    let Some(buf) = crate::value::window::host::curbuf_live() else {
+        return 0;
+    };
+    let line = tv_get_lnum(arg);
+    let count = buf.line_count();
+    if forward {
+        if line < 0 {
+            return 0;
+        }
+        (line..=count).find(|&l| !blank_line(buf, l)).unwrap_or(0)
+    } else {
+        if line < 1 || line > count {
+            return 0;
+        }
+        (1..=line).rev().find(|&l| !blank_line(buf, l)).unwrap_or(0)
+    }
+}
+
+pub fn reovim_f_nextnonblank(args: &mut [Value], ret: &mut Value) {
+    safe_tv::set_number(ret, i64::from(scan_nonblank_line(&args[0], true)));
+}
+
+pub fn reovim_f_prevnonblank(args: &mut [Value], ret: &mut Value) {
+    safe_tv::set_number(ret, i64::from(scan_nonblank_line(&args[0], false)));
+}
+
+pub fn reovim_f_gettagstack(args: &mut [Value], ret: &mut Value) {
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(dict) = ret_val.alloc_dict() else {
+        return;
+    };
+    let window = match args.first() {
+        Some(arg0) => find_win_by_nr_or_id_live(Some(ValueRef::from_value(arg0))),
+        None => crate::value::window::host::curwin_live(),
+    };
+    let Some(win) = window else {
+        return;
+    };
+    funcs_retired::native::get_tagstack(win, dict);
+}
+
+pub fn reovim_f_settagstack(args: &mut [Value], ret: &mut Value) {
+    safe_tv::set_number(ret, -1);
+    let Some(win) = find_win_by_nr_or_id_live(Some(ValueRef::from_value(&args[0]))) else {
+        return;
+    };
+    if !safe_tv::check_dict_arg(args, 1) {
+        return;
+    }
+    let Some(d) = args[1].as_dict() else {
+        return;
+    };
+    let mut action = b'r';
+    if args.len() >= 3 {
+        if !safe_tv::check_string_arg(args, 2) {
+            return;
+        }
+        let mut buf = [0u8; 65];
+        let Some(text) = safe_tv::get_string_buf(&args[2], &mut buf) else {
+            return;
+        };
+        if let Some(parsed) = parse_tagstack_action(text.to_bytes()) {
+            action = parsed;
+        } else {
+            safe_tv::emit_string_error(c"E962: Invalid action: '%s'", text);
+            return;
+        }
+    }
+    if funcs_retired::native::set_tagstack(win, d, i32::from(action)) == 1 {
+        safe_tv::set_number(ret, 0);
+    }
+}
+
+pub fn reovim_f_tabpagebuflist(args: &mut [Value], ret: &mut Value) {
+    let first_win = match args.first() {
+        Some(arg0) => {
+            let Some(tp) = find_tab_live(safe_tv::number_or_zero(arg0) as i32) else {
+                return;
+            };
+            first_win_in_tab(tp)
+        }
+        None => crate::value::window::host::firstwin_live(),
+    };
+    let Some(first) = first_win else {
+        return;
+    };
+    let mut out = safe_tv::ListOut::alloc_ret(ret, -3);
+    for win in core::iter::successors(Some(first), |w| w.next()) {
+        if let Some(buf) = win.buffer() {
+            out.push_number(i64::from(buf.number()));
+        }
+    }
+}
+
+pub fn reovim_f_visualmode(args: &mut [Value], ret: &mut Value) {
+    let clear = args.first().is_some_and(safe_tv::is_non_zero);
+    let mode = crate::value::window::host::curbuf_live_mut().map_or(0, |mut buf| {
+        let mode = buf.read(buf::VISUAL_MODE_EVAL) as u8;
+        if clear {
+            buf.write(buf::VISUAL_MODE_EVAL, 0);
+        }
+        mode
+    });
+    let buf = [mode];
+    let len = usize::from(mode != 0);
+    safe_tv::set_string_bytes(ret, &buf[..len]);
+}
+
+pub fn reovim_f_shiftwidth(args: &mut [Value], ret: &mut Value) {
+    safe_tv::set_number(ret, 0);
+    let col = args
+        .first()
+        .map(|arg0| safe_tv::number_or_minus_one(arg0) as i32);
+    if let Some(c) = col
+        && c < 0
+    {
+        return;
+    }
+    let Some(buf) = crate::value::window::host::curbuf_live() else {
+        return;
+    };
+    let sw = match col {
+        Some(c) => funcs_retired::native::get_sw_value_col(buf, c, false),
+        None => funcs_retired::native::get_sw_value(buf),
+    };
+    safe_tv::set_number(ret, i64::from(sw));
 }
 
 #[path = "cursor_funcs_retired.rs"]
 pub mod cursor_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        PositionTarget, clamp_one_based_col, cluster_len_bytes, format_one_based_col,
+        is_blank_bytes, is_valid_line_for_byte, parse_position_target, parse_tagstack_action,
+    };
+
+    #[test]
+    fn position_target_parses_cursor_and_single_byte_marks() {
+        assert_eq!(parse_position_target(b"."), Some(PositionTarget::Cursor));
+        assert_eq!(
+            parse_position_target(b"'a"),
+            Some(PositionTarget::Mark(b'a'))
+        );
+        assert_eq!(
+            parse_position_target(b"'<"),
+            Some(PositionTarget::Mark(b'<'))
+        );
+        assert_eq!(parse_position_target(b""), None);
+        assert_eq!(parse_position_target(b".."), None);
+        assert_eq!(parse_position_target(b"'"), None);
+        assert_eq!(parse_position_target(b"'ab"), None);
+    }
+
+    #[test]
+    fn tagstack_action_and_blank_line_helpers() {
+        assert_eq!(parse_tagstack_action(b"r"), Some(b'r'));
+        assert_eq!(parse_tagstack_action(b"a"), Some(b'a'));
+        assert_eq!(parse_tagstack_action(b"t"), Some(b't'));
+        assert_eq!(parse_tagstack_action(b""), None);
+        assert_eq!(parse_tagstack_action(b"x"), None);
+        assert_eq!(parse_tagstack_action(b"ra"), None);
+
+        assert!(is_blank_bytes(b""));
+        assert!(is_blank_bytes(b" \t  \t"));
+        assert!(!is_blank_bytes(b"  a"));
+        assert!(!is_blank_bytes(b"\n"));
+    }
+
+    #[test]
+    fn one_based_column_and_line_bounds_helpers() {
+        assert_eq!(format_one_based_col(0), 1);
+        assert_eq!(format_one_based_col(41), 42);
+        assert_eq!(format_one_based_col(i32::MAX), i64::from(i32::MAX));
+
+        assert_eq!(clamp_one_based_col(i32::MAX), i32::MAX);
+        assert_eq!(clamp_one_based_col(1), 0);
+        assert_eq!(clamp_one_based_col(0), 0);
+        assert_eq!(clamp_one_based_col(-5), 0);
+        assert_eq!(clamp_one_based_col(10), 9);
+
+        assert!(!is_valid_line_for_byte(0, 10));
+        assert!(is_valid_line_for_byte(1, 10));
+        assert!(is_valid_line_for_byte(11, 10));
+        assert!(!is_valid_line_for_byte(12, 10));
+    }
+
+    #[test]
+    fn cluster_len_bytes_handles_empty_ascii_and_multibyte() {
+        assert_eq!(cluster_len_bytes(b"", false), 0);
+        assert_eq!(cluster_len_bytes(b"\0x", false), 0);
+        assert_eq!(cluster_len_bytes(b"abc", false), 1);
+        assert_eq!(cluster_len_bytes("éx".as_bytes(), false), "é".len());
+        assert_eq!(cluster_len_bytes("😀x".as_bytes(), false), "😀".len());
+    }
+}

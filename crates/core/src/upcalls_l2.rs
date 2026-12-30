@@ -4,135 +4,34 @@
 //! final binary dynamic exports by `_reovim_*` / `reovim_*` unexport lists). Zero runtime hook
 //! tables. Every declaration is type-checked at compile time in `crate::upcall_checks_l2`.
 
-use crate::garray::GArray;
-use crate::highlight::HlAttrs;
-use crate::value::List;
-use crate::value::abi_types::Exarg;
-use core::ffi::{c_char, c_void};
+use crate::value::abi_types::{Exarg, LinesToRead};
+use core::ffi::{CStr, c_void};
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, LiveWindowMut};
 
 #[allow(clashing_extern_declarations, dead_code)]
 unsafe extern "C-unwind" {
     // --- fileio ---
-    pub fn reovim_upcall_l2_fileio_forward_slash(name: *mut u8);
-    pub fn reovim_upcall_l2_check_timestamps(focus: i32) -> i32;
-    pub fn reovim_upcall_l2_file_pat_to_reg_pat(
-        pat: *const u8,
-        pat_end: *const u8,
-        allow_dirs: *mut u8,
-        no_bslash: i32,
-    ) -> *mut u8;
-    pub fn reovim_upcall_l2_match_file_pat(
-        pattern: *mut u8,
-        prog: *mut *mut c_void,
-        fname: *mut u8,
-        sfname: *mut u8,
-        tail: *mut u8,
-        allow_dirs: i32,
-    ) -> bool;
-    pub fn reovim_upcall_l2_match_file_pat_list(
-        list: *mut u8,
-        short: *mut u8,
-        full: *mut u8,
-        scratch: *mut u8,
-        cap: usize,
-    ) -> bool;
-    pub fn reovim_upcall_l2_shorten_fnames(force: i32);
-    pub fn reovim_upcall_l2_readfile(
-        fname: *mut u8,
-        sfname: *mut u8,
-        from: i32,
-        skip: i32,
-        count: i32,
-        eap: *mut Exarg,
-        flags: i32,
-        silent: bool,
-    ) -> i32;
-    pub fn reovim_upcall_l2_time_differs(
-        file_info: *const c_void,
-        mtime: i64,
-        mtime_ns: i64,
-    ) -> bool;
-    pub fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_prep_exarg(eap: *mut Exarg, buf: *const c_void);
-    pub fn reovim_upcall_l2_filemess(buf: *mut c_void, name: *const u8, s: *const u8);
-    pub fn reovim_upcall_l2_need_conversion(fenc: *const u8) -> bool;
-    pub fn reovim_upcall_l2_add_quoted_fname(
-        ret_buf: *mut u8,
-        buf_len: usize,
-        buf: *const c_void,
-        fname: *const u8,
-    );
-    pub fn reovim_upcall_l2_msg_add_lines(insert_space: i32, lnum: i32, nchars: i64);
-    pub fn reovim_upcall_l2_buf_store_file_info(buf: *mut c_void, file_info: *const c_void);
-    pub fn reovim_upcall_l2_get_fio_flags(name: *const u8) -> i32;
-    pub fn reovim_upcall_l2_modname(fname: *const u8, ext: *const u8, prepend_dot: bool)
-    -> *mut u8;
-    pub fn reovim_upcall_l2_msg_add_fileformat(eol_type: i32) -> bool;
-    pub fn reovim_upcall_l2_set_rw_fname(fname: *const u8, sfname: *const u8) -> i32;
-    pub fn reovim_upcall_l2_vim_rename(from: *const u8, to: *const u8) -> i32;
-    pub fn reovim_upcall_l2_vim_tempname() -> *mut u8;
+    pub safe fn reovim_upcall_l2_check_timestamps(focus: i32) -> i32;
+    pub safe fn reovim_upcall_l2_shorten_fnames(force: i32);
+    pub safe fn reovim_upcall_l2_buf_check_timestamp(buf: *mut c_void) -> i32;
 
-    // --- diff ---
-    pub fn reovim_upcall_l2_diff_mode_buf(buffer: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_diff_buf_add(buffer: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_diff_buf_delete(buffer: *mut c_void, redraw: *mut bool, valid: i32);
-    pub fn reovim_upcall_l2_diff_buf_adjust(win: *mut c_void);
-    pub fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
-    pub fn reovim_upcall_l2_diffopt_changed() -> i32;
-    pub fn reovim_upcall_l2_diffopt_horizontal() -> bool;
-    pub fn reovim_upcall_l2_diffopt_closeoff() -> bool;
-    pub fn reovim_upcall_l2_diffopt_hiddenoff() -> bool;
-    pub fn reovim_upcall_l2_diff_clear(tp: *mut c_void);
-    pub fn reovim_upcall_l2_diff_win_options(wp: *mut c_void, addbuf: bool);
+    pub safe fn reovim_upcall_l2_diffanchors_changed(buflocal: bool) -> i32;
+    pub safe fn reovim_upcall_l2_diffopt_changed() -> i32;
+    pub safe fn reovim_upcall_l2_diffopt_horizontal() -> bool;
+    pub safe fn reovim_upcall_l2_diffopt_closeoff() -> bool;
+    pub safe fn reovim_upcall_l2_diffopt_hiddenoff() -> bool;
 
-    // --- fold ---
-    pub fn reovim_upcall_l2_fold_method_expr(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_method_indent(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_method_marker(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_method_diff(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_method_syntax(w: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_fold_update_all(w: *mut c_void);
-    pub fn reovim_upcall_l2_fold_new_level();
-    pub fn reovim_upcall_l2_fold_deepest_window(w: *mut c_void) -> i32;
-    pub fn reovim_upcall_l2_fold_delete_tree(b: *mut c_void, folds: *mut GArray);
-    pub fn reovim_upcall_l2_fold_copy_state(old: *mut c_void, new: *mut c_void);
-    pub fn reovim_upcall_l2_fold_init(w: *mut c_void);
-    pub fn reovim_upcall_l2_fold_clear(w: *mut c_void);
-    pub fn reovim_upcall_l2_fold_clone(source: *mut GArray, target: *mut GArray);
-    pub fn reovim_upcall_l2_has_folding(
-        w: *mut c_void,
-        line: i32,
-        first: *mut i32,
-        last: *mut i32,
-    ) -> bool;
+    pub safe fn reovim_upcall_l2_fold_new_level();
 
     // --- highlight & highlight_group ---
-    pub fn reovim_upcall_l2_hl_combine_attr(low: i32, high: i32) -> i32;
-    pub fn reovim_upcall_l2_hl_invalidate_blends();
-    pub fn reovim_upcall_l2_ns_hl_def(
-        ns_id: i32,
-        hl_id: i32,
-        attrs: HlAttrs,
-        link_id: i32,
-        dict: *mut c_void,
-    );
-    pub fn reovim_upcall_l2_dump_hl_inspect_stats();
-    pub fn reovim_upcall_l2_init_highlight(both: bool, reset: bool);
-    pub fn reovim_upcall_l2_highlight_changed();
-    pub fn reovim_upcall_l2_syn_check_group(name: *const u8, len: usize) -> i32;
-    pub fn reovim_upcall_l2_group_syn_id2attr(id: i32) -> i32;
-    pub fn reovim_upcall_l2_get_highlight_name(xp: *mut c_void, idx: i32) -> *mut u8;
+    pub safe fn reovim_upcall_l2_hl_invalidate_blends();
+    /// Links `group` to `target` in the highlight namespace of a window.
+    pub safe fn reovim_upcall_l2_ns_link_group(namespace: i32, group: i32, target: i32);
+    pub safe fn reovim_upcall_l2_dump_hl_inspect_stats();
 
     // --- decoration, extmark, signs, shada ---
-    pub fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);
-    pub fn reovim_upcall_l2_decor_conceal_line(
-        window: *mut c_void,
-        row: i32,
-        check_cursor: bool,
-    ) -> bool;
-    pub fn reovim_upcall_l2_clear_virttext(text: *mut c_void);
-    pub fn reovim_upcall_l2_extmark_free_all(buf: *mut c_void);
-    pub fn reovim_upcall_l2_extmark_clear(
+    pub safe fn reovim_upcall_l2_bump_decor_provider_hl_valid(namespace: i32);
+    pub safe fn reovim_upcall_l2_extmark_clear(
         buf: *mut c_void,
         ns_id: u32,
         l_row: i32,
@@ -140,19 +39,97 @@ unsafe extern "C-unwind" {
         u_row: i32,
         u_col: i32,
     ) -> bool;
-    pub fn reovim_upcall_l2_extmark_splice_cols(
-        buf: *mut c_void,
-        start_row: i32,
-        start_col: i32,
-        old_col: i32,
-        new_col: i32,
-        undo: i32,
+    pub safe fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32;
+}
+
+unsafe extern "Rust" {
+    // --- diff ---
+    pub safe fn reovim_upcall_l2_diff_mode_buf(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    ) -> bool;
+    pub safe fn reovim_upcall_l2_diff_buf_delete(buffer: LiveBuffer<'_>, valid: i32);
+    pub safe fn reovim_upcall_l2_diff_buf_adjust(window: LiveWindow<'_>);
+    // --- fold ---
+    pub safe fn reovim_upcall_l2_fold_method_expr(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_indent(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_marker(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_diff(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_method_syntax(window: LiveWindow<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_fold_update_all(window: &mut LiveWindowMut<'_>);
+    pub safe fn reovim_upcall_l2_fold_deepest_window(window: LiveWindow<'_>) -> i32;
+    pub safe fn reovim_upcall_l2_extmark_free_all(
+        buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     );
-    pub fn reovim_upcall_l2_sign_set_context_in_sign_cmd(xp: *mut c_void, arg: *mut u8);
-    pub fn reovim_upcall_l2_buf_has_signs(buf: *mut c_void) -> bool;
-    pub fn reovim_upcall_l2_get_buffer_signs(buf: *mut c_void) -> *mut List;
-    pub fn reovim_upcall_l2_get_shada_parameter(kind: i32) -> i32;
-    pub fn reovim_upcall_l2_shada_write_file(path: *const c_char, nomerge: bool) -> i32;
+}
+// A `List` is a Rust type without a fixed layout and the argument of `:sign` is lent, so the Rust
+// ABI is used.
+unsafe extern "Rust" {
+    pub safe fn reovim_upcall_l2_shada_write_file(path: Option<&CStr>, nomerge: bool) -> i32;
+    /// Fills `command` with the format, encoding and other ways to read a file again as `buffer`.
+    pub safe fn reovim_upcall_l2_prep_exarg(
+        command: &mut Exarg,
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+    );
+    /// Reads `lines` of a file into the current buffer; 1 when that is done.
+    pub safe fn reovim_upcall_l2_readfile(
+        name: Option<&CStr>,
+        short: Option<&CStr>,
+        lines: LinesToRead,
+        command: Option<&Exarg>,
+        flags: i32,
+        silent: bool,
+    ) -> i32;
+    /// nvim's `file_pat_to_reg_pat()` without backslashes: the regular expression for a file name
+    /// pattern, and whether it is for whole paths. `None` after an error message.
+    pub safe fn reovim_upcall_l2_file_pat_to_reg_pat(
+        pattern: &[u8],
+    ) -> Option<(std::ffi::CString, bool)>;
+    /// The regular expression for the file name pattern in the first `limit` bytes of `pattern`.
+    pub safe fn reovim_upcall_l2_file_pattern(
+        pattern: &CStr,
+        limit: Option<usize>,
+    ) -> Option<std::ffi::CString>;
+    /// Whether an item of the option value `list` matches the file with these names.
+    pub safe fn reovim_upcall_l2_match_file_list(
+        list: &CStr,
+        short: Option<&CStr>,
+        full: Option<&CStr>,
+    ) -> bool;
+    /// Shows the name of a file with `text` after it.
+    pub safe fn reovim_upcall_l2_filemess(
+        buffer: Option<LiveBuffer<'_>>,
+        name: Option<&CStr>,
+        text: &CStr,
+    );
+    /// The name of the backup file of `name` in the directory `part` of 'backupdir'.
+    pub safe fn reovim_upcall_l2_backup_name(
+        part: &[u8],
+        name: &CStr,
+        extension: &[u8],
+    ) -> Option<std::ffi::CString>;
+    /// `name` with `extension` added; with `prepend` a dot goes in front of it.
+    pub safe fn reovim_upcall_l2_modname(
+        name: Option<&[u8]>,
+        extension: &[u8],
+        prepend: bool,
+    ) -> Option<Vec<u8>>;
+    /// Renames a file, or copies it when that is not possible; whether that is done.
+    pub safe fn reovim_upcall_l2_vim_rename(from: &CStr, to: &CStr) -> bool;
+    /// Gives the current buffer, which has no name, the name of the file that is read or written.
+    pub safe fn reovim_upcall_l2_set_rw_fname(full: Option<&CStr>, short: Option<&CStr>) -> bool;
+    /// Whether text in the encoding `name` has to be converted.
+    pub safe fn reovim_upcall_l2_need_conversion(name: &CStr) -> bool;
+    /// The way to convert text to the encoding `name`.
+    pub safe fn reovim_upcall_l2_get_fio_flags(name: &CStr) -> i32;
+    pub safe fn reovim_upcall_l2_buf_has_signs(buffer: LiveBuffer<'_>) -> bool;
+    pub safe fn reovim_upcall_l2_get_buffer_signs(
+        buffer: LiveBuffer<'_>,
+    ) -> crate::value::shared::OwnedList;
+    /// Sets what the argument of `:sign` completes to.
+    pub safe fn reovim_upcall_l2_sign_set_context_in_sign_cmd(
+        xp: &reovim_base::expand::Expand,
+        argument: &core::ffi::CStr,
+    );
 }
 
 /// Link stubs for `cargo test -p reovim-state`: these downcalls are defined in sibling crates.
@@ -161,10 +138,7 @@ mod link_test_stubs_split {
     #[allow(unused_imports)]
     use super::*;
     crate::upcall_link_test_stubs! {
-        reovim_upcall_l2_fold_clear(*mut c_void);
-        reovim_upcall_l2_fold_clone(*mut GArray, *mut GArray);
-        reovim_upcall_l2_fold_delete_tree(*mut c_void, *mut GArray);
-        reovim_upcall_l2_fold_update_all(*mut c_void);
-        reovim_upcall_l2_has_folding(*mut c_void, i32, *mut i32, *mut i32) -> bool;
+        rust:
+        reovim_upcall_l2_fold_update_all(&mut LiveWindowMut<'_>);
     }
 }

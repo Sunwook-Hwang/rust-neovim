@@ -1,50 +1,26 @@
-pub(super) use crate::value::mbyte::utf8_to_utf16;
-use crate::{
-    allocation::{xfree, xmalloc},
-    event::libuv_proc_host,
-};
-use core::{ffi::c_void, ptr, slice};
-#[path = "quote.rs"]
 use reovim_base::os_win_pty_quote as quote;
-pub(super) unsafe extern "C" fn reovim_build_cmd_line(
-    argv: *mut *mut u8,
-    out: *mut *mut u16,
-    cmdexe: bool,
-) -> i32 {
-    unsafe {
-        let line = quote::command(argv, cmdexe);
-        utf8_to_utf16(line.as_ptr(), -1, out)
-    }
+use std::ffi::CString;
+
+/// Encodes UTF-8 bytes as a NUL-terminated UTF-16 buffer (matching `MultiByteToWideChar(CP_UTF8, 0)`).
+pub(super) fn utf8_to_wide_nul(bytes: &[u8]) -> Vec<u16> {
+    String::from_utf8_lossy(bytes)
+        .encode_utf16()
+        .chain(core::iter::once(0))
+        .collect()
 }
-pub(super) unsafe extern "C" fn reovim_build_env_block(
-    dict: *mut c_void,
-    out: *mut *mut u16,
-) -> i32 {
-    unsafe {
-        let env = libuv_proc_host::reovim_libuv_to_env(dict);
-        let mut item = env.cast::<*mut u8>();
-        let mut block = Vec::new();
-        let mut code = 0;
-        while !(*item).is_null() {
-            let mut wide = ptr::null_mut();
-            code = utf8_to_utf16(*item, -1, &mut wide);
-            if code != 0 {
-                break;
-            }
-            let mut len = 0;
-            while *wide.add(len) != 0 {
-                len += 1;
-            }
-            block.extend_from_slice(slice::from_raw_parts(wide, len + 1));
-            xfree(wide.cast());
-            item = item.add(1);
-        }
-        crate::environment::reovim_os_free_fullenv(env.cast());
-        if code == 0 {
-            block.push(0);
-            *out = xmalloc(size_of_val(block.as_slice())).cast();
-            ptr::copy_nonoverlapping(block.as_ptr(), *out, block.len());
-        }
-        code
+
+pub(super) fn build_cmd_line(argv: &[CString], cmdexe: bool) -> Vec<u16> {
+    let line = quote::quote_command(argv.iter().map(CString::as_bytes), cmdexe);
+    let without_nul = line.strip_suffix(&[0]).unwrap_or(&line);
+    utf8_to_wide_nul(without_nul)
+}
+
+pub(super) fn build_env_block(env: &[CString]) -> Vec<u16> {
+    let mut block = Vec::new();
+    for entry in env {
+        block.extend(String::from_utf8_lossy(entry.as_bytes()).encode_utf16());
+        block.push(0);
     }
+    block.push(0);
+    block
 }

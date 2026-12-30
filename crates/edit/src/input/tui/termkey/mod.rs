@@ -24,15 +24,13 @@
 //! Safe Rust terminal key decoder (port of vendored `libtermkey`).
 //!
 //! Replaces `neovim/src/nvim/tui/termkey/{termkey,driver-csi,driver-ti}.c`.
-//! Pure decoding logic is 100% safe Rust; `unsafe` is confined to reading the
-//! C `TerminfoEntry` pointer / hook callback at `TerminfoDriver::start`.
+//! The terminal's key strings come in as `KeyStrings` when the decoder starts.
 
 pub(crate) mod csi;
 pub(crate) mod terminfo;
 
-use core::ffi::c_void;
 use csi::{CsiDriver, CsiParams};
-use terminfo::{TerminfoDriver, TerminfoHook};
+use terminfo::{KeyStrings, TerminfoDriver};
 
 pub(crate) use super::Key;
 
@@ -41,6 +39,8 @@ pub(crate) const RES_NONE: i32 = 0;
 pub(crate) const RES_KEY: i32 = 1;
 pub(crate) const RES_EOF: i32 = 2;
 pub(crate) const RES_AGAIN: i32 = 3;
+/// The decoder was not started. No bytes give it: what a driver cannot use, it consumes or leaves to the
+/// next one, or the same bytes would stop all input.
 pub(crate) const RES_ERROR: i32 = 4;
 
 // Modifier bitmasks (`TERMKEY_KEYMOD_*`).
@@ -338,15 +338,13 @@ pub(crate) struct TermKey {
     pub(crate) hightide: usize,
     pub(crate) is_closed: bool,
     pub(crate) is_started: bool,
-    ti_hook: Option<TerminfoHook>,
-    ti_hook_data: *mut c_void,
     c0: [KeyInfo; 32],
     pub(crate) ti: TerminfoDriver,
     pub(crate) csi: CsiDriver,
 }
 
 impl TermKey {
-    pub(crate) fn new_abstract(ti: *const c_void, flags: i32) -> Self {
+    pub(crate) fn new_abstract(flags: i32) -> Self {
         let mut c0 = [KeyInfo {
             kind: KeyKind::Unicode as i32,
             sym: KeySym::None as i32,
@@ -367,29 +365,22 @@ impl TermKey {
             hightide: 0,
             is_closed: false,
             is_started: false,
-            ti_hook: None,
-            ti_hook_data: core::ptr::null_mut(),
             c0,
-            ti: TerminfoDriver::new(ti),
+            ti: TerminfoDriver::default(),
             csi: CsiDriver::new(),
         };
         tk.set_flags(flags);
         if (flags & FLAG_NOSTART) == 0 {
-            tk.start();
+            tk.start(&KeyStrings::NONE);
         }
         tk
     }
 
-    pub(crate) fn hook_terminfo_getstr(&mut self, hook: Option<TerminfoHook>, data: *mut c_void) {
-        self.ti_hook = hook;
-        self.ti_hook_data = data;
-    }
-
-    pub(crate) fn start(&mut self) -> bool {
+    pub(crate) fn start(&mut self, keys: &KeyStrings<'_>) -> bool {
         if self.is_started {
             return true;
         }
-        self.ti.start(self.ti_hook, self.ti_hook_data);
+        self.ti.start(keys);
         self.is_started = true;
         true
     }
@@ -591,7 +582,7 @@ impl TermKey {
                 self.slide_if_needed();
                 return (RES_KEY, ti_n);
             }
-            RES_EOF | RES_ERROR => return (ti_res, 0),
+            RES_EOF => return (ti_res, 0),
             RES_AGAIN if !force => again = true,
             _ => {}
         }
@@ -603,7 +594,7 @@ impl TermKey {
                 self.slide_if_needed();
                 return (RES_KEY, csi_n);
             }
-            RES_EOF | RES_ERROR => return (csi_res, 0),
+            RES_EOF => return (csi_res, 0),
             RES_AGAIN if !force => again = true,
             _ => {}
         }
@@ -711,9 +702,7 @@ impl TermKey {
         if self.hightide == 0 || key.kind != KeyKind::UnknownCsi as i32 {
             return None;
         }
-        csi::parse_csi(self.active_slice(), 0)
-            .ok()
-            .map(|(_, params, cmd)| (params, cmd))
+        csi::parse_csi(self.active_slice(), 0).map(|(_, params, cmd)| (params, cmd))
     }
 
     pub(crate) fn get_keyname(&self, sym: i32) -> &'static str {

@@ -15,34 +15,12 @@ pub mod wildcard;
 #[allow(non_upper_case_globals)]
 pub(crate) mod retired {
     use super::compare;
-    use super::identity::FileId;
     use super::*;
-    use crate::fileio_patterns::PatternHost;
-    use crate::upcalls::{
-        reovim_upcall_l2_ml_curbuf_ptr, reovim_upcall_l2_path_link_id,
-        reovim_upcall_l2_path_os_closedir, reovim_upcall_l2_path_os_fileid,
-        reovim_upcall_l2_path_os_scandir, reovim_upcall_l2_path_os_scandir_next,
-        reovim_upcall_l4e_e_eval_to_string, reovim_upcall_l5i_os_breakcheck,
-    };
-    use core::ffi::c_void;
-    pub(super) use reovim_base::array_host::reovim_array_host;
-    pub(super) use reovim_base::grapheme::utf8proc_grapheme_break_stateful;
     #[cfg(windows)]
     pub(super) use reovim_base::libc_ext::_getdrive;
-    pub(super) use reovim_base::libc_ext::isalpha;
-    pub(super) use reovim_base::memory_retired::reovim_allocation_host;
-    pub(super) use reovim_base::text_unicode::reovim_utf8proc_decompose_casefold as utf8proc_decompose_char;
-
-    pub(super) const reovim_file_pattern_host: PatternHost = PatternHost(0);
-
-    #[cfg(not(unix))]
-    #[repr(C, align(8))]
-    pub(super) struct DirectoryStorage([u8; 456]);
+    use reovim_base::typed_refs::buf;
 
     pub(super) const MAXPATHL: usize = 4096;
-    const BUF_B_P_PATH: usize = 10840;
-    const BUF_B_FFNAME: usize = 160;
-    pub(super) const UTF8PROC_CASEFOLD: i32 = 1024;
     pub(super) const K_SHELL_OPT_SILENT: i32 = 8;
 
     #[cfg(unix)]
@@ -51,13 +29,11 @@ pub(crate) mod retired {
     pub(crate) const PLATFORM: u32 = BACKSLASH | WINDOWS;
 
     #[cfg(unix)]
-    pub(super) const PATHSEP_STR: *const u8 = c"/".as_ptr().cast();
+    pub(super) const PATHSEP_BYTE: u8 = b'/';
     #[cfg(windows)]
-    pub(super) const PATHSEP_STR: *const u8 = c"\\".as_ptr().cast();
+    pub(super) const PATHSEP_BYTE: u8 = b'\\';
 
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_expand_env as expand_env;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_expand_env_save_opt as expand_env_save_opt;
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_fix_case as entry_path_fix_case;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_get_cmd_output as get_cmd_output;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_link_exists as path_link_exists;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_can_exe as os_can_exe;
@@ -65,93 +41,40 @@ pub(crate) mod retired {
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_expand_wildcards as os_expand_wildcards;
     #[cfg(not(unix))]
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_file_is_readable as os_file_is_readable;
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_isdir as os_isdir;
-    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_path_exists as os_path_exists;
     pub(super) use crate::upcalls::reovim_upcall_l2_path_os_realpath as os_realpath;
+    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_scandir as os_scandir;
+    pub(super) use crate::upcalls::reovim_upcall_l3_os_isdir as os_isdir;
+    pub(super) use crate::upcalls::reovim_upcall_l3_os_path_exists as os_path_exists;
     pub(super) use crate::upcalls::reovim_upcall_l4e_globpath as globpath;
+    pub(super) use crate::upcalls::reovim_upcall_l5i_os_breakcheck as path_breakcheck;
 
-    #[inline]
-    pub(super) unsafe extern "C" fn os_fileid(path: *const u8, id: *mut FileId) -> bool {
-        // SAFETY: Caller passes valid path and `FileId` out pointer.
-        unsafe { reovim_upcall_l2_path_os_fileid(path, id.cast()) }
-    }
+    pub(super) use crate::upcalls::reovim_upcall_l2_path_os_fileid as os_fileid;
 
-    #[inline]
-    pub(super) unsafe extern "C" fn path_link_id(name: *const u8, id: *mut FileId) -> bool {
-        // SAFETY: Caller passes valid path and `FileId` out pointer.
-        unsafe { reovim_upcall_l2_path_link_id(name, id.cast()) }
-    }
+    pub(super) use crate::upcalls::reovim_upcall_l2_path_link_id as path_link_id;
 
-    #[inline]
-    pub(super) unsafe fn os_scandir(dir: *mut c_void, path: *const u8) -> bool {
-        // SAFETY: Caller passes valid `DirectoryStorage` and path pointer.
-        unsafe { reovim_upcall_l2_path_os_scandir(dir, path) }
-    }
-
-    #[inline]
-    pub(super) unsafe fn os_scandir_next(dir: *mut c_void) -> *const u8 {
-        // SAFETY: Caller passes valid open `DirectoryStorage`.
-        unsafe { reovim_upcall_l2_path_os_scandir_next(dir) }
-    }
-
-    #[inline]
-    pub(super) unsafe fn os_closedir(dir: *mut c_void) {
-        // SAFETY: Caller passes valid open `DirectoryStorage`.
-        unsafe { reovim_upcall_l2_path_os_closedir(dir) }
-    }
-
-    #[inline]
-    pub(super) unsafe fn eval_to_string(arg: *mut u8, convert: bool, use_sandbox: bool) -> *mut u8 {
-        // SAFETY: Caller passes valid NUL-terminated expression string.
-        unsafe { reovim_upcall_l4e_e_eval_to_string(arg.cast(), convert, use_sandbox).cast() }
-    }
-
-    pub(super) unsafe extern "C-unwind" fn path_breakcheck() {
-        // SAFETY: Invokes L5 breakcheck upcall.
-        unsafe { reovim_upcall_l5i_os_breakcheck() }
-    }
-
-    pub(super) unsafe extern "C" fn path_sort(names: *mut *mut u8, count: usize) {
-        if count <= 1 {
+    /// Sorts the names that were added to `found` when it had `before` names.
+    pub(super) fn sort_added(found: &mut reovim_base::found_names::FoundNames, before: usize) {
+        if found.len().saturating_sub(before) <= 1 {
             return;
         }
-        // SAFETY: Caller passes valid array of `count` NUL-terminated string pointers.
-        unsafe {
-            let ic = compare::ignore_case();
-            let slice = core::slice::from_raw_parts_mut(names, count);
-            slice.sort_unstable_by(|&a, &b| {
-                compare::path_compare_inline(a, b, -1, PLATFORM, ic).cmp(&0)
-            });
-        }
+        let ic = compare::ignore_case();
+        found.sort_from(before, |left, right| {
+            compare::path_compare_inline(left, right, -1, PLATFORM, ic).cmp(&0)
+        });
     }
 
-    pub(super) unsafe extern "C" fn path_local_option() -> *mut u8 {
-        // SAFETY: `curbuf` is live and `BUF_B_P_PATH` is the verified offset of `b_p_path`.
-        unsafe {
-            *((*reovim_upcall_l2_ml_curbuf_ptr())
-                .cast::<u8>()
-                .add(BUF_B_P_PATH)
-                .cast::<*mut u8>())
-        }
+    /// A copy of the buffer-local 'path', empty when it is not set. Expansion polls editor events,
+    /// which may free the text in the buffer.
+    pub(super) fn path_local_option() -> Vec<u8> {
+        reovim_base::live_state::current_buffer().map_or_else(Vec::new, |curbuf| {
+            curbuf.read_cstr_bytes(buf::PATH).to_vec()
+        })
     }
 
-    pub(super) unsafe extern "C" fn path_buffer_file() -> *const u8 {
-        // SAFETY: `curbuf` is live and `BUF_B_FFNAME` is the verified offset of `b_ffname`.
-        unsafe {
-            *((*reovim_upcall_l2_ml_curbuf_ptr())
-                .cast::<u8>()
-                .add(BUF_B_FFNAME)
-                .cast::<*const u8>())
-        }
-    }
-
-    pub(super) unsafe extern "C" fn entry_path_fnamencmp(
-        x: *const u8,
-        y: *const u8,
-        len: usize,
-    ) -> i32 {
-        // SAFETY: Caller passes valid path strings and byte limit.
-        unsafe { compare::reovim_path_fnamencmp(x, y, len, PLATFORM) }
+    /// A copy of the full name of the current buffer, for the same reason.
+    pub(super) fn path_buffer_file() -> Option<Vec<u8>> {
+        let name = reovim_base::live_state::current_buffer()?.read_cstr(buf::FULL_NAME)?;
+        Some(name.to_bytes().to_vec())
     }
 }
 

@@ -292,7 +292,7 @@ vim.fn = setmetatable({}, {
         return vim.call(key, ...)
       end
     end
-    t[key] = _fn
+    t[key] = _fn; (vim.rvim and vim.rvim.original or {})['vim.fn.' .. key] = _fn -- rvim: see there
     return _fn
   end,
 })
@@ -1311,5 +1311,11 @@ vim.loop = vim.uv
 
 -- Deprecated. Remove at Nvim 2.0
 vim.highlight = vim._defer_deprecated_module('vim.highlight', 'vim.hl')
+
+if vim.rvim and vim.rvim.original then -- rvim: a quick way asks whether these are still the runtime's own
+  for _, name in ipairs({ 'fn', 'call', '_with', '_resolve_bufnr', 'str_byteindex', 'tbl_map' }) do
+    vim.rvim.original['vim.' .. name] = vim[name]
+  end
+end
 
 return vim

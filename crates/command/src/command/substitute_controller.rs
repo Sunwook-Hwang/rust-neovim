@@ -1,1548 +1,408 @@
-//! Substitute execution, confirmation, multiline edits and preview collection.
+//! Substitute execution: what is asked for, the matches, and what is left to do after them.
 use super::{
-    arguments::reovim_cmd_check_nextcmd,
-    ex_cmds_retired::{reovim_printing_host, substitution_native},
-    operations::cursor,
+    buffer_commands::modifier_flags,
+    ex_cmds_retired::{changed_window_setting, coladvance, printing_native},
+    line_editing::{LineChange, after_change},
+    line_pattern::{Deadline, LastPattern, LinePattern, Purpose},
     printing::{
-        reovim_print_line, reovim_print_line_body, reovim_sub_join_lines, reovim_sub_message,
+        SubJoinFlag, current_cursor, reovim_print_line, reovim_sub_join_lines, reovim_sub_message,
+        set_current_cursor,
     },
-    ranges::{Exarg, lines},
-    sub_preview::{OptVal, PreviewLines, Results, SubResult, reovim_show_sub},
-    substitution::{
-        Flags, Replacement, reovim_sub_delimiter, reovim_sub_flags, reovim_sub_grow,
-        reovim_sub_set, reovim_sub_skip,
-    },
+    ranges::{cur_window, lines, live_buffer, live_window},
+    sub_preview::{self, Target},
+    substitute_argument::{SubError, SubTail, SubText},
+    substitute_literal::substitute_text,
+    substitute_matches::{Matches, Preview, cluster_len},
+    substitution::{Flags, SubIgnoreCase, last_replacement, parse_sub_flags, remember_replacement},
 };
-use crate::command::ex_docmd_retired::dispatch_native;
-use crate::command::ex_docmd_retired::normal_native;
-use crate::regex::reovim_vim_regsub_multi;
-use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xmallocz, reovim_xstrdup, reovim_xstrnsave},
-    decoration::{ApiString, MarkPos},
-    ex_eval::reovim_aborting,
-    garray::string_len,
-    regex::{MultiMatch, Pos, reovim_regtilde, reovim_vim_regexec_multi},
-    value::expression::text::reovim_getdigits_int,
+use crate::{ex_eval::reovim_aborting, regex::expand_tildes};
+use core::cell::Cell;
+use reovim_base::{
+    deleted_text::DeletedText, editor_globals, literal_replace::LiteralReplace, option_values,
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{buf, win};
+use std::ffi::{CStr, CString};
 
-#[derive(Clone, Copy)]
-struct LineData {
-    start_col: i32,
-    start: Pos,
-    end: Pos,
-    matchcols: i32,
-    matchbytes: isize,
-    subcols: i32,
-    subbytes: isize,
-    before: i32,
-    after: i32,
+const CMOD_KEEPPATTERNS: i32 = 0x1000;
+const CMOD_LOCKMARKS: i32 = 0x0800;
+const CMD_TILDE: i32 = 555;
+/// `EVENT_FILECHANGEDRO`
+const FILE_CHANGED_RO: i32 = 51;
+/// `BL_SOL | BL_FIX`: the first non-blank, but not past the last character.
+const LINE_START: i32 = 5;
+const MAXCOL: i32 = i32::MAX;
+/// The messages are drawn by a user interface.
+pub(super) const UI_MESSAGES: i32 = 4;
+
+std::thread_local! {
+    /// The flags of the last `:substitute`, which `&` keeps.
+    static LAST_FLAGS: Cell<Flags> = const { Cell::new(Flags::new(false)) };
 }
 
-#[repr(C)]
-pub(super) struct Callback {
-    data: *mut c_void,
-    kind: i32,
+/// What the command did to the buffer so far, for the messages, marks and updates at its end.
+#[derive(Default)]
+pub(super) struct Changes {
+    found: bool,
+    undo_saved: bool,
+    /// The first changed line and the line below the last one.
+    lines: Option<(i32, i32)>,
 }
 
-const CALLBACK_NONE: Callback = Callback {
-    data: ptr::null_mut(),
-    kind: 0,
-};
-const OPT_VAL_STRING: i32 = 2;
-const OPT_INCCOMMAND: i32 = 144;
-const SID_NONE: i32 = -6;
-const EXPAND_NOTHING: i32 = 0;
-const HLF_R: i32 = 18;
+impl Changes {
+    /// Notes a match. The first one sets the previous context mark.
+    pub(super) fn found(&mut self) {
+        if !core::mem::replace(&mut self.found, true) {
+            super::ex_cmds_retired::setpcmark();
+        }
+    }
 
-const OFFSETS: [usize; 9] = [148, 608, 10584, 1136, 952, 856, 7704, 7728, 12720];
-const IDS: [i32; 14] = [
-    4096, 555, 2, 1, 0, 2147483647, 32, 117, 35, 2147483647, 0, 1, 2048, 5,
-];
+    /// Saves the cursor line for undo before the first change.
+    pub(super) fn save_cursor_line(&mut self) {
+        if !core::mem::replace(&mut self.undo_saved, true) {
+            crate::storage::undo::reovim_undo_save_cursor();
+        }
+    }
 
-static mut FLAGS: Flags = Flags {
-    do_all: false,
-    do_ask: false,
-    do_count: false,
-    do_error: true,
-    do_print: false,
-    do_list: false,
-    do_number: false,
-    do_ic: 0, // kSubHonorOptions
-};
-static mut PREVIEW_HIGHLIGHT: i32 = 0;
+    /// Notes a match in `line` that is about to be replaced and moves the cursor there.
+    pub(super) fn matched_in(&mut self, line: i32) {
+        self.found();
+        if let Some(mut window) = crate::value::window::host::curwin_live_mut() {
+            let mut position = window.read(win::CURSOR);
+            position.line = line;
+            position.col = 0;
+            window.write(win::CURSOR, position);
+        }
+        self.save_cursor_line();
+    }
 
-use super::ex_cmds_retired::{
-    changed_window_setting, coladvance, do_check_cursorbind, get_search_pat, getcmdline_prompt,
-    getvcol, gotocmdline, hasAnyFolding, mark_adjust, prompt_for_input, re_multiline,
-    reovim_ex_display_host, reovim_ex_range_host, reovim_regex_host, scrolldown_clamp,
-    scrollup_clamp, search_regcomp, set_option_direct, vim_regfree,
-};
-unsafe fn disable_preview() {
-    unsafe {
-        set_option_direct(
-            OPT_INCCOMMAND,
-            OptVal {
-                kind: OPT_VAL_STRING,
-                data: ApiString {
-                    data: c"".as_ptr().cast_mut().cast(),
-                    size: 0,
-                },
-            },
-            0,
-            SID_NONE,
-        );
+    pub(super) fn changed(&mut self, line: i32) {
+        let first = self.lines.map_or(line, |(first, _)| first);
+        self.lines = Some((first, line + 1));
     }
 }
 
-unsafe fn sub_error(kind: i32, text: *const u8, length: i32) {
-    unsafe {
-        match kind {
-            0 => {
-                crate::message::emsg(c"E10: \\ should be followed by /, ? or &".as_ptr().cast());
-            }
-            1 => {
-                crate::message::emsg(
-                    c"E33: No previous substitute regular expression"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            2 => {
-                crate::message::emsg(c"E939: Positive count required".as_ptr().cast());
-            }
-            3 => {
-                let len = length.max(0) as usize;
-                let slice = if text.is_null() {
-                    &[][..]
-                } else {
-                    core::slice::from_raw_parts(text, len)
-                };
-                let mut msg = Vec::with_capacity(24 + slice.len());
-                msg.extend_from_slice(b"E1510: Value too large: ");
-                msg.extend_from_slice(slice);
-                crate::message::semsg_bytes(&msg);
-            }
-            4 => {
-                crate::message::semsg_fmt(
-                    c"E488: Trailing characters: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
-                );
-            }
-            5 => {
-                crate::message::emsg(
-                    c"E21: Cannot make changes, 'modifiable' is off"
-                        .as_ptr()
-                        .cast(),
-                );
-            }
-            6 => {
-                crate::message::emsg(c"E476: Invalid command".as_ptr().cast());
-            }
-            7 => {
-                crate::message::emsg((&raw const crate::startup::globals_retired::e_interr).cast());
-            }
-            _ => {
-                crate::message::semsg_fmt(
-                    c"E486: Pattern not found: %s".as_ptr().cast(),
-                    &[crate::message::FormatArg::Str(text)],
-                );
-            }
+#[inline]
+pub(super) fn is_sub_expr(bytes: &[u8]) -> bool {
+    bytes.starts_with(b"\\=")
+}
+
+/// Makes a replacement, whose expression may run anything: it must not change the text, and with
+/// `only_counts` nothing at all. A nested `:substitute` does not change the flags `&` keeps.
+pub(super) fn evaluated_replacement<R>(only_counts: bool, make: impl FnOnce() -> R) -> R {
+    let modifiable = |value: Option<i32>| {
+        let mut buffer = crate::value::window::host::curbuf_live_mut()?;
+        let before = buffer.read(buf::MODIFIABLE);
+        if let Some(value) = value {
+            buffer.write(buf::MODIFIABLE, value);
         }
+        Some(before)
+    };
+    let flags = LAST_FLAGS.get();
+    let sandbox = editor_globals::sandbox();
+    let before = only_counts.then(|| modifiable(Some(0))).flatten();
+    if only_counts {
+        editor_globals::adjust_sandbox(1);
     }
-}
-
-unsafe fn field<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(OFFSETS[i]).cast() }
-}
-
-unsafe fn expression(s: *const u8) -> bool {
-    unsafe { *s == b'\\' && *s.add(1) == b'=' }
-}
-
-#[allow(clippy::too_many_arguments)]
-unsafe fn adjust(
-    first_line: &mut i32,
-    first_text: &mut *mut u8,
-    nmatch: i32,
-    line2: i32,
-    again: &mut bool,
-    skip: bool,
-    copycol: &mut i32,
-) {
-    unsafe {
-        let p = &reovim_printing_host;
-        let alloc = (*(*(*p.range()).lookup()).arguments()).allocation();
-        if nmatch > 1 {
-            let ml = crate::host_tables::memline();
-            *first_line += nmatch - 1;
-            reovim_xfree((*first_text).cast(), alloc);
-            *first_text = reovim_xstrnsave(
-                crate::storage::memline::reovim_ml_get(*first_line, ml),
-                crate::storage::memline::reovim_ml_length(*first_line, ml) as usize,
-                alloc,
-            );
-            if *first_line <= line2 {
-                *again = true;
-            } else {
-                FLAGS.do_all = false;
-            }
-        }
-        if skip {
-            reovim_xfree((*first_text).cast(), alloc);
-            *first_text = reovim_xstrdup(c"".as_ptr().cast(), alloc);
-            *copycol = 0;
-        }
+    let lock = reovim_base::live_state::TextLock::enter();
+    let made = make();
+    drop(lock);
+    LAST_FLAGS.set(flags);
+    if only_counts {
+        modifiable(before);
+        editor_globals::set_sandbox(sandbox);
     }
+    made
 }
 
-fn push_preview(results: &mut Vec<SubResult>, needed: &mut i32, result: SubResult, namespace: i32) {
-    if namespace > 0 {
-        let count = result.end.row - result.start.row + 1;
-        *needed += if results
-            .last()
-            .is_some_and(|last| last.end.row == result.start.row)
-        {
-            count - 1
-        } else {
-            count
-        };
-        results.push(result);
-    }
+/// A `:substitute` that has been read and may run.
+struct Substitution {
+    /// `None` when the last pattern is used again.
+    pattern: Option<CString>,
+    /// Whether the pattern has its closing delimiter.
+    closed: bool,
+    regex: LinePattern,
+    new_text: CString,
+    flags: Flags,
+    /// Whether the cursor stays at the end of the line, when the last command is repeated there.
+    keeps_line_end: bool,
 }
 
-/// # Safety
-/// Match captures are read only after Native compilation/execution initializes their active slots. Callbacks may reenter and change static substitute flags; saved flags are restored at the original boundaries.
-pub(crate) unsafe extern "C-unwind" fn reovim_do_sub(
-    e: *mut Exarg,
-    mut time: u64,
-    namespace: i32,
-    preview_number: i32,
-) -> i32 {
-    unsafe {
-        let p = &reovim_printing_host;
-        let printing_ptr = &raw const reovim_printing_host;
-        let display = &reovim_ex_display_host;
-        let r = &reovim_ex_range_host;
-        let regex_ptr = &raw const reovim_regex_host;
-        let alloc = (*(*r.lookup()).arguments()).allocation();
-        let ex = (*normal_native::exceptions()).primitive();
-        let mut pat = ptr::null_mut();
-        let mut sub: *mut u8 = ptr::null_mut();
-        let mut patlen = 0;
-        let mut has_delimiter = false;
-        let mut quit = false;
-        let mut got_match = false;
-        let mut command = (*e).arg;
-        let mut first_changed = 0;
-        let mut last_changed = 0;
-        let old_count = lines(r);
-        let mut first_text: *mut u8 = ptr::null_mut();
-        let mut endcolumn = false;
-        let keep = (*dispatch_native::modifiers()).flags & IDS[0] != 0;
-        let old_cursor = *cursor(&*normal_native::operations());
-        let mut preview_results = Vec::new();
-        let mut preview_needed = 0;
-        let mut undo_saved = false;
-        if *p.busy() == 0 {
-            *p.substitutions() = 0;
-            *p.sub_lines() = 0;
-        }
-        let start_substitutions = *p.substitutions();
-        let mut which = if (*e).cmdidx == IDS[1] {
-            IDS[2]
-        } else {
-            IDS[3]
-        };
-        if *(*e).cmd == b's'
-            && *command != 0
-            && !matches!(*command, b' ' | b'\t')
-            && !b"0123456789cegriIp|\"".contains(&*command)
-        {
-            if reovim_sub_delimiter(i32::from(*command as i8)) == 0 {
-                return 0;
-            }
-            let delimiter;
-            if *command == b'\\' {
-                command = command.add(1);
-                if !b"/?&".contains(&*command) {
-                    sub_error(0, ptr::null(), 0);
-                    return 0;
-                }
-                if *command != b'&' {
-                    which = IDS[4];
-                }
-                pat = c"".as_ptr().cast_mut().cast();
-                delimiter = *command as i32;
-                command = command.add(1);
-                has_delimiter = true;
-            } else {
-                which = IDS[2];
-                delimiter = *command as i32;
-                command = command.add(1);
-                pat = command;
-                command = crate::regex::reovim_skip_regexp_ex(
-                    command,
-                    delimiter,
-                    crate::options::magic_isset() as i32,
-                    &mut (*e).arg,
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    regex_ptr,
-                );
-                if *command as i32 == delimiter {
-                    *command = 0;
-                    command = command.add(1);
-                    has_delimiter = true;
-                }
-                patlen = string_len(pat);
-            }
-            let replacement = command;
-            command = reovim_sub_skip(command, delimiter);
-            sub = reovim_xstrdup(replacement, alloc);
-            if (*e).skip == 0 && !keep && namespace <= 0 {
-                reovim_sub_set(Replacement {
-                    sub: reovim_xstrdup(sub, alloc),
-                    timestamp: crate::os_time::reovim_os_time() as i64,
-                    additional_data: ptr::null_mut(),
-                });
-            }
-        } else if (*e).skip == 0 {
-            if (*substitution_native::replacement()).sub.is_null() {
-                sub_error(1, ptr::null(), 0);
-                return 0;
-            }
-            sub = reovim_xstrdup((*substitution_native::replacement()).sub, alloc);
-            endcolumn = *field::<i32>(*r.window(), 0) == IDS[5];
-        }
-        if !sub.is_null()
-            && reovim_sub_join_lines(
-                e,
-                pat,
-                patlen,
-                sub,
-                command,
-                namespace <= 0,
-                keep,
-                printing_ptr,
-            )
-        {
-            reovim_xfree(sub.cast(), alloc);
-            return 0;
-        }
-        command = reovim_sub_flags(command, &raw mut FLAGS, &mut which);
-        let saved_all = FLAGS.do_all;
-        let saved_ask = FLAGS.do_ask;
-        command = crate::text::reovim_text_skipwhite(command);
-        if (*command).is_ascii_digit() {
-            let count_start = command;
-            let count = reovim_getdigits_int(r.text(), &mut command, false, i32::MAX);
-            if count <= 0 && (*e).skip == 0 && FLAGS.do_error {
-                sub_error(2, ptr::null(), 0);
-                reovim_xfree(sub.cast(), alloc);
-                return 0;
-            } else if count == i32::MAX {
-                sub_error(3, count_start, command.offset_from(count_start) as i32);
-                reovim_xfree(sub.cast(), alloc);
-                return 0;
-            }
-            (*e).line1 = (*e).line2;
-            (*e).line2 = ((*e).line2 + count - 1).min(lines(r));
-        }
-        command = crate::text::reovim_text_skipwhite(command);
-        if *command != 0 && *command != b'"' {
-            (*e).nextcmd = reovim_cmd_check_nextcmd(command);
-            if (*e).nextcmd.is_null() {
-                sub_error(4, command, 0);
-                reovim_xfree(sub.cast(), alloc);
-                return 0;
-            }
-        }
-        if (*e).skip != 0 {
-            reovim_xfree(sub.cast(), alloc);
-            return 0;
-        }
-        if !FLAGS.do_count
-            && !crate::command::ex_docmd_retired::reovim_dispatch_modifiable(*r.buffer())
-        {
-            sub_error(5, ptr::null(), 0);
-            reovim_xfree(sub.cast(), alloc);
-            return 0;
-        }
-        let mut match_storage = MaybeUninit::<MultiMatch>::uninit();
-        let m = match_storage.as_mut_ptr();
-        if search_regcomp(
-            pat,
-            patlen,
-            ptr::null_mut(),
-            IDS[3],
-            which,
-            if namespace > 0 { 0 } else { IDS[6] },
-            m,
-        ) == 0
-        {
-            if FLAGS.do_error {
-                sub_error(6, ptr::null(), 0);
-            }
-            reovim_xfree(sub.cast(), alloc);
-            return 0;
-        }
-        if FLAGS.do_ic == 1 {
-            (*m).ic = 1;
-        } else if FLAGS.do_ic == 2 {
-            (*m).ic = 0;
-        }
-        assert!(!sub.is_null());
-        if expression(sub) {
-            let replacement = reovim_xstrdup(sub, alloc);
-            reovim_xfree(sub.cast(), alloc);
-            sub = replacement;
-        } else {
-            let replacement = reovim_regtilde(
-                sub,
-                crate::options::magic_isset() as i32,
-                namespace > 0,
-                regex_ptr,
-            );
-            if replacement != sub {
-                reovim_xfree(sub.cast(), alloc);
-                sub = replacement;
-            }
-        }
-        let mut line2 = (*e).line2;
-        let mut timed_out = 0;
-        let mut line = (*e).line1;
-        let sub_bytes = core::slice::from_raw_parts(sub, string_len(sub));
-        let literal_pat: Option<&[u8]> = if namespace <= 0
-            && !FLAGS.do_ask
-            && !FLAGS.do_count
-            && !FLAGS.do_print
-            && !FLAGS.do_list
-            && !FLAGS.do_number
-            && (*m).ic == 0
-            && !pat.is_null()
-            && patlen > 0
-            && re_multiline((*m).prog) == 0
-            && !expression(sub)
-            && sub_bytes
-                .iter()
-                .all(|&b| (0x20..=0x7E).contains(&b) && !matches!(b, b'\\' | b'&' | b'~'))
-        {
-            let pbytes = core::slice::from_raw_parts(pat, patlen);
-            if pbytes.iter().all(|&b| {
-                (0x20..=0x7E).contains(&b)
-                    && !matches!(
-                        b,
-                        b'\\'
-                            | b'.'
-                            | b'*'
-                            | b'^'
-                            | b'$'
-                            | b'['
-                            | b']'
-                            | b'~'
-                            | b'&'
-                            | b'?'
-                            | b'+'
-                            | b'='
-                            | b'('
-                            | b')'
-                            | b'{'
-                            | b'}'
-                            | b'|'
-                            | b'<'
-                            | b'>'
-                            | b'@'
-                            | b'%'
-                            | b'#'
-                    )
-            }) {
-                Some(pbytes)
-            } else {
-                None
-            }
+impl Substitution {
+    /// Reads the argument of `e` and narrows its range to the count. `None` when there is nothing to
+    /// do, or all of it was joining lines.
+    fn read(e: &mut ExCommand<'_>, previews: bool) -> Result<Option<Self>, SubError> {
+        let keep = modifier_flags() & CMOD_KEEPPATTERNS != 0;
+        let magic = crate::options::magic_isset();
+        let given = if e.cmd().first() == Some(&b's') {
+            SubText::parse(e.arg(), magic, cluster_len)?
         } else {
             None
         };
-        if let Some(pat_bytes) = literal_pat {
-            let finder = reovim_state::memchr::memmem::Finder::new(pat_bytes);
-            let ml = crate::host_tables::memline();
-            let change = crate::host_tables::storage_change();
-            let mut out_buf: Vec<u8> = Vec::with_capacity(256);
-            let mut match_cols: Vec<i32> = Vec::with_capacity(8);
-            let pat_len_i32 = pat_bytes.len() as i32;
-            let pat_len_isize = pat_bytes.len() as isize;
-            let sub_len_i32 = sub_bytes.len() as i32;
-            let sub_len_isize = sub_bytes.len() as isize;
-            let same_len = pat_bytes.len() == sub_bytes.len();
-            let do_all = FLAGS.do_all;
-            let mut undo_saved_until: i32 = 0;
-            let mut consecutive_matches: u32 = 0;
-            let find_next = |raw: *const u8, line_bytes: &[u8], mut from: usize| -> Option<usize> {
-                while let Some(rel) = finder.find(&line_bytes[from..]) {
-                    let mpos = from + rel;
-                    let end = mpos + pat_bytes.len();
-                    if end < line_bytes.len()
-                        && line_bytes[end] >= 0x80
-                        && crate::os_shell::utfc_ptr2len(raw.add(end - 1)) > 1
-                    {
-                        from = mpos + 1;
-                        continue;
-                    }
-                    return Some(mpos);
-                }
-                None
-            };
-            const SIMD_WINDOW_LINES: i32 = 65_536;
-            let sp = crate::storage::parallel_search::SimplePattern {
-                kind: crate::storage::parallel_search::SimplePatKind::Contains,
-                needle: pat_bytes,
-                ignore_case: false,
-            };
-            let mut allow_simd_jump = true;
-            let mut miss_streak: u32 = 0;
-            let mut pending_hits: Vec<crate::storage::parallel_search::LineHit> = Vec::new();
-            let mut pending_idx: usize = 0;
-            let mut pending_end: i32 = 0;
-            let mut window_was_sparse = false;
-            let mut prev_match_line: i32 = 0;
-            while line <= line2 && !reovim_aborting(ex) {
-                if pending_idx < pending_hits.len() {
-                    line = pending_hits[pending_idx].lnum;
-                    pending_idx += 1;
-                    if line > line2 {
-                        break;
-                    }
-                } else if pending_end > 0 {
-                    let next_line = pending_end.saturating_add(1);
-                    pending_hits.clear();
-                    pending_idx = 0;
-                    pending_end = 0;
-                    if next_line > line2 {
-                        break;
-                    }
-                    line = next_line;
-                    if window_was_sparse {
-                        miss_streak = 8;
-                    }
-                }
-                if pending_end == 0
-                    && allow_simd_jump
-                    && miss_streak >= 8
-                    && line2.saturating_sub(line) >= 1024
-                {
-                    let win_end = line.saturating_add(SIMD_WINDOW_LINES - 1).min(line2);
-                    let deadline = if time != 0 {
-                        let now_ns = crate::os_time::reovim_os_hrtime();
-                        if time <= now_ns {
-                            break;
-                        }
-                        Some(
-                            std::time::Instant::now()
-                                + std::time::Duration::from_nanos(time - now_ns),
-                        )
-                    } else {
-                        None
-                    };
-                    match crate::storage::parallel_search::scan_matching_lines_with_deadline(
-                        *r.buffer(),
-                        line,
-                        win_end,
-                        sp,
-                        ml,
-                        (*ex).interrupted(),
-                        Some(crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck),
-                        deadline,
-                    ) {
-                        crate::storage::parallel_search::ScanOutcome::Done(hits) => {
-                            let win_len = (win_end - line + 1) as usize;
-                            if hits.is_empty() {
-                                consecutive_matches = 0;
-                                if win_end >= line2 {
-                                    break;
-                                }
-                                line = win_end.saturating_add(1);
-                                continue;
-                            }
-                            window_was_sparse = hits.len() * 4 < win_len;
-                            miss_streak = 0;
-                            pending_hits = hits;
-                            pending_idx = 1;
-                            pending_end = win_end;
-                            line = pending_hits[0].lnum;
-                        }
-                        crate::storage::parallel_search::ScanOutcome::Interrupted => {
-                            break;
-                        }
-                        crate::storage::parallel_search::ScanOutcome::Fallback => {
-                            allow_simd_jump = false;
-                        }
-                    }
-                }
-                let (raw, raw_len_i32) =
-                    crate::storage::memline::ml_get_with_length(*r.buffer(), line, ml);
-                let raw_len = raw_len_i32.max(0) as usize;
-                let line_bytes = core::slice::from_raw_parts(raw, raw_len);
-                if let Some(first_pos) = find_next(raw, line_bytes, 0) {
-                    miss_streak = 0;
-                    if line != prev_match_line.saturating_add(1) {
-                        consecutive_matches = 0;
-                    }
-                    if !got_match {
-                        super::ex_cmds_retired::setpcmark();
-                        got_match = true;
-                    }
-                    (*cursor(&*normal_native::operations())).line = line;
-                    (*cursor(&*normal_native::operations())).col = 0;
-                    if !undo_saved {
-                        crate::storage::undo::reovim_undo_save_cursor((*change).undo());
-                        undo_saved = true;
-                    }
-                    out_buf.clear();
-                    match_cols.clear();
-                    out_buf.extend_from_slice(&line_bytes[..first_pos]);
-                    match_cols.push(out_buf.len() as i32);
-                    out_buf.extend_from_slice(sub_bytes);
-                    let mut pos = first_pos + pat_bytes.len();
-                    if do_all {
-                        while !*(*ex).interrupted() {
-                            let Some(mpos) = find_next(raw, line_bytes, pos) else {
-                                break;
-                            };
-                            // The general path polls after discovering the next match.
-                            // That match is still replaced if the poll observes Ctrl-C.
-                            crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                            out_buf.extend_from_slice(&line_bytes[pos..mpos]);
-                            match_cols.push(out_buf.len() as i32);
-                            out_buf.extend_from_slice(sub_bytes);
-                            pos = mpos + pat_bytes.len();
-                        }
-                    }
-                    out_buf.extend_from_slice(&line_bytes[pos..]);
-                    let new_len = out_buf.len();
-                    out_buf.push(0);
-                    if line > undo_saved_until {
-                        let ok = if time == 0
-                            && consecutive_matches >= 4
-                            && !crate::storage::memline::reovim_ml_has_update_listeners(*r.buffer())
-                        {
-                            let max_end = line2.min(lines(r));
-                            let max_chunk = (max_end - line + 1).clamp(1, 4096);
-                            // Only pre-save the contiguous run of lines that actually match so
-                            // unmodified trailing lines never pollute the undo entry ('] mark,
-                            // change count, on_lines).
-                            let mut chunk = 1i32;
-                            while chunk < max_chunk {
-                                let (p_raw, p_len_i32) =
-                                    crate::storage::memline::ml_get_with_length(
-                                        *r.buffer(),
-                                        line + chunk,
-                                        ml,
-                                    );
-                                let p_len = p_len_i32.max(0) as usize;
-                                let p_bytes = core::slice::from_raw_parts(p_raw, p_len);
-                                if find_next(p_raw, p_bytes, 0).is_none() {
-                                    break;
-                                }
-                                chunk += 1;
-                            }
-                            if chunk > 1 {
-                                let res = crate::storage::undo::reovim_undo_save_sub_range(
-                                    line,
-                                    chunk,
-                                    (*change).undo(),
-                                );
-                                if res == 1 {
-                                    undo_saved_until = line + chunk - 1;
-                                }
-                                res
-                            } else {
-                                crate::storage::undo::reovim_undo_save_range(
-                                    line,
-                                    1,
-                                    0,
-                                    (*change).undo(),
-                                )
-                            }
-                        } else {
-                            crate::storage::undo::reovim_undo_save_range(
-                                line,
-                                1,
-                                0,
-                                (*change).undo(),
-                            )
-                        };
-                        if ok != 1 {
-                            break;
-                        }
-                    }
-                    prev_match_line = line;
-                    consecutive_matches = consecutive_matches.saturating_add(1);
-                    let replaced_in_place = same_len
-                        && crate::storage::memline::reovim_ml_replace_same_len_in_place(
-                            line,
-                            &out_buf[..new_len],
-                            ml,
-                        );
-                    if !replaced_in_place {
-                        crate::storage::memline::reovim_ml_replace_current_len(
-                            line,
-                            out_buf.as_mut_ptr(),
-                            new_len,
-                            true,
-                            ml,
-                        );
-                    }
-                    for &start_col in &match_cols {
-                        crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                            *r.buffer(),
-                            line - 1,
-                            start_col,
-                            0,
-                            pat_len_i32,
-                            pat_len_isize,
-                            0,
-                            sub_len_i32,
-                            sub_len_isize,
-                            IDS[11],
-                        );
-                    }
-                    *p.substitutions() += match_cols.len() as i32;
-                    *p.sub_lines() += 1;
-                    if first_changed == 0 {
-                        first_changed = line;
-                    }
-                    last_changed = line + 1;
-                } else {
-                    consecutive_matches = 0;
-                    miss_streak = miss_streak.saturating_add(1);
-                }
-                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                if time != 0
-                    && crate::profile::reovim_profile_passed_limit(
-                        time,
-                        crate::os_time::reovim_os_hrtime,
-                    )
-                {
-                    break;
-                }
-                line += 1;
+        let mut repeated = None;
+        let mut keeps_line_end = false;
+        if let Some(given) = &given {
+            if e.skip == 0 && !keep && !previews {
+                remember_replacement(&given.replacement);
             }
-            if undo_saved_until > 0 && last_changed <= undo_saved_until {
-                let last_mod = if last_changed > 0 {
-                    last_changed - 1
-                } else {
-                    0
-                };
-                crate::storage::undo::reovim_undo_trim_sub_tail(last_mod, (*change).undo());
+            let joins = SubJoinFlag::for_joining(
+                given.pattern.to_bytes(),
+                given.replacement.to_bytes(),
+                &e.arg()[given.flags_at..],
+            );
+            if let Some(flag) = joins {
+                reovim_sub_join_lines(e, flag, &given.pattern, !previews, keep);
+                return Ok(None);
             }
+        } else if e.skip == 0 {
+            repeated = Some(
+                last_replacement()
+                    .ok_or(SubError::NoPrevious)?
+                    .text
+                    .as_ref()
+                    .to_owned(),
+            );
+            keeps_line_end = live_window().read(win::CURSWANT) == MAXCOL;
+        }
+        let flags_at = given.as_ref().map_or(0, |given| given.flags_at);
+        let mut flags = LAST_FLAGS.get();
+        let given_flags = &e.arg()[flags_at..];
+        let (flags_len, last_used) =
+            parse_sub_flags(given_flags, &mut flags, option_values::GDEFAULT.get());
+        LAST_FLAGS.set(flags);
+        let which = last_used.unwrap_or(match &given {
+            Some(given) => given.last,
+            None if e.cmdidx == CMD_TILDE => LastPattern::Either,
+            None => LastPattern::Substitute,
+        });
+        let tail = SubTail::parse(e.arg(), flags_at + flags_len);
+        if let Some((count, digits)) = tail.count {
+            if count <= 0 && e.skip == 0 && flags.do_error {
+                return Err(SubError::CountNotPositive);
+            } else if count == i32::MAX {
+                return Err(SubError::CountTooLarge(digits));
+            }
+            e.set_line1(e.line2);
+            e.set_line2((e.line2 + count - 1).min(lines()));
+        }
+        if let Some(next) = tail.next? {
+            e.set_next_in_arg(Some(next));
+        }
+        if e.skip != 0 {
+            return Ok(None);
+        }
+        if !flags.do_count && live_buffer().modifiable() == 0 {
+            return Err(SubError::NotModifiable);
+        }
+        let closed = given.as_ref().is_some_and(|given| given.closed);
+        let (pattern, mut new_text) = match given {
+            Some(given) => (Some(given.pattern), given.replacement),
+            None => (None, repeated.unwrap_or_default()),
+        };
+        let purpose = if previews {
+            Purpose::Preview
         } else {
-            while line <= line2
-                && !quit
-                && timed_out == 0
-                && !reovim_aborting(ex)
-                && (namespace <= 0
-                    || preview_needed as i64
-                        <= (*(&raw const crate::startup::globals_retired::p_cwh).cast::<i64>())
-                    || line <= *field::<i32>(*r.window(), 1))
-            {
-                let mut nmatch = reovim_vim_regexec_multi(
-                    m,
-                    *r.window(),
-                    *r.buffer(),
-                    line,
-                    0,
-                    &mut time,
-                    &mut timed_out,
-                    regex_ptr,
-                );
-                if nmatch != 0 {
-                    let mut copycol = 0;
-                    let mut matchcol = 0;
-                    let mut previous_col = IDS[5];
-                    let mut new_text: *mut u8 = ptr::null_mut();
-                    let mut new_capacity = 0;
-                    let mut did_sub = false;
-                    let mut matched_below = 0;
-                    let mut skip_match = false;
-                    let mut first_line = line;
-                    let mut line_matches = Vec::<LineData>::new();
-                    if !got_match {
-                        super::ex_cmds_retired::setpcmark();
-                        got_match = true;
-                    }
-                    'matches: loop {
-                        let mut current = SubResult {
-                            start: MarkPos { row: 0, col: 0 },
-                            end: MarkPos { row: 0, col: 0 },
-                            pre_match: 0,
-                        };
-                        let start = (*m).start[0];
-                        if start.line > 0 {
-                            current.pre_match = line;
-                            line += start.line;
-                            first_line += start.line;
-                            nmatch -= start.line;
-                            reovim_xfree(first_text.cast(), alloc);
-                            first_text = ptr::null_mut();
-                        }
-                        current.start.row = first_line;
-                        if line > lines(r) {
-                            break;
-                        }
-                        let ml = crate::host_tables::memline();
-                        if first_text.is_null() {
-                            first_text = reovim_xstrnsave(
-                                crate::storage::memline::reovim_ml_get(first_line, ml),
-                                crate::storage::memline::reovim_ml_length(first_line, ml) as usize,
-                                alloc,
-                            );
-                        }
-                        (*cursor(&*normal_native::operations())).line = line;
-                        let mut again = false;
-                        'replace: {
-                            if matchcol == previous_col
-                                && (*m).end[0].line == 0
-                                && matchcol == (*m).end[0].col
-                            {
-                                if *first_text.add(matchcol as usize) == 0 {
-                                    skip_match = true;
-                                } else {
-                                    matchcol += crate::os_shell::utfc_ptr2len(
-                                        first_text.add(matchcol as usize),
-                                    );
-                                }
-                                current.start.col = matchcol;
-                                current.end.row = first_line;
-                                current.end.col = matchcol;
-                                break 'replace;
-                            }
-                            matchcol = (*m).end[0].col;
-                            previous_col = matchcol;
-                            if FLAGS.do_count {
-                                if nmatch > 1 {
-                                    matchcol = string_len(first_text) as i32;
-                                    nmatch = 1;
-                                    skip_match = true;
-                                }
-                                *p.substitutions() += 1;
-                                did_sub = true;
-                                if !expression(sub) {
-                                    break 'replace;
-                                }
-                            }
-                            if FLAGS.do_ask && namespace <= 0 {
-                                let mut typed = 0;
-                                let saved_state = *normal_native::state();
-                                (*cursor(&*normal_native::operations())).col = (*m).start[0].col;
-                                if *field::<i32>(*r.window(), 3) != 0 {
-                                    do_check_cursorbind();
-                                }
-                                if core::ffi::CStr::from_ptr(
-                                    *crate::command::ex_docmd_retired::filename_native::cpoptions()
-                                        .cast(),
-                                )
-                                .to_bytes()
-                                .contains(&(IDS[7] as u8))
-                                {
-                                    (*(&raw mut crate::startup::globals_retired::no_u_sync)
-                                        .cast::<i32>()) += 1;
-                                }
-                                while FLAGS.do_ask {
-                                    if *dispatch_native::exmode() {
-                                        reovim_print_line_body(
-                                            line,
-                                            FLAGS.do_number,
-                                            FLAGS.do_list,
-                                            printing_ptr,
-                                        );
-                                        let mut sc = 0;
-                                        let mut ec = 0;
-                                        getvcol(
-                                            *r.window(),
-                                            cursor(&*normal_native::operations()),
-                                            &mut sc,
-                                            ptr::null_mut(),
-                                            ptr::null_mut(),
-                                        );
-                                        (*cursor(&*normal_native::operations())).col =
-                                            ((*m).end[0].col - 1).max(0);
-                                        getvcol(
-                                            *r.window(),
-                                            cursor(&*normal_native::operations()),
-                                            ptr::null_mut(),
-                                            ptr::null_mut(),
-                                            &mut ec,
-                                        );
-                                        (*cursor(&*normal_native::operations())).col =
-                                            (*m).start[0].col;
-                                        if FLAGS.do_number || *field::<i32>(*r.window(), 4) != 0 {
-                                            let width =
-                                            crate::upcalls_l6_screen::reovim_upcall_l6s_number_width(
-                                                *r.window(),
-                                            ) + 1;
-                                            sc += width;
-                                            ec += width;
-                                        }
-                                        let prompt =
-                                            reovim_xmallocz(ec as usize + 1, alloc).cast::<u8>();
-                                        ptr::write_bytes(prompt, b' ', sc as usize);
-                                        ptr::write_bytes(
-                                            prompt.add(sc as usize),
-                                            b'^',
-                                            (ec - sc + 1) as usize,
-                                        );
-                                        let response = getcmdline_prompt(
-                                            -1,
-                                            prompt,
-                                            0,
-                                            EXPAND_NOTHING,
-                                            ptr::null_mut(),
-                                            CALLBACK_NONE,
-                                            false,
-                                            ptr::null_mut(),
-                                        );
-                                        if !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4) {
-                                            crate::message::msg_putchar(10);
-                                        }
-                                        reovim_xfree(prompt.cast(), alloc);
-                                        typed = if response.is_null() {
-                                            0
-                                        } else {
-                                            let c = *response as i32;
-                                            reovim_xfree(response.cast(), alloc);
-                                            c
-                                        };
-                                        if *normal_native::normal_busy() != 0 && typed == 0 {
-                                            typed = b'q' as i32;
-                                        }
-                                    } else {
-                                        let mut original_line: *mut u8 = ptr::null_mut();
-                                        let mut length_change = 0;
-                                        let lazy =
-                                            (*(&raw mut crate::startup::globals_retired::p_lz)
-                                                .cast::<i32>())
-                                                != 0;
-                                        let fold = *field::<i32>(*r.window(), 5);
-                                        *field::<i32>(*r.window(), 5) = 0;
-                                        let disabled = *display.disabled();
-                                        *display.disabled() = 0;
-                                        (*(&raw mut crate::startup::globals_retired::p_lz)
-                                            .cast::<i32>()) = 0;
-                                        if !new_text.is_null() {
-                                            original_line = reovim_xstrnsave(
-                                                crate::storage::memline::reovim_ml_get(line, ml),
-                                                crate::storage::memline::reovim_ml_length(line, ml)
-                                                    as usize,
-                                                alloc,
-                                            );
-                                            let left = string_len(new_text);
-                                            let right = first_text.add(copycol as usize);
-                                            let replacement =
-                                                reovim_xmalloc(left + string_len(right) + 1, alloc)
-                                                    .cast::<u8>();
-                                            ptr::copy_nonoverlapping(new_text, replacement, left);
-                                            ptr::copy_nonoverlapping(
-                                                right,
-                                                replacement.add(left),
-                                                string_len(right) + 1,
-                                            );
-                                            length_change = string_len(replacement) as i32
-                                                - string_len(original_line) as i32;
-                                            (*cursor(&*normal_native::operations())).col +=
-                                                length_change;
-                                            crate::storage::memline::reovim_ml_replace_current(
-                                                line,
-                                                replacement,
-                                                false,
-                                                ml,
-                                            );
-                                        }
-                                        (*(&raw mut crate::startup::globals_retired::search_match_lines).cast::<i32>()) = (*m).end[0].line - (*m).start[0].line;
-                                        (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) = (*m).end[0].col + length_change;
-                                        if (*(&raw mut crate::startup::globals_retired::search_match_lines).cast::<i32>()) == 0 && (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) == 0 {
-                                        (*(&raw mut crate::startup::globals_retired::search_match_endcol).cast::<i32>()) = 1;
-                                    }
-                                        (*(&raw mut crate::startup::globals_retired::highlight_match).cast::<bool>()) = true;
-                                        super::ex_docmd_retired::update_topline(*r.window());
-                                        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_cursor(
-                                            *r.window(),
-                                        );
-                                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                                            *r.window(),
-                                            IDS[8],
-                                        );
-                                        crate::upcalls_l6_screen::reovim_upcall_l6s_show_cursor_info_later(true);
-                                        crate::upcalls_l6_screen::reovim_upcall_l6s_update_screen();
-                                        crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                                            *r.window(),
-                                            IDS[8],
-                                        );
-                                        *field::<i32>(*r.window(), 5) = fold;
-                                        let sub_bytes =
-                                            core::slice::from_raw_parts(sub, string_len(sub));
-                                        let mut prompt_buf =
-                                            Vec::with_capacity(sub_bytes.len() + 72);
-                                        prompt_buf.extend_from_slice(b"replace with ");
-                                        prompt_buf.extend_from_slice(sub_bytes);
-                                        prompt_buf.extend_from_slice(
-                                        b"? (y)es/(n)o/(a)ll/(q)uit/(l)ast/scroll up(^E)/down(^Y)",
-                                    );
-                                        let io_dst = core::slice::from_raw_parts_mut(
-                                            crate::command::ex_docmd_retired::filename_native::io(),
-                                            1025,
-                                        );
-                                        crate::message::copy_fixed_message(io_dst, &prompt_buf);
-                                        let prompt = reovim_xstrdup(
-                                            crate::command::ex_docmd_retired::filename_native::io(),
-                                            alloc,
-                                        );
-                                        typed =
-                                            prompt_for_input(prompt, HLF_R, true, ptr::null_mut());
-                                        (*(&raw mut crate::startup::globals_retired::highlight_match).cast::<bool>()) = false;
-                                        reovim_xfree(prompt.cast(), alloc);
-                                        *normal_native::did_out() = false;
-                                        gotocmdline(true);
-                                        (*(&raw mut crate::startup::globals_retired::p_lz)
-                                            .cast::<i32>()) = lazy as i32;
-                                        *display.disabled() = disabled;
-                                        if !original_line.is_null() {
-                                            crate::storage::memline::reovim_ml_replace_current(
-                                                line,
-                                                original_line,
-                                                false,
-                                                ml,
-                                            );
-                                        }
-                                    }
-                                    (*(&raw mut crate::startup::globals_retired::need_wait_return)
-                                    .cast::<bool>()) = false;
-                                    match typed {
-                                        113 | 27 | 3 => {
-                                            quit = true;
-                                            break;
-                                        }
-                                        110 | 121 => break,
-                                        108 => {
-                                            FLAGS.do_all = false;
-                                            line2 = line;
-                                            break;
-                                        }
-                                        97 => {
-                                            FLAGS.do_ask = false;
-                                            break;
-                                        }
-                                        5 => scrollup_clamp(),
-                                        25 => scrolldown_clamp(),
-                                        _ => {}
-                                    }
-                                }
-                                *normal_native::state() = saved_state;
-                                crate::command::ex_docmd_retired::setmouse();
-                                if core::ffi::CStr::from_ptr(
-                                    *crate::command::ex_docmd_retired::filename_native::cpoptions()
-                                        .cast(),
-                                )
-                                .to_bytes()
-                                .contains(&(IDS[7] as u8))
-                                {
-                                    (*(&raw mut crate::startup::globals_retired::no_u_sync)
-                                        .cast::<i32>()) -= 1;
-                                }
-                                if typed == 110 {
-                                    if nmatch > 1 {
-                                        matchcol = string_len(first_text) as i32;
-                                        skip_match = true;
-                                    }
-                                    break 'replace;
-                                }
-                                if quit {
-                                    break 'replace;
-                                }
-                            }
-                            (*cursor(&*normal_native::operations())).col = (*m).start[0].col;
-                            if nmatch > lines(r) - first_line + 1 {
-                                nmatch = lines(r) - first_line + 1;
-                                current.end.row = first_line + nmatch;
-                                skip_match = true;
-                                if nmatch < 0 {
-                                    break 'replace;
-                                }
-                            }
-                            if namespace > 0 && !has_delimiter {
-                                current.start.col = (*m).start[0].col;
-                                if current.end.row == 0 {
-                                    current.end.row = first_line + nmatch - 1;
-                                }
-                                current.end.col = (*m).end[0].col;
-                                adjust(
-                                    &mut first_line,
-                                    &mut first_text,
-                                    nmatch,
-                                    line2,
-                                    &mut again,
-                                    skip_match,
-                                    &mut copycol,
-                                );
-                                line += nmatch - 1;
-                                break 'replace;
-                            }
-                            if namespace <= 0 || has_delimiter {
-                                let line_start = line;
-                                let saved_modifiable = *field::<i32>(*r.buffer(), 2);
-                                let saved_sandbox = *dispatch_native::sandbox();
-                                if FLAGS.do_count {
-                                    *field::<i32>(*r.buffer(), 2) = 0;
-                                    *dispatch_native::sandbox() += 1;
-                                }
-                                let saved_flags = ptr::read(&raw const FLAGS);
-                                *crate::command::ex_docmd_retired::filename_native::textlock() += 1;
-                                let mut sublen = reovim_vim_regsub_multi(
-                                    m,
-                                    first_line - (*m).start[0].line,
-                                    sub,
-                                    first_text,
-                                    0,
-                                    4 | if crate::options::magic_isset() { 2 } else { 0 },
-                                    regex_ptr,
-                                );
-                                *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
-                                ptr::write(&raw mut FLAGS, saved_flags);
-                                if sublen == 0 || reovim_aborting(ex) || FLAGS.do_count {
-                                    *field::<i32>(*r.buffer(), 2) = saved_modifiable;
-                                    *dispatch_native::sandbox() = saved_sandbox;
-                                    break 'replace;
-                                }
-                                let rest = if nmatch == 1 {
-                                    first_text
-                                } else {
-                                    matched_below += nmatch - 1;
-                                    crate::storage::memline::reovim_ml_get(
-                                        first_line + nmatch - 1,
-                                        ml,
-                                    )
-                                };
-                                let copy_len = (*m).start[0].col - copycol;
-                                let new_end = reovim_sub_grow(
-                                    &mut new_text,
-                                    &mut new_capacity,
-                                    string_len(rest) as i32 - (*m).end[0].col
-                                        + copy_len
-                                        + sublen
-                                        + 1,
-                                );
-                                ptr::copy(
-                                    first_text.add(copycol as usize),
-                                    new_end,
-                                    copy_len as usize,
-                                );
-                                let new_end = new_end.add(copy_len as usize);
-                                if new_capacity - copy_len < sublen {
-                                    sublen = new_capacity - copy_len - 1;
-                                }
-                                let start_col = new_end.offset_from(new_text) as i32;
-                                current.start.col = start_col;
-                                *crate::command::ex_docmd_retired::filename_native::textlock() += 1;
-                                reovim_vim_regsub_multi(
-                                    m,
-                                    first_line - (*m).start[0].line,
-                                    sub,
-                                    new_end,
-                                    sublen,
-                                    1 | 4 | if crate::options::magic_isset() { 2 } else { 0 },
-                                    regex_ptr,
-                                );
-                                *crate::command::ex_docmd_retired::filename_native::textlock() -= 1;
-                                *p.substitutions() += 1;
-                                did_sub = true;
-                                (*cursor(&*normal_native::operations())).col = 0;
-                                copycol = (*m).end[0].col;
-                                adjust(
-                                    &mut first_line,
-                                    &mut first_text,
-                                    nmatch,
-                                    line2,
-                                    &mut again,
-                                    skip_match,
-                                    &mut copycol,
-                                );
-                                let start = (*m).start[0];
-                                let end = (*m).end[0];
-                                let mut replaced_bytes = 0isize;
-                                for i in 0..nmatch - 1 {
-                                    replaced_bytes += string_len(
-                                        crate::storage::memline::reovim_ml_get(line_start + i, ml),
-                                    )
-                                        as isize
-                                        + 1;
-                                }
-                                replaced_bytes += (end.col - start.col) as isize;
-                                let before = line;
-                                let change = crate::host_tables::storage_change();
-                                let mut scan = new_end;
-                                while *scan != 0 {
-                                    if *scan == b'\\' && *scan.add(1) != 0 {
-                                        sublen -= 1;
-                                        ptr::copy(scan.add(1), scan, string_len(scan.add(1)) + 1);
-                                    } else if *scan == 13 {
-                                        if crate::storage::undo::reovim_undo_save_range(
-                                            line,
-                                            1,
-                                            1,
-                                            (*change).undo(),
-                                        ) == 1
-                                        {
-                                            *scan = 0;
-                                            crate::storage::memline::reovim_ml_append_current(
-                                                line - 1,
-                                                new_text,
-                                                scan.offset_from(new_text) as i32 + 1,
-                                                0,
-                                                ml,
-                                            );
-                                            mark_adjust(line + 1, IDS[9], 1, 0, IDS[10]);
-                                            if FLAGS.do_ask {
-                                                crate::storage::change::reovim_change_appended(
-                                                    *r.buffer(),
-                                                    line - 1,
-                                                    1,
-                                                    change,
-                                                );
-                                            } else {
-                                                if first_changed == 0 {
-                                                    first_changed = line;
-                                                }
-                                                last_changed = line + 1;
-                                            }
-                                            first_line += 1;
-                                            line += 1;
-                                            line2 += 1;
-                                            (*cursor(&*normal_native::operations())).line += 1;
-                                            ptr::copy(
-                                                scan.add(1),
-                                                new_text,
-                                                string_len(scan.add(1)) + 1,
-                                            );
-                                            scan = new_text;
-                                            continue;
-                                        }
-                                    } else {
-                                        scan = scan
-                                            .add(crate::os_shell::utfc_ptr2len(scan) as usize - 1);
-                                    }
-                                    scan = scan.add(1);
-                                }
-                                let end_col = string_len(new_text) as i32;
-                                current.end.col = end_col;
-                                current.end.row = line;
-                                let matchcols =
-                                    end.col - if end.line == start.line { start.col } else { 0 };
-                                let subcols =
-                                    end_col - if line == line_start { start_col } else { 0 };
-                                if !undo_saved {
-                                    crate::storage::undo::reovim_undo_save_cursor((*change).undo());
-                                    undo_saved = true;
-                                }
-                                line_matches.push(LineData {
-                                    start_col,
-                                    start,
-                                    end,
-                                    matchcols,
-                                    matchbytes: replaced_bytes,
-                                    subcols,
-                                    subbytes: (sublen - 1) as isize,
-                                    before,
-                                    after: line,
-                                });
-                            }
-                        }
-                        let last = skip_match
-                            || *(*ex).interrupted()
-                            || quit
-                            || line > line2
-                            || !(FLAGS.do_all || again)
-                            || (*first_text.add(matchcol as usize) == 0
-                                && nmatch <= 1
-                                && re_multiline((*m).prog) == 0);
-                        nmatch = -1;
-                        let flush = last
-                            || matched_below > 0
-                            || {
-                                nmatch = reovim_vim_regexec_multi(
-                                    m,
-                                    *r.window(),
-                                    *r.buffer(),
-                                    first_line,
-                                    matchcol,
-                                    &mut time,
-                                    &mut timed_out,
-                                    regex_ptr,
-                                );
-                                nmatch == 0
-                            }
-                            || (*m).start[0].line > 0;
-                        if flush {
-                            if !new_text.is_null() {
-                                let len = string_len(new_text);
-                                ptr::copy_nonoverlapping(
-                                    first_text.add(copycol as usize),
-                                    new_text.add(len),
-                                    string_len(first_text.add(copycol as usize)) + 1,
-                                );
-                                matchcol = string_len(first_text) as i32 - matchcol;
-                                previous_col = string_len(first_text) as i32 - previous_col;
-                                let change = crate::host_tables::storage_change();
-                                if crate::storage::undo::reovim_undo_save_range(
-                                    line,
-                                    1,
-                                    0,
-                                    (*change).undo(),
-                                ) != 1
-                                {
-                                    break 'matches;
-                                }
-                                crate::storage::memline::reovim_ml_replace_current(
-                                    line, new_text, true, ml,
-                                );
-                                for change in &line_matches {
-                                    crate::upcalls_l4_display::reovim_upcall_l4d_em_splice(
-                                        *r.buffer(),
-                                        change.before - 1,
-                                        change.start_col,
-                                        change.end.line - change.start.line,
-                                        change.matchcols,
-                                        change.matchbytes,
-                                        change.after - change.before,
-                                        change.subcols,
-                                        change.subbytes,
-                                        IDS[11],
-                                    );
-                                }
-                                line_matches.clear();
-                                if matched_below > 0 {
-                                    line += 1;
-                                    if crate::storage::undo::reovim_undo_save_range(
-                                        line,
-                                        matched_below,
-                                        2,
-                                        (*change).undo(),
-                                    ) != 1
-                                    {
-                                        break 'matches;
-                                    }
-                                    for _ in 0..matched_below {
-                                        crate::storage::memline::reovim_ml_delete_current(
-                                            line, 0, ml,
-                                        );
-                                    }
-                                    mark_adjust(
-                                        line,
-                                        line + matched_below - 1,
-                                        IDS[9],
-                                        -matched_below,
-                                        IDS[10],
-                                    );
-                                    if FLAGS.do_ask {
-                                        crate::storage::change::reovim_change_deleted(
-                                            *r.buffer(),
-                                            line,
-                                            matched_below,
-                                            change,
-                                        );
-                                    }
-                                    line -= 1;
-                                    line2 -= matched_below;
-                                    matched_below = 0;
-                                }
-                                if FLAGS.do_ask {
-                                    crate::storage::change::views::reovim_change_bytes(
-                                        line,
-                                        0,
-                                        crate::host_tables::storage_view(),
-                                    );
-                                } else {
-                                    if first_changed == 0 {
-                                        first_changed = line;
-                                    }
-                                    last_changed = line + 1;
-                                }
-                                first_line = line;
-                                reovim_xfree(first_text.cast(), alloc);
-                                first_text = new_text;
-                                new_text = ptr::null_mut();
-                                matchcol = string_len(first_text) as i32 - matchcol;
-                                previous_col = string_len(first_text) as i32 - previous_col;
-                                copycol = 0;
-                            }
-                            if nmatch == -1 && !last {
-                                nmatch = reovim_vim_regexec_multi(
-                                    m,
-                                    *r.window(),
-                                    *r.buffer(),
-                                    first_line,
-                                    matchcol,
-                                    &mut time,
-                                    &mut timed_out,
-                                    regex_ptr,
-                                );
-                            }
-                            if nmatch <= 0 {
-                                if nmatch == -1 {
-                                    line -= (*m).start[0].line;
-                                }
-                                push_preview(
-                                    &mut preview_results,
-                                    &mut preview_needed,
-                                    current,
-                                    namespace,
-                                );
-                                break;
-                            }
-                        }
-                        push_preview(
-                            &mut preview_results,
-                            &mut preview_needed,
-                            current,
-                            namespace,
-                        );
-                        crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                    }
-                    if did_sub {
-                        *p.sub_lines() += 1;
-                    }
-                    reovim_xfree(new_text.cast(), alloc);
-                    reovim_xfree(first_text.cast(), alloc);
-                    first_text = ptr::null_mut();
-                }
-                crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck();
-                if timed_out != 0
-                    || crate::profile::reovim_profile_passed_limit(
-                        time,
-                        crate::os_time::reovim_os_hrtime,
-                    )
-                {
-                    quit = true;
-                }
-                line += 1;
-            }
-        }
-        *field::<isize>(*r.buffer(), 8) = 0;
-        if first_changed != 0 {
-            let delta = lines(r) - old_count;
-            crate::storage::change::views::changed_lines(
-                *r.buffer(),
-                first_changed,
-                0,
-                last_changed - delta,
-                delta,
-                false,
-            );
-            let added = (last_changed - first_changed) as i64;
-            crate::storage::updates::buf_updates_send_changes(
-                *r.buffer(),
-                first_changed,
-                added,
-                added - delta as i64,
-            );
-        }
-        reovim_xfree(first_text.cast(), alloc);
-        if FLAGS.do_count {
-            *cursor(&*normal_native::operations()) = old_cursor;
-        }
-        let msg_host = (&raw const crate::message::retired::reovim_message_core_host).cast();
-        if *p.substitutions() > start_substitutions {
-            if (*dispatch_native::modifiers()).flags & IDS[12] == 0 {
-                let start = field::<crate::value::mbyte::Position>(*r.buffer(), 6);
-                let end = field::<crate::value::mbyte::Position>(*r.buffer(), 7);
-                (*start).line = (*e).line1;
-                (*end).line = line2;
-                (*start).col = 0;
-                (*end).col = 0;
-            }
-            if *p.busy() == 0 {
-                if !FLAGS.do_ask {
-                    if endcolumn {
-                        coladvance(*r.window(), IDS[5]);
-                    } else {
-                        crate::command::ex_docmd_retired::beginline(IDS[13]);
-                    }
-                }
-                if namespace <= 0
-                    && !reovim_sub_message(FLAGS.do_count, printing_ptr)
-                    && FLAGS.do_ask
-                    && (*(&raw const crate::startup::globals_retired::p_ch).cast::<i64>()) > 0
-                {
-                    crate::message::reovim_msg(c"".as_ptr().cast(), 0, msg_host);
-                }
+            Purpose::Substitute
+        };
+        let text = pattern.as_deref().unwrap_or(c"");
+        let Some(mut regex) = LinePattern::compile(text, which, purpose) else {
+            return if flags.do_error {
+                Err(SubError::InvalidPattern)
             } else {
-                *p.need_begin() = 1;
-            }
-            if FLAGS.do_print {
-                reovim_print_line(
-                    (*cursor(&*normal_native::operations())).line,
-                    FLAGS.do_number,
-                    FLAGS.do_list,
-                    true,
-                    printing_ptr,
-                );
-            }
-        } else if *p.busy() == 0 {
-            if *(*ex).interrupted() {
-                sub_error(7, ptr::null(), 0);
-            } else if got_match {
-                if (*(&raw const crate::startup::globals_retired::p_ch).cast::<i64>()) > 0
-                    && !*crate::upcalls_l6_ui::reovim_upcall_l6u_ext().add(4)
-                {
-                    crate::message::reovim_msg(c"".as_ptr().cast(), 0, msg_host);
-                }
-            } else if FLAGS.do_error {
-                sub_error(8, get_search_pat(), 0);
+                Ok(None)
+            };
+        };
+        match flags.do_ic {
+            SubIgnoreCase::HonorOptions => {}
+            SubIgnoreCase::Ignore => regex.set_ignore_case(true),
+            SubIgnoreCase::Match => regex.set_ignore_case(false),
+        }
+        if !is_sub_expr(new_text.to_bytes())
+            && let Some(expanded) = expand_tildes(&new_text, magic, previews)
+        {
+            new_text = expanded;
+        }
+        Ok(Some(Self {
+            pattern,
+            closed,
+            regex,
+            new_text,
+            flags,
+            keeps_line_end,
+        }))
+    }
+}
+
+/// `pattern` and `new_text` as plain bytes, when nothing else is asked for.
+fn literal<'a>(
+    pattern: Option<&'a CStr>,
+    new_text: &'a CStr,
+    flags: &Flags,
+    regex: &LinePattern,
+) -> Option<LiteralReplace<'a>> {
+    let shows = flags.do_print || flags.do_list || flags.do_number;
+    // The first change tells FileChangedRO, which can change the text that was searched.
+    let told = live_buffer().read(buf::READONLY) != 0
+        && crate::autocmd::dispatch::direct::has_event(FILE_CHANGED_RO);
+    let plain = !(flags.do_ask || flags.do_count || shows || told)
+        && !regex.ignores_case()
+        && !regex.is_multiline();
+    let pattern = pattern.filter(|_| plain)?;
+    LiteralReplace::new(pattern.to_bytes(), new_text.to_bytes(), regex.engine()?)
+}
+
+/// Puts the cursor at the end of its line.
+fn to_line_end() {
+    coladvance(super::ranges::live_window(), MAXCOL);
+}
+
+/// Has the current window drawn again if it has folds, which the prompts may have opened.
+fn redraw_folds() {
+    if crate::fold::any_folding(super::ranges::live_window()) {
+        changed_window_setting(super::ranges::live_window());
+    }
+}
+
+/// Sets the `'[` and `']` marks to the start of `first` and `last`.
+fn set_change_marks(first: i32, last: i32) {
+    let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() else {
+        return;
+    };
+    for (mark, line) in [(buf::OP_START, first), (buf::OP_END, last)] {
+        let mut position = buffer.read(mark);
+        position.line = line;
+        position.col = 0;
+        buffer.write(mark, position);
+    }
+}
+
+/// Puts the cursor where the command leaves it and tells about the replacements or prints a line.
+fn finish_replaced(flags: Flags, keeps_line_end: bool, previews: bool) {
+    if editor_globals::global_busy() == 0 {
+        if !flags.do_ask {
+            if keeps_line_end {
+                to_line_end();
+            } else {
+                crate::command::ex_docmd_retired::beginline(LINE_START);
             }
         }
-        if FLAGS.do_ask && hasAnyFolding(*r.window()) != 0 {
-            changed_window_setting(*r.window());
+        // Without a message the prompts are cleared.
+        if !previews
+            && !reovim_sub_message(flags.do_count)
+            && flags.do_ask
+            && option_values::CMDHEIGHT.get() > 0
+        {
+            crate::message::msg_cstr(c"", 0);
         }
-        vim_regfree((*m).prog);
-        reovim_xfree(sub.cast(), alloc);
-        FLAGS.do_all = saved_all;
-        FLAGS.do_ask = saved_ask;
-        let mut result = 0;
-        if namespace > 0 && !reovim_aborting(ex) {
-            if quit
-                || crate::profile::reovim_profile_passed_limit(
-                    time,
-                    crate::os_time::reovim_os_hrtime,
-                )
-            {
-                disable_preview();
-            } else if *(*(&raw const crate::startup::globals_retired::p_icm).cast::<*mut u8>()) != 0
-                && !pat.is_null()
-            {
-                if PREVIEW_HIGHLIGHT == 0 {
-                    PREVIEW_HIGHLIGHT =
-                        crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_check_group(
-                            c"Substitute".as_ptr().cast(),
-                            10,
-                        );
-                }
-                let preview = PreviewLines {
-                    results: Results {
-                        size: preview_results.len(),
-                        capacity: preview_results.capacity(),
-                        items: preview_results.as_mut_ptr(),
-                    },
-                    lines_needed: preview_needed,
-                };
-                result = reovim_show_sub(
-                    e,
-                    old_cursor,
-                    &preview,
-                    PREVIEW_HIGHLIGHT,
-                    namespace,
-                    preview_number,
-                );
-            }
+    } else {
+        printing_native::set_need_begin(true);
+    }
+    if flags.do_print {
+        let line = current_cursor().line;
+        reovim_print_line(line, flags.do_number, flags.do_list, true);
+    }
+}
+
+/// Tells why nothing was replaced. `:global` does that itself.
+fn finish_unreplaced(found: bool, reports: bool) {
+    if editor_globals::global_busy() != 0 {
+        return;
+    }
+    if editor_globals::got_int() {
+        crate::message::emsg_interrupted();
+    } else if found {
+        // Every match was refused: the prompts are cleared.
+        let drawn = crate::upcalls_l6_ui::reovim_upcall_l6u_has(UI_MESSAGES);
+        if option_values::CMDHEIGHT.get() > 0 && !drawn {
+            crate::message::msg_cstr(c"", 0);
         }
-        result
+    } else if reports {
+        SubError::NotFound(crate::search::patterns::displayed_pattern()).report();
+    }
+}
+
+/// Runs `:substitute`, or previews it in `target` until `time`. Returns the kind of preview shown.
+/// Callbacks may run this again and change the static flags, which are put back afterwards.
+pub(super) fn reovim_do_sub(e: &mut ExCommand<'_>, time: u64, target: Option<Target>) -> i32 {
+    let previews = target.is_some();
+    let old_count = lines();
+    let old_cursor = current_cursor();
+    if editor_globals::global_busy() == 0 {
+        editor_globals::set_sub_nsubs(0);
+        editor_globals::set_sub_nlines(0);
+    }
+    let old_substitutions = editor_globals::sub_nsubs();
+    let mut command = match Substitution::read(e, previews) {
+        Ok(Some(command)) => command,
+        Ok(None) => return 0,
+        Err(error) => {
+            error.report();
+            return 0;
+        }
+    };
+    let mut changes = Changes::default();
+    let literal = literal(
+        command.pattern.as_deref(),
+        &command.new_text,
+        &command.flags,
+        &command.regex,
+    )
+    .filter(|_| !previews);
+    let mut matches = Matches {
+        pattern: &mut command.regex,
+        new_text: &command.new_text,
+        flags: command.flags,
+        last: e.line2,
+        deadline: Deadline::new(time),
+        preview: previews.then(|| Preview::new(command.closed)),
+        changes: &mut changes,
+        quit: false,
+    };
+    match literal {
+        Some(literal) => substitute_text(&literal, e.line1, &mut matches),
+        None => matches.substitute(e.line1),
+    }
+    let Matches {
+        last,
+        flags,
+        quit: stopped,
+        preview: found,
+        ..
+    } = matches;
+    if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
+        buffer.update(buf::DELETED, |deleted| {
+            deleted.restart(DeletedText::Extmarks)
+        });
+    }
+    if let Some((first, end)) = changes.lines {
+        after_change(LineChange::Replaced(first, end, lines() - old_count), true);
+    }
+    if flags.do_count {
+        set_current_cursor(old_cursor);
+    }
+    if editor_globals::sub_nsubs() > old_substitutions {
+        if modifier_flags() & CMOD_LOCKMARKS == 0 {
+            set_change_marks(e.line1, last);
+        }
+        finish_replaced(flags, command.keeps_line_end, previews);
+    } else {
+        finish_unreplaced(changes.found, flags.do_error);
+    }
+    if flags.do_ask {
+        redraw_folds();
+    }
+    let Some(target) = target.filter(|_| !reovim_aborting()) else {
+        return 0;
+    };
+    let clock = crate::os_time::reovim_os_hrtime;
+    if stopped || crate::profile::reovim_profile_passed_limit(time, clock) {
+        sub_preview::disable();
+        return 0;
+    }
+    match found {
+        Some(found) if command.pattern.is_some() && sub_preview::is_enabled() => {
+            sub_preview::show(&found.results, (e.line1, e.line2), old_cursor, target)
+        }
+        _ => 0,
     }
 }

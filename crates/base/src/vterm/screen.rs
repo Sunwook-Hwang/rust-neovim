@@ -192,6 +192,10 @@ pub trait ScreenCallbacks {
     fn selection_set(&mut self, _mask: u16, _frag: StringFragment<'_>) {}
     fn selection_query(&mut self, _mask: u16) {}
     fn output(&mut self, _bytes: &[u8]) {}
+    /// See [`StateCallbacks::pause`].
+    fn pause(&self) -> bool {
+        false
+    }
     /// See [`StateCallbacks::take_pen_uri`].
     fn take_pen_uri(&mut self) -> Option<i32> {
         None
@@ -1262,6 +1266,9 @@ impl<C: ScreenCallbacks> StateCallbacks for ScreenDispatch<'_, C> {
     fn output(&mut self, bytes: &[u8]) {
         self.cb.output(bytes);
     }
+    fn pause(&self) -> bool {
+        self.cb.pause()
+    }
     fn take_pen_uri(&mut self) -> Option<i32> {
         self.cb.take_pen_uri()
     }
@@ -1287,8 +1294,8 @@ impl Vterm {
         Self { state, screen }
     }
 
-    /// `vterm_input_write`.
-    pub fn input_write(&mut self, bytes: &[u8], cb: &mut impl ScreenCallbacks) -> usize {
+    /// `vterm_input_write`. See [`State::input_write`].
+    pub fn input_write(&mut self, bytes: &[u8], cb: &mut impl ScreenCallbacks) -> Option<usize> {
         let mut d = ScreenDispatch {
             scr: &mut self.screen,
             cb,

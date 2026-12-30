@@ -1,177 +1,161 @@
 //! User-command execution and substitution, preserving reentrant command lifetimes.
-use super::expansion::{ExpansionState, reovim_uc_check_code};
+use super::expansion::{ExpansionState, expand_token};
 use super::modifiers::CommandModifiers;
-use super::registry::Command;
+use super::registry::{Callback, Command};
 use super::user_context::usercmd_retired as retired;
 use super::*;
-use crate::ffi::libc_ext::strchr;
-use crate::startup::globals_retired;
-unsafe fn find(mut p: *mut u8, target: u8) -> *mut u8 {
-    unsafe {
-        for _ in 0..8 {
-            let byte = *p;
-            if byte == target {
-                return p;
-            }
-            if byte == 0 {
-                return ptr::null_mut();
-            }
-            p = p.add(1);
+use crate::{script::LuaCallback, value::abi_types::Exarg};
+
+/// The command to execute for one call: `replacement` with its `<...>` tokens expanded and
+/// `K_SPECIAL` decoded.
+fn expand_replacement(replacement: &[u8], state: &ExpansionState<'_>) -> Vec<u8> {
+    let mut out = Vec::with_capacity(replacement.len() + state.argument.len() + 1);
+    let mut rest = replacement;
+    while let Some(at) = rest
+        .iter()
+        .position(|&byte| matches!(byte, b'<' | retired::K_SPECIAL))
+    {
+        out.extend_from_slice(&rest[..at]);
+        rest = &rest[at..];
+        if let [
+            retired::K_SPECIAL,
+            retired::KS_SPECIAL,
+            retired::KE_FILLER,
+            tail @ ..,
+        ] = rest
+        {
+            out.push(retired::K_SPECIAL);
+            rest = tail;
+            continue;
         }
-        strchr(p, target as i32)
+        if rest[0] == b'<'
+            && let Some(end) = rest.iter().position(|&byte| byte == b'>')
+            && expand_token(&rest[..=end], state, &mut out)
+        {
+            rest = &rest[end + 1..];
+            continue;
+        }
+        out.push(rest[0]);
+        rest = &rest[1..];
+    }
+    out.extend_from_slice(rest);
+    out
+}
+
+fn state<'a>(command: &'a Exarg, cmd: &Command) -> ExpansionState<'a> {
+    ExpansionState {
+        argument: command.argument().to_bytes(),
+        arguments: command.words().map(Iterator::collect),
+        line1: i64::from(command.line1),
+        line2: i64::from(command.line2),
+        default: cmd.definition.default,
+        address_count: command.addr_count,
+        register: command.regname,
+        force: command.forceit != 0,
+        single_argument: command.argt & retired::ATTRIBUTE_MASKS[5] != 0,
+        modifiers: CommandModifiers {
+            flags: reovim_base::cmdmod::flags(),
+            split: reovim_base::cmdmod::split(),
+            tab: reovim_base::cmdmod::tab(),
+            verbose: reovim_base::cmdmod::verbose(),
+        },
     }
 }
 
-unsafe fn state(eap: *mut c_void, cmd: *mut Command) -> ExpansionState {
-    unsafe {
-        let modifiers: *mut c_void = (&raw mut globals_retired::cmdmod).cast();
-        ExpansionState {
-            argument: load(eap, retired::EA_ARG),
-            arguments: load(eap, retired::EA_ARGS),
-            lengths: load(eap, retired::EA_ARGLENS),
-            count: load(eap, retired::EA_ARGC),
-            line1: load::<i32>(eap, retired::EA_LINE1) as i64,
-            line2: load::<i32>(eap, retired::EA_LINE2) as i64,
-            default: (*cmd).default,
-            address_count: load(eap, retired::EA_ADDR_COUNT),
-            register: load(eap, retired::EA_REGNAME),
-            force: load::<i32>(eap, retired::EA_FORCEIT) != 0,
-            single_argument: load::<u32>(eap, retired::EA_ARGT) & retired::ATTRIBUTE_MASKS[5] != 0,
-            modifiers: CommandModifiers {
-                flags: load(modifiers, retired::CMOD_FLAGS_AT),
-                split: load(modifiers, retired::CMOD_SPLIT_AT),
-                tab: load(modifiers, retired::CMOD_TAB_AT),
-                verbose: load(modifiers, retired::CMOD_VERBOSE_AT),
+/// Runs a user command. It can be deleted or defined again meanwhile: what runs is the command that
+/// was found, which this holds.
+pub fn do_ucmd(record: &mut ExCommand<'_>, preview: bool) -> i32 {
+    // The arguments of the command line can hold an expression that deleted it.
+    let Some(cmd) = super::registry::user_command(record.useridx, record.cmdidx) else {
+        return 0;
+    };
+    let definition = &cmd.definition;
+    let lua = |callback: &LuaCallback, record: &mut ExCommand<'_>| {
+        crate::upcalls::reovim_lua_do_ucmd(
+            &crate::script::LuaCommand {
+                reference: callback.reference(),
+                name: &cmd.name,
+                flags: definition.flags,
+                default: definition.default,
             },
-        }
+            record,
+            preview,
+        )
+    };
+    if preview {
+        let callback = definition.preview.as_ref();
+        return lua(callback.expect("a command with a preview"), record);
     }
-}
-
-/// # Safety
-/// Native parser/command storage and services follow do_ucmd's original lifetime contract.
-pub unsafe extern "C-unwind" fn reovim_do_ucmd(eap: *mut c_void, preview: bool) -> i32 {
-    unsafe {
-        let array = if load::<i32>(eap, retired::EA_CMDIDX) == retired::CMD_USER {
-            &raw mut retired::ucmds
-        } else {
-            super::registry::local_commands()
-        };
-        let cmd = (*array)
-            .data
-            .cast::<Command>()
-            .offset(load::<i32>(eap, retired::EA_USERIDX) as isize);
-        if preview {
-            assert!((*cmd).preview_reference > 0);
-            return retired::nlua_do_ucmd(cmd.cast(), eap, true);
-        }
-        if (*cmd).native_reference != 0 {
-            let id = (*cmd).native_reference;
+    match &definition.callback {
+        Some(Callback::Native(callback)) => {
             let _ = crate::script::native::call(
-                crate::script::native::NativeRef(id),
+                crate::script::native::NativeRef(callback.reference()),
                 &crate::script::native::NativeEvent::Call(&[]),
             );
             return 0;
         }
-        if (*cmd).lua_reference > 0 {
-            retired::nlua_do_ucmd(cmd.cast(), eap, false);
+        Some(Callback::Lua(callback)) => {
+            lua(callback, record);
             return 0;
         }
-        let mut split_length = 0;
-        let mut split_buffer = ptr::null_mut();
-        let mut buffer: *mut u8 = ptr::null_mut();
-        loop {
-            let mut p = (*cmd).replacement;
-            let mut q = buffer;
-            let mut total = 0;
-            loop {
-                let start = find(p, b'<');
-                let mut end = if start.is_null() {
-                    ptr::null_mut()
-                } else {
-                    find(start.add(1), b'>')
-                };
-                if !buffer.is_null() {
-                    let mut special = p;
-                    while *special != 0 && *special != retired::K_SPECIAL {
-                        special = special.add(1);
-                        if special.offset_from(p) == 16 {
-                            special = strchr(special, retired::K_SPECIAL as i32);
-                            break;
-                        }
-                    }
-                    if !special.is_null()
-                        && *special == retired::K_SPECIAL
-                        && (start.is_null() || special < start || end.is_null())
-                        && *special.add(1) == retired::KS_SPECIAL
-                        && *special.add(2) == retired::KE_FILLER
-                    {
-                        let length = special.offset_from(p) as usize;
-                        if length != 0 {
-                            ptr::copy(p, q, length);
-                            q = q.add(length);
-                        }
-                        *q = retired::K_SPECIAL;
-                        q = q.add(1);
-                        p = special.add(3);
-                        continue;
-                    }
-                }
-                if start.is_null() || end.is_null() {
-                    break;
-                }
-                end = end.add(1);
-                let prefix = start.offset_from(p) as usize;
-                if buffer.is_null() {
-                    total += prefix;
-                } else {
-                    ptr::copy(p, q, prefix);
-                    q = q.add(prefix);
-                }
-                // Snapshot each token at the original call site, without caching across services.
-                let snapshot = state(eap, cmd);
-                let mut length = reovim_uc_check_code(
-                    start,
-                    end.offset_from(start) as usize,
-                    q,
-                    &snapshot,
-                    &mut split_buffer,
-                    &mut split_length,
-                );
-                if length == usize::MAX {
-                    p = start.add(1);
-                    length = 1;
-                } else {
-                    p = end;
-                }
-                if buffer.is_null() {
-                    total += length;
-                } else {
-                    q = q.add(length);
-                }
-            }
-            if !buffer.is_null() {
-                ptr::copy(p, q, bytes(p).len() + 1);
-                break;
-            }
-            total += bytes(p).len();
-            buffer = crate::foundations::memory_retired::reovim_allocation_host
-                .malloc(total + 1)
-                .cast::<u8>();
-        }
-        let restore = (*cmd).flags & retired::ATTRIBUTE_MASKS[2] == 0;
-        let context = (&raw mut globals_retired::current_sctx)
-            .cast::<crate::value::abi_types::ScriptContext>();
-        let saved = ptr::read(context);
-        if restore {
-            (*context).id = (*cmd).context.id;
-        }
-        retired::reovim_usercmd_native_execution_command(buffer, eap, retired::DOCMD_FLAGS);
-        // execute can redefine commands and invalidate cmd; do not dereference it again.
-        if restore {
-            ptr::write(context, saved);
-        }
-        crate::foundations::memory_retired::reovim_allocation_host.free(buffer.cast());
-        crate::foundations::memory_retired::reovim_allocation_host.free(split_buffer.cast());
-        0
+        None => {}
+    }
+    let mut command = expand_replacement(cmd.replacement.to_bytes(), &state(record, &cmd));
+    command.push(0);
+    let keep_script = definition.flags & retired::ATTRIBUTE_MASKS[2] != 0;
+    let script = (!keep_script).then(|| {
+        reovim_base::editor_globals::CURRENT_SCRIPT.enter(crate::value::abi_types::ScriptContext {
+            id: cmd.context.id,
+            ..reovim_base::editor_globals::CURRENT_SCRIPT.get()
+        })
+    });
+    crate::upcalls_l4_eval::reovim_upcall_l4e_run_lines(
+        CStr::from_bytes_until_nul(&command).ok(),
+        record.source(),
+        retired::DOCMD_FLAGS,
+    );
+    drop(script);
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn expand(replacement: &[u8]) -> Vec<u8> {
+        let state = ExpansionState {
+            argument: b"x y",
+            arguments: None,
+            line1: 1,
+            line2: 1,
+            default: 0,
+            address_count: 0,
+            register: 0,
+            force: false,
+            single_argument: false,
+            modifiers: CommandModifiers {
+                flags: 0,
+                split: 0,
+                tab: 0,
+                verbose: 0,
+            },
+        };
+        expand_replacement(replacement, &state)
+    }
+
+    #[test]
+    fn replacement_expands_tokens_and_keeps_other_text() {
+        assert_eq!(expand(b"echo <args>!"), b"echo x y!");
+        assert_eq!(expand(b"<f-args>,<args>"), b"\"x\", \"y\",x y");
+        assert_eq!(expand(b"plain text"), b"plain text");
+        assert_eq!(expand(b"unclosed <args"), b"unclosed <args");
+        assert_eq!(expand(b"map <Tab> <<args>>"), b"map <Tab> <x y>");
+    }
+
+    #[test]
+    fn replacement_decodes_escaped_k_special() {
+        assert_eq!(expand(b"a\x80\xfeX<args>"), b"a\x80x y");
+        assert_eq!(expand(b"<\x80\xfeX>\x80\xfeX<"), b"<\x80>\x80<");
+        assert_eq!(expand(b"x\x80\xfe"), b"x\x80\xfe");
     }
 }

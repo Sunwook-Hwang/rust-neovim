@@ -1,30 +1,11 @@
 //! Scoring helpers for spelling suggestions: edit distance, sound-alike distance, character
 //! similarity, word-frequency bonus, case type of the bad word and suggestion ordering.
-use crate::spell_characters::{self as characters, spelltab};
+use crate::spell_characters as characters;
 use crate::spell_dictionary as dictionary;
 use crate::spell_models::Slang;
 use crate::spell_suggest_list::Suggest;
 use crate::spell_suggest_walk::TryState;
-use crate::upcalls::{
-    reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr, reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-};
-use core::ffi::{CStr, c_void};
-use reovim_base::{
-    grapheme::{self, utf8proc_grapheme_break_stateful},
-    hash::reovim_hash_hash,
-    hashtab::{self, HashHost},
-    hashtab_retired::REOVIM_HASH_HOST,
-    text::case_compare,
-    text_unicode::{self, reovim_utf8proc_decompose_casefold as utf8proc_decompose_char},
-    unicode, utf8,
-};
-
-#[inline]
-fn hash_host() -> &'static HashHost {
-    &REOVIM_HASH_HOST
-}
-
-const UTF8PROC_CASEFOLD: i32 = 1024;
+use reovim_base::{grapheme, text::case_compare, utf8, utf8proc};
 
 const MAXWLEN: usize = 254;
 const SCORE_ICASE: i32 = 52;
@@ -46,664 +27,614 @@ const WF_KEEPCAP: i32 = 0x80;
 const WF_MIXCAP: i32 = 0x20;
 
 #[inline]
-pub unsafe fn tofold(c: i32) -> i32 {
-    unsafe {
-        if c >= 128 {
-            text_unicode::reovim_text_fold(c, UTF8PROC_CASEFOLD, utf8proc_decompose_char)
-        } else {
-            i32::from(spelltab.fold[c as usize])
-        }
+pub fn tofold(c: i32) -> i32 {
+    if c >= 128 {
+        utf8proc::fold_single(c)
+    } else if let Ok(idx) = usize::try_from(c) {
+        i32::from(characters::table().fold[idx])
+    } else {
+        c
     }
 }
-#[inline]
-pub unsafe fn isupper(c: i32) -> bool {
-    unsafe { characters::upper(c) }
-}
-#[inline]
-pub unsafe fn char_len(p: *const u8) -> i32 {
-    unsafe {
-        grapheme::reovim_cluster_len(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
-        )
-    }
-}
-unsafe fn same(a: *const u8, b: *const u8) -> bool {
-    unsafe { CStr::from_ptr(a.cast()) == CStr::from_ptr(b.cast()) }
-}
-unsafe fn len(s: *const u8) -> i32 {
-    unsafe { CStr::from_ptr(s.cast()).count_bytes() as i32 }
-}
-unsafe fn in_str(s: *const u8, byte: i32) -> bool {
-    unsafe {
-        let mut p = s;
-        while *p != 0 {
-            if i32::from(*p) == byte {
-                return true;
-            }
-            p = p.add(1);
-        }
-        false
-    }
-}
+pub use characters::upper as isupper;
 /// Whether a word with compound flag `flag` can follow the compound words so far.
-pub unsafe fn can_be_compound(
-    sp: *const c_void,
-    slang: *mut Slang,
-    compflags: *mut u8,
-    flag: i32,
-) -> bool {
-    unsafe {
-        let sp = &*sp.cast::<TryState>();
-        let complen = usize::from(sp.complen);
-        let compsplit = usize::from(sp.compsplit);
-        // If the flag doesn't appear in sl_compstartflags or sl_compallflags then it can't
-        // possibly compound.
-        let flags = if complen == compsplit {
-            (*slang).sl_compstartflags
-        } else {
-            (*slang).sl_compallflags
-        };
-        if !in_str(flags, flag) {
-            return false;
-        }
-        // If there are no wildcards, we can check if the flags collected so far possibly can
-        // form a match with COMPOUNDRULE patterns. This only makes sense when we have two or
-        // more words.
-        if !(*slang).sl_comprules.is_null() && complen > compsplit {
-            *compflags.add(complen) = flag as u8;
-            *compflags.add(complen + 1) = 0;
-            let v =
-                dictionary::reovim_spell_dictionary_compound_rule(slang, compflags.add(compsplit));
-            *compflags.add(complen) = 0;
-            return v;
-        }
-        true
+pub fn can_be_compound(sp: &TryState, slang: &Slang, compflags: &mut [u8], flag: i32) -> bool {
+    let complen = usize::from(sp.complen);
+    let compsplit = usize::from(sp.compsplit);
+    // If the flag doesn't appear in sl_compstartflags or sl_compallflags then it can't
+    // possibly compound.
+    let flags = if complen == compsplit {
+        slang.sl_compstartflags.as_slice()
+    } else {
+        slang.sl_compallflags.as_slice()
+    };
+    if !characters::byte_in_cstr_bytes(flags, flag) {
+        return false;
     }
+    // If there are no wildcards, we can check if the flags collected so far possibly can
+    // form a match with COMPOUNDRULE patterns. This only makes sense when we have two or
+    // more words.
+    if slang.sl_comprules.is_some() && complen > compsplit {
+        compflags[complen] = flag as u8;
+        compflags[complen + 1] = 0;
+        let v = dictionary::compound_rule(slang, &compflags[compsplit..=complen]);
+        compflags[complen] = 0;
+        return v;
+    }
+    true
+}
+/// Pure Safe Rust bonus adjuster for frequent words in suggestion scoring.
+pub const fn apply_wordcount_bonus(score: i32, count: i32, split: bool) -> i32 {
+    let bonus = if count < SCORE_THRES2 {
+        SCORE_COMMON1
+    } else if count < SCORE_THRES3 {
+        SCORE_COMMON2
+    } else {
+        SCORE_COMMON3
+    };
+    let adjusted = if split {
+        score - bonus / 2
+    } else {
+        score - bonus
+    };
+    if adjusted < 0 { 0 } else { adjusted }
 }
 /// Adjust `score` for how often `word` was seen; a split word gets half the bonus.
-pub unsafe fn wordcount_adj(slang: *mut Slang, score: i32, word: *const u8, split: bool) -> i32 {
-    unsafe {
-        let hashes = hash_host() as *const _;
-        let table = &(*slang).sl_wordcount;
-        let wlen = CStr::from_ptr(word.cast()).count_bytes();
-        let hash = reovim_hash_hash(word);
-        let hi =
-            hashtab::reovim_hash_lookup_host(table.array, table.mask, word, wlen, hash, hashes);
-        if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
-            return score;
-        }
-        let count = i32::from(*(*hi).key.sub(2).cast::<u16>());
-        let bonus = if count < SCORE_THRES2 {
-            SCORE_COMMON1
-        } else if count < SCORE_THRES3 {
-            SCORE_COMMON2
-        } else {
-            SCORE_COMMON3
-        };
-        let newscore = if split {
-            score - bonus / 2
-        } else {
-            score - bonus
-        };
-        newscore.max(0)
+pub fn wordcount_adj(slang: &Slang, score: i32, word: &[u8], split: bool) -> i32 {
+    match slang.wordcount(word) {
+        Some(c) => apply_wordcount_bonus(score, i32::from(c), split),
+        None => score,
     }
 }
-/// Like captype() but for a KEEPCAP word add ONECAP if the word starts with a capital, and
-/// ALLCAP/MIXCAP by counting upper and lower case letters.
-pub unsafe fn badword_captype(word: *const u8, end: *const u8) -> i32 {
-    unsafe {
-        let mut flags = characters::reovim_spell_caps(word, end);
-        // If there is at least one lower case character it is not KEEPCAP.
-        if flags & WF_KEEPCAP == 0 {
-            return flags;
-        }
-        // Count the number of UPPER and lower case letters.
-        let (mut l, mut u) = (0, 0);
-        let mut first = false;
-        let mut p = word;
-        while p < end {
-            if isupper(utf8::reovim_utf_ptr2char(p)) {
-                u += 1;
-                if p == word {
-                    first = true;
-                }
-            } else {
-                l += 1;
+
+/// Pure Safe Rust refinement of `KEEPCAP` flags into `ALLCAP`/`ONECAP`/`MIXCAP`.
+pub fn badword_captype_bytes(
+    text: &[u8],
+    end: usize,
+    mut flags: i32,
+    arabic: bool,
+    mut is_upper: impl FnMut(i32) -> bool,
+) -> i32 {
+    if flags & WF_KEEPCAP == 0 {
+        return flags;
+    }
+    let (mut l, mut u) = (0i32, 0i32);
+    let mut first = false;
+    let mut pos = 0usize;
+    while pos < end.min(text.len()) {
+        let (_, ch) = utf8::decode_with_length_slice(&text[pos..]);
+        if is_upper(ch) {
+            u += 1;
+            if pos == 0 {
+                first = true;
             }
-            p = p.add(char_len(p) as usize);
-        }
-        // If there are more UPPER than lower case letters suggest an ALLCAP word. Otherwise,
-        // if the first letter is UPPER then suggest ONECAP. Exception: "ALl" most likely
-        // should be "All", require at least three upper case letters.
-        if u > l && u > 2 {
-            flags |= WF_ALLCAP;
-        } else if first {
-            flags |= WF_ONECAP;
-        }
-        if u >= 2 && l >= 2 {
-            // maCARONI maCAroni
-            flags |= WF_MIXCAP;
-        }
-        flags
-    }
-}
-/// Opposite of offset2bytes(): read a word number from the suggestion table.
-pub unsafe fn bytes2offset(pp: *mut *mut u8) -> i32 {
-    unsafe {
-        let mut p = *pp;
-        let mut next = || {
-            let b = i32::from(*p);
-            p = p.add(1);
-            b
-        };
-        let c = next();
-        let nr = if c & 0x80 == 0x00 {
-            // 1 byte
-            c - 1
-        } else if c & 0xc0 == 0x80 {
-            // 2 bytes
-            ((c & 0x3f) - 1) * 255 + (next() - 1)
-        } else if c & 0xe0 == 0xc0 {
-            // 3 bytes
-            let n = ((c & 0x1f) - 1) * 255 + (next() - 1);
-            n * 255 + (next() - 1)
         } else {
-            // 4 bytes
-            let n = ((c & 0x0f) - 1) * 255 + (next() - 1);
-            let n = n * 255 + (next() - 1);
-            n * 255 + (next() - 1)
-        };
-        *pp = p;
-        nr
+            l += 1;
+        }
+        let step = grapheme::cluster_len(&text[pos..], arabic).max(1);
+        pos += step;
+    }
+    // If there are more UPPER than lower case letters suggest an ALLCAP word. Otherwise,
+    // if the first letter is UPPER then suggest ONECAP. Exception: "ALl" most likely
+    // should be "All", require at least three upper case letters.
+    if u > l && u > 2 {
+        flags |= WF_ALLCAP;
+    } else if first {
+        flags |= WF_ONECAP;
+    }
+    if u >= 2 && l >= 2 {
+        // maCARONI maCAroni
+        flags |= WF_MIXCAP;
+    }
+    flags
+}
+
+/// Like captype() but for a KEEPCAP word add ONECAP if the word starts with a capital, and
+/// ALLCAP/MIXCAP by counting upper and lower case letters. The word is the part of `text` before
+/// `end`; what follows decides for a word without a letter.
+pub fn badword_captype(text: &[u8], end: usize) -> i32 {
+    let flags = characters::caps_until(text, end);
+    if flags & WF_KEEPCAP == 0 {
+        return flags;
+    }
+    badword_captype_bytes(text, end, flags, characters::arabic_shaping(), isupper)
+}
+/// Pure Safe Rust decoder for suggestion-table word offsets (exact inverse of
+/// `spell_sugtable::encode_sug_offset`). Returns `(decoded_offset, bytes_consumed)`.
+pub fn decode_sug_offset(bytes: &[u8]) -> Option<(i32, usize)> {
+    let c = i32::from(*bytes.first()?);
+    if c & 0x80 == 0x00 {
+        Some((c - 1, 1))
+    } else if c & 0xc0 == 0x80 {
+        let b1 = i32::from(*bytes.get(1)?);
+        Some((((c & 0x3f) - 1) * 255 + (b1 - 1), 2))
+    } else if c & 0xe0 == 0xc0 {
+        let b2 = i32::from(*bytes.get(1)?);
+        let b1 = i32::from(*bytes.get(2)?);
+        let n = ((c & 0x1f) - 1) * 255 + (b2 - 1);
+        Some((n * 255 + (b1 - 1), 3))
+    } else {
+        let b3 = i32::from(*bytes.get(1)?);
+        let b2 = i32::from(*bytes.get(2)?);
+        let b1 = i32::from(*bytes.get(3)?);
+        let n = ((c & 0x0f) - 1) * 255 + (b3 - 1);
+        let n = n * 255 + (b2 - 1);
+        Some((n * 255 + (b1 - 1), 4))
     }
 }
 /// Whether `c1` and `c2` are in the same MAP class.
-pub unsafe fn similar_chars(slang: *mut Slang, c1: i32, c2: i32) -> bool {
-    unsafe {
-        let hashes = hash_host() as *const _;
-        let class = |c: i32| {
-            if c >= 256 {
-                let mut buf = [0u8; 7];
-                let n = unicode::reovim_utf_char2bytes(c, buf.as_mut_ptr()) as usize;
-                buf[n] = 0;
-                let table = &(*slang).sl_map_hash;
-                let hash = reovim_hash_hash(buf.as_ptr());
-                let hi = hashtab::reovim_hash_lookup_host(
-                    table.array,
-                    table.mask,
-                    buf.as_ptr(),
-                    n,
-                    hash,
-                    hashes,
-                );
-                if (*hi).key.is_null() || (*hi).key == hash_host().removed() {
-                    0
-                } else {
-                    let klen = CStr::from_ptr((*hi).key.cast()).count_bytes();
-                    utf8::reovim_utf_ptr2char((*hi).key.add(klen + 1))
-                }
-            } else {
-                (*slang).sl_map_array[c as usize]
-            }
-        };
-        let m1 = class(c1);
-        if m1 == 0 {
-            return false;
-        }
-        m1 == class(c2)
+pub fn similar_chars(slang: &Slang, c1: i32, c2: i32) -> bool {
+    let m1 = slang.map_class(c1);
+    m1 != 0 && m1 == slang.map_class(c2)
+}
+/// Pure Safe Rust comparator for primary and alternate suggestion scores (`-1`/`0`/`1`).
+pub const fn cmp_suggestion_scores(score1: i32, alt1: i32, score2: i32, alt2: i32) -> i32 {
+    if score1 < score2 {
+        -1
+    } else if score1 > score2 {
+        1
+    } else if alt1 < alt2 {
+        -1
+    } else if alt1 > alt2 {
+        1
+    } else {
+        0
     }
 }
 /// Order suggestions by score, then alternate score, then word ignoring case.
-pub unsafe fn sug_compare(s1: *const Suggest, s2: *const Suggest) -> i32 {
-    unsafe {
-        let order = |a: i32, b: i32| {
-            if a == b {
-                0
-            } else if a > b {
-                1
-            } else {
-                -1
-            }
-        };
-        let mut n = order((*s1).score, (*s2).score);
-        if n == 0 {
-            n = order((*s1).altscore, (*s2).altscore);
-            if n == 0 {
-                n = case_compare::strcasecmp((*s1).word, (*s2).word);
-            }
-        }
+pub fn sug_compare(s1: &Suggest, s2: &Suggest) -> i32 {
+    let n = cmp_suggestion_scores(s1.score, s1.altscore, s2.score, s2.altscore);
+    if n != 0 {
         n
+    } else {
+        case_compare::strcasecmp_bytes(s1.word_bytes(), s2.word_bytes())
     }
 }
-/// Score for the difference between two sound-folded words: at most two changes are
-/// recognized, anything else is `SCORE_MAXMAX`.
-pub unsafe fn soundalike_score(goodstart: *const u8, badstart: *const u8) -> i32 {
-    unsafe {
-        let mut goodsound = goodstart;
-        let mut badsound = badstart;
-        let mut score = 0;
 
-        // Adding/inserting "*" at the start (word starts with vowel) shouldn't be counted so
-        // much, vowels in the middle of the word aren't counted at all.
-        if (*badsound == b'*' || *goodsound == b'*') && *badsound != *goodsound {
-            if (*badsound == 0 && *goodsound.add(1) == 0)
-                || (*goodsound == 0 && *badsound.add(1) == 0)
-            {
-                // changing word with vowel to word without a sound
-                return SCORE_DEL;
-            }
-            if *badsound == 0 || *goodsound == 0 {
-                // more than two changes
-                return SCORE_MAXMAX;
-            }
-            if *badsound.add(1) == *goodsound.add(1)
-                || (*badsound.add(1) != 0
-                    && *goodsound.add(1) != 0
-                    && *badsound.add(2) == *goodsound.add(2))
-            {
-                // handle like a substitute
-            } else {
-                score = 2 * SCORE_DEL / 3;
-                if *badsound == b'*' {
-                    badsound = badsound.add(1);
-                } else {
-                    goodsound = goodsound.add(1);
-                }
-            }
+#[inline]
+fn skip_common<'a>(a: &'a [u8], b: &'a [u8]) -> (&'a [u8], &'a [u8]) {
+    let common = a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count();
+    (&a[common..], &b[common..])
+}
+
+#[inline]
+fn starts_swapped(a: &[u8], b: &[u8]) -> bool {
+    a.len() >= 2 && b.len() >= 2 && a[0] == b[1] && a[1] == b[0]
+}
+
+/// Pure Safe Rust score for the difference between two sound-folded words: at most two
+/// changes are recognized, anything else is `SCORE_MAXMAX`.
+pub fn soundalike_score_bytes(mut goodsound: &[u8], mut badsound: &[u8]) -> i32 {
+    let mut score = 0;
+
+    // Adding/inserting "*" at the start (word starts with vowel) shouldn't be counted so
+    // much, vowels in the middle of the word aren't counted at all.
+    if (badsound.first() == Some(&b'*') || goodsound.first() == Some(&b'*'))
+        && badsound.first() != goodsound.first()
+    {
+        if (badsound.is_empty() && goodsound.len() == 1)
+            || (goodsound.is_empty() && badsound.len() == 1)
+        {
+            // changing word with vowel to word without a sound
+            return SCORE_DEL;
         }
-
-        // Return quickly if the lengths are too different to be fixed by two changes.
-        let n = len(goodsound) - len(badsound);
-        if !(-2..=2).contains(&n) {
+        if badsound.is_empty() || goodsound.is_empty() {
+            // more than two changes
             return SCORE_MAXMAX;
         }
-        // "pl" is the longer word, "ps" the shorter one.
-        let (mut pl, mut ps) = if n > 0 {
-            (goodsound, badsound)
+        if badsound.get(1) == goodsound.get(1)
+            || (badsound.len() > 1 && goodsound.len() > 1 && badsound.get(2) == goodsound.get(2))
+        {
+            // handle like a substitute
         } else {
-            (badsound, goodsound)
-        };
-
-        // Skip over the identical part.
-        while *pl == *ps && *pl != 0 {
-            pl = pl.add(1);
-            ps = ps.add(1);
+            score = 2 * SCORE_DEL / 3;
+            if badsound.first() == Some(&b'*') {
+                badsound = &badsound[1..];
+            } else {
+                goodsound = &goodsound[1..];
+            }
         }
-        // Advance both while they hold the same byte; optionally report reaching the end.
-        let skip = |mut a: *const u8, mut b: *const u8, stop_at_nul: bool| {
-            while *a == *b {
-                if stop_at_nul && *a == 0 {
-                    return (a, b, true);
-                }
-                a = a.add(1);
-                b = b.add(1);
-            }
-            (a, b, false)
-        };
-        let swapped = |a: *const u8, b: *const u8| *a == *b.add(1) && *a.add(1) == *b;
+    }
 
-        match n {
-            -2 | 2 => {
-                // Must delete two characters from "pl".
-                pl = pl.add(1); // first delete
-                let (pl, ps, _) = skip(pl, ps, false);
-                // strings must be equal after second delete
-                if same(pl.add(1), ps) {
-                    return score + SCORE_DEL * 2;
-                }
-                // Failed to compare.
+    // Return quickly if the lengths are too different to be fixed by two changes.
+    let n = goodsound.len() as isize - badsound.len() as isize;
+    if !(-2..=2).contains(&n) {
+        return SCORE_MAXMAX;
+    }
+    // "pl" is the longer word, "ps" the shorter one.
+    let (pl, ps) = if n > 0 {
+        (goodsound, badsound)
+    } else {
+        (badsound, goodsound)
+    };
+    let (pl, ps) = skip_common(pl, ps);
+
+    match n {
+        -2 | 2 => {
+            // Must delete two characters from "pl".
+            let (pl, ps) = skip_common(&pl[1..], ps);
+            if !pl.is_empty() && &pl[1..] == ps {
+                return score + SCORE_DEL * 2;
             }
-            -1 | 1 => {
-                // Minimal one delete from "pl" required.
-                // 1: delete
-                let (pl2, ps2, end) = skip(pl.add(1), ps, true);
-                if end {
-                    // reached the end
-                    return score + SCORE_DEL;
+        }
+        -1 | 1 => {
+            // Minimal one delete from "pl" required.
+            // 1: delete
+            let (pl2, ps2) = skip_common(&pl[1..], ps);
+            if pl2.is_empty() && ps2.is_empty() {
+                return score + SCORE_DEL;
+            }
+            // 2: delete then swap, then rest must be equal
+            if starts_swapped(pl2, ps2) && pl2[2..] == ps2[2..] {
+                return score + SCORE_DEL + SCORE_SWAP;
+            }
+            // 3: delete then substitute, then the rest must be equal
+            if !pl2.is_empty() && !ps2.is_empty() && pl2[1..] == ps2[1..] {
+                return score + SCORE_DEL + SCORE_SUBST;
+            }
+            // 4: first swap then delete
+            if starts_swapped(pl, ps) {
+                let (pl2, ps2) = skip_common(&pl[2..], &ps[2..]);
+                if !pl2.is_empty() && &pl2[1..] == ps2 {
+                    return score + SCORE_SWAP + SCORE_DEL;
                 }
-                // 2: delete then swap, then rest must be equal
-                if swapped(pl2, ps2) && same(pl2.add(2), ps2.add(2)) {
-                    return score + SCORE_DEL + SCORE_SWAP;
-                }
-                // 3: delete then substitute, then the rest must be equal
-                if same(pl2.add(1), ps2.add(1)) {
-                    return score + SCORE_DEL + SCORE_SUBST;
-                }
-                // 4: first swap then delete
-                if swapped(pl, ps) {
-                    let (pl2, ps2, _) = skip(pl.add(2), ps.add(2), false); // swap, skip two chars
-                    // delete a char and then strings must be equal
-                    if same(pl2.add(1), ps2) {
-                        return score + SCORE_SWAP + SCORE_DEL;
-                    }
-                }
-                // 5: first substitute then delete
-                let (pl2, ps2, _) = skip(pl.add(1), ps.add(1), false); // substitute, skip one char
-                // delete a char and then strings must be equal
-                if same(pl2.add(1), ps2) {
+            }
+            // 5: first substitute then delete
+            if !ps.is_empty() {
+                let (pl2, ps2) = skip_common(&pl[1..], &ps[1..]);
+                if !pl2.is_empty() && &pl2[1..] == ps2 {
                     return score + SCORE_SUBST + SCORE_DEL;
                 }
-                // Failed to compare.
-            }
-            _ => {
-                // Lengths are equal, thus changes must result in same length: An insert is
-                // only possible in combination with a delete.
-                // 1: check if for identical strings
-                if *pl == 0 {
-                    return score;
-                }
-                // 2: swap
-                if swapped(pl, ps) {
-                    let (pl2, ps2, end) = skip(pl.add(2), ps.add(2), true); // swap, skip two chars
-                    if end {
-                        // reached the end
-                        return score + SCORE_SWAP;
-                    }
-                    // 3: swap and swap again
-                    if swapped(pl2, ps2) && same(pl2.add(2), ps2.add(2)) {
-                        return score + SCORE_SWAP + SCORE_SWAP;
-                    }
-                    // 4: swap and substitute
-                    if same(pl2.add(1), ps2.add(1)) {
-                        return score + SCORE_SWAP + SCORE_SUBST;
-                    }
-                }
-                // 5: substitute
-                let (pl2, ps2, end) = skip(pl.add(1), ps.add(1), true);
-                if end {
-                    // reached the end
-                    return score + SCORE_SUBST;
-                }
-                // 6: substitute and swap
-                if swapped(pl2, ps2) && same(pl2.add(2), ps2.add(2)) {
-                    return score + SCORE_SUBST + SCORE_SWAP;
-                }
-                // 7: substitute and substitute
-                if same(pl2.add(1), ps2.add(1)) {
-                    return score + SCORE_SUBST + SCORE_SUBST;
-                }
-                // 8: insert then delete
-                let (pl2, ps2, _) = skip(pl, ps.add(1), false);
-                if same(pl2.add(1), ps2) {
-                    return score + SCORE_INS + SCORE_DEL;
-                }
-                // 9: delete then insert
-                let (pl2, ps2, _) = skip(pl.add(1), ps, false);
-                if same(pl2, ps2.add(1)) {
-                    return score + SCORE_INS + SCORE_DEL;
-                }
-                // Failed to compare.
             }
         }
+        _ => {
+            // Lengths are equal, thus changes must result in same length: An insert is
+            // only possible in combination with a delete.
+            // 1: identical strings
+            if pl.is_empty() {
+                return score;
+            }
+            // 2: swap
+            if starts_swapped(pl, ps) {
+                let (pl2, ps2) = skip_common(&pl[2..], &ps[2..]);
+                if pl2.is_empty() {
+                    return score + SCORE_SWAP;
+                }
+                // 3: swap and swap again
+                if starts_swapped(pl2, ps2) && pl2[2..] == ps2[2..] {
+                    return score + SCORE_SWAP + SCORE_SWAP;
+                }
+                // 4: swap and substitute
+                if pl2[1..] == ps2[1..] {
+                    return score + SCORE_SWAP + SCORE_SUBST;
+                }
+            }
+            // 5: substitute
+            let (pl2, ps2) = skip_common(&pl[1..], &ps[1..]);
+            if pl2.is_empty() {
+                return score + SCORE_SUBST;
+            }
+            // 6: substitute and swap
+            if starts_swapped(pl2, ps2) && pl2[2..] == ps2[2..] {
+                return score + SCORE_SUBST + SCORE_SWAP;
+            }
+            // 7: substitute and substitute
+            if pl2[1..] == ps2[1..] {
+                return score + SCORE_SUBST + SCORE_SUBST;
+            }
+            // 8: insert then delete
+            let (pl2, ps2) = skip_common(pl, &ps[1..]);
+            if !pl2.is_empty() && &pl2[1..] == ps2 {
+                return score + SCORE_INS + SCORE_DEL;
+            }
+            // 9: delete then insert
+            let (pl2, ps2) = skip_common(&pl[1..], ps);
+            if !ps2.is_empty() && pl2 == &ps2[1..] {
+                return score + SCORE_INS + SCORE_DEL;
+            }
+        }
+    }
+    SCORE_MAXMAX
+}
+
+/// Score for the difference between two sound-folded words: at most two changes are
+/// recognized, anything else is `SCORE_MAXMAX`.
+pub fn soundalike_score(goodsound: &[u8], badsound: &[u8]) -> i32 {
+    soundalike_score_bytes(goodsound, badsound)
+}
+
+/// Decode UTF-8 `word` into codepoints followed by a `0`; returns the count including that `0`.
+fn decode_wide_bytes(mut word: &[u8], out: &mut [i32; MAXWLEN]) -> usize {
+    let mut n = 0;
+    while !word.is_empty() && n + 1 < MAXWLEN {
+        let (step, ch) = utf8::decode_with_length_slice(word);
+        out[n] = ch;
+        n += 1;
+        word = &word[step.max(1)..];
+    }
+    out[n] = 0;
+    n + 1
+}
+
+/// Pure Safe Rust DP edit score between `badword` and `goodword`.
+pub fn edit_score_with(
+    badword: &[u8],
+    goodword: &[u8],
+    mut change_cost: impl FnMut(i32, i32) -> i32,
+) -> i32 {
+    let mut wbadword = [0i32; MAXWLEN];
+    let mut wgoodword = [0i32; MAXWLEN];
+    let badlen = decode_wide_bytes(badword, &mut wbadword);
+    let goodlen = decode_wide_bytes(goodword, &mut wgoodword);
+
+    let width = badlen + 1;
+    let mut cnt = vec![0i32; width * (goodlen + 1)];
+    for j in 1..=goodlen {
+        cnt[j * width] = cnt[(j - 1) * width] + SCORE_INS;
+    }
+    for i in 1..=badlen {
+        cnt[i] = cnt[i - 1] + SCORE_DEL;
+        for j in 1..=goodlen {
+            let bc = wbadword[i - 1];
+            let gc = wgoodword[j - 1];
+            let diagonal = cnt[i - 1 + (j - 1) * width];
+            if bc == gc {
+                cnt[i + j * width] = diagonal;
+            } else {
+                let mut best = change_cost(bc, gc) + diagonal;
+                if i > 1 && j > 1 && bc == wgoodword[j - 2] && wbadword[i - 2] == gc {
+                    best = best.min(SCORE_SWAP + cnt[i - 2 + (j - 2) * width]);
+                }
+                best = best.min(SCORE_DEL + cnt[i - 1 + j * width]);
+                best = best.min(SCORE_INS + cnt[i + (j - 1) * width]);
+                cnt[i + j * width] = best;
+            }
+        }
+    }
+    cnt[badlen - 1 + (goodlen - 1) * width]
+}
+
+/// Pure Safe Rust bounded-depth edit score giving up above `limit`.
+pub fn edit_score_limit_with(
+    badword: &[u8],
+    goodword: &[u8],
+    limit: i32,
+    mut change_cost: impl FnMut(i32, i32) -> i32,
+) -> i32 {
+    let mut stack = [(0usize, 0usize, 0i32); 10]; // allow for over 3 * 2 edits
+    let mut wbadword = [0i32; MAXWLEN];
+    let mut wgoodword = [0i32; MAXWLEN];
+    decode_wide_bytes(badword, &mut wbadword);
+    decode_wide_bytes(goodword, &mut wgoodword);
+
+    let mut stackidx = 0;
+    let (mut bi, mut gi) = (0usize, 0usize);
+    let mut score = 0;
+    let mut minscore = limit + 1;
+
+    'outer: loop {
+        'alternative: {
+            let (bc, gc) = loop {
+                let bc = wbadword[bi];
+                let gc = wgoodword[gi];
+                if bc != gc {
+                    break (bc, gc);
+                }
+                if bc == 0 {
+                    if score < minscore {
+                        minscore = score;
+                    }
+                    break 'alternative;
+                }
+                bi += 1;
+                gi += 1;
+            };
+
+            if gc == 0 {
+                loop {
+                    score += SCORE_DEL;
+                    if score >= minscore {
+                        break 'alternative;
+                    }
+                    bi += 1;
+                    if wbadword[bi] == 0 {
+                        break;
+                    }
+                }
+                minscore = score;
+            } else if bc == 0 {
+                loop {
+                    score += SCORE_INS;
+                    if score >= minscore {
+                        break 'alternative;
+                    }
+                    gi += 1;
+                    if wgoodword[gi] == 0 {
+                        break;
+                    }
+                }
+                minscore = score;
+            } else {
+                for round in 0..=1usize {
+                    let score_off = score + if round == 0 { SCORE_DEL } else { SCORE_INS };
+                    if score_off < minscore {
+                        if score_off + SCORE_EDIT_MIN >= minscore {
+                            let mut bi2 = bi + 1 - round;
+                            let mut gi2 = gi + round;
+                            while wgoodword[gi2] == wbadword[bi2] {
+                                if wgoodword[gi2] == 0 {
+                                    minscore = score_off;
+                                    break;
+                                }
+                                bi2 += 1;
+                                gi2 += 1;
+                            }
+                        } else {
+                            stack[stackidx] = (bi + 1 - round, gi + round, score_off);
+                            stackidx += 1;
+                        }
+                    }
+                }
+
+                if score + SCORE_SWAP < minscore
+                    && gc == wbadword[bi + 1]
+                    && bc == wgoodword[gi + 1]
+                {
+                    gi += 2;
+                    bi += 2;
+                    score += SCORE_SWAP;
+                    continue 'outer;
+                }
+
+                score += change_cost(bc, gc);
+                if score < minscore {
+                    gi += 1;
+                    bi += 1;
+                    continue 'outer;
+                }
+            }
+        }
+        if stackidx == 0 {
+            break;
+        }
+        stackidx -= 1;
+        (bi, gi, score) = stack[stackidx];
+    }
+
+    if minscore > limit {
         SCORE_MAXMAX
+    } else {
+        minscore
     }
 }
-/// The characters of `word` followed by a 0; returns the count including that 0.
-unsafe fn wide(word: *const u8, out: &mut [i32; MAXWLEN]) -> usize {
-    unsafe {
-        let mut n = 0;
-        let mut p = word;
-        while *p != 0 {
-            out[n] = text_unicode::reovim_text_char_adv(&mut p);
-            n += 1;
-        }
-        out[n] = 0;
-        n + 1
-    }
-}
-/// Score of changing one character into another that differ.
-unsafe fn change_score(slang: *mut Slang, bc: i32, gc: i32) -> i32 {
-    unsafe {
+
+/// Edit score between `badword` and `goodword`, the most accurate (and slowest) method.
+pub fn edit_score(slang: Option<&Slang>, badword: &[u8], goodword: &[u8]) -> i32 {
+    let mapped_slang = slang.filter(|s| s.sl_has_map);
+    edit_score_with(badword, goodword, |bc, gc| {
         if tofold(bc) == tofold(gc) {
             SCORE_ICASE
-        } else if !slang.is_null() && (*slang).sl_has_map && similar_chars(slang, gc, bc) {
-            // For a similar character use SCORE_SIMILAR.
+        } else if mapped_slang.is_some_and(|s| similar_chars(s, gc, bc)) {
             SCORE_SIMILAR
         } else {
             SCORE_SUBST
         }
-    }
+    })
 }
-/// Edit score between `badword` and `goodword`, the most accurate (and slowest) method.
-pub unsafe fn edit_score(slang: *mut Slang, badword: *const u8, goodword: *const u8) -> i32 {
-    unsafe {
-        let mut wbadword = [0i32; MAXWLEN];
-        let mut wgoodword = [0i32; MAXWLEN];
-        // Lengths with NUL.
-        let badlen = wide(badword, &mut wbadword);
-        let goodlen = wide(goodword, &mut wgoodword);
 
-        // We use "cnt" as an array: cnt[i + j * (badlen + 1)].
-        let width = badlen + 1;
-        let mut cnt = vec![0i32; width * (goodlen + 1)];
-        for j in 1..=goodlen {
-            cnt[j * width] = cnt[(j - 1) * width] + SCORE_INS;
-        }
-        for i in 1..=badlen {
-            cnt[i] = cnt[i - 1] + SCORE_DEL;
-            for j in 1..=goodlen {
-                let bc = wbadword[i - 1];
-                let gc = wgoodword[j - 1];
-                let diagonal = cnt[i - 1 + (j - 1) * width];
-                if bc == gc {
-                    cnt[i + j * width] = diagonal;
-                } else {
-                    // Use a better score when there is only a case difference.
-                    let mut best = change_score(slang, bc, gc) + diagonal;
-                    if i > 1 && j > 1 && bc == wgoodword[j - 2] && wbadword[i - 2] == gc {
-                        best = best.min(SCORE_SWAP + cnt[i - 2 + (j - 2) * width]);
-                    }
-                    best = best.min(SCORE_DEL + cnt[i - 1 + j * width]);
-                    best = best.min(SCORE_INS + cnt[i + (j - 1) * width]);
-                    cnt[i + j * width] = best;
-                }
-            }
-        }
-        cnt[badlen - 1 + (goodlen - 1) * width]
-    }
-}
 /// Like `edit_score` but gives up above `limit`, which makes it much faster: follows the
 /// cheapest alternatives first and keeps the others on a small stack.
-pub unsafe fn edit_score_limit(
-    slang: *mut Slang,
-    badword: *const u8,
-    goodword: *const u8,
-    limit: i32,
-) -> i32 {
-    unsafe {
-        let mut stack = [(0usize, 0usize, 0i32); 10]; // allow for over 3 * 2 edits
-        let mut wbadword = [0i32; MAXWLEN];
-        let mut wgoodword = [0i32; MAXWLEN];
-        wide(badword, &mut wbadword);
-        wide(goodword, &mut wgoodword);
-
-        let mut stackidx = 0;
-        let (mut bi, mut gi) = (0usize, 0usize);
-        let mut score = 0;
-        let mut minscore = limit + 1;
-
-        'outer: loop {
-            'alternative: {
-                // Skip over an equal part, score remains the same.
-                let (bc, gc) = loop {
-                    let bc = wbadword[bi];
-                    let gc = wgoodword[gi];
-                    if bc != gc {
-                        break (bc, gc);
-                    }
-                    if bc == 0 {
-                        // both words end
-                        if score < minscore {
-                            minscore = score;
-                        }
-                        break 'alternative; // do next alternative
-                    }
-                    bi += 1;
-                    gi += 1;
-                };
-
-                if gc == 0 {
-                    // goodword ends, delete badword chars
-                    loop {
-                        score += SCORE_DEL;
-                        if score >= minscore {
-                            break 'alternative; // do next alternative
-                        }
-                        bi += 1;
-                        if wbadword[bi] == 0 {
-                            break;
-                        }
-                    }
-                    minscore = score;
-                } else if bc == 0 {
-                    // badword ends, insert badword chars
-                    loop {
-                        score += SCORE_INS;
-                        if score >= minscore {
-                            break 'alternative; // do next alternative
-                        }
-                        gi += 1;
-                        if wgoodword[gi] == 0 {
-                            break;
-                        }
-                    }
-                    minscore = score;
-                } else {
-                    for round in 0..=1usize {
-                        let score_off = score + if round == 0 { SCORE_DEL } else { SCORE_INS };
-                        if score_off < minscore {
-                            if score_off + SCORE_EDIT_MIN >= minscore {
-                                let mut bi2 = bi + 1 - round;
-                                let mut gi2 = gi + round;
-                                while wgoodword[gi2] == wbadword[bi2] {
-                                    if wgoodword[gi2] == 0 {
-                                        minscore = score_off;
-                                        break;
-                                    }
-                                    bi2 += 1;
-                                    gi2 += 1;
-                                }
-                            } else {
-                                // try deleting/inserting a character later
-                                stack[stackidx] = (bi + 1 - round, gi + round, score_off);
-                                stackidx += 1;
-                            }
-                        }
-                    }
-
-                    if score + SCORE_SWAP < minscore
-                        && gc == wbadword[bi + 1]
-                        && bc == wgoodword[gi + 1]
-                    {
-                        // Swap two characters, that is: skip them.
-                        gi += 2;
-                        bi += 2;
-                        score += SCORE_SWAP;
-                        continue 'outer;
-                    }
-
-                    score += change_score(slang, bc, gc);
-                    if score < minscore {
-                        // Do the substitution.
-                        gi += 1;
-                        bi += 1;
-                        continue 'outer;
-                    }
-                }
-            }
-            // Get here to try the next alternative, pop it from the stack.
-            if stackidx == 0 {
-                // stack is empty, quit
-                break;
-            }
-            // pop an item from the stack
-            stackidx -= 1;
-            (bi, gi, score) = stack[stackidx];
-        }
-
-        if minscore > limit {
-            SCORE_MAXMAX
+pub fn edit_score_limit(slang: Option<&Slang>, badword: &[u8], goodword: &[u8], limit: i32) -> i32 {
+    let mapped_slang = slang.filter(|s| s.sl_has_map);
+    edit_score_limit_with(badword, goodword, limit, |bc, gc| {
+        if tofold(bc) == tofold(gc) {
+            SCORE_ICASE
+        } else if mapped_slang.is_some_and(|s| similar_chars(s, gc, bc)) {
+            SCORE_SIMILAR
         } else {
-            minscore
+            SCORE_SUBST
         }
-    }
+    })
 }
 
-/// # Safety
-/// `sp` is a live `trystate_T`, `compflags` has room for one more flag and a NUL.
-pub unsafe extern "C" fn reovim_spell_score_can_be_compound(
-    sp: *const c_void,
-    slang: *mut Slang,
-    compflags: *mut u8,
-    flag: i32,
-) -> bool {
-    unsafe { can_be_compound(sp, slang, compflags, flag) }
-}
-/// # Safety
-/// `word` is NUL-terminated.
-pub unsafe extern "C" fn reovim_spell_score_wordcount_adj(
-    slang: *mut Slang,
-    score: i32,
-    word: *const u8,
-    split: bool,
-) -> i32 {
-    unsafe { wordcount_adj(slang, score, word, split) }
-}
-/// # Safety
-/// `word..end` is one readable text range.
-pub unsafe extern "C" fn reovim_spell_score_badword_captype(
-    word: *const u8,
-    end: *const u8,
-) -> i32 {
-    unsafe { badword_captype(word, end) }
-}
-/// # Safety
-/// `*pp` points at an encoded word number.
-pub unsafe extern "C" fn reovim_spell_score_bytes2offset(pp: *mut *mut u8) -> i32 {
-    unsafe { bytes2offset(pp) }
-}
-/// # Safety
-/// `slang` is a loaded language with MAP items.
-pub unsafe extern "C" fn reovim_spell_score_similar_chars(
-    slang: *mut Slang,
-    c1: i32,
-    c2: i32,
-) -> bool {
-    unsafe { similar_chars(slang, c1, c2) }
-}
-/// # Safety
-/// Both arguments are `suggest_T` records.
-pub unsafe extern "C" fn reovim_spell_score_compare(s1: *const u8, s2: *const u8) -> i32 {
-    unsafe { sug_compare(s1.cast(), s2.cast()) }
-}
-/// # Safety
-/// Both arguments are NUL-terminated sound-folded words with the C slack after the NUL.
-pub unsafe extern "C" fn reovim_spell_score_soundalike(
-    goodstart: *const u8,
-    badstart: *const u8,
-) -> i32 {
-    unsafe { soundalike_score(goodstart, badstart) }
-}
-/// # Safety
-/// Both words are NUL-terminated and shorter than MAXWLEN characters.
-pub unsafe extern "C" fn reovim_spell_score_edit(
-    slang: *mut Slang,
-    badword: *const u8,
-    goodword: *const u8,
-) -> i32 {
-    unsafe { edit_score(slang, badword, goodword) }
-}
-/// # Safety
-/// Both words are NUL-terminated and shorter than MAXWLEN characters.
-pub unsafe extern "C" fn reovim_spell_score_edit_limit(
-    slang: *mut Slang,
-    badword: *const u8,
-    goodword: *const u8,
-    limit: i32,
-) -> i32 {
-    unsafe { edit_score_limit(slang, badword, goodword, limit) }
+#[cfg(test)]
+mod spell_suggest_score_safe_tests {
+    use super::*;
+    use crate::spell_sugtable::encode_sug_offset;
+
+    #[test]
+    fn sug_offset_encode_decode_roundtrips_all_width_tiers() {
+        let samples: &[(i32, usize)] = &[
+            (0, 1),
+            (126, 1),
+            (127, 2),
+            (255, 2),
+            (16_064, 2),
+            (16_065, 3),
+            (100_000, 3),
+            (2_015_774, 3),
+            (2_015_775, 4),
+            (10_000_000, 4),
+        ];
+        for &(nr, expected_len) in samples {
+            let mut buf = [0u8; 4];
+            let len = encode_sug_offset(nr, &mut buf);
+            assert_eq!(len, expected_len, "encoded length for {nr}");
+            assert!(!buf[..len].contains(&0), "encoded bytes must be NUL-free");
+            assert_eq!(decode_sug_offset(&buf[..len]), Some((nr, len)));
+        }
+        assert_eq!(decode_sug_offset(&[]), None);
+
+        assert_eq!(cmp_suggestion_scores(10, 50, 20, 10), -1);
+        assert_eq!(cmp_suggestion_scores(20, 10, 10, 50), 1);
+        assert_eq!(cmp_suggestion_scores(10, 5, 10, 9), -1);
+        assert_eq!(cmp_suggestion_scores(10, 9, 10, 5), 1);
+        assert_eq!(cmp_suggestion_scores(10, 5, 10, 5), 0);
+
+        assert_eq!(apply_wordcount_bonus(100, 1, false), 100 - SCORE_COMMON1);
+        assert_eq!(
+            apply_wordcount_bonus(100, SCORE_THRES2, false),
+            100 - SCORE_COMMON2
+        );
+        assert_eq!(
+            apply_wordcount_bonus(100, SCORE_THRES3, false),
+            100 - SCORE_COMMON3
+        );
+        assert_eq!(
+            apply_wordcount_bonus(100, SCORE_THRES3, true),
+            100 - SCORE_COMMON3 / 2
+        );
+        assert_eq!(apply_wordcount_bonus(5, SCORE_THRES3, false), 0);
+    }
+
+    #[test]
+    fn soundalike_score_bytes_covers_edits_swaps_and_leading_vowel() {
+        assert_eq!(soundalike_score_bytes(b"cat", b"cat"), 0);
+        assert_eq!(soundalike_score_bytes(b"cat", b"cta"), SCORE_SWAP);
+        assert_eq!(soundalike_score_bytes(b"cat", b"bat"), SCORE_SUBST);
+        assert_eq!(soundalike_score_bytes(b"cats", b"cat"), SCORE_DEL);
+        assert_eq!(soundalike_score_bytes(b"cats!", b"cat"), SCORE_DEL * 2);
+        assert_eq!(soundalike_score_bytes(b"abcdef", b"ab"), SCORE_MAXMAX);
+        assert_eq!(soundalike_score_bytes(b"*", b""), SCORE_DEL);
+        assert_eq!(soundalike_score_bytes(b"*cat", b"cat"), 2 * SCORE_DEL / 3);
+    }
+
+    #[test]
+    fn edit_score_and_limit_match_on_case_swap_insert_delete() {
+        let cost = |bc: i32, gc: i32| {
+            if utf8proc::fold_single(bc) == utf8proc::fold_single(gc) {
+                SCORE_ICASE
+            } else {
+                SCORE_SUBST
+            }
+        };
+        assert_eq!(edit_score_with(b"hello", b"hello", cost), 0);
+        assert_eq!(edit_score_with(b"Hello", b"hello", cost), SCORE_ICASE);
+        assert_eq!(edit_score_with(b"hlelo", b"hello", cost), SCORE_SWAP);
+        assert_eq!(edit_score_with(b"helo", b"hello", cost), SCORE_INS);
+        assert_eq!(edit_score_with(b"helllo", b"hello", cost), SCORE_DEL);
+
+        assert_eq!(
+            edit_score_limit_with(b"hlelo", b"hello", 200, cost),
+            SCORE_SWAP
+        );
+        assert_eq!(
+            edit_score_limit_with(b"xyz", b"hello", 100, cost),
+            SCORE_MAXMAX
+        );
+    }
+
+    #[test]
+    fn badword_captype_bytes_classifies_allcap_onecap_and_mixcap() {
+        let is_up = |c: i32| (65..=90).contains(&c);
+        assert_eq!(
+            badword_captype_bytes(b"HEllo", 5, WF_KEEPCAP, false, is_up),
+            WF_KEEPCAP | WF_ONECAP | WF_MIXCAP
+        );
+        assert_eq!(
+            badword_captype_bytes(b"HELLo", 5, WF_KEEPCAP, false, is_up),
+            WF_KEEPCAP | WF_ALLCAP
+        );
+        assert_eq!(badword_captype_bytes(b"hello", 5, 0, false, is_up), 0);
+    }
 }

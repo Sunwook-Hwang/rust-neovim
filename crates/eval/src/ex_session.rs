@@ -1,209 +1,221 @@
-//! Session window selection, frame traversal and output on Native FILE storage.
-use core::ffi::c_void;
-pub(crate) const SESSION_OFFSETS: [usize; 18] = [
-    148, 596, 112, 420, 448, 432, 444, 10417, 8, 0, 48, 32, 56, 12, 176, 12480, 11170, 10152,
-];
-use crate::ffi::libc_ext::fprintf;
-use crate::ffi::libc_ext::putc;
-pub(crate) unsafe fn field<T: Copy>(object: *const c_void, index: usize) -> T {
-    unsafe {
-        object
-            .cast::<u8>()
-            .add(SESSION_OFFSETS[index])
-            .cast::<T>()
-            .read()
+//! Session window selection, frame traversal and output on owned buffered `File` storage.
+use core::ffi::CStr;
+use reovim_base::arena::FrameId;
+use reovim_base::output_files::OutputFile;
+use reovim_base::typed_refs::{FrameLayout, LiveBuffer, LiveWindow, buf, win};
+use std::io::{self, Write};
+
+/// Owned buffered writable file for session and view script output.
+pub(super) struct SessionFile {
+    file: OutputFile,
+}
+
+impl SessionFile {
+    /// Opens a session or view output file via `open_exfile`.
+    pub(super) fn open(filename: &CStr, force: bool, append: bool) -> Option<Self> {
+        retired::open_exfile(filename, force, append).map(|file| Self { file })
+    }
+
+    pub(super) fn finish(mut self) -> bool {
+        self.file.flush().is_ok()
+    }
+
+    pub(super) fn put_line(&mut self, text: &str) -> bool {
+        self.write_all(text.as_bytes()).is_ok() && self.write_all(b"\n").is_ok()
+    }
+
+    pub(super) fn put_eol(&mut self) -> bool {
+        self.write_all(b"\n").is_ok()
+    }
+
+    pub(super) fn put_bytes(&mut self, bytes: &[u8]) -> bool {
+        self.write_all(bytes).is_ok()
+    }
+
+    /// Writes the commands that map again what `buffer` has, or what all buffers have.
+    pub(super) fn put_mappings(&mut self, buffer: Option<LiveBuffer<'_>>) -> bool {
+        let (commands, complete) = crate::upcalls_l5_input::reovim_upcall_l5i_map_makemap(buffer);
+        self.put_bytes(&commands) && complete
     }
 }
-/// # Safety
-/// File is a live writable Native FILE stream.
-pub unsafe extern "C" fn reovim_put_eol(file: *mut c_void) -> i32 {
-    unsafe { i32::from(putc(10, file) >= 0) }
+
+impl Write for SessionFile {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.file.write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.file.flush()
+    }
 }
-/// # Safety
-/// File is a live writable Native FILE stream; text is NUL terminated.
-pub unsafe extern "C" fn reovim_put_line(file: *mut c_void, text: *const u8) -> i32 {
-    unsafe { i32::from(fprintf(file, c"%s\n".as_ptr().cast(), text) >= 0) }
+
+pub(super) fn put_view_curpos(out: &mut impl Write, window: LiveWindow<'_>, spaces: &str) -> bool {
+    let result = if window.read(win::CURSWANT) == i32::MAX {
+        writeln!(out, "{spaces}normal! $")
+    } else {
+        writeln!(
+            out,
+            "{spaces}normal! 0{}|",
+            window.read(win::VIRTUAL_COLUMN).wrapping_add(1)
+        )
+    };
+    result.is_ok()
 }
-/// # Safety
-/// Native window fields and host offsets are valid; spaces is NUL terminated.
-pub unsafe extern "C" fn reovim_put_view_curpos(
-    file: *mut c_void,
-    window: *const c_void,
-    spaces: *const u8,
+pub(crate) fn is_non_editable_buftype(buftype: &[u8]) -> bool {
+    (buftype.first() == Some(&b'n') && buftype.get(2) == Some(&b'f'))
+        || matches!(buftype.first(), Some(b'a' | b'p'))
+}
+
+fn ses_do_win_decision(
+    is_floating: bool,
+    has_fname: bool,
+    has_terminal: bool,
+    is_help: bool,
+    buftype: &[u8],
+    ssop_flags: u32,
 ) -> i32 {
-    unsafe {
-        let result = if field::<i32>(window, 0) == i32::MAX {
-            fprintf(file, c"%snormal! $\n".as_ptr().cast(), spaces)
-        } else {
-            fprintf(
-                file,
-                c"%snormal! 0%d|\n".as_ptr().cast(),
-                spaces,
-                field::<i32>(window, 1) + 1,
-            )
-        };
-        i32::from(result >= 0)
+    if is_floating {
+        return 0;
+    }
+    if !has_fname || (!has_terminal && is_non_editable_buftype(buftype)) {
+        return (ssop_flags & 128) as i32;
+    }
+    if is_help {
+        return (ssop_flags & 64) as i32;
+    }
+    if buftype.first() == Some(&b't') {
+        return (ssop_flags & 65536) as i32;
+    }
+    1
+}
+
+fn ses_frame_split_commands(frame_layout: FrameLayout) -> (&'static str, char) {
+    if frame_layout == FrameLayout::Col {
+        ("split\n", 'k')
+    } else {
+        ("vsplit\n", 'h')
     }
 }
-/// # Safety
-/// Window and buffer are live Native objects with valid Native buftype strings.
-pub unsafe extern "C" fn reovim_ses_do_win(window: *const c_void) -> i32 {
-    unsafe {
-        if field::<bool>(window, 7) {
-            return 0;
-        }
-        let buffer = field::<*const c_void>(window, 8);
-        if field::<*const u8>(buffer, 14).is_null()
-            || (field::<*const c_void>(buffer, 15).is_null() && {
-                let kind = field::<*const u8>(buffer, 17);
-                (*kind == b'n' && *kind.add(2) == b'f') || *kind == b'a' || *kind == b'p'
-            })
-        {
-            return (retired::ssop_flags() & 128) as i32;
-        }
-        if field::<bool>(buffer, 16) {
-            return (retired::ssop_flags() & 64) as i32;
-        }
-        if *field::<*const u8>(buffer, 17) == b't' {
-            return (retired::ssop_flags() & 65536) as i32;
-        }
-        1
+
+pub(super) fn ses_do_win(window: LiveWindow<'_>, ssop_flags: u32) -> bool {
+    if window.is_floating() {
+        return false;
     }
+    let Some(buffer) = window.buffer() else {
+        return false;
+    };
+    ses_do_win_decision(
+        false,
+        buffer.has_text(buf::FNAME),
+        buffer.read(buf::TERMINAL).is_some(),
+        buffer.is_help(),
+        &buffer.read_cstr_bytes(buf::BUFTYPE),
+        ssop_flags,
+    ) != 0
 }
-/// # Safety
-/// Frame graph is a valid acyclic Native tree with live windows.
-pub unsafe extern "C" fn reovim_ses_do_frame(frame: *const c_void) -> bool {
-    unsafe {
-        if field::<u8>(frame, 9) == 0 {
-            return reovim_ses_do_win(field(frame, 12)) != 0;
-        }
-        let mut child = field::<*const c_void>(frame, 10);
-        while !child.is_null() {
-            if reovim_ses_do_frame(child) {
-                return true;
-            }
-            child = field(child, 11);
-        }
-        false
+
+fn ses_do_frame(frame: FrameId, ssop_flags: u32) -> bool {
+    if frame.is_leaf() {
+        return frame.win().is_some_and(|w| ses_do_win(w, ssop_flags));
     }
-}
-/// # Safety
-/// Frame siblings and Native session host follow ses_skipframe's contract.
-pub unsafe extern "C" fn reovim_ses_skipframe(mut frame: *const c_void) -> *const c_void {
-    unsafe {
-        while !frame.is_null() {
-            if reovim_ses_do_frame(frame) {
-                break;
-            }
-            frame = field(frame, 11);
+    let mut child = frame.child();
+    while let Some(fr) = child {
+        if ses_do_frame(fr, ssop_flags) {
+            return true;
         }
-        frame
+        child = fr.next();
     }
+    false
 }
-/// # Safety
-/// Linked windows, topframe and dimensions obey Native ses_winsizes's contract.
-pub unsafe extern "C" fn reovim_ses_winsizes(
-    file: *mut c_void,
+
+fn ses_skipframe(mut frame: Option<FrameId>, ssop_flags: u32) -> Option<FrameId> {
+    while let Some(fr) = frame {
+        if ses_do_frame(fr, ssop_flags) {
+            return Some(fr);
+        }
+        frame = fr.next();
+    }
+    None
+}
+
+pub(super) fn ses_winsizes(
+    out: &mut impl Write,
     restore: bool,
-    mut window: *const c_void,
-) -> i32 {
-    unsafe {
-        if restore && retired::ssop_flags() & 8 != 0 {
-            let mut index = 0;
-            while !window.is_null() {
-                if reovim_ses_do_win(window) != 0 {
-                    index += 1;
-                    if field::<i32>(window, 3) + field::<i32>(window, 4) + field::<i32>(window, 5)
-                        < field::<i32>(retired::topframe(), 13)
-                        && fprintf(
-                            file,
-                            c"exe '%dresize ' . ((&lines * %lld + %lld) / %lld)\n"
-                                .as_ptr()
-                                .cast(),
-                            index,
-                            i64::from(field::<i32>(window, 3)),
-                            i64::from(retired::rows()) / 2,
-                            i64::from(retired::rows()),
-                        ) < 0
-                    {
-                        return 0;
-                    }
-                    if field::<i32>(window, 6) < retired::columns()
-                        && fprintf(
-                            file,
-                            c"exe 'vert %dresize ' . ((&columns * %lld + %lld) / %lld)\n"
-                                .as_ptr()
-                                .cast(),
-                            index,
-                            i64::from(field::<i32>(window, 6)),
-                            i64::from(retired::columns()) / 2,
-                            i64::from(retired::columns()),
-                        ) < 0
-                    {
-                        return 0;
-                    }
-                }
-                window = field(window, 2);
-            }
-        } else if reovim_put_line(file, c"wincmd =".as_ptr().cast()) == 0 {
-            return 0;
-        }
-        1
-    }
-}
-/// # Safety
-/// File/frame/window graph and session services follow ses_win_rec's contract.
-pub unsafe extern "C" fn reovim_ses_win_rec(file: *mut c_void, frame: *const c_void) -> i32 {
-    unsafe {
-        if field::<u8>(frame, 9) == 0 {
-            return 1;
-        }
-        let mut count = 0;
-        let mut child = reovim_ses_skipframe(field(frame, 10));
-        if !child.is_null() {
-            loop {
-                child = reovim_ses_skipframe(field(child, 11));
-                if child.is_null() {
-                    break;
-                }
-                let split = if field::<u8>(frame, 9) == 2 {
-                    c"split\n"
-                } else {
-                    c"vsplit\n"
-                };
-                if fprintf(
-                    file,
-                    c"%s%s".as_ptr().cast(),
-                    c"wincmd _ | wincmd |\n".as_ptr(),
-                    split.as_ptr(),
-                ) < 0
+    mut window: Option<LiveWindow<'_>>,
+    ssop_flags: u32,
+) -> bool {
+    if restore && ssop_flags & 8 != 0 {
+        let mut index = 0;
+        let topframe_height = reovim_base::frame_store::topframe().map_or(0, FrameId::height);
+        let rows = crate::value::window::host::rows_val();
+        let columns = crate::value::window::host::columns_val();
+        while let Some(win) = window {
+            if ses_do_win(win, ssop_flags) {
+                index += 1;
+                if win.outer_height() < topframe_height
+                    && writeln!(
+                        out,
+                        "exe '{index}resize ' . ((&lines * {} + {}) / {})",
+                        i64::from(win.height()),
+                        i64::from(rows) / 2,
+                        i64::from(rows),
+                    )
+                    .is_err()
                 {
-                    return 0;
+                    return false;
                 }
-                count += 1;
+                if win.width() < columns
+                    && writeln!(
+                        out,
+                        "exe 'vert {index}resize ' . ((&columns * {} + {}) / {})",
+                        i64::from(win.width()),
+                        i64::from(columns) / 2,
+                        i64::from(columns),
+                    )
+                    .is_err()
+                {
+                    return false;
+                }
             }
+            window = win.next();
         }
-        if count > 0 {
-            let format = if field::<u8>(frame, 9) == 2 {
-                c"%dwincmd k\n"
-            } else {
-                c"%dwincmd h\n"
-            };
-            if fprintf(file, format.as_ptr().cast(), count) < 0 {
-                return 0;
-            }
-        }
-        child = reovim_ses_skipframe(field(frame, 10));
-        while !child.is_null() {
-            // Native deliberately ignores the recursive return value.
-            reovim_ses_win_rec(file, child);
-            child = reovim_ses_skipframe(field(child, 11));
-            if !child.is_null() && reovim_put_line(file, c"wincmd w".as_ptr().cast()) == 0 {
-                return 0;
-            }
-        }
-        1
+    } else if out.write_all(b"wincmd =\n").is_err() {
+        return false;
     }
+    true
+}
+
+pub(super) fn ses_win_rec(out: &mut impl Write, frame: FrameId, ssop_flags: u32) -> bool {
+    let layout = frame.layout();
+    if layout.is_leaf() {
+        return true;
+    }
+    let (split, dir) = ses_frame_split_commands(layout);
+    let mut count = 0;
+    let mut child = ses_skipframe(frame.child(), ssop_flags);
+    while let Some(fr) = child {
+        child = ses_skipframe(fr.next(), ssop_flags);
+        if child.is_none() {
+            break;
+        }
+        if write!(out, "wincmd _ | wincmd |\n{split}").is_err() {
+            return false;
+        }
+        count += 1;
+    }
+    if count > 0 && writeln!(out, "{count}wincmd {dir}").is_err() {
+        return false;
+    }
+    child = ses_skipframe(frame.child(), ssop_flags);
+    while let Some(fr) = child {
+        // Native deliberately ignores the recursive return value.
+        let _ = ses_win_rec(out, fr, ssop_flags);
+        child = ses_skipframe(fr.next(), ssop_flags);
+        if child.is_some() && out.write_all(b"wincmd w\n").is_err() {
+            return false;
+        }
+    }
+    true
 }
 pub mod path;
 
@@ -216,3 +228,64 @@ pub mod opens;
 pub mod write;
 
 pub mod retired;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_non_editable_buftype_handles_all_vim_buftypes_and_short_strings() {
+        assert!(is_non_editable_buftype(b"nofile"));
+        assert!(is_non_editable_buftype(b"acwrite"));
+        assert!(is_non_editable_buftype(b"prompt"));
+        assert!(!is_non_editable_buftype(b"nowrite"));
+        assert!(!is_non_editable_buftype(b"quickfix"));
+        assert!(!is_non_editable_buftype(b"terminal"));
+        assert!(!is_non_editable_buftype(b""));
+        assert!(!is_non_editable_buftype(b"n"));
+        assert!(!is_non_editable_buftype(b"no"));
+    }
+
+    #[test]
+    fn ses_do_win_decision_respects_floating_blank_help_terminal_precedence() {
+        assert_eq!(
+            ses_do_win_decision(true, true, false, false, b"", u32::MAX),
+            0
+        );
+        // Blank/nofile uses SSOP_BLANK (128)
+        assert_eq!(
+            ses_do_win_decision(false, false, false, false, b"", 128),
+            128
+        );
+        assert_eq!(ses_do_win_decision(false, false, false, false, b"", 0), 0);
+        assert_eq!(
+            ses_do_win_decision(false, true, false, false, b"nofile", 128),
+            128
+        );
+        // Terminal buffer with b_term != null ignores nofile check and uses SSOP_TERMINAL (65536)
+        assert_eq!(
+            ses_do_win_decision(false, true, true, false, b"terminal", 65536),
+            65536
+        );
+        assert_eq!(
+            ses_do_win_decision(false, true, true, false, b"terminal", 0),
+            0
+        );
+        // Help buffer uses SSOP_HELP (64)
+        assert_eq!(
+            ses_do_win_decision(false, true, false, true, b"help", 64),
+            64
+        );
+        // Normal editable buffer returns 1
+        assert_eq!(ses_do_win_decision(false, true, false, false, b"", 0), 1);
+    }
+
+    #[test]
+    fn ses_frame_split_commands_maps_column_and_row_frames() {
+        assert_eq!(ses_frame_split_commands(FrameLayout::Col), ("split\n", 'k'));
+        assert_eq!(
+            ses_frame_split_commands(FrameLayout::Row),
+            ("vsplit\n", 'h')
+        );
+    }
+}

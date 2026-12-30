@@ -439,6 +439,10 @@ pub trait StateCallbacks {
 
     /// Bytes to send back to the application (`VTerm.outfunc`).
     fn output(&mut self, _bytes: &[u8]) {}
+    /// See [`ParserCallbacks::pause`].
+    fn pause(&self) -> bool {
+        false
+    }
 
     /// A URI the OSC fallback asked to set on the pen. The C host calls
     /// `vterm_state_set_penattr(VTERM_ATTR_URI)` from inside its OSC callback;
@@ -576,6 +580,9 @@ impl<C: StateCallbacks> ParserCallbacks for Dispatch<'_, C> {
     fn resize(&mut self, rows: i32, cols: i32) {
         self.st.on_resize(rows, cols, self.cb);
     }
+    fn pause(&self) -> bool {
+        self.cb.pause()
+    }
 }
 
 impl State {
@@ -640,13 +647,20 @@ impl State {
         }
     }
 
-    /// `vterm_input_write`. Returns the number of bytes consumed (all of them).
-    pub fn input_write(&mut self, bytes: &[u8], cb: &mut impl StateCallbacks) -> usize {
-        if let Some(mut parser) = self.parser.take() {
-            parser.feed(bytes, &mut Dispatch { st: self, cb });
-            self.parser = Some(parser);
+    /// `vterm_input_write`. Returns the number of bytes consumed when it stopped, see
+    /// [`Parser::feed`].
+    pub fn input_write(&mut self, bytes: &[u8], cb: &mut impl StateCallbacks) -> Option<usize> {
+        let mut parser = self.parser.take()?;
+        let stopped = parser.feed(bytes, &mut Dispatch { st: self, cb });
+        self.parser = Some(parser);
+        stopped
+    }
+
+    /// See [`Parser::end_sequence`].
+    pub fn end_sequence(&mut self) {
+        if let Some(parser) = &mut self.parser {
+            parser.end_sequence();
         }
-        bytes.len()
     }
 
     /// `vterm_set_size`. Sizes below 1 are ignored.

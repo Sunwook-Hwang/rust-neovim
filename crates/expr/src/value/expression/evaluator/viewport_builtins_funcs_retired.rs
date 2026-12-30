@@ -4,9 +4,3 @@
 pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
-
-funcs_retired::builtin_wrappers!(@nohost;
-    f_hlID => super::reovim_viewport_highlight_id,
-    f_hlexists => super::reovim_viewport_highlight_exists,
-    f_virtcol => super::reovim_viewport_virtcol,
-);

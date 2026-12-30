@@ -1,435 +1,379 @@
 //! Remaining name/path builtin bodies share existing Rust value and user-function kernels.
 use super::*;
-#[repr(C)]
-pub struct TagCursor {
-    tags: *mut u8,
-    next: *mut u8,
-    initialized: i32,
-    help_index: i32,
-    search: *mut c_void,
-}
-/// `MAXPATHL` (formerly `Host::path_capacity`).
-const PATH_CAPACITY: usize = 4096;
+use crate::builtin_definitions::DEFINITIONS;
+use crate::value::expression::safe_tv;
+use crate::value::{ValueMut, ValueView};
+use core::ffi::CStr;
+use reovim_features::safe_facade::{DictRef, TypvalKind, TypvalRef};
+
 /// `MENU_ALL_MODES` (formerly `Host::menu_all`).
 const MENU_ALL_MODES: i32 = 127;
 /// `EXPAND_USER_COMMANDS` sentinel (formerly `Host::user_command`).
 const EXPAND_USER_COMMAND: i32 = -1;
 /// `WILD_NOSPACE`-style flag (formerly `Host::nospace`).
 const WILD_NOSPACE: u32 = 16;
-#[repr(C)]
-pub struct Host(pub u8);
-impl Host {
-    #[inline(always)]
-    fn evaluator(&self) -> *const EvaluatorHost {
-        &raw const funcs_retired::native::reovim_evaluator_host
+
+/// Restores `'completeslash'` (`p_csl`) on drop on Windows; no-op elsewhere.
+#[cfg(windows)]
+struct CompleteSlashGuard(*mut u8);
+
+#[cfg(windows)]
+impl CompleteSlashGuard {
+    fn swap(value: *mut u8) -> *mut u8 {
+        funcs_retired::native::p_csl.swap(value, core::sync::atomic::Ordering::Relaxed)
     }
-    #[inline(always)]
-    fn user(&self) -> *const userfunc::UserFunctionHost {
-        &raw const funcs_retired::native::reovim_user_function_host
-    }
-    #[inline(always)]
-    fn definitions(&self) -> *const Builtin {
-        funcs_retired::BUILTIN_FUNCTIONS
-    }
-    #[inline(always)]
-    fn name_index(&self) -> *mut i32 {
-        &raw mut remaining_builtins_funcs_retired::reovim_remaining_name_index
-    }
-    #[inline(always)]
-    fn io(&self) -> *mut u8 {
-        (&raw mut funcs_retired::native::IObuff).cast()
-    }
-    #[inline(always)]
-    fn emsg_off(&self) -> *mut i32 {
-        (&raw mut funcs_retired::native::emsg_off).cast()
-    }
-    #[inline(always)]
-    fn verbose(&self) -> *const i64 {
-        (&raw const funcs_retired::native::p_verbose).cast()
-    }
-    #[inline(always)]
-    fn wild_ignore_case(&self) -> *const i32 {
-        (&raw const funcs_retired::native::p_wic).cast()
-    }
-    #[inline(always)]
-    fn completeslash(&self) -> *mut *mut u8 {
-        #[cfg(windows)]
-        {
-            &raw mut funcs_retired::native::p_csl
-        }
-        #[cfg(not(windows))]
-        {
-            ptr::null_mut()
-        }
-    }
-    #[inline(always)]
-    fn empty_option(&self) -> *mut u8 {
-        #[cfg(windows)]
-        {
-            &raw mut funcs_retired::native::empty_string_option
-        }
-        #[cfg(not(windows))]
-        {
-            ptr::null_mut()
-        }
-    }
-    #[inline(always)]
-    fn expand_fields(&self) -> *const usize {
-        (&raw const remaining_builtins_funcs_retired::reovim_remaining_expand_fields).cast()
-    }
-    #[inline(always)]
-    fn expand_constants(&self) -> *const i32 {
-        (&raw const remaining_builtins_funcs_retired::reovim_remaining_expand_constants).cast()
+
+    fn enter() -> Self {
+        Self(Self::swap(
+            funcs_retired::native::empty_string_option.get().cast(),
+        ))
     }
 }
-unsafe fn value_host(_h: &Host) -> *const ValueHost {
-    &raw const crate::value::typval_retired::reovim_value_host
-}
-unsafe fn string(h: &Host, value: *const Value, buffer: *mut u8) -> *const u8 {
-    unsafe {
-        let v = value_host(h);
-        let text = crate::value::reovim_tv_get_string_buf_chk(v, value, buffer);
-        if text.is_null() { (*v).empty() } else { text }
+
+#[cfg(windows)]
+impl Drop for CompleteSlashGuard {
+    fn drop(&mut self) {
+        Self::swap(self.0);
     }
 }
-/// # Safety
-/// Completion context is a Native expand_T and definition table ends with a null name.
-pub unsafe extern "C" fn reovim_remaining_function_name(
-    context: *mut c_void,
-    index: i32,
-    host: *const Host,
-) -> *mut u8 {
-    unsafe {
-        let h = &*host;
-        if index == 0 {
-            *h.name_index() = -1;
-        }
-        if *h.name_index() < 0 {
-            let name = userfunc::reovim_user_get_user_func_name(h.user(), context, index);
-            if !name.is_null() {
-                let pattern = *context.cast::<*const u8>();
-                if *name != 0 && *name != b'<' && *pattern == b'g' && *pattern.add(1) == b':' {
-                    return parser::reovim_cat_prefix_varname(h.evaluator(), i32::from(b'g'), name);
-                }
-                return name;
-            }
-        }
-        *h.name_index() = (*h.name_index()).wrapping_add(1);
-        let definition = &*h.definitions().add(*h.name_index() as usize);
-        let key = definition.name;
-        if key.is_null() {
-            return ptr::null_mut();
-        }
-        let length = garray::string_len(key);
-        ptr::copy_nonoverlapping(key, h.io(), length);
-        *h.io().add(length) = b'(';
-        if definition.max == 0 {
-            *h.io().add(length + 1) = b')';
-            *h.io().add(length + 2) = 0;
-        } else {
-            *h.io().add(length + 1) = 0;
-        }
-        h.io()
+
+#[cfg(not(windows))]
+struct CompleteSlashGuard;
+
+#[cfg(not(windows))]
+impl CompleteSlashGuard {
+    fn enter() -> Self {
+        Self
     }
 }
-/// # Safety
-/// Return list owns copied tag paths; cursor storage follows Native tagname_T layout.
-pub unsafe extern "C" fn reovim_remaining_tagfiles(result: *mut Value, host: *const Host) {
-    unsafe {
-        let h = &*host;
-        let v = value_host(h);
-        crate::value::reovim_tv_list_alloc_ret(v, result, -1);
-        let filename = crate::allocation::xmalloc(PATH_CAPACITY).cast::<u8>();
-        let mut first = 1;
-        let mut cursor = core::mem::MaybeUninit::<TagCursor>::uninit();
-        while funcs_retired::native::get_tagfname(cursor.as_mut_ptr(), first, filename) == 1 {
-            crate::value::reovim_tv_list_append_string(v, (*result).data.list, filename, -1);
-            first = 0;
-        }
-        funcs_retired::native::tagname_free(cursor.as_mut_ptr());
-        crate::allocation::xfree(filename.cast());
-    }
-}
-/// # Safety
-/// Values follow menu_get's optional string mode and Native menu tree contract.
-pub unsafe extern "C" fn reovim_remaining_menu(
-    args: *mut Value,
-    result: *mut Value,
-    host: *const Host,
-) {
-    unsafe {
-        let h = &*host;
-        let v = value_host(h);
-        crate::value::reovim_tv_list_alloc_ret(v, result, -3);
-        let mut modes = MENU_ALL_MODES;
-        let mut mode_buffer = [0u8; 65];
-        if (*args.add(1)).kind == STRING {
-            let text = string(h, args.add(1), mode_buffer.as_mut_ptr());
-            modes = funcs_retired::native::get_menu_cmd_modes(
-                text,
-                false,
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-        }
-        let mut path_buffer = [0u8; 65];
-        let path = string(h, args, path_buffer.as_mut_ptr());
-        funcs_retired::native::menu_get(path.cast_mut(), modes, (*result).data.list);
-    }
-}
-/// # Safety
-/// Local Ex command owns its duplicated command string; expansion may replace that allocation.
-pub unsafe extern "C" fn reovim_remaining_expandcmd(
-    args: *mut Value,
-    result: *mut Value,
-    host: *const Host,
-) {
-    unsafe {
-        let h = &*host;
-        let v = value_host(h);
-        let silent = (*args.add(1)).kind != DICT
-            || crate::value::reovim_tv_dict_get_bool(
-                v,
-                (*args.add(1)).data.dict,
-                c"errmsg".as_ptr().cast(),
-                0,
-            ) == 0;
-        (*result).kind = STRING;
-        let mut buffer = [0u8; 65];
-        let text = string(h, args, buffer.as_mut_ptr());
-        let mut command = duplicate(&*v, text, garray::string_len(text));
-        let mut ex: userfunc::ExCommand = core::mem::zeroed();
-        ex.command = command;
-        ex.arg = command;
-        ex.index = EXPAND_USER_COMMAND;
-        ex.argument_flags |= WILD_NOSPACE;
-        let mut error = ptr::null();
+
+/// Temporarily suppresses error message emission (`emsg_off`) when `silent` is true.
+struct EmsgOffGuard(bool);
+
+impl EmsgOffGuard {
+    fn enter(silent: bool) -> Self {
         if silent {
-            *h.emsg_off() = (*h.emsg_off()).wrapping_add(1);
+            reovim_base::editor_globals::add_emsg_off(1);
         }
-        if funcs_retired::native::expand_filename(&mut ex, &mut command, &mut error) == 0
-            && !silent
-            && !error.is_null()
-            && *error != 0
-        {
-            (crate::value::typval_retired::reovim_value_message)(error);
-        }
-        if silent {
-            *h.emsg_off() = (*h.emsg_off()).wrapping_sub(1);
-        }
-        (*result).data.string = command;
+        Self(silent)
     }
 }
-/// # Safety
-/// Native caller provides aligned expand_T scratch storage and platform field offsets.
-pub unsafe extern "C" fn reovim_remaining_expand(
-    args: *mut Value,
-    result: *mut Value,
-    context: *mut c_void,
-    host: *const Host,
-) {
-    unsafe {
-        let h = &*host;
-        let v = value_host(h);
-        let flags = core::slice::from_raw_parts(h.expand_constants(), 7);
-        let mut options = flags[0];
-        let mut error = false;
-        let saved = if h.completeslash().is_null() {
-            ptr::null_mut()
-        } else {
-            let old = *h.completeslash();
-            *h.completeslash() = h.empty_option();
-            old
-        };
-        (*result).kind = STRING;
-        if (*args.add(1)).kind != UNKNOWN
-            && (*args.add(2)).kind != UNKNOWN
-            && crate::value::reovim_tv_get_number_chk(v, args.add(2), &mut error) != 0
-            && !error
-        {
-            (*result).kind = LIST;
-            (*result).data.list = ptr::null_mut();
-        }
-        let mut buffer = [0u8; 65];
-        let text = string(h, args, buffer.as_mut_ptr());
-        if matches!(*text, b'%' | b'#' | b'<') {
-            if *h.verbose() == 0 {
-                *h.emsg_off() = (*h.emsg_off()).wrapping_add(1);
-            }
-            let mut length = 0;
-            let mut message = ptr::null();
-            let output = funcs_retired::native::eval_vars(
-                text.cast_mut(),
-                text,
-                &mut length,
-                ptr::null_mut(),
-                &mut message,
-                ptr::null_mut(),
-                false,
-            );
-            if *h.verbose() == 0 {
-                *h.emsg_off() = (*h.emsg_off()).wrapping_sub(1);
-            } else if !message.is_null() {
-                (crate::value::typval_retired::reovim_value_message)(message);
-            }
-            if (*result).kind == LIST {
-                crate::value::reovim_tv_list_alloc_ret(v, result, isize::from(!output.is_null()));
-                if !output.is_null() {
-                    crate::value::reovim_tv_list_append_string(v, (*result).data.list, output, -1);
-                }
-                crate::allocation::xfree(output.cast());
-            } else {
-                (*result).data.string = output;
-            }
-        } else {
-            if (*args.add(1)).kind != UNKNOWN
-                && crate::value::reovim_tv_get_number_chk(v, args.add(1), &mut error) != 0
-            {
-                options |= flags[1];
-            }
-            if !error {
-                funcs_retired::native::ExpandInit(context);
-                *context.byte_add(*h.expand_fields()).cast::<i32>() = flags[4];
-                if *h.wild_ignore_case() != 0 {
-                    options = options.wrapping_add(flags[2]);
-                }
-                if (*result).kind == STRING {
-                    (*result).data.string = funcs_retired::native::ExpandOne(
-                        context,
-                        text.cast_mut(),
-                        ptr::null_mut(),
-                        options,
-                        flags[5],
-                    );
-                } else {
-                    funcs_retired::native::ExpandOne(
-                        context,
-                        text.cast_mut(),
-                        ptr::null_mut(),
-                        options,
-                        flags[6],
-                    );
-                    let count = *context.byte_add(*h.expand_fields().add(1)).cast::<i32>();
-                    crate::value::reovim_tv_list_alloc_ret(v, result, count as isize);
-                    let mut i = 0;
-                    while i < *context.byte_add(*h.expand_fields().add(1)).cast::<i32>() {
-                        let files = *context
-                            .byte_add(*h.expand_fields().add(2))
-                            .cast::<*mut *mut u8>();
-                        crate::value::reovim_tv_list_append_string(
-                            v,
-                            (*result).data.list,
-                            *files.add(i as usize),
-                            -1,
-                        );
-                        i += 1;
-                    }
-                    funcs_retired::native::ExpandCleanup(context);
-                }
-            } else {
-                (*result).data.string = ptr::null_mut();
-            }
-        }
-        if !h.completeslash().is_null() {
-            *h.completeslash() = saved;
+
+impl Drop for EmsgOffGuard {
+    fn drop(&mut self) {
+        if self.0 {
+            reovim_base::editor_globals::add_emsg_off(-1);
         }
     }
 }
 
-/// # Safety
-/// Generated bucket tables describe the current Native builtin definition table;
-/// every candidate has the requested length and the supplied name is NUL terminated.
-pub unsafe extern "C" fn reovim_remaining_find_internal(
-    name: *const u8,
-    definitions: *const Builtin,
-    positions: *const u8,
-    length_count: usize,
-    ranges: *const u16,
-) -> *const Builtin {
-    unsafe {
-        let length = garray::string_len(name);
-        if length >= length_count {
-            return ptr::null();
+fn should_prefix_global_user_func(name: &[u8], pattern: &[u8]) -> bool {
+    !name.is_empty() && name[0] != b'<' && pattern.starts_with(b"g:")
+}
+
+pub(crate) fn reovim_remaining_function_name(
+    context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    if index == 0 {
+        remaining_builtins_funcs_retired::set_name_index(-1);
+    }
+    if remaining_builtins_funcs_retired::get_name_index() < 0 {
+        let given = userfunc::reovim_user_get_user_func_name(context, index, &mut |text| {
+            if should_prefix_global_user_func(text.to_bytes(), &context.pattern_head()) {
+                vars::retired::give_prefixed_name(b'g', text, take);
+            } else {
+                take(text);
+            }
+        });
+        if given {
+            return true;
         }
-        let position = *positions.add(length) as usize;
-        if position >= length {
-            return ptr::null();
+    }
+    let next = remaining_builtins_funcs_retired::get_name_index().wrapping_add(1);
+    remaining_builtins_funcs_retired::set_name_index(next);
+    let Some(definition) = usize::try_from(next)
+        .ok()
+        .and_then(|next| DEFINITIONS.get(next))
+    else {
+        return false;
+    };
+    let arguments: &[u8] = if definition.max == 0 { b"()" } else { b"(" };
+    context.give_name([definition.name.to_bytes(), arguments], take);
+    true
+}
+
+pub fn reovim_remaining_tagfiles(result: &mut Value) {
+    let mut ret_val = ValueMut::from_value(result);
+    let Some(list) = ret_val.alloc_list(-1) else {
+        return;
+    };
+    for name in funcs_retired::native::tag_files() {
+        list.append_bytes(name.to_bytes());
+    }
+}
+
+pub fn reovim_remaining_menu(args: &mut [Value], result: &mut Value) {
+    let mut ret_val = ValueMut::from_value(result);
+    let Some(list) = ret_val.alloc_list(-3) else {
+        return;
+    };
+    let mut modes = MENU_ALL_MODES;
+    if let Some(arg1) = args.get(1)
+        && TypvalRef::from_ref(arg1).kind() == TypvalKind::String
+    {
+        let mut mode_buffer = [0u8; 65];
+        let text = safe_tv::get_string_buf(arg1, &mut mode_buffer).unwrap_or(c"");
+        modes = funcs_retired::native::get_menu_cmd_modes(text, false);
+    }
+    let mut path_buffer = [0u8; 65];
+    let path = args
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut path_buffer))
+        .unwrap_or(c"");
+    funcs_retired::native::menu_get(path, modes, list);
+}
+
+pub fn reovim_remaining_expandcmd(args: &mut [Value], result: &mut Value) {
+    let silent = !args
+        .get(1)
+        .and_then(safe_tv::dict_ref)
+        .is_some_and(|dict| DictRef::from_ref(dict).get_bool(b"errmsg", 0));
+    let mut buffer = [0u8; 65];
+    let text = args
+        .first()
+        .and_then(|v| safe_tv::get_string_buf(v, &mut buffer))
+        .unwrap_or(c"");
+    let mut ex = crate::value::abi_types::Exarg::new();
+    ex.cmdidx = EXPAND_USER_COMMAND;
+    ex.argt |= WILD_NOSPACE;
+    let _emsg_guard = EmsgOffGuard::enter(silent);
+    let typed = text.to_bytes_with_nul().to_vec();
+    let mut line = crate::value::ex_command::ExCommand::with_line(&mut ex, typed, 0)
+        .expect("the text ends in a NUL");
+    if let Err(Some(error)) = crate::upcalls_l4_eval::reovim_upcall_l4e_expand_filename(&mut line)
+        && !silent
+        && !error.is_empty()
+    {
+        safe_tv::emit_error(error);
+    }
+    ValueMut::from_value(result).set_bytes(line.line());
+}
+
+fn expand_var_expr(text: &CStr, result: &mut Value, want_list: bool) {
+    let silent_verbose = reovim_base::option_values::VERBOSE.get() == 0;
+    let emsg_guard = EmsgOffGuard::enter(silent_verbose);
+    let found = crate::upcalls_l4_eval::reovim_upcall_l4e_eval_filename(text, false);
+    drop(emsg_guard);
+    let name = match found {
+        Ok(found) => found.text,
+        Err(error) => {
+            if !silent_verbose {
+                safe_tv::emit_error(error);
+            }
+            None
         }
-        let slot = length * 256 + usize::from(*name.add(position));
-        let low = usize::from(*ranges.add(slot * 2));
-        let high = usize::from(*ranges.add(slot * 2 + 1));
-        let bytes = core::slice::from_raw_parts(name, length);
-        for i in low..high {
-            let candidate = definitions.add(i);
-            if bytes == core::slice::from_raw_parts((*candidate).name, length) {
-                return candidate;
+    };
+    if want_list {
+        if let Some(list) = ValueMut::from_value(result).alloc_list(isize::from(name.is_some()))
+            && let Some(name) = name
+        {
+            list.append_bytes(&name);
+        }
+        return;
+    }
+    match name {
+        Some(name) => ValueMut::from_value(result).set_bytes(&name),
+        None => ValueMut::from_value(result).set_empty_string(),
+    }
+}
+
+use crate::upcalls_features::{
+    reovim_upcall_feat_cmp_expand_matches as expand_matches,
+    reovim_upcall_feat_cmp_expand_text as expand_text,
+};
+pub fn reovim_remaining_expand(args: &mut [Value], result: &mut Value) {
+    const WILD_LIST_NOTFOUND: i32 = 1;
+    const WILD_USE_NL: i32 = 4;
+    const WILD_KEEP_ALL: i32 = 32;
+    const WILD_SILENT: i32 = 64;
+    const WILD_ICASE: i32 = 256;
+    const WILD_ALL: i32 = 6;
+    let mut options = WILD_SILENT | WILD_USE_NL | WILD_LIST_NOTFOUND;
+    let mut error = false;
+    let _csl_guard = CompleteSlashGuard::enter();
+    ValueMut::from_value(result).set_empty_string();
+    let mut want_list = false;
+    if let Some(list) = args.get(2) {
+        let (n, err) = safe_tv::get_number_checked(list);
+        if err {
+            error = true;
+        } else if n != 0 {
+            result.put(crate::value::Value::empty(crate::value::LIST));
+            want_list = true;
+        }
+    }
+    let mut buffer = [0u8; 65];
+    let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
+    if matches!(text.to_bytes().first(), Some(b'%' | b'#' | b'<')) {
+        expand_var_expr(text, result, want_list);
+    } else {
+        if let Some(all) = args.get(1) {
+            let (n, err) = safe_tv::get_number_checked(all);
+            if err {
+                error = true;
+            }
+            if n != 0 {
+                options |= WILD_KEEP_ALL;
             }
         }
-        ptr::null()
+        if !error {
+            if reovim_base::option_values::WILDIGNORECASE.get() {
+                options |= WILD_ICASE;
+            }
+            let context = reovim_base::expand::FILES;
+            if want_list {
+                expand_matches(context, text, options, &mut |matches| {
+                    let mut output = ValueMut::from_value(result);
+                    if let Some(list) = output.alloc_list(matches.len() as isize) {
+                        for name in matches {
+                            list.append_bytes(name);
+                        }
+                    }
+                });
+            } else {
+                let mut output = ValueMut::from_value(result);
+                match expand_text(context, text, options, WILD_ALL) {
+                    Some(expanded) => output.set_bytes(expanded.to_bytes()),
+                    None => output.set_empty_string(),
+                }
+            }
+        }
     }
 }
 
 /// SP_START, SP_END, SP_RETCOUNT, SP_NOMOVE, SP_SUBPAT, SP_REPEAT, SP_SETPCMARK, SP_COLUMN
 const SEARCH_FLAG_MASKS: [i32; 8] = [0x10, 0x40, 0x04, 0x01, 0x20, 0x02, 0x08, 0x80];
-/// # Safety
-/// Search flags are a Native value; optional output mask accumulates in caller storage.
-pub unsafe extern "C" fn reovim_remaining_search_flags(
-    value: *const Value,
-    flags: *mut i32,
-) -> i32 {
-    unsafe {
-        if (*value).kind == UNKNOWN {
-            return 1;
-        }
-        let wrapscan = remaining_builtins_funcs_retired::search_wrapscan();
-        let mut buffer = [0u8; 65];
-        let mut text = crate::value::reovim_tv_get_string_buf_chk(
-            &raw const crate::value::typval_retired::reovim_value_host,
-            value,
-            buffer.as_mut_ptr(),
-        );
-        if text.is_null() {
-            return 0;
-        }
-        let mut direction = 1;
-        while *text != 0 {
-            match *text {
-                b'b' => direction = -1,
-                b'w' => *wrapscan = 1,
-                b'W' => *wrapscan = 0,
-                byte => {
-                    let index = match byte {
-                        b'c' => Some(0),
-                        b'e' => Some(1),
-                        b'm' => Some(2),
-                        b'n' => Some(3),
-                        b'p' => Some(4),
-                        b'r' => Some(5),
-                        b's' => Some(6),
-                        b'z' => Some(7),
-                        _ => None,
-                    };
-                    let mask = if flags.is_null() {
-                        0
-                    } else {
-                        index.map_or(0, |i| SEARCH_FLAG_MASKS[i])
-                    };
-                    if mask == 0 {
-                        crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::reovim_rpc_invalid(text);
-                        direction = 0;
-                    } else {
-                        *flags |= mask;
-                    }
+
+/// Pure Safe Rust result of parsing `search()` / `searchpair()` flag characters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ParsedSearchFlags {
+    pub(crate) direction: i32,
+    pub(crate) wrapscan: Option<bool>,
+    pub(crate) mask: i32,
+}
+
+/// Pure Safe Rust parser for Vimscript search flags; returns `Err((wrapscan, byte_offset))` on invalid flag.
+pub(crate) fn parse_search_flags(
+    bytes: &[u8],
+    allow_flags: bool,
+) -> Result<ParsedSearchFlags, (Option<bool>, usize)> {
+    let mut direction = 1;
+    let mut wrapscan = None;
+    let mut mask = 0;
+    for (idx, &byte) in bytes.iter().enumerate() {
+        match byte {
+            b'b' => direction = -1,
+            b'w' => wrapscan = Some(true),
+            b'W' => wrapscan = Some(false),
+            other => {
+                let index = match other {
+                    b'c' => Some(0),
+                    b'e' => Some(1),
+                    b'm' => Some(2),
+                    b'n' => Some(3),
+                    b'p' => Some(4),
+                    b'r' => Some(5),
+                    b's' => Some(6),
+                    b'z' => Some(7),
+                    _ => None,
+                };
+                let bit = if allow_flags {
+                    index.map_or(0, |i| SEARCH_FLAG_MASKS[i])
+                } else {
+                    0
+                };
+                if bit == 0 {
+                    return Err((wrapscan, idx));
                 }
+                mask |= bit;
             }
-            if direction == 0 {
-                break;
-            }
-            text = text.add(1);
         }
-        direction
+    }
+    Ok(ParsedSearchFlags {
+        direction,
+        wrapscan,
+        mask,
+    })
+}
+
+pub(crate) fn reovim_remaining_search_flags(value: &Value, flags: Option<&mut i32>) -> i32 {
+    if TypvalRef::from_ref(value).is_unknown() {
+        return 1;
+    }
+    let mut buffer = [0u8; 65];
+    let Some(text) = safe_tv::get_string_buf(value, &mut buffer) else {
+        return 0;
+    };
+    match parse_search_flags(text.to_bytes(), flags.is_some()) {
+        Ok(parsed) => {
+            if let Some(ws) = parsed.wrapscan {
+                reovim_base::option_values::WRAPSCAN.set(ws);
+            }
+            if let Some(flags) = flags {
+                *flags |= parsed.mask;
+            }
+            parsed.direction
+        }
+        Err((ws_opt, bad_offset)) => {
+            if let Some(ws) = ws_opt {
+                reovim_base::option_values::WRAPSCAN.set(ws);
+            }
+            let bad_cstr =
+                CStr::from_bytes_with_nul(&text.to_bytes_with_nul()[bad_offset..]).unwrap_or(c"");
+            crate::value::expression::evaluator::rpc_builtins::rpc_builtins_funcs_retired::rpc_invalid(
+                bad_cstr,
+            );
+            0
+        }
     }
 }
 
 #[path = "remaining_builtins_funcs_retired.rs"]
 pub mod remaining_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{ParsedSearchFlags, parse_search_flags, should_prefix_global_user_func};
+
+    #[test]
+    fn parse_search_flags_decodes_direction_wrapscan_and_masks() {
+        assert_eq!(
+            parse_search_flags(b"bcnW", true),
+            Ok(ParsedSearchFlags {
+                direction: -1,
+                wrapscan: Some(false),
+                mask: 0x10 | 0x01,
+            })
+        );
+        assert_eq!(
+            parse_search_flags(b"w", false),
+            Ok(ParsedSearchFlags {
+                direction: 1,
+                wrapscan: Some(true),
+                mask: 0,
+            })
+        );
+        assert_eq!(parse_search_flags(b"wc", false), Err((Some(true), 1)));
+        assert_eq!(parse_search_flags(b"bX", true), Err((None, 1)));
+    }
+
+    #[test]
+    fn completion_and_expand_storage_helpers_are_pure_safe() {
+        assert!(should_prefix_global_user_func(b"Foo", b"g:F"));
+        assert!(!should_prefix_global_user_func(b"", b"g:"));
+        assert!(!should_prefix_global_user_func(b"<SNR>1_f", b"g:"));
+        assert!(!should_prefix_global_user_func(b"Foo", b"g"));
+    }
+}

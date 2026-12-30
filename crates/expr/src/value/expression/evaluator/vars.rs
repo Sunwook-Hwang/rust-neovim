@@ -1,16 +1,21 @@
 //! Variable assignment preserves diagnostic order and watcher ownership.
+use super::lvalue::{LValue, LvalueError};
+use super::option_value::OptionRef;
+use super::scope::{ScopeDict, VarScope, Variable, scope_of, variable_state, variable_value};
 use super::*;
-use core::mem::offset_of;
-#[repr(C)]
-pub struct VimItem {
-    value: Value,
-    flags: u8,
-    key: [u8; 17],
-}
-#[repr(C)]
+use crate::allocation::HeapText;
+use crate::script::bridge_value::LuaDict;
+use crate::value::list_walk::ListWalk;
+use crate::value::shared::{OwnedDict, OwnedList};
+use core::ffi::CStr;
+use reovim_base::line_source::SourceLine;
+use reovim_base::text::case_compare::is_lowercase_byte;
+use reovim_features::ex_command::ExCommand;
 pub struct VimVar {
-    name: *mut u8,
-    pub(super) item: VimItem,
+    name: &'static CStr,
+    hash: usize,
+    /// The type of the value at the start; `UNKNOWN` for one that is only there while it is used.
+    kind: i32,
     flags: i8,
 }
 #[repr(C)]
@@ -19,1954 +24,1872 @@ pub struct InitSeed {
     kind: i32,
     value: i64,
 }
-#[repr(C)]
-pub struct ScopeItem {
-    value: Value,
-    flags: u8,
-    key: u8,
-}
-#[repr(C)]
-pub struct ScriptVars {
-    pub(super) item: ScopeItem,
-    pub(super) dict: Dict,
-}
-#[repr(C)]
+/// How far the completion of variable names is.
+#[derive(Clone, Copy, Default)]
 pub struct VarCompletion {
+    /// The names given of `g:`, `b:`, `w:`, `t:` and `v:`.
     done: [usize; 5],
-    item: *mut HashItem,
+    /// The table slot of the last one.
+    slot: usize,
 }
-#[repr(C)]
-pub struct VarRuntimeHost(pub u8);
-unsafe fn slot(h: &VarRuntimeHost, index: i32) -> *mut Value {
-    unsafe { ptr::addr_of_mut!((*h.vimvars().add(index as usize)).item.value) }
-}
-#[path = "vars_retired.rs"]
-pub mod retired;
+const VV_LUA_INDEX: i32 = 101;
+const VV_CMDARG_INDEX: i32 = 22;
+const E_ILLVAR: &CStr = c"E461: Illegal variable name: %s";
+/// The scopes in the order in which `:let` shows their variables.
+const LISTED_SCOPES: [VarScope; 7] = [
+    VarScope::Global,
+    VarScope::Buffer,
+    VarScope::Window,
+    VarScope::Tab,
+    VarScope::Script,
+    VarScope::Local,
+    VarScope::Vim,
+];
 
-macro_rules! variable{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
- #[allow(unused_variables)]
- pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const VarRuntimeHost)->$ret{unsafe{let $h=&*host;$body}}
-};}
-macro_rules! variable_abi{($name:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
- /// # Safety
- /// Native variable indices, pointers and host layouts are valid for the pinned evaluator.
-pub unsafe extern "C" fn $name($($arg:$ty,)*host:*const VarRuntimeHost)->$ret{unsafe{let $h=&*host;$body}}
-};}
-unsafe fn set_var_const(
-    h: &VarRuntimeHost,
-    name: *const u8,
-    length: usize,
-    input: *mut Value,
-    copy: bool,
-    is_const: bool,
-) {
-    unsafe {
-        let frame = EvaluatorFrame {
-            host: &*h.evaluator(),
-            expression: ExpressionFrame {
-                host: &*(*h.evaluator()).expression(),
-                variables: [
-                    std::cell::Cell::new(ptr::null_mut()),
-                    std::cell::Cell::new(ptr::null_mut()),
-                ],
-            },
-        };
-        let e = &frame;
-        let v = e.values();
-        let mut key = ptr::null();
-        let mut dict = ptr::null_mut();
-        let table = find_var_ht_dict(e, name, length, &mut key, &mut dict);
-        if table.is_null() || *key == 0 {
-            (crate::value::typval_retired::reovim_value_string_error)(e.illvar(), name);
-            return;
+/// The letter of the scope that is completed at `scope_index`.
+#[inline]
+fn completion_prefix(scope_index: usize) -> u8 {
+    match scope_index {
+        0 => b'g',
+        1 => b'b',
+        2 => b'w',
+        _ => b't',
+    }
+}
+
+/// Parsed `:let` / `:const` assignment operator.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AssignOp {
+    Assign,
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+    Concat,
+    Heredoc,
+}
+
+impl AssignOp {
+    /// Parses an assignment operator at the start of `bytes`, returning `(op, consumed_bytes)`.
+    #[inline]
+    fn parse_ex_let(bytes: &[u8]) -> Option<(Self, usize)> {
+        if bytes.starts_with(b"=<<") {
+            return Some((Self::Heredoc, 3));
         }
-        let watched = if dict.is_null() {
-            false
-        } else {
-            let head = ptr::addr_of_mut!((*dict).watchers);
-            (*head).next != head
-        };
-        let key_length = length - key.offset_from(name) as usize;
-        let mut item = find_var_in_ht(e, table, 0, key, key_length, 1);
-        if item.is_null() {
-            item = userfunc::reovim_user_find_var_in_scoped_ht(h.user(), name, length, 1);
+        if bytes.starts_with(b"..=") {
+            return Some((Self::Concat, 3));
         }
-        if matches!((*input).kind, FUNC | PARTIAL) && var_wrong_func_name(e, name, item.is_null()) {
-            return;
+        if bytes.first() == Some(&b'=') {
+            return Some((Self::Assign, 1));
         }
-        let mut old = Value {
-            kind: UNKNOWN,
-            lock: 0,
-            data: Payload { number: 0 },
-        };
-        if !item.is_null() {
-            if is_const {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E995: Cannot modify existing variable".as_ptr().cast(),
-                );
-                return;
-            }
-            if var_check_ro(e, i32::from((*item).flags), name, length)
-                || (crate::value::typval_retired::reovim_value_lock)(
-                    (*item).value.lock,
-                    name,
-                    length,
-                )
-                || var_check_lock(e, i32::from((*item).flags), name, length)
-            {
-                return;
-            }
-            let mut type_error = false;
-            if table == ptr::addr_of_mut!((*e.vim_dict()).table)
-                && !before_set_vvar(e, key, item, input, copy, watched, &mut type_error)
-            {
-                if type_error {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        c"E963: Setting v:%s to value with wrong type"
-                            .as_ptr()
-                            .cast(),
-                        key,
-                    );
-                }
-                return;
-            }
-            if watched {
-                reovim_tv_copy(v, ptr::addr_of!((*item).value), &mut old);
-            }
-            crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*item).value));
-        } else {
-            if table == ptr::addr_of_mut!((*e.vim_dict()).table)
-                || table == userfunc::reovim_user_get_funccal_args_ht(h.user())
-            {
-                (crate::value::typval_retired::reovim_value_string_error)(e.illvar(), name);
-                return;
-            }
-            if !valid_varname(e, key) {
-                return;
-            }
-            item = crate::allocation::xmalloc(offset_of!(DictItem, key) + key_length + 1).cast();
-            let destination = ptr::addr_of_mut!((*item).key).cast::<u8>();
-            ptr::copy_nonoverlapping(key, destination, key_length + 1);
-            if crate::hashtab::reovim_hash_add(table, destination, h.hash()) == 0 {
-                crate::allocation::xfree(item.cast());
-                return;
-            }
-            (*item).flags = 16 | if is_const { 8 } else { 0 };
+        if bytes.get(1) == Some(&b'=') {
+            let op = match bytes[0] {
+                b'+' => Self::Add,
+                b'-' => Self::Sub,
+                b'*' => Self::Mul,
+                b'/' => Self::Div,
+                b'%' => Self::Mod,
+                b'.' => Self::Concat,
+                _ => return None,
+            };
+            return Some((op, 2));
         }
-        if copy || matches!((*input).kind, NUMBER | FLOAT) {
-            reovim_tv_copy(v, input, ptr::addr_of_mut!((*item).value));
-        } else {
-            (*item).value = *input;
-            (*item).value.lock = 0;
-            ptr::write_bytes(input, 0, 1);
-        }
-        if watched {
-            crate::value::expression::reovim_tv_dict_watcher_notify(
-                (*h.evaluator()).expression(),
-                dict,
-                ptr::addr_of!((*item).key).cast(),
-                ptr::addr_of_mut!((*item).value),
-                &mut old,
-            );
-            crate::value::typval_retired::entry_tv_clear(&mut old);
-        }
-        if is_const {
-            crate::value::typval_retired::entry_tv_item_lock(
-                ptr::addr_of_mut!((*item).value),
-                100,
-                true,
-                true,
-            );
+        None
+    }
+
+    #[inline]
+    const fn op_cstr(self) -> &'static CStr {
+        match self {
+            Self::Assign | Self::Heredoc => c"=",
+            Self::Add => c"+",
+            Self::Sub => c"-",
+            Self::Mul => c"*",
+            Self::Div => c"/",
+            Self::Mod => c"%",
+            Self::Concat => c".",
         }
     }
 }
-variable!(reovim_vars_set_const,(h,name:*const u8,length:usize,input:*mut Value,copy:bool,is_const:bool)->(),{
-    set_var_const(h, name, length, input, copy, is_const)
-});
-variable!(reovim_vars_set,(h,name:*const u8,length:usize,input:*mut Value,copy:bool)->(),{
-    set_var_const(h, name, length, input, copy, false)
-});
-variable!(reovim_vars_internal_string,(h,name:*const u8,text:*mut u8)->(),{
-    let mut input = Value {
-        kind: STRING,
-        lock: 0,
-        data: Payload { string: text },
+
+/// Returns the single-byte type marker printed before a variable value by `:let`.
+#[inline]
+const fn value_list_marker(kind: i32) -> u8 {
+    match kind {
+        NUMBER => b'#',
+        FUNC | PARTIAL => b'*',
+        LIST => b'[',
+        DICT => b'{',
+        _ => b' ',
+    }
+}
+
+/// Maps a raw `VimVar.flags` bitfield to its `DictItem.flags` byte.
+#[inline]
+const fn vimvar_item_flags(raw_flags: i8) -> u8 {
+    if raw_flags & 2 != 0 {
+        1 | 4
+    } else if raw_flags & 4 != 0 {
+        2 | 4
+    } else {
+        4
+    }
+}
+
+/// Returns `true` when `__NVIM_STARTREASON` indicates a restart.
+#[inline]
+fn is_restart_reason(bytes: &[u8]) -> bool {
+    bytes == b"restart" || bytes == b"restart!"
+}
+
+/// Formats `prefix + key` into a NUL-terminated filter buffer, truncating to 1024 bytes.
+#[inline]
+fn format_filter_key(prefix: &[u8], key: &[u8], buf: &mut [u8; 1025]) -> usize {
+    let prefix_len = prefix.len().min(1024);
+    buf[..prefix_len].copy_from_slice(&prefix[..prefix_len]);
+    let key_len = key.len().min(1024 - prefix_len);
+    buf[prefix_len..prefix_len + key_len].copy_from_slice(&key[..key_len]);
+    buf[prefix_len + key_len] = 0;
+    prefix_len + key_len
+}
+
+/// RAII guard that increments `emsg_skip` when active and decrements it on drop.
+struct EmsgSkipGuard {
+    active: bool,
+}
+
+impl EmsgSkipGuard {
+    fn new(active: bool) -> Self {
+        if active {
+            reovim_base::editor_globals::add_emsg_skip(1);
+        }
+        Self { active }
+    }
+}
+
+impl Drop for EmsgSkipGuard {
+    fn drop(&mut self) {
+        if self.active {
+            reovim_base::editor_globals::add_emsg_skip(-1);
+        }
+    }
+}
+
+/// RAII guard that increments `emsg_off` when active and decrements it on drop.
+struct EmsgOffGuard {
+    active: bool,
+}
+
+impl EmsgOffGuard {
+    fn new(active: bool) -> Self {
+        if active {
+            reovim_base::editor_globals::add_emsg_off(1);
+        }
+        Self { active }
+    }
+}
+
+impl Drop for EmsgOffGuard {
+    fn drop(&mut self) {
+        if self.active {
+            reovim_base::editor_globals::add_emsg_off(-1);
+        }
+    }
+}
+
+#[inline]
+fn is_ws_or_cmd_end(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t') || super::eval_host::ends_command(i32::from(byte))
+}
+
+#[path = "vars_retired.rs"]
+pub mod retired;
+
+/// The scope that a variable name leads to.
+struct VarPlace<'n> {
+    scope: ScopeDict,
+    is_vim: bool,
+    watched: bool,
+    /// The name without its scope.
+    key: &'n CStr,
+}
+/// Finds the scope of `name` and the variable, if there is one. `None` when no variable can have
+/// this name.
+#[inline]
+fn find_place(name: &CStr) -> Option<(VarPlace<'_>, Option<Variable>)> {
+    let text = name.to_bytes();
+    let (scope, key) = scope_of(text).filter(|(_, key)| !key.is_empty())?;
+    let variable = scope
+        .find(key)
+        .or_else(|| userfunc::find_in_closures(text, false));
+    let place = VarPlace {
+        is_vim: scope.is_vim(),
+        watched: scope.with(|dict| dict.is_watched()),
+        scope,
+        key: &name[text.len() - key.len()..],
     };
-    set_var_const(h, name, garray::string_len(name), &mut input, true, false)
-});
+    Some((place, variable))
+}
+/// What became of a value for a `v:` variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VimStore {
+    /// The variable is a String or a Number and holds the converted value.
+    Stored,
+    /// The value has the type of the variable: the caller stores it.
+    Assignable,
+    WrongType,
+}
+/// `before_set_vvar()`: stores `input` in the `v:` variable `name` when that is a String or a Number,
+/// which keeps its type. `input` is moved out unless `copy`.
+pub fn store_vim_variable(
+    item: &mut DictItem,
+    name: &[u8],
+    input: &mut Value,
+    copy: bool,
+) -> VimStore {
+    let kind = item.value.kind();
+    let store = vim_store_of(kind, input.kind());
+    if store == VimStore::Stored {
+        if kind == STRING {
+            item.value.clear();
+        }
+        let new = vim_value(kind, input, copy);
+        let number = new.as_number();
+        if number.is_some() || item.value.as_text().is_none() {
+            item.value.put(new);
+        }
+        follow_vim_number(name, number);
+    }
+    store
+}
+/// As [`store_vim_variable`]. The message about an `input` without a text may set this very variable,
+/// `v:errmsg`, so nothing has a hold on the item then.
+fn store_vim_item(
+    variable: &Variable,
+    name: &[u8],
+    input: &mut Value,
+    copy: bool,
+) -> Option<VimStore> {
+    let kind = variable.state()?.kind;
+    let store = vim_store_of(kind, input.kind());
+    if store == VimStore::Stored {
+        if kind == STRING {
+            drop(variable.put(Value::empty(STRING)));
+        }
+        let new = vim_value(kind, input, copy);
+        let number = new.as_number();
+        let has_text = || variable.value()?.as_text().map(|_| ());
+        if number.is_some() || has_text().is_none() {
+            drop(variable.put(new));
+        }
+        follow_vim_number(name, number);
+    }
+    Some(store)
+}
+/// As [`store_vim_variable`], for the `v:` variable that `name` finds.
+pub fn store_vim_named(name: &[u8], input: &mut Value, copy: bool) -> VimStore {
+    let variable = VarScope::Vim.dict().and_then(|scope| scope.find(name));
+    variable
+        .and_then(|variable| store_vim_item(&variable, name, input, copy))
+        .unwrap_or(VimStore::Assignable)
+}
+/// What becomes of a value of the type `input` for a variable of the type `kind`. A String is empty until the
+/// new text is there, unless the message about that gave it one.
+const fn vim_store_of(kind: i32, input: i32) -> VimStore {
+    match kind {
+        STRING | NUMBER => VimStore::Stored,
+        _ if kind == input => VimStore::Assignable,
+        _ => VimStore::WrongType,
+    }
+}
+/// `input` as a value of the type `kind`, a Number or a String. It can show a message.
+fn vim_value(kind: i32, input: &mut Value, copy: bool) -> Value {
+    if kind == NUMBER {
+        return safe_tv::number_or_zero(input).into();
+    }
+    match input.view() {
+        ValueView::Text(text) if copy => text.cloned().into(),
+        ValueView::Text(_) => input.take_text().into(),
+        _ => {
+            let mut buffer = [0; 65];
+            let text = safe_tv::get_string_buf(input, &mut buffer);
+            text.unwrap_or(c"").into()
+        }
+    }
+}
+/// Does what goes with the `v:` variable `name` having the value `number` now.
+fn follow_vim_number(name: &[u8], number: Option<i64>) {
+    let Some(number) = number else {
+        return;
+    };
+    match classify_vvar_side_effect(name, number) {
+        VVarSideEffect::SearchForward(dir) => {
+            retired::reovim_evaluator_search_direction(dir);
+        }
+        VVarSideEffect::HlSearch { no_hlsearch } => {
+            reovim_base::editor_globals::set_no_hlsearch(no_hlsearch);
+            retired::reovim_evaluator_redraw_some();
+        }
+        VVarSideEffect::None => {}
+    }
+}
+/// `set_var_const()`: gives the variable `name` the value `input`, which is moved out unless `copy`.
+/// `constant` is for `:const`: the variable must be new and gets locked.
+pub fn set_variable(name: &CStr, input: &mut Value, copy: bool, constant: bool) {
+    let illegal = || safe_tv::emit_string_error(E_ILLVAR, name);
+    let Some((place, found)) = find_place(name) else {
+        return illegal();
+    };
+    if matches!(input.kind(), FUNC | PARTIAL) && wrong_func_name(name, found.is_none()) {
+        return;
+    }
+    let mut old = Value::unknown();
+    let mut stored = false;
+    let item = if let Some(item) = found {
+        if constant {
+            return safe_tv::emit_error(c"E995: Cannot modify existing variable");
+        }
+        if !place.watched && !place.is_vim {
+            match item.replace_free(value_to_store(input, copy)) {
+                Ok(old) => return drop(old),
+                Err(value) if !copy => *input = value,
+                Err(_) => {}
+            }
+        }
+        if reports_fixed(&item, name) {
+            return;
+        }
+        if place.watched {
+            old = item.value().map(Value::known).unwrap_or_default();
+        }
+        if place.is_vim {
+            match store_vim_item(&item, place.key.to_bytes(), input, copy) {
+                Some(VimStore::Stored) => stored = true,
+                Some(VimStore::Assignable) | None => {}
+                Some(VimStore::WrongType) => {
+                    let message = c"E963: Setting v:%s to value with wrong type";
+                    return safe_tv::emit_string_error(message, place.key);
+                }
+            }
+        }
+        item
+    } else {
+        if place.is_vim || place.scope.is_of(VarScope::Args) {
+            return illegal();
+        }
+        if refuse_variable_name(place.key) {
+            return;
+        }
+        let value = value_to_store(input, copy);
+        let flags = if constant { 8 } else { 0 };
+        if !place.scope.add(place.key.to_bytes(), value, flags) || !place.watched && !constant {
+            return;
+        }
+        stored = true;
+        let Some(item) = place.scope.find(place.key.to_bytes()) else {
+            return;
+        };
+        item
+    };
+    if !stored {
+        drop(item.replace(value_to_store(input, copy)));
+    }
+    if place.watched
+        && let Some(new) = item.value()
+    {
+        let change = watcher_change(Some(&new), Some(&old));
+        place
+            .scope
+            .with(|dict| notify_watchers(dict, place.key, change));
+    }
+    if constant {
+        // A watcher can have removed the variable.
+        let item = if place.watched {
+            place.scope.find(place.key.to_bytes())
+        } else {
+            Some(item)
+        };
+        if let Some(item) = item {
+            crate::value::control::item_lock(|lock| item.relock(lock), 100, true, true);
+        }
+    }
+}
+/// `input` as the value of a variable, moved out unless `copy`.
+#[inline]
+pub(super) fn value_to_store(input: &mut Value, copy: bool) -> Value {
+    if copy || matches!(input.kind(), NUMBER | FLOAT) {
+        input.duplicate()
+    } else {
+        core::mem::take(input).locked(0)
+    }
+}
+/// `set_internal_string_var()`: gives the variable `name` a copy of `text`.
+pub fn set_variable_text(name: &CStr, text: &CStr) {
+    let mut input = Value::unknown();
+    input.set_bytes(text.to_bytes());
+    set_variable(name, &mut input, false, false);
+}
+/// Applies the operator of `:let name op= right` to the variable itself. False, with nothing done,
+/// when that takes more than a store: `name` is no variable, is read-only, locked, a `v:` variable
+/// or watched, or the operator may report an error. The caller then works on a copy, which costs a
+/// walk over the whole text of a string.
+pub(super) fn modify_variable(name: &CStr, right: &Value, op: &CStr) -> bool {
+    let Some((place, item)) = find_place(name) else {
+        return false;
+    };
+    if place.is_vim || place.watched {
+        return false;
+    }
+    let Some((mut value, item)) = item.and_then(|item| Some((item.take_scalar()?, item))) else {
+        return false;
+    };
+    let done = executor::mod_op_in_place(&mut value, right, op);
+    drop(item.put(value));
+    done
+}
 
 /// Returns `true` when `g:` is locked or watched, or when `g:actual_curbuf` / `g:actual_curwin`
 /// carries any lock/read-only flag, so deferred `do_unlet` in statusline evaluation must fall back
 /// to immediate per-item unlet for exact C parity.
-///
-/// # Safety
-/// `host` must be a valid initialized [`VarRuntimeHost`] pointer on Neovim's main thread whose
-/// evaluator and global dictionary (`g:`) hash table are live and not concurrently mutated.
-pub unsafe fn global_actual_cur_needs_immediate_unlet(host: *const VarRuntimeHost) -> bool {
-    // SAFETY: Caller guarantees `host`, its evaluator, and the global `g:` dict/hashtab are valid
-    // on the main thread; every non-null, non-tombstone `HashItem.key` in `g:.table` points to the
-    // `key` field of a live `DictItem`.
-    unsafe {
-        let h = &*host;
-        let dict = (*h.evaluator()).global_dict();
-        if dict.is_null() {
-            return true;
+pub fn global_actual_cur_needs_immediate_unlet() -> bool {
+    let needs = |dict: &OwnedDict| {
+        dict.lock.get() != 0
+            || dict.is_watched()
+            || [b"actual_curbuf".as_slice(), b"actual_curwin".as_slice()]
+                .into_iter()
+                .filter_map(|name| dict.state_of(name))
+                .any(|item| item.lock != 0 || item.flags != 0)
+    };
+    VarScope::Global.dict().is_none_or(|dict| dict.with(needs))
+}
+/// The address of the handle that Lua code has of `g:`; null without one.
+pub fn reovim_vars_get_global_dict() -> *const LuaDict {
+    LuaDict::last_used_for(&super::eval_host::global_scope())
+}
+/// The address of the handle that Lua code has of `v:`; null without one.
+pub fn reovim_vars_get_vim_dict() -> *const LuaDict {
+    LuaDict::last_used_for(&super::eval_host::vim_scope())
+}
+/// The number that a `v:` variable holds, 0 when it holds none.
+#[inline]
+pub fn vim_var_number(index: i32) -> i64 {
+    retired::vim_number(index).unwrap_or(0)
+}
+pub extern "C" fn reovim_vars_get_number(index: i32) -> i64 {
+    vim_var_number(index)
+}
+/// A reference to the List that a `v:` variable holds; `None` when it holds none.
+pub fn share_vim_list(index: i32) -> Option<OwnedList> {
+    retired::vim_value(index)?.as_list().cloned()
+}
+/// A reference to the dictionary of `g:`.
+pub fn global_variables() -> OwnedDict {
+    let globals = VarScope::Global.dict();
+    globals.expect("g: always is a dictionary").share()
+}
+/// A reference to the dictionary of `v:event`.
+pub fn event_dict() -> crate::value::shared::OwnedDict {
+    let event = retired::vim_value(retired::reovim_vars_init_indices[4]);
+    let event = event.and_then(|event| event.as_dict().cloned());
+    event.expect("v:event always is a dictionary")
+}
+/// The partial that `v:lua` holds, which stands for "a Lua function".
+pub(super) fn lua_partial() -> Option<OwnedPartial> {
+    retired::vim_value(VV_LUA_INDEX)?.as_partial().cloned()
+}
+/// Whether `partial` is the one that `v:lua` holds.
+#[inline]
+pub(super) fn is_lua_partial(partial: &OwnedPartial) -> bool {
+    partial.is_nameless() && retired::vim_partial_is(VV_LUA_INDEX, partial)
+}
+/// Stores a copy of `input` in the `v:` variable at `index`.
+pub fn set_vim_value(index: i32, input: &Value) {
+    drop(retired::replace_vim_value(index, input.duplicate()));
+}
+/// Gives the `v:` variable at `index` the type `kind`, without a value.
+pub fn set_vim_type(index: i32, kind: i32) {
+    drop(retired::put_vim_value(index, Value::empty(kind)));
+}
+/// Stores a number in the `v:` variable at `index`.
+pub fn set_vim_number(index: i32, value: i64) {
+    set_vim_numbers([(index, value)]);
+}
+/// [`set_vim_number`] for several variables and their numbers.
+#[inline(always)]
+pub fn set_vim_numbers<const N: usize>(values: [(i32, i64); N]) {
+    for (index, value) in values {
+        // A write takes a `:lockvar` away.
+        drop(retired::replace_vim_value(index, value.into()));
+    }
+}
+/// Stores a copy of `text`, up to its first NUL, in the `v:` variable at `index`. `None` unsets it.
+pub fn set_vim_string(index: i32, text: Option<&[u8]>) {
+    let text = text.map(reovim_base::text_scan::until_nul);
+    // `v:operator` gets the same text at each command: that takes no new memory.
+    drop(retired::set_vim_text(index, text));
+}
+/// Sets `v:char` to `character`.
+pub fn set_vim_char(character: i32) {
+    let mut buffer = [0u8; 22];
+    let length = crate::unicode::char2bytes_slice(character, &mut buffer);
+    set_vim_string(StringVariable::Char as i32, Some(&buffer[..length]));
+}
+/// Unsets the `v:option_*` variables, after the `OptionSet` autocommands ran.
+pub fn reset_option_variables() {
+    for index in retired::OPTION_VARIABLES {
+        set_vim_string(index, None);
+    }
+}
+
+fn list_scope_vars(scope: VarScope, first: &mut i32) {
+    let (prefix, unset) = match scope {
+        VarScope::Global => (c"", true),
+        VarScope::Buffer => (c"b:", true),
+        VarScope::Window => (c"w:", true),
+        VarScope::Tab => (c"t:", true),
+        VarScope::Script => (c"s:", false),
+        VarScope::Vim => (c"v:", false),
+        VarScope::Local => return userfunc::list_func_vars(first),
+        VarScope::Args => return,
+    };
+    let lend = |use_dict: &mut dyn FnMut(&Dict)| {
+        if let Some(dict) = scope.dict() {
+            dict.with(|dict| use_dict(dict));
         }
-        let head = ptr::addr_of_mut!((*dict).watchers);
-        if (*dict).lock != 0 || (*head).next != head {
-            return true;
+    };
+    list_dict_vars(lend, prefix, unset, first);
+}
+
+/// The text of a `v:` variable, `""` for none.
+pub fn vim_var_text(index: i32) -> std::ffi::CString {
+    retired::vim_value(index).map_or_else(CString::default, |value| {
+        safe_tv::get_string(&value).to_owned()
+    })
+}
+
+/// `get_vim_var_str()`: the text of a `v:` variable, up to the next text made from a number.
+#[unsafe(no_mangle)]
+pub extern "C-unwind" fn get_vim_var_str(index: i32) -> *mut u8 {
+    std::thread_local! {
+        static BUF: std::cell::RefCell<[u8; 65]> = const { std::cell::RefCell::new([0; 65]) };
+    }
+    let value = retired::vim_value(index).unwrap_or_else(|| Value::empty(STRING));
+    if let Some(text) = value.as_text() {
+        // The variable has the same text.
+        return text.as_ptr().cast_mut().cast();
+    }
+    let text = safe_tv::get_string(&value);
+    BUF.with(|cell| {
+        let mut buffer = cell.borrow_mut();
+        let text = text.to_bytes_with_nul();
+        buffer[..text.len()].copy_from_slice(text);
+        buffer.as_mut_ptr()
+    })
+}
+/// A `v:` variable that holds a string.
+#[derive(Clone, Copy)]
+pub enum StringVariable {
+    InsertMode = 34,
+    SwapCommand = 49,
+    Char = 50,
+    Operator = 55,
+}
+/// The text of a `v:` string.
+pub fn string_variable(variable: StringVariable) -> Vec<u8> {
+    let value = retired::vim_value(variable as i32).unwrap_or_default();
+    safe_tv::get_string_buf(&value, &mut [0; 65])
+        .map_or_else(Vec::new, |text| text.to_bytes().to_vec())
+}
+/// Sets a `v:` string to `text`, which holds no NUL. `None` unsets it.
+pub fn set_string_variable(variable: StringVariable, text: Option<&[u8]>) {
+    set_vim_string(variable as i32, text);
+}
+/// `get_var_value()`: a copy of the text of the variable `name`, `None` when there is no such variable.
+pub fn variable_copy(name: &CStr) -> Option<CString> {
+    let value = variable_value(name.to_bytes(), true)?;
+    Some(safe_tv::get_string(&value).to_owned())
+}
+/// Tells the lambda being parsed, if any, that its body names the variable or function in the first
+/// `length` bytes of `text`.
+pub(super) fn note_local_use(text: LineText<'_>, length: usize) {
+    let Some(name) = text.to_bytes().get(..length) else {
+        return;
+    };
+    if !super::retired::notes_locals() {
+        return;
+    }
+    let in_call = scope_of(name)
+        .is_some_and(|(scope, _)| scope.is_of(VarScope::Local) || scope.is_of(VarScope::Args));
+    if in_call && variable_state(name, false).is_some() {
+        super::retired::note_locals_for(Some(true));
+    }
+}
+/// `get_spellword()`: adds the word of one item that 'spellsuggest' gave to `text` and gives its score.
+pub fn spellword(pair: Option<&List>, text: &mut Vec<u8>) -> Option<i32> {
+    let Some((word, score)) = pair
+        .filter(|pair| pair.len() == 2)
+        .and_then(|pair| pair.front().zip(pair.find(1)))
+    else {
+        safe_tv::emit_error(
+            c"E5700: Expression from 'spellsuggest' must yield lists with exactly two values",
+        );
+        return None;
+    };
+    text.extend_from_slice(safe_tv::get_string_buf(&word, &mut [0; 65])?.to_bytes());
+    Some(score.get_number(None) as i32)
+}
+
+/// `evalvars_init()`: fills `g:` and `v:`.
+pub(super) fn init() {
+    let vim = super::eval_host::vim_scope();
+    vim.lock.set(2);
+    retired::init_vim_items(&vim);
+    let indices = &retired::reovim_vars_init_indices;
+    let version = crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version();
+    let patch = crate::upcalls_l4_eval::reovim_upcall_l4e_highest_patch();
+    set_vim_number(indices[0], i64::from(version));
+    let long_version = version.wrapping_mul(10000).wrapping_add(patch);
+    set_vim_number(indices[1], i64::from(long_version));
+    init_msgpack_types(indices[2]);
+    for &index in &indices[3..=4] {
+        let dict = OwnedDict::new();
+        dict.lock.set(2);
+        drop(retired::replace_vim_value(index, dict.into()));
+    }
+    drop(retired::replace_vim_value(
+        indices[5],
+        OwnedList::new().into(),
+    ));
+    set_vim_string(indices[6], Some(b"normal"));
+    for seed in &retired::reovim_vars_init_seeds {
+        let value = match seed.kind {
+            NUMBER => Value::from(seed.value),
+            BOOL => Value::boolean(seed.value != 0),
+            SPECIAL => Value::null(),
+            kind => Value::empty(kind),
+        };
+        drop(retired::put_vim_value(seed.index, value));
+    }
+    set_vim_number(indices[7], i64::MAX);
+    set_vim_number(indices[8], i64::MIN);
+    set_vim_number(indices[9], 64);
+    set_vim_number(indices[10], i64::from(i32::MAX));
+    let echo_space = reovim_base::editor_globals::sc_col().wrapping_sub(1);
+    set_vim_number(indices[11], i64::from(echo_space));
+    // `v:lua` is a partial with an empty name.
+    let lua = Partial::of(PartialFunction::Named(FunctionName::new(c"")));
+    drop(retired::replace_vim_value(VV_LUA_INDEX, lua.into()));
+    parser::reovim_set_reg_var(0);
+    init_start_reason(indices[6]);
+}
+/// Sets `v:msgpack_types`, whose lists the decoder compares by address.
+fn init_msgpack_types(index: i32) {
+    let types = OwnedDict::new();
+    types.lock.set(2);
+    let lists = retired::msgpack_type_names.map(|name| {
+        let list = OwnedList::new();
+        list.lock.set(2);
+        types.insert(name.to_bytes(), list.clone().into());
+        list
+    });
+    crate::value::abi_types::set_msgpack_type_lists(lists);
+    set_vim_var(index, types.into());
+}
+/// Takes `v:startreason` from the environment when `:restart` started this process.
+fn init_start_reason(index: i32) {
+    let Some(reason) = std::env::var_os("__NVIM_STARTREASON") else {
+        return;
+    };
+    let reason = std::os::unix::ffi::OsStrExt::as_bytes(reason.as_os_str());
+    if is_restart_reason(reason) {
+        set_vim_string(index, Some(reason));
+    }
+    // SAFETY: the name is a literal, and no other thread runs yet.
+    crate::environment::os_unsetenv(c"__NVIM_STARTREASON");
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct CmdArgOpts<'a> {
+    force_binary: i32,
+    read_edit: bool,
+    file_format: i32,
+    encoding: Option<&'a [u8]>,
+    bad_char: i32,
+    mkdir: bool,
+}
+
+/// Pure Safe Rust formatter for `v:cmdarg`.
+fn format_cmdarg_bytes(opts: CmdArgOpts<'_>) -> Vec<u8> {
+    let mut out = Vec::new();
+    match opts.force_binary {
+        1 => out.extend_from_slice(b" ++bin"),
+        2 => out.extend_from_slice(b" ++nobin"),
+        _ => {}
+    }
+    if opts.read_edit {
+        out.extend_from_slice(b" ++edit");
+    }
+    if opts.file_format != 0 {
+        out.extend_from_slice(b" ++ff=");
+        out.extend_from_slice(match opts.file_format {
+            117 => b"unix",
+            100 => b"dos",
+            _ => b"mac",
+        });
+    }
+    if let Some(enc) = opts.encoding {
+        out.extend_from_slice(b" ++enc=");
+        out.extend_from_slice(enc);
+    }
+    if opts.bad_char != 0 {
+        out.extend_from_slice(b" ++bad=");
+        match opts.bad_char {
+            -1 => out.extend_from_slice(b"keep"),
+            -2 => out.extend_from_slice(b"drop"),
+            _ => out.push(opts.bad_char as u8),
         }
-        let table = ptr::addr_of_mut!((*dict).table);
-        if (*table).array.is_null() {
+    }
+    if opts.mkdir {
+        out.extend_from_slice(b" ++p");
+    }
+    out
+}
+
+/// The value that `v:cmdarg` had before `set_cmdarg`.
+pub struct SavedCmdarg(Value);
+/// Gives `v:cmdarg` the value `new` and returns the one it had.
+fn replace_cmdarg(new: Value) -> Value {
+    retired::put_vim_value(VV_CMDARG_INDEX, new)
+}
+/// `set_cmdarg()`: `v:cmdarg` tells the `++opt` arguments of `command` from now on.
+pub fn set_cmdarg(command: &userfunc::Exarg) -> SavedCmdarg {
+    let encoding = command.forced_encoding().map(CStr::to_bytes);
+    let text = format_cmdarg_bytes(CmdArgOpts {
+        force_binary: command.force_bin,
+        read_edit: command.read_edit != 0,
+        file_format: command.force_ff,
+        encoding,
+        bad_char: command.bad_char,
+        mkdir: command.mkdir_p != 0,
+    });
+    SavedCmdarg(replace_cmdarg(Value::string(Some(&text))))
+}
+/// Gives `v:cmdarg` its value from before `set_cmdarg` again.
+pub fn restore_cmdarg(saved: SavedCmdarg) {
+    drop(replace_cmdarg(saved.0));
+}
+
+/// What a `:let` command says about each of its targets.
+#[derive(Clone, Copy)]
+pub(super) struct LetMode<'o> {
+    /// `:const`: the variable is locked.
+    pub(super) constant: bool,
+    /// The bytes that may come after the target; `None` allows any.
+    pub(super) endchars: Option<&'o [u8]>,
+    /// The operator before the `=`, or `=` itself.
+    pub(super) op: Option<&'o CStr>,
+}
+
+impl<'o> LetMode<'o> {
+    /// For a command that is not `:let` and just assigns.
+    pub(super) const PLAIN: Self = Self {
+        constant: false,
+        endchars: None,
+        op: None,
+    };
+
+    /// The mode for a target in `[...]`.
+    const fn within_list(self, endchars: &'o [u8]) -> Self {
+        Self {
+            endchars: Some(endchars),
+            ..self
+        }
+    }
+
+    /// Whether a target may end at the cursor, which is reported otherwise.
+    pub(super) fn may_end_at(&self, cursor: &Cursor<'_>) -> bool {
+        let allowed = self.endchars.is_none()
+            || parser::is_allowed_let_endchar(self.endchars, cursor.peek_after_white());
+        if !allowed {
+            safe_tv::emit_error(c"E18: Unexpected characters in :let");
+        }
+        allowed
+    }
+
+    /// The operator of a compound assignment.
+    fn compound(&self) -> Option<(u8, &'o CStr)> {
+        let op = self.op?;
+        let first = *op.to_bytes().first()?;
+        (first != b'=').then_some((first, op))
+    }
+}
+
+/// Assigns `input` to the target at the cursor, moving it out unless `copy`. `origin` is a
+/// walk that stands on the value that `input` is a copy of. False when that is no target; `true` with
+/// the cursor at the end of the text when nvim loses what is behind the target.
+fn let_one(
+    cursor: &mut Cursor<'_>,
+    input: &mut Value,
+    origin: Option<&ListWalk>,
+    copy: bool,
+    mode: &LetMode<'_>,
+) -> bool {
+    match cursor.peek() {
+        b'$' => return parser::let_env(cursor, input, mode),
+        b'&' => return let_option(cursor, input, mode),
+        b'@' => return parser::let_register(cursor, input, mode),
+        first => {
+            if first != b'{' && !crate::value::expression::reovim_eval_isnamec1(i32::from(first)) {
+                safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, cursor.rest());
+                return false;
+            }
+        }
+    }
+    let Ok(target) = lvalue::get_lval(cursor, lvalue::Purpose::Assign(input), 0, 2) else {
+        return false;
+    };
+    if !mode.may_end_at(cursor) {
+        return false;
+    }
+    // What the script in an index left in the item is what gets assigned.
+    if target.ran_script
+        && let Some(value) = origin.and_then(|origin| origin.current())
+    {
+        safe_tv::clear_val(input);
+        *input = value;
+    }
+    if !target.assign(input, copy, mode.constant, mode.op) {
+        cursor.advance(cursor.rest().to_bytes().len());
+    }
+    true
+}
+
+/// The `[a, b; c]` of `:let` and `:for`: how many names there are, and whether the last one takes
+/// the rest of the List.
+#[derive(Clone, Copy, Default)]
+pub(super) struct TargetCount {
+    pub(super) names: i32,
+    pub(super) rest: bool,
+}
+
+/// Assigns `input` to the one target in `text`, or its items to those in `[...]`.
+pub(super) fn let_vars(
+    text: LineText<'_>,
+    input: &mut Value,
+    origin: Option<&ListWalk>,
+    copy: bool,
+    count: TargetCount,
+    mode: &LetMode<'_>,
+) -> bool {
+    let mut cursor = Cursor::new(text);
+    if cursor.peek() == b'[' {
+        return let_each(cursor, input, count, mode);
+    }
+    let_one(&mut cursor, input, origin, copy, mode)
+}
+
+/// Assigns the items of `input` to the targets in the `[...]` that `cursor` is at. On its own, so
+/// that a single target does not pay for the frame.
+#[inline(never)]
+fn let_each(
+    mut cursor: Cursor<'_>,
+    input: &mut Value,
+    count: TargetCount,
+    mode: &LetMode<'_>,
+) -> bool {
+    if input.kind() != LIST {
+        safe_tv::emit_error(c"E714: List required");
+        return false;
+    }
+    let length = input.as_list().map_or(0, |list| list.len());
+    if !count.rest && count.names < length {
+        safe_tv::emit_error(c"E687: Less targets than List items");
+        return false;
+    }
+    if count.names - i32::from(count.rest) > length {
+        safe_tv::emit_error(c"E688: More targets than List items");
+        return false;
+    }
+    // The index of a target can run a script that removes items from the List.
+    let Some(mut walk) = ListWalk::new(input) else {
+        // No value, which only `[; rest]` would get here with: that does not parse.
+        return true;
+    };
+    while cursor.peek() != b']' {
+        let Some(value) = walk.step_to_new() else {
+            safe_tv::emit_error(c"E688: More targets than List items");
+            return false;
+        };
+        let mut value = value.known();
+        cursor.advance_white(1);
+        let within = mode.within_list(b",;]");
+        if !let_one(&mut cursor, &mut value, Some(&walk), false, &within) {
             return false;
         }
-        let removed = (*h.hash()).removed();
-        for name in [b"actual_curbuf".as_slice(), b"actual_curwin".as_slice()] {
-            let hi = crate::hashtab::reovim_hash_find_len(
-                (*table).array,
-                (*table).mask,
-                name.as_ptr(),
-                name.len(),
-                removed,
-            );
-            if !hi.is_null() && !(*hi).key.is_null() && (*hi).key != removed.cast_mut() {
-                let item = (*hi).key.sub(offset_of!(DictItem, key)).cast::<DictItem>();
-                // Normal allocated dict entries have flags == DI_FLAGS_ALLOC (16).
-                if (*item).value.lock != 0 || ((*item).flags & !16) != 0 {
-                    return true;
+        cursor.skip_white();
+        match cursor.peek() {
+            b',' | b']' => {}
+            b';' => {
+                let mut tail = Value::unknown();
+                let Some(rest) = tail.alloc_list(-1) else {
+                    return false;
+                };
+                while let Some(value) = walk.step_to_new() {
+                    rest.append_owned(value.known());
+                }
+                cursor.advance_white(1);
+                let within = mode.within_list(b"]");
+                return let_one(&mut cursor, &mut tail, None, false, &within);
+            }
+            _ => {
+                safe_tv::emit_internal_error(c"ex_let_vars()");
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[derive(Clone, Copy)]
+enum VarAction {
+    Unlet { force: bool },
+    Lock { lock: bool, deep: i32 },
+}
+/// Applies `action` to every name in `text` and returns the offset where the command ends: that of
+/// the name that is wrong after an error, `None` when a `$` has no name, after which no other
+/// command runs. With `skip` the names are only passed over.
+fn unletlock(text: LineText<'_>, skip: bool, flags: i32, action: VarAction) -> Option<usize> {
+    let mut cursor = Cursor::new(text);
+    let mut failed = skip;
+    loop {
+        let start = cursor;
+        let target = if cursor.peek() == b'$' {
+            cursor.advance(1);
+            let len = crate::value::expression::env_name_len(cursor.bytes());
+            if len == 0 {
+                safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, start.rest());
+                return None;
+            }
+            cursor.advance(len);
+            let text = start.rest();
+            let name = Name::Source { text, len: len + 1 };
+            Some(LValue {
+                name,
+                target: lvalue::Target::Environment,
+                ran_script: false,
+            })
+        } else {
+            let resolved = if failed {
+                lvalue::skip_lval(&mut cursor, 2);
+                None
+            } else {
+                match lvalue::get_lval(&mut cursor, lvalue::Purpose::Unlet, flags, 2) {
+                    Ok(target) => Some(target),
+                    Err(LvalueError::NameExpansion) => {
+                        failed = true;
+                        None
+                    }
+                    Err(LvalueError::Invalid) => {
+                        return Some(start.pos());
+                    }
+                }
+            };
+            if !is_ws_or_cmd_end(cursor.peek()) {
+                reovim_base::editor_globals::set_emsg_severe(1);
+                safe_tv::emit_string_error(reovim_base::errors::E_TRAILING_ARG, cursor.rest());
+                return Some(start.pos());
+            }
+            resolved
+        };
+        if let Some(target) = target
+            && !failed
+        {
+            let done = match action {
+                VarAction::Unlet { force } => parser::unlet_lvalue(&target, force),
+                VarAction::Lock { lock, deep } => lock_lvalue(&target, lock, deep),
+            };
+            failed = !done;
+        }
+        cursor.skip_white();
+        if super::eval_host::ends_command(i32::from(cursor.peek())) {
+            return Some(cursor.pos());
+        }
+    }
+}
+/// `ex_let()`: `:let` and `:const`.
+pub fn ex_let(mut command: ExCommand<'_>) {
+    let constant = command.cmdidx == retired::CMD_CONST;
+    let skip = command.skip != 0;
+    let text = super::command_argument(&command);
+    let Some((count, end)) = skip_targets(text, false) else {
+        return;
+    };
+    let mut cursor = Cursor::new(text);
+    cursor.advance_white(end);
+    let Some((assign_op, consumed)) = AssignOp::parse_ex_let(cursor.bytes()) else {
+        let next = list_variables(text, skip);
+        command.set_next_in_arg(next);
+        return;
+    };
+    let mut value = Value::unknown();
+    let mode = if assign_op == AssignOp::Heredoc {
+        cursor.advance(consumed);
+        let marker = cursor.pos();
+        let Some(lines) = heredoc(&mut command, marker, false) else {
+            return;
+        };
+        value = lines.into();
+        LetMode {
+            constant,
+            endchars: Some(b"="),
+            op: Some(c"="),
+        }
+    } else {
+        cursor.advance_white(consumed);
+        let _skip_guard = EmsgSkipGuard::new(skip);
+        let mut context = EvalArg::for_command(skip);
+        let frame = EvaluatorFrame::new();
+        let (complete, next) =
+            eval0_of_command(&frame, cursor.rest(), &mut value, Some(&mut context));
+        if let Some(next) = next {
+            let next = next.map(|next| text.to_bytes().len() - next.to_bytes().len());
+            command.set_next_in_arg(next);
+        }
+        if !complete {
+            return;
+        }
+        let op = assign_op.op_cstr();
+        LetMode {
+            constant,
+            endchars: Some(op.to_bytes()),
+            op: Some(op),
+        }
+    };
+    if !skip {
+        let_vars(
+            super::command_argument(&command),
+            &mut value,
+            None,
+            false,
+            count,
+            &mode,
+        );
+    }
+}
+
+/// `:let` without an assignment lists the variables it names, or all of them. Returns where in `text`
+/// the next command starts.
+fn list_variables(text: LineText<'_>, skip: bool) -> Option<usize> {
+    let mut first = 1;
+    let mut end = 0;
+    let kind = text.to_bytes_with_nul()[0];
+    if kind == b'[' {
+        safe_tv::emit_error(c"E474: Invalid argument");
+    } else if !super::eval_host::ends_command(i32::from(kind)) {
+        end = list_arguments(text, skip, &mut first);
+    } else if !skip {
+        for scope in LISTED_SCOPES {
+            list_scope_vars(scope, &mut first);
+        }
+    }
+    next_offset(text, end)
+}
+
+/// Shows one line of `:let`: the name, a mark for the type and the text of the value.
+fn list_value(prefix: &CStr, name: &[u8], kind: i32, text: &CStr, first: &mut i32) {
+    if *first != 0 {
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+        crate::message::reovim_msg_start();
+    } else {
+        crate::message::reovim_msg_putchar(10);
+    }
+    // An empty text is a message of its own ("empty") for an ext_messages UI.
+    if !prefix.is_empty() {
+        crate::message::msg_puts_bytes(prefix.to_bytes());
+    }
+    crate::message::msg_puts_part(name, 0, false, name.is_empty());
+    crate::message::reovim_msg_putchar(32);
+    crate::message::reovim_msg_advance(22);
+    let marker = value_list_marker(kind);
+    crate::message::reovim_msg_putchar(i32::from(marker));
+    let text = text.to_bytes();
+    let shown = match text {
+        [open, rest @ ..] if matches!(kind, LIST | DICT) && *open == marker => rest,
+        _ => text,
+    };
+    crate::message::msg_outtrans_bytes(shown, 0, false);
+    if matches!(kind, FUNC | PARTIAL) {
+        crate::message::msg_puts_bytes(b"()");
+    }
+    if *first != 0 {
+        crate::message::reovim_msg_clr_eos();
+        *first = 0;
+    }
+}
+/// The text that `:echo` shows for `value`.
+fn echo_text(value: &Value) -> CString {
+    encode::to_c_string(encode::echo(value))
+}
+/// Lists the variables of the dictionary that `lend` gives to its argument, those that `:filter` lets
+/// through; a String that was never set only when `unset` is true.
+///
+/// Every line can wait at the more prompt, and an autocommand can remove variables there, or the
+/// buffer that owns them. So the dictionary is lent for one variable at a time, by name, and one that
+/// is gone is left out.
+pub(super) fn list_dict_vars(
+    lend: impl Fn(&mut dyn FnMut(&Dict)),
+    prefix: &CStr,
+    unset: bool,
+    first: &mut i32,
+) {
+    let mut names: Vec<CString> = Vec::new();
+    lend(&mut |dict| names = dict.names());
+    for name in names {
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        let mut filter = [0u8; 1025];
+        let _ = format_filter_key(prefix.to_bytes(), name.to_bytes(), &mut filter);
+        if crate::message::filtered_cstr(CStr::from_bytes_until_nul(&filter).unwrap_or(c"")) {
+            continue;
+        }
+        let mut shown = None;
+        lend(&mut |dict| shown = dict.find_value(name.to_bytes()));
+        if let Some(value) = shown
+            && (unset || value.kind() != STRING || value.as_heap_text().is_some())
+        {
+            let text = echo_text(&value);
+            list_value(prefix, name.to_bytes(), value.kind(), &text, first);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeredocHeader<'a> {
+    trim: bool,
+    evaluate: bool,
+    marker: &'a [u8],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeredocHeaderError {
+    TrailingArg(usize),
+    LowercaseMarker,
+    MissingMarker,
+}
+
+#[inline]
+fn skip_ws_offset(bytes: &[u8], start: usize) -> usize {
+    start
+        + bytes[start..]
+            .iter()
+            .position(|b| !matches!(b, b' ' | b'\t'))
+            .unwrap_or(bytes.len() - start)
+}
+
+#[inline]
+fn leading_ws_len(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .take_while(|b| matches!(b, b' ' | b'\t'))
+        .count()
+}
+
+#[inline]
+fn common_prefix_len(a: &[u8], b: &[u8]) -> usize {
+    a.iter().zip(b.iter()).take_while(|(x, y)| x == y).count()
+}
+
+/// Pure Safe Rust parser for `:let var =<< [trim] [eval] {marker}` heredoc headers.
+fn parse_heredoc_header_bytes(
+    header: &[u8],
+    script: bool,
+) -> Result<HeredocHeader<'_>, HeredocHeaderError> {
+    let mut pos = skip_ws_offset(header, 0);
+    let mut trim = false;
+    let mut evaluate = false;
+    loop {
+        if header[pos..].starts_with(b"trim")
+            && matches!(header.get(pos + 4), None | Some(b' ' | b'\t'))
+        {
+            pos = skip_ws_offset(header, pos + 4);
+            trim = true;
+            continue;
+        }
+        if header[pos..].starts_with(b"eval")
+            && matches!(header.get(pos + 4), None | Some(b' ' | b'\t'))
+        {
+            pos = skip_ws_offset(header, pos + 4);
+            evaluate = true;
+            continue;
+        }
+        break;
+    }
+    let marker = if !matches!(header.get(pos), None | Some(b'"')) {
+        let marker_start = skip_ws_offset(header, pos);
+        let marker_end = marker_start
+            + header[marker_start..]
+                .iter()
+                .position(|b| matches!(b, b' ' | b'\t'))
+                .unwrap_or(header.len() - marker_start);
+        let after_ws = skip_ws_offset(header, marker_end);
+        if !matches!(header.get(after_ws), None | Some(b'"')) {
+            return Err(HeredocHeaderError::TrailingArg(marker_end));
+        }
+        let m = &header[marker_start..marker_end];
+        if !script && m.first().is_some_and(|&b| is_lowercase_byte(b)) {
+            return Err(HeredocHeaderError::LowercaseMarker);
+        }
+        m
+    } else if script {
+        b"."
+    } else {
+        return Err(HeredocHeaderError::MissingMarker);
+    };
+    Ok(HeredocHeader {
+        trim,
+        evaluate,
+        marker,
+    })
+}
+
+/// The next line of the script or the command line that `command` comes from.
+fn source_line(command: &mut ExCommand<'_>) -> Option<SourceLine> {
+    command
+        .source()
+        .and_then(|source| source.next_line(0, 0, false))
+}
+/// `heredoc_get()`: the lines after `=<<`, whose header starts at `at` of the argument of `command`.
+/// `None` after an error. `script` is for `:lua << marker`.
+pub fn heredoc(command: &mut ExCommand<'_>, at: usize, script: bool) -> Option<OwnedList> {
+    // With line breaks in the command itself, the lines come from there.
+    let inline = memchr::memchr(b'\n', &command.arg()[at..])
+        .map(|line_break| command.split_arg_at(at + line_break).to_vec());
+    if inline.is_none() && command.source().is_none() {
+        safe_tv::emit_error(c"E991: Cannot use =<< here");
+        return None;
+    }
+    let header = super::command_argument(command).after(at);
+    let parsed = match parse_heredoc_header_bytes(header.to_bytes(), script) {
+        Ok(parsed) => parsed,
+        Err(error) => {
+            match error {
+                HeredocHeaderError::TrailingArg(offset) => safe_tv::emit_string_error(
+                    reovim_base::errors::E_TRAILING_ARG,
+                    header.after(offset),
+                ),
+                HeredocHeaderError::LowercaseMarker => {
+                    safe_tv::emit_error(c"E221: Marker cannot start with lower case letter")
+                }
+                HeredocHeaderError::MissingMarker => {
+                    safe_tv::emit_error(c"E172: Missing marker");
                 }
             }
+            return None;
+        }
+    };
+    let line = if parsed.trim { command.line() } else { b"" };
+    let mut reader = HeredocReader {
+        marker: parsed.marker.to_vec(),
+        marker_indent: line[..leading_ws_len(line)].to_vec(),
+        text_indent: (!parsed.trim).then(Vec::new),
+        evaluate: parsed.evaluate && command.skip == 0,
+        failed: false,
+        lines: OwnedList::new(),
+    };
+    let mut ended = false;
+    if let Some(tail) = inline {
+        let mut next = 0;
+        while !ended && next < tail.len() {
+            let rest = &tail[next..];
+            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+            ended = reader.ends_at(&rest[..len]);
+            next = (next + len + 1).min(tail.len());
+        }
+        command.set_next_after_split(Some(next));
+    } else {
+        while !ended {
+            let line = source_line(command);
+            let Some(line) = line else {
+                break;
+            };
+            ended = reader.ends_at(line.to_bytes());
+        }
+    }
+    if !ended && !script {
+        lvalue::with_terminated(&reader.marker, |marker| {
+            safe_tv::emit_string_error(c"E990: Missing end marker '%s'", marker);
+        });
+    }
+    (!reader.failed).then_some(reader.lines)
+}
+/// Collects the lines of a heredoc.
+struct HeredocReader {
+    marker: Vec<u8>,
+    /// What may stand before the marker: the indent of the command, with "trim".
+    marker_indent: Vec<u8>,
+    /// What is taken off every line; `None` until the first line with a text shows it.
+    text_indent: Option<Vec<u8>>,
+    evaluate: bool,
+    /// An expression failed; the lines up to the marker are only skipped.
+    failed: bool,
+    lines: OwnedList,
+}
+impl HeredocReader {
+    /// Takes one line; true when it is the marker.
+    fn ends_at(&mut self, line: &[u8]) -> bool {
+        let text = line.strip_prefix(&self.marker_indent[..]).unwrap_or(line);
+        if text == self.marker {
+            return true;
+        }
+        if self.failed {
+            return false;
+        }
+        if self.text_indent.is_none() && !line.is_empty() {
+            self.text_indent = Some(line[..leading_ws_len(line)].to_vec());
+        }
+        let indent = self.text_indent.as_deref().unwrap_or_default();
+        let text = &line[common_prefix_len(line, indent)..];
+        if self.evaluate {
+            match lvalue::with_terminated(text, parser::eval_all_expr_in_str) {
+                Some(text) => self.lines.append_bytes(&text),
+                None => self.failed = true,
+            }
+        } else {
+            self.lines.append_bytes(text);
         }
         false
     }
 }
-variable!(reovim_vars_get_global_dict,(h)->*mut Dict,{
-    (*h.evaluator()).global_dict()
-});
-variable!(reovim_vars_get_global_table,(h)->*mut HashTable,{
-    ptr::addr_of_mut!((*(*h.evaluator()).global_dict()).table)
-});
-variable!(reovim_vars_get_vim_dict,(h)->*mut Dict,{
-    (*h.evaluator()).vim_dict()
-});
-variable!(reovim_vars_get_name,(h,index:i32)->*mut u8,{
-    (*h.vimvars().add(index as usize)).name
-});
-variable!(reovim_vars_get_value,(h,index:i32)->*mut Value,{
-    slot(h, index)
-});
-variable!(reovim_vars_get_number,(h,index:i32)->i64,{
-    (*slot(h, index)).data.number
-});
-variable!(reovim_vars_get_list,(h,index:i32)->*mut List,{
-    (*slot(h, index)).data.list
-});
-variable!(reovim_vars_get_dict,(h,index:i32)->*mut Dict,{
-    (*slot(h, index)).data.dict
-});
-variable!(reovim_vars_get_partial,(h,index:i32)->*mut Partial,{
-    (*slot(h, index)).data.pointer.cast()
-});
-variable!(reovim_vars_set_value,(h,index:i32,input:*mut Value)->(),{
-    let output = slot(h, index);
-    let v = &crate::value::typval_retired::reovim_value_host;
-    crate::value::typval_retired::entry_tv_clear(output);
-    reovim_tv_copy(v, input, output);
-});
-variable!(reovim_vars_set_type,(h,index:i32,kind:i32)->(),{
-    (*slot(h, index)).kind = kind
-});
-variable!(reovim_vars_set_number,(h,index:i32,value:i64)->(),{
-    let output = slot(h, index);
-    crate::value::typval_retired::entry_tv_clear(output);
-    (*output).data.number = value;
-});
-variable!(reovim_vars_set_bool,(h,index:i32,value:i32)->(),{
-    let output = slot(h, index);
-    crate::value::typval_retired::entry_tv_clear(output);
-    (*output).kind = BOOL;
-    (*output).data.small = value;
-});
-variable!(reovim_vars_set_special,(h,index:i32,value:i32)->(),{
-    let output = slot(h, index);
-    crate::value::typval_retired::entry_tv_clear(output);
-    (*output).kind = SPECIAL;
-    (*output).data.small = value;
-});
-variable!(reovim_vars_set_partial,(h,index:i32,value:*mut Partial)->(),{
-    (*slot(h, index)).data.pointer = value.cast();
-});
-variable!(reovim_vars_set_char,(h,character:i32)->(),{
-    let mut buffer = [0u8; 22];
-    let length = crate::unicode::reovim_utf_char2bytes(character, buffer.as_mut_ptr());
-    buffer[length as usize] = 0;
-    reovim_set_vim_var_string(h.evaluator(), 50_i32, buffer.as_ptr(), length as isize);
-});
-variable!(reovim_vars_reset_options,(h)->(),{
-    for index in 0..6_usize {
-        reovim_set_vim_var_string(h.evaluator(), *h.reset_indices().add(index), ptr::null(), -1);
-    }
-});
-
-unsafe fn list_scope_vars(h: &VarRuntimeHost, scope: usize, first: *mut i32) {
-    unsafe {
-        match scope {
-            0 => reovim_vars_list_global(first, h),
-            1 => reovim_vars_list_buffer(first, h),
-            2 => reovim_vars_list_window(first, h),
-            3 => reovim_vars_list_tab(first, h),
-            4 => reovim_vars_list_script(first, h),
-            5 => userfunc::reovim_user_list_func_vars(h.user(), first),
-            _ => reovim_vars_list_vim(first, h),
-        }
+/// Adds a String to the List that `value` holds.
+fn append_text(value: &Value, text: &[u8]) {
+    if let Some(list) = value.as_list() {
+        list.append_bytes(text);
     }
 }
 
-variable!(reovim_vars_get_string,(h,index:i32)->*mut u8,{
-    crate::value::control::reovim_value_get_string(lifecycle::value_control_host(), slot(h, index)).cast_mut()
-});
-variable!(reovim_vars_find_table,(h,name:*const u8,length:usize,key:*mut *const u8)->*mut HashTable,{
-    let mut dict = ptr::null_mut();
-    reovim_find_var_ht_dict(h.evaluator(), name, length, key, &mut dict)
-});
-variable!(reovim_vars_get_var_value,(h,name:*const u8)->*mut u8,{
-    let item = reovim_find_var(
-        h.evaluator(),
-        name,
-        garray::string_len(name),
-        ptr::null_mut(),
-        0,
-    );
-    if item.is_null() {
-        ptr::null_mut()
-    } else {
-        crate::value::control::reovim_value_get_string(
-            lifecycle::value_control_host(),
-            ptr::addr_of!((*item).value),
-        )
-        .cast_mut()
-    }
-});
-variable!(reovim_vars_clear,(h,table:*mut HashTable)->(),{
-    reovim_vars_clear_ext(h.evaluator(), table, true)
-});
-variable!(reovim_vars_unref_dict,(h,dict:*mut Dict)->(),{
-    (*dict).refs = (*dict).refs.wrapping_sub(i32::MAX / 2 - 1);
-    reovim_tv_dict_unref((&raw const crate::value::typval_retired::reovim_value_host), dict);
-});
-variable!(reovim_vars_delete,(h,table:*mut HashTable,item:*mut HashItem)->(),{
-    let value = (*item)
-        .key
-        .byte_sub(offset_of!(DictItem, key))
-        .cast_mut()
-        .cast::<DictItem>();
-    crate::hashtab::reovim_hash_remove_full(table, item, h.hash());
-    let _v = &crate::value::typval_retired::reovim_value_host;
-    crate::value::typval_retired::entry_tv_clear(ptr::addr_of_mut!((*value).value));
-    crate::allocation::xfree(value.cast());
-});
-variable!(reovim_vars_check,(h,name:*const u8,length:usize)->(),{
-    if (*h.locals_used()).is_null() {
-        return;
-    }
-    let mut key = ptr::null();
-    let mut dict = ptr::null_mut();
-    let table = reovim_find_var_ht_dict(h.evaluator(), name, length, &mut key, &mut dict);
-    if (table == userfunc::reovim_user_get_funccal_local_ht(h.user())
-        || table == userfunc::reovim_user_get_funccal_args_ht(h.user()))
-        && !reovim_find_var(h.evaluator(), name, length, ptr::null_mut(), 1).is_null()
+/// `list_arg_vars()`: lists the variables that `text` names. Returns where in `text` it stopped.
+fn list_arguments(text: LineText<'_>, skip: bool, first: &mut i32) -> usize {
+    let frame = EvaluatorFrame::new();
+    let mut cursor = Cursor::new(text);
+    let mut error = false;
+    while !super::eval_host::ends_command(i32::from(cursor.peek()))
+        && !reovim_base::editor_globals::got_int()
     {
-        **h.locals_used() = true;
-    }
-});
-variable!(reovim_vars_spellword,(h,list:*mut List,word:*mut *const u8)->i32,{
-    let v = &crate::value::typval_retired::reovim_value_host;
-    if list.is_null() || (*list).len != 2 {
-        (crate::value::typval_retired::reovim_value_message)(
-            c"E5700: Expression from 'spellsuggest' must yield lists with exactly two values"
-                .as_ptr()
-                .cast(),
-        );
-        return -1;
-    }
-    *word = reovim_tv_list_find_str(v, list, 0);
-    if (*word).is_null() {
-        return -1;
-    }
-    reovim_tv_list_find_nr(v, list, -1, ptr::null_mut()) as i32
-});
-
-unsafe fn number(h: &VarRuntimeHost, index: i32, value: i64) {
-    unsafe {
-        let output = slot(h, index);
-        let _v = &crate::value::typval_retired::reovim_value_host;
-        crate::value::typval_retired::entry_tv_clear(output);
-        (*output).data.number = value;
-    }
-}
-variable!(reovim_vars_init,(h)->(),{
-    let e = &*h.evaluator();
-    let v = &crate::value::typval_retired::reovim_value_host;
-    reovim_init_var_dict(h.evaluator(), e.global_dict(), h.global_scope(), 2);
-    reovim_init_var_dict(h.evaluator(), e.vim_dict(), h.vim_scope(), 1);
-    (*e.vim_dict()).lock = 2;
-    crate::hashtab::reovim_hash_init(e.compat_table());
-    for index in 0..retired::VIMVAR_COUNT {
-        let variable = h.vimvars().add(index);
-        let key = ptr::addr_of_mut!((*variable).item.key).cast::<u8>();
-        let length = garray::string_len((*variable).name);
-        debug_assert!(length <= 16);
-        ptr::copy_nonoverlapping((*variable).name, key, length + 1);
-        let flags = (*variable).flags;
-        (*variable).item.flags = if flags & 2 != 0 {
-            1 | 4
-        } else if flags & 4 != 0 {
-            2 | 4
-        } else {
-            4
-        };
-        if (*variable).item.value.kind != UNKNOWN {
-            crate::hashtab::reovim_hash_add(ptr::addr_of_mut!((*e.vim_dict()).table), key, h.hash());
-        }
-        if flags & 1 != 0 {
-            crate::hashtab::reovim_hash_add(e.compat_table(), key, h.hash());
-        }
-    }
-    let indices = h.init_indices();
-    let version = crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version();
-    number(h, *indices, i64::from(version));
-    number(
-        h,
-        *indices.add(1),
-        i64::from(
-            version
-                .wrapping_mul(10000)
-                .wrapping_add(crate::upcalls_l4_eval::reovim_upcall_l4e_highest_patch()),
-        ),
-    );
-    let types = reovim_tv_dict_alloc(v);
-    for index in 0..8_usize {
-        let list = reovim_tv_list_alloc(v, 0);
-        (*list).lock = 2;
-        (*list).refs += 1;
-        let key = *h.msgpack_names().add(index);
-        let item = reovim_tv_dict_item_alloc_len(v, key, garray::string_len(key));
-        (*item).flags |= 1 | 4;
-        (*item).value = Value {
-            kind: LIST,
-            lock: 0,
-            data: Payload { list },
-        };
-        *h.msgpack_lists().add(index) = list;
-        if reovim_tv_dict_add(v, types, item) == 0 {
-            std::process::abort();
-        }
-    }
-    (*types).lock = 2;
-    reovim_set_vim_var_dict(h.evaluator(), *indices.add(2), types);
-    for index in [3, 4] {
-        let dict = reovim_tv_dict_alloc(v);
-        (*dict).lock = 2;
-        reovim_set_vim_var_dict(h.evaluator(), *indices.add(index), dict);
-    }
-    reovim_set_vim_var_list(h.evaluator(), *indices.add(5), reovim_tv_list_alloc(v, -1));
-    // Data-only seed descriptors retain the original initialization order and tags.
-    let mut index = 0;
-    while index < 16_usize {
-        if index == 4 {
-            reovim_set_vim_var_string(h.evaluator(), *indices.add(6), c"normal".as_ptr().cast(), 6);
-        }
-        let seed = &*h.seeds().add(index);
-        let output = slot(h, seed.index);
-        crate::value::typval_retired::entry_tv_clear(output);
-        if seed.kind == NUMBER {
-            (*output).data.number = seed.value;
-        } else {
-            (*output).kind = seed.kind;
-            (*output).data.small = seed.value as i32;
-        }
-        index += 1;
-    }
-    number(h, *indices.add(7), i64::MAX);
-    number(h, *indices.add(8), i64::MIN);
-    number(h, *indices.add(9), 64);
-    number(h, *indices.add(10), i64::from(i32::MAX));
-    number(
-        h,
-        *indices.add(11),
-        i64::from((*h.screen_column()).wrapping_sub(1)),
-    );
-    #[allow(clippy::single_element_loop)]
-    for index in [101_i32] {
-        let partial = crate::allocation::xcalloc(1, core::mem::size_of::<Partial>()).cast::<Partial>();
-        (*partial).name = crate::allocation::xcalloc(1, 1).cast();
-        (*partial).refs = 1;
-        (*slot(h, index)).data.pointer = partial.cast();
-    }
-    parser::reovim_set_reg_var(h.evaluator(), 0);
-    let env = c"__NVIM_STARTREASON".as_ptr().cast();
-    let reason = crate::environment::reovim_os_getenv_noalloc(env).cast_const();
-    if !reason.is_null() {
-        let reason_bytes = core::ffi::CStr::from_ptr(reason.cast()).to_bytes();
-        if reason_bytes == b"restart" || reason_bytes == b"restart!" {
-            reovim_set_vim_var_string(h.evaluator(), *indices.add(6), reason, -1);
-        }
-    }
-    if crate::environment::reovim_os_env_exists(env, false) {
-        crate::environment::reovim_os_unsetenv(env);
-    }
-});
-variable!(reovim_vars_clear_all,(h)->(),{
-    let e = &*h.evaluator();
-    let v = &crate::value::typval_retired::reovim_value_host;
-    for index in 0..retired::VIMVAR_COUNT {
-        let value = slot(h, index as i32);
-        if (*value).kind == STRING {
-            crate::allocation::xfree((*value).data.string.cast());
-            (*value).data.string = ptr::null_mut();
-        } else if (*value).kind == LIST {
-            reovim_tv_list_unref(v, (*value).data.list);
-            (*value).data.list = ptr::null_mut();
-        }
-    }
-    #[allow(clippy::single_element_loop)]
-    for index in [101_i32] {
-        (crate::value::typval_retired::reovim_value_partial_unref)((*slot(h, index)).data.pointer);
-        (*slot(h, index)).data.pointer = ptr::null_mut();
-    }
-    crate::hashtab::reovim_hash_clear(ptr::addr_of_mut!((*e.vim_dict()).table), h.hash());
-    crate::hashtab::reovim_hash_init(ptr::addr_of_mut!((*e.vim_dict()).table));
-    crate::hashtab::reovim_hash_clear(e.compat_table(), h.hash());
-    reovim_vars_clear_ext(h.evaluator(), ptr::addr_of_mut!((*e.global_dict()).table), true);
-    for id in 1..=*e.script_count() {
-        let dict = crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(id);
-        reovim_vars_clear_ext(h.evaluator(), ptr::addr_of_mut!((*dict).table), true);
-    }
-});
-
-unsafe fn append_bytes(output: *mut u8, length: &mut usize, bytes: &[u8]) {
-    unsafe {
-        ptr::copy_nonoverlapping(bytes.as_ptr(), output.add(*length), bytes.len());
-        *length += bytes.len();
-    }
-}
-variable!(reovim_vars_cmdarg,(h,command:*mut userfunc::ExCommand,oldarg:*mut u8)->*mut u8,{
-    let value = slot(h, 22_i32);
-    let old = (*value).data.string;
-    let _v = &crate::value::typval_retired::reovim_value_host;
-    if command.is_null() {
-        crate::allocation::xfree(old.cast());
-        (*value).data.string = oldarg;
-        return ptr::null_mut();
-    }
-    let binary = (*command).force_binary;
-    let edit = (*command).read_edit != 0;
-    let ff = (*command).file_format;
-    let encoding = (*command).encoding;
-    let bad = (*command).bad_char;
-    let mkdir = (*command).mkdir != 0;
-    let encoding_text = if encoding != 0 {
-        (*command).command.offset(encoding as isize)
-    } else {
-        ptr::null_mut()
-    };
-    let encoding_length = if encoding_text.is_null() {
-        0
-    } else {
-        garray::string_len(encoding_text)
-    };
-    let capacity =
-        1 + match binary {
-            1 => 6,
-            2 => 8,
-            _ => 0,
-        } + if edit { 7 } else { 0 }
-            + if ff != 0 { 10 } else { 0 }
-            + if encoding != 0 {
-                encoding_length + 7
-            } else {
-                0
-            }
-            + if bad != 0 { 11 } else { 0 }
-            + if mkdir { 4 } else { 0 };
-    let output = crate::allocation::xmalloc(capacity).cast::<u8>();
-    let mut length = 0;
-    match binary {
-        1 => append_bytes(output, &mut length, b" ++bin"),
-        2 => append_bytes(output, &mut length, b" ++nobin"),
-        _ => {}
-    }
-    if edit {
-        append_bytes(output, &mut length, b" ++edit");
-    }
-    if ff != 0 {
-        append_bytes(output, &mut length, b" ++ff=");
-        append_bytes(
-            output,
-            &mut length,
-            match ff {
-                117 => b"unix",
-                100 => b"dos",
-                _ => b"mac",
-            },
-        );
-    }
-    if encoding != 0 {
-        append_bytes(output, &mut length, b" ++enc=");
-        append_bytes(
-            output,
-            &mut length,
-            core::slice::from_raw_parts(encoding_text, encoding_length),
-        );
-    }
-    if bad != 0 {
-        append_bytes(output, &mut length, b" ++bad=");
-        match bad {
-            -1 => append_bytes(output, &mut length, b"keep"),
-            -2 => append_bytes(output, &mut length, b"drop"),
-            _ => append_bytes(output, &mut length, &[bad as u8]),
-        }
-    }
-    if mkdir {
-        append_bytes(output, &mut length, b" ++p");
-    }
-    debug_assert!(length < capacity);
-    *output.add(length) = 0;
-    (*value).data.string = output;
-    old
-});
-
-unsafe fn contains_char(text: *const u8, byte: u8) -> bool {
-    unsafe {
-        let mut p = text;
-        loop {
-            if *p == byte {
-                return true;
-            }
-            if *p == 0 {
-                return false;
-            }
-            p = p.add(1);
-        }
-    }
-}
-unsafe fn let_one(
-    h: &VarRuntimeHost,
-    arg: *mut u8,
-    input: *mut Value,
-    copy: bool,
-    constant: bool,
-    endchars: *const u8,
-    op: *const u8,
-) -> *mut u8 {
-    unsafe {
-        match *arg {
-            b'$' => {
-                return parser::reovim_ex_let_env(
-                    h.evaluator(),
-                    arg,
-                    input,
-                    constant,
-                    endchars,
-                    op,
-                );
-            }
-            b'&' => return let_option(h, arg, input, constant, endchars, op),
-            b'@' => {
-                return parser::reovim_ex_let_register(
-                    h.evaluator(),
-                    arg,
-                    input,
-                    constant,
-                    endchars,
-                    op,
-                );
-            }
-            _ => {}
-        }
-        let _v = &crate::value::typval_retired::reovim_value_host;
-        if *arg != b'{'
-            && !crate::value::expression::reovim_eval_isnamec1(
-                (*h.evaluator()).expression(),
-                i32::from(*arg as i8),
-            )
-        {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                (*h.evaluator()).invarg(),
-                arg,
-            );
-            return ptr::null_mut();
-        }
-        let mut local = core::mem::MaybeUninit::<LValue>::uninit();
-        let lp = local.as_mut_ptr();
-        let end = lvalue::reovim_lvalue_get(h.lvalue(), arg, input, lp, false, false, 0, 2);
-        let mut result = ptr::null_mut();
-        if !end.is_null() && !(*lp).name.is_null() {
-            if !endchars.is_null() && !contains_char(endchars, *whitespace(end)) {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E18: Unexpected characters in :let".as_ptr().cast(),
-                );
-            } else {
-                lvalue::reovim_lvalue_set(h.lvalue(), lp, end, input, copy, constant, op);
-                result = end;
-            }
-        }
-        lvalue::reovim_lvalue_clear(h.lvalue(), lp);
-        result
-    }
-}
-variable!(reovim_vars_let_one,(h,arg:*mut u8,input:*mut Value,copy:bool,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
-    let_one(h, arg, input, copy, constant, endchars, op)
-});
-variable!(reovim_vars_let_vars,(h,start:*mut u8,input:*mut Value,copy:i32,semicolon:i32,count:i32,constant:i32,op:*const u8)->i32,{
-    if *start != b'[' {
-        return i32::from(!let_one(h, start, input, copy != 0, constant != 0, op, op).is_null());
-    }
-    let v = &crate::value::typval_retired::reovim_value_host;
-    if (*input).kind != LIST {
-        (crate::value::typval_retired::reovim_value_message)(c"E714: List required".as_ptr().cast());
-        return 0;
-    }
-    let list = (*input).data.list;
-    let length = if list.is_null() { 0 } else { (*list).len };
-    if semicolon == 0 && count < length {
-        (crate::value::typval_retired::reovim_value_message)(c"E687: Less targets than List items".as_ptr().cast());
-        return 0;
-    }
-    if count - semicolon > length {
-        (crate::value::typval_retired::reovim_value_message)(c"E688: More targets than List items".as_ptr().cast());
-        return 0;
-    }
-    // The parser rejects an empty target list before this assignment boundary.
-    assert!(!list.is_null());
-    let mut item = (*list).first;
-    let mut remaining = length as usize;
-    let mut arg = start;
-    while *arg != b']' {
-        arg = let_one(
-            h,
-            whitespace(arg.add(1)),
-            ptr::addr_of_mut!((*item).value),
-            true,
-            constant != 0,
-            c",;]".as_ptr().cast(),
-            op,
-        );
-        if arg.is_null() {
-            return 0;
-        }
-        remaining -= 1;
-        item = (*item).next;
-        arg = whitespace(arg);
-        if *arg == b';' {
-            let rest = reovim_tv_list_alloc(v, remaining as isize);
-            while !item.is_null() {
-                reovim_tv_list_append_tv(v, rest, ptr::addr_of!((*item).value));
-                item = (*item).next;
-            }
-            (*rest).refs += 1;
-            let mut tail = Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list: rest },
-            };
-            arg = let_one(
-                h,
-                whitespace(arg.add(1)),
-                &mut tail,
-                false,
-                constant != 0,
-                c"]".as_ptr().cast(),
-                op,
-            );
-            crate::value::typval_retired::entry_tv_clear(&mut tail);
-            if arg.is_null() {
-                return 0;
-            }
-            break;
-        } else if !matches!(*arg, b',' | b']') {
-            crate::value::expression::evaluator::retired::hosts::internal_error(
-                c"ex_let_vars()".as_ptr().cast(),
-            );
-            return 0;
-        }
-    }
-    1
-});
-
-pub type UnletCallback =
-    unsafe extern "C" fn(*mut LValue, *mut u8, *mut userfunc::ExCommand, i32) -> i32;
-enum VarAction {
-    Native(UnletCallback),
-    Unlet,
-    Lock,
-}
-unsafe fn apply_action(
-    h: &VarRuntimeHost,
-    action: &VarAction,
-    value: *mut LValue,
-    end: *mut u8,
-    command: *mut userfunc::ExCommand,
-    deep: i32,
-) -> i32 {
-    unsafe {
-        match action {
-            VarAction::Native(callback) => callback(value, end, command, deep),
-            VarAction::Unlet => {
-                parser::reovim_do_unlet_var(h.evaluator(), value, end, command.cast(), deep)
-            }
-            VarAction::Lock => reovim_do_lock_var(h.evaluator(), value, end, command.cast(), deep),
-        }
-    }
-}
-unsafe fn unletlock(
-    h: &VarRuntimeHost,
-    command: *mut userfunc::ExCommand,
-    start: *mut u8,
-    deep: i32,
-    flags: i32,
-    action: VarAction,
-) {
-    unsafe {
-        let e = &*h.evaluator();
-        let _v = &crate::value::typval_retired::reovim_value_host;
-        let mut arg = start;
-        let mut error = false;
-        let mut local = core::mem::MaybeUninit::<LValue>::uninit();
-        let lp = local.as_mut_ptr();
-        loop {
-            let end;
-            if *arg == b'$' {
-                (*lp).name = arg;
-                (*lp).tv = ptr::null_mut();
-                arg = arg.add(1);
-                if crate::value::expression::reovim_get_env_len(
-                    e.expression(),
-                    (&mut arg as *mut *mut u8).cast(),
-                ) == 0
-                {
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        e.invarg(),
-                        arg.sub(1),
-                    );
-                    return;
-                }
-                if !error
-                    && (*command).skip == 0
-                    && apply_action(h, &action, lp, arg, command, deep) == 0
-                {
-                    error = true;
-                }
-                end = arg;
-            } else {
-                end = lvalue::reovim_lvalue_get(
-                    h.lvalue(),
-                    arg,
-                    ptr::null_mut(),
-                    lp,
-                    true,
-                    (*command).skip != 0 || error,
-                    flags,
-                    2,
-                );
-                if (*lp).name.is_null() {
-                    error = true;
-                }
-                if end.is_null()
-                    || (!matches!(*end, b' ' | b'\t') && !e.ends_command(i32::from(*end)))
-                {
-                    if !end.is_null() {
-                        *h.severe() = true;
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            e.trailing_arg(),
-                            end,
-                        );
-                    }
-                    if (*command).skip == 0 && !error {
-                        lvalue::reovim_lvalue_clear(h.lvalue(), lp);
-                    }
-                    break;
-                }
-                if !error
-                    && (*command).skip == 0
-                    && apply_action(h, &action, lp, end, command, deep) == 0
-                {
-                    error = true;
-                }
-                if (*command).skip == 0 {
-                    lvalue::reovim_lvalue_clear(h.lvalue(), lp);
-                }
-            }
-            arg = whitespace(end);
-            if e.ends_command(i32::from(*arg)) {
+        if error || skip {
+            let name = super::find_name_end_bytes(cursor.rest().to_bytes_with_nul(), 3);
+            cursor.advance(name.end);
+            if !is_ws_or_cmd_end(cursor.peek()) {
+                reovim_base::editor_globals::set_emsg_severe(1);
+                safe_tv::emit_string_error(reovim_base::errors::E_TRAILING_ARG, cursor.rest());
                 break;
             }
-        }
-        (*command).next = e.next_command(arg);
-    }
-}
-variable!(reovim_vars_unletlock,(h,command:*mut userfunc::ExCommand,start:*mut u8,deep:i32,flags:i32,callback:UnletCallback)->(),{
-    unletlock(h, command, start, deep, flags, VarAction::Native(callback))
-});
-
-variable!(reovim_vars_ex_let,(h,command:*mut userfunc::ExCommand)->(),{
-    let e = &*h.evaluator();
-    let _v = &crate::value::typval_retired::reovim_value_host;
-    let constant = (*command).index == crate::value::expression::evaluator::vars::retired::CMD_CONST;
-    let mut arg = (*command).arg;
-    let mut count = 0;
-    let mut semicolon = 0;
-    let end = reovim_skip_var_list(h.evaluator(), arg, &mut count, &mut semicolon, false);
-    if end.is_null() {
-        return;
-    }
-    let mut expr = whitespace(end.cast_mut());
-    let concat = *expr == b'.' && *expr.add(1) == b'.' && *expr.add(2) == b'=';
-    let assignment = *expr == b'='
-        || (matches!(*expr, b'+' | b'-' | b'*' | b'/' | b'%' | b'.') && *expr.add(1) == b'=');
-    if !assignment && !concat {
-        let mut first = 1;
-        if *arg == b'[' {
-            (crate::value::typval_retired::reovim_value_message)(h.invalid_argument());
-        } else if !e.ends_command(i32::from(*arg)) {
-            arg = list_arguments(h, command, arg, &mut first).cast_mut();
-        } else if (*command).skip == 0 {
-            for scope in 0..7 {
-                list_scope_vars(h, scope, &mut first);
-            }
-        }
-        (*command).next = e.next_command(arg);
-        return;
-    }
-    if *expr == b'=' && *expr.add(1) == b'<' && *expr.add(2) == b'<' {
-        let list = heredoc(h, command, expr.add(3), false);
-        if !list.is_null() {
-            (*list).refs += 1;
-            let mut value = Value {
-                kind: LIST,
-                lock: 0,
-                data: Payload { list },
-            };
-            if (*command).skip == 0 {
-                reovim_vars_let_vars(
-                    (*command).arg,
-                    &mut value,
-                    0,
-                    semicolon,
-                    count,
-                    i32::from(constant),
-                    c"=".as_ptr().cast(),
-                    h,
-                );
-            }
-            crate::value::typval_retired::entry_tv_clear(&mut value);
-        }
-        return;
-    }
-    let mut value = Value {
-        kind: UNKNOWN,
-        lock: 0,
-        data: Payload { number: 0 },
-    };
-    let mut op = [b'=', 0];
-    if *expr != b'=' {
-        if matches!(*expr, b'+' | b'-' | b'*' | b'/' | b'%' | b'.') {
-            op[0] = *expr;
-            if *expr == b'.' && *expr.add(1) == b'.' {
-                expr = expr.add(1);
-            }
-        }
-        expr = expr.add(2);
-    } else {
-        expr = expr.add(1);
-    }
-    expr = whitespace(expr);
-    if (*command).skip != 0 {
-        *e.emsg_skip() += 1;
-    }
-    let mut context = EvalArg::parsing();
-    reovim_fill_evalarg_from_eap(
-        h.evaluator(),
-        &mut context,
-        command.cast(),
-        (*command).skip != 0,
-    );
-    let result = reovim_eval0(h.evaluator(), expr, &mut value, command.cast(), &mut context);
-    if (*command).skip != 0 {
-        *e.emsg_skip() -= 1;
-    }
-    reovim_clear_evalarg(h.evaluator(), &mut context, command.cast());
-    if (*command).skip == 0 && result != 0 {
-        reovim_vars_let_vars(
-            (*command).arg,
-            &mut value,
-            0,
-            semicolon,
-            count,
-            i32::from(constant),
-            op.as_ptr(),
-            h,
-        );
-    }
-    if result != 0 {
-        crate::value::typval_retired::entry_tv_clear(&mut value);
-    }
-});
-
-unsafe fn list_value(
-    _h: &VarRuntimeHost,
-    prefix: *const u8,
-    name: *const u8,
-    length: isize,
-    kind: i32,
-    mut text: *const u8,
-    first: *mut i32,
-) {
-    unsafe {
-        let mh = lifecycle::message_host();
-        if *first != 0 {
-            crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), mh);
-            crate::message::reovim_msg_start(mh);
         } else {
-            crate::message::reovim_msg_putchar(10, mh);
+            let start = cursor.pos();
+            match read_name(&frame, &mut cursor, true, true) {
+                Err(NameError::Expansion) if !retired::reovim_evaluator_aborting() => {
+                    reovim_base::editor_globals::set_emsg_severe(1);
+                    safe_tv::emit_string_error(reovim_base::errors::E_INVARG2, cursor.rest());
+                    break;
+                }
+                Err(_) => error = true,
+                Ok(name) => {
+                    error = !list_argument(&frame, &mut cursor, (text, start), &name, first);
+                }
+            }
         }
-        if *prefix != 0 {
-            crate::message::reovim_msg_puts(prefix, mh);
-        }
-        if !name.is_null() {
-            crate::message::reovim_msg_puts_len(name, length, 0, false, mh);
-        }
-        crate::message::reovim_msg_putchar(32, mh);
-        crate::message::reovim_msg_advance(22, mh);
-        let marker = match kind {
-            NUMBER => b'#',
-            FUNC | PARTIAL => b'*',
-            LIST => b'[',
-            DICT => b'{',
-            _ => b' ',
-        };
-        crate::message::reovim_msg_putchar(i32::from(marker), mh);
-        if matches!(kind, LIST | DICT) && *text == marker {
-            text = text.add(1);
-        }
-        crate::message::reovim_msg_outtrans(text, 0, false, mh);
-        if matches!(kind, FUNC | PARTIAL) {
-            crate::message::reovim_msg_puts(c"()".as_ptr().cast(), mh);
-        }
-        if *first != 0 {
-            crate::message::reovim_msg_clr_eos(mh);
-            *first = 0;
-        }
+        cursor.skip_white();
     }
+    cursor.pos()
 }
-variable!(reovim_vars_list_value,(h,prefix:*const u8,name:*const u8,length:isize,kind:i32,text:*const u8,first:*mut i32)->(),{
-    list_value(h, prefix, name, length, kind, text, first)
-});
-unsafe fn list_item(h: &VarRuntimeHost, item: *mut DictItem, prefix: *const u8, first: *mut i32) {
-    unsafe {
-        let value = ptr::addr_of_mut!((*item).value);
-        let text = parser::reovim_encode_tv2echo(h.evaluator(), value, ptr::null_mut());
-        let key = ptr::addr_of!((*item).key).cast::<u8>();
-        list_value(
-            h,
-            prefix,
-            key,
-            garray::string_len(key) as isize,
-            (*value).kind,
-            if text.is_null() {
-                c"".as_ptr().cast()
-            } else {
-                text
-            },
-            first,
-        );
-        crate::allocation::xfree(text.cast());
+/// Lists the variable `found`, which `text` has at `start`, or the scope of that name, with the
+/// subscript at the cursor. False when it has no value.
+fn list_argument(
+    frame: &EvaluatorFrame,
+    cursor: &mut Cursor<'_>,
+    (text, start): (LineText<'_>, usize),
+    found: &Name<'_>,
+    first: &mut i32,
+) -> bool {
+    let name = found.text();
+    let Some(mut value) = parser::read_or_report(found.bytes()) else {
+        return false;
+    };
+    let subscript = cursor.pos();
+    let read = super::with_evaluate_context(|context| {
+        parser::handle_subscript(frame, cursor, &mut value, Some(context), true)
+    });
+    if !read {
+        return false;
     }
+    let end = cursor.pos();
+    if end == subscript && found.len() == 2 && name.to_bytes()[1] == b':' {
+        match VarScope::from_byte(name.to_bytes()[0]).filter(|&scope| scope != VarScope::Args) {
+            Some(scope) => list_scope_vars(scope, first),
+            None => safe_tv::emit_string_error(c"E738: Can't list variables for %s", name),
+        }
+        return true;
+    }
+    let shown = if end == subscript && found.is_expanded() {
+        name.to_bytes()
+    } else {
+        &text.to_bytes()[start..end]
+    };
+    let value = &value;
+    let echoed = echo_text(value);
+    list_value(c"", shown, value.kind(), &echoed, first);
+    true
 }
-variable!(reovim_vars_list_item,(h,item:*mut DictItem,prefix:*const u8,first:*mut i32)->(),{
-    list_item(h, item, prefix, first)
-});
-variable!(reovim_vars_list_table,(h,table:*mut HashTable,prefix:*const u8,empty:i32,first:*mut i32)->(),{
-    let v = &crate::value::typval_retired::reovim_value_host;
-    let mut remaining = (*table).used as i32;
-    let mut slot = (*table).array;
-    while remaining > 0 && !*v.got_int() {
-        let key = (*slot).key;
-        slot = slot.add(1);
-        if key.is_null() || key == (*h.hash()).removed() {
-            continue;
-        }
-        remaining -= 1;
-        let item = key
-            .byte_sub(offset_of!(DictItem, key))
-            .cast_mut()
-            .cast::<DictItem>();
-        let mut filter = [0u8; 1025];
-        let prefix_len = garray::string_len(prefix).min(1024);
-        ptr::copy_nonoverlapping(prefix, filter.as_mut_ptr(), prefix_len);
-        let key_len = garray::string_len(key).min(1024 - prefix_len);
-        ptr::copy_nonoverlapping(key, filter.as_mut_ptr().add(prefix_len), key_len);
-        if crate::message::reovim_message_filtered(filter.as_ptr(), lifecycle::message_host()) {
-            continue;
-        }
-        if empty != 0 || (*item).value.kind != STRING || !(*item).value.data.string.is_null() {
-            list_item(h, item, prefix, first);
-        }
-    }
-});
 
-unsafe fn find_byte(mut text: *mut u8, byte: u8) -> *mut u8 {
-    unsafe {
-        while *text != 0 {
-            if *text == byte {
-                return text;
-            }
-            text = text.add(1);
-        }
-        ptr::null_mut()
+/// `:let &option = value`, with the cursor at the `&`.
+pub(super) fn let_option(cursor: &mut Cursor<'_>, value: &Value, mode: &LetMode<'_>) -> bool {
+    if mode.constant {
+        safe_tv::emit_error(c"E996: Cannot lock an option");
+        return false;
     }
-}
-unsafe fn starts_with(text: *const u8, word: &[u8]) -> bool {
-    unsafe {
-        for (i, &byte) in word.iter().enumerate() {
-            if *text.add(i) != byte {
-                return false;
+    let Some(found) = parser::read_option_name(cursor) else {
+        safe_tv::emit_error(c"E18: Unexpected characters in :let");
+        return false;
+    };
+    if !mode.may_end_at(cursor) {
+        return false;
+    }
+    lvalue::with_terminated(found.name, |name| {
+        let option = OptionRef::new(name, found.index, found.scope);
+        let Some(current) = option.current() else {
+            safe_tv::emit_string_error(c"E355: Unknown option: %s", name);
+            return false;
+        };
+        let compound = mode.compound();
+        if let Some((first, op)) = compound
+            && !current.takes_operator(first)
+        {
+            safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op);
+            return false;
+        }
+        let Ok(new) = option.convert(value) else {
+            return false;
+        };
+        match (new, compound) {
+            (None, _) => {}
+            (Some(new), Some((op, _))) if !retired::is_option_hidden(found.index) => {
+                option.set(&current.combine(op, new));
             }
+            (Some(new), _) => option.set(&new),
         }
         true
-    }
+    })
 }
-unsafe fn equal_string(mut a: *const u8, mut b: *const u8) -> bool {
-    unsafe {
-        loop {
-            if *a != *b {
-                return false;
-            }
-            if *a == 0 {
-                return true;
-            }
-            a = a.add(1);
-            b = b.add(1);
-        }
-    }
-}
-unsafe fn heredoc(
-    h: &VarRuntimeHost,
-    command: *mut userfunc::ExCommand,
-    mut cmd: *mut u8,
-    script: bool,
-) -> *mut List {
-    unsafe {
-        let e = &*h.evaluator();
-        let v = &crate::value::typval_retired::reovim_value_host;
-        let mut marker_indent = 0usize;
-        let mut text_indent_len = 0isize;
-        let mut text_indent = ptr::null_mut::<u8>();
-        let mut line_arg = ptr::null_mut();
-        let newline = find_byte(cmd, 10);
-        let inline = !newline.is_null();
-        if inline {
-            line_arg = newline.add(1);
-            *newline = 0;
-        } else if (*command).getline.is_none() {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E991: Cannot use =<< here".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        }
-        cmd = whitespace(cmd);
-        let mut evaluate = false;
-        let mut failed = false;
-        loop {
-            if starts_with(cmd, b"trim") && matches!(*cmd.add(4), 0 | b' ' | b'\t') {
-                cmd = whitespace(cmd.add(4));
-                let mut p = *(*command).command_line;
-                while matches!(*p, b' ' | b'\t') {
-                    p = p.add(1);
-                    marker_indent += 1;
-                }
-                text_indent_len = -1;
-                continue;
-            }
-            if starts_with(cmd, b"eval") && matches!(*cmd.add(4), 0 | b' ' | b'\t') {
-                cmd = whitespace(cmd.add(4));
-                evaluate = true;
-                continue;
-            }
-            break;
-        }
-        let marker;
-        if !matches!(*cmd, 0 | b'"') {
-            marker = whitespace(cmd);
-            let mut end = marker;
-            while *end != 0 && !matches!(*end, b' ' | b'\t') {
-                end = end.add(1);
-            }
-            if !matches!(*whitespace(end), 0 | b'"') {
-                (crate::value::typval_retired::reovim_value_string_error)(e.trailing_arg(), end);
-                return ptr::null_mut();
-            }
-            *end = 0;
-            if !script && (*marker).is_ascii_lowercase() {
-                (crate::value::typval_retired::reovim_value_message)(
-                    c"E221: Marker cannot start with lower case letter"
-                        .as_ptr()
-                        .cast(),
-                );
-                return ptr::null_mut();
-            }
-        } else if script {
-            marker = c".".as_ptr().cast_mut().cast();
-        } else {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E172: Missing marker".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        }
-        let mut line = ptr::null_mut::<u8>();
-        let list = reovim_tv_list_alloc(v, 0);
-        loop {
-            if inline {
-                if *line_arg == 0 {
-                    if !script {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            c"E990: Missing end marker '%s'".as_ptr().cast(),
-                            marker,
-                        );
-                    }
-                    break;
-                }
-                line = line_arg;
-                let next = find_byte(line, 10);
-                if next.is_null() {
-                    line_arg = line_arg.add(garray::string_len(line_arg));
-                } else {
-                    *next = 0;
-                    line_arg = next.add(1);
-                }
-            } else {
-                crate::allocation::xfree(line.cast());
-                line = ((*command).getline.unwrap())(0, (*command).cookie, 0, false);
-                if line.is_null() {
-                    if !script {
-                        (crate::value::typval_retired::reovim_value_string_error)(
-                            c"E990: Missing end marker '%s'".as_ptr().cast(),
-                            marker,
-                        );
-                    }
-                    break;
-                }
-            }
-            let marker_offset = if marker_indent > 0
-                && core::slice::from_raw_parts(line, garray::string_len(line).min(marker_indent))
-                    .len()
-                    == marker_indent
-                && core::slice::from_raw_parts(line, marker_indent)
-                    == core::slice::from_raw_parts(*(*command).command_line, marker_indent)
-            {
-                marker_indent
-            } else {
-                0
-            };
-            if equal_string(marker, line.add(marker_offset)) {
-                break;
-            }
-            if failed {
-                continue;
-            }
-            if text_indent_len == -1 && *line != 0 {
-                let mut p = line;
-                while matches!(*p, b' ' | b'\t') {
-                    p = p.add(1);
-                }
-                text_indent_len = p.offset_from(line);
-                text_indent = crate::allocation::xmalloc(text_indent_len as usize + 1).cast();
-                ptr::copy_nonoverlapping(line, text_indent, text_indent_len as usize);
-                *text_indent.add(text_indent_len as usize) = 0;
-            }
-            let mut trim = 0usize;
-            if !text_indent.is_null() {
-                while trim < text_indent_len as usize && *line.add(trim) == *text_indent.add(trim) {
-                    trim += 1;
-                }
-            }
-            let text = line.add(trim);
-            if evaluate && (*command).skip == 0 {
-                let expanded = parser::reovim_eval_all_expr_in_str(h.evaluator(), text);
-                if expanded.is_null() {
-                    failed = true;
-                    continue;
-                }
-                reovim_tv_list_append_allocated_string(v, list, expanded);
-            } else {
-                reovim_tv_list_append_string(v, list, text, -1);
-            }
-        }
-        if inline {
-            (*command).next = line_arg;
-        } else {
-            crate::allocation::xfree(line.cast());
-        }
-        crate::allocation::xfree(text_indent.cast());
-        if failed {
-            reovim_tv_list_free(v, list);
-            ptr::null_mut()
-        } else {
-            list
-        }
-    }
-}
-variable!(reovim_vars_heredoc,(h,command:*mut userfunc::ExCommand,cmd:*mut u8,script:bool)->*mut List,{
-    heredoc(h, command, cmd, script)
-});
 
-unsafe fn list_arguments(
-    h: &VarRuntimeHost,
-    command: *mut userfunc::ExCommand,
-    mut arg: *const u8,
-    first: *mut i32,
-) -> *const u8 {
-    unsafe {
-        let e = &*h.evaluator();
-        let v = &crate::value::typval_retired::reovim_value_host;
-        let mut error = false;
-        while !e.ends_command(i32::from(*arg)) && !*v.got_int() {
-            if error || (*command).skip != 0 {
-                arg = reovim_find_name_end(h.evaluator(), arg, ptr::null_mut(), ptr::null_mut(), 3);
-                if !matches!(*arg, b' ' | b'\t') && !e.ends_command(i32::from(*arg)) {
-                    *h.severe() = true;
-                    (crate::value::typval_retired::reovim_value_string_error)(
-                        e.trailing_arg(),
-                        arg,
-                    );
-                    break;
-                }
-            } else {
-                let start = arg;
-                let mut name = arg;
-                let mut owned = ptr::null_mut();
-                let length = reovim_get_name_len(h.evaluator(), &mut arg, &mut owned, true, true);
-                if length <= 0 {
-                    if length < 0 && !crate::value::expression::evaluator::vars::retired::reovim_evaluator_aborting() {
-                        *h.severe() = true;
-                        (crate::value::typval_retired::reovim_value_string_error)(e.invarg(), arg);
-                        break;
-                    }
-                    error = true;
-                } else {
-                    if !owned.is_null() {
-                        name = owned;
-                    }
-                    let mut value = core::mem::MaybeUninit::<Value>::uninit();
-                    let vp = value.as_mut_ptr();
-                    if reovim_eval_variable(
-                        h.evaluator(),
-                        name,
-                        length,
-                        vp,
-                        ptr::null_mut(),
-                        true,
-                        false,
-                    ) == 0
-                    {
-                        error = true;
-                    } else {
-                        let subscript = arg;
-                        if parser::reovim_handle_subscript(
-                            h.evaluator(),
-                            &mut arg,
-                            vp,
-                            e.evaluate_context(),
-                            true,
-                        ) == 0
-                        {
-                            error = true;
-                        } else {
-                            if arg == subscript && length == 2 && *name.add(1) == b':' {
-                                let scope = match *name {
-                                    b'g' => Some(0),
-                                    b'b' => Some(1),
-                                    b'w' => Some(2),
-                                    b't' => Some(3),
-                                    b's' => Some(4),
-                                    b'l' => Some(5),
-                                    b'v' => Some(6),
-                                    _ => None,
-                                };
-                                if let Some(scope) = scope {
-                                    list_scope_vars(h, scope, first);
-                                } else {
-                                    (crate::value::typval_retired::reovim_value_string_error)(
-                                        c"E738: Can't list variables for %s".as_ptr().cast(),
-                                        name,
-                                    );
-                                }
-                            } else {
-                                let text = parser::reovim_encode_tv2echo(
-                                    h.evaluator(),
-                                    vp,
-                                    ptr::null_mut(),
-                                );
-                                let used = if arg == subscript { name } else { start };
-                                let name_length = if used == owned {
-                                    garray::string_len(used) as isize
-                                } else {
-                                    arg.offset_from(used)
-                                };
-                                list_value(
-                                    h,
-                                    c"".as_ptr().cast(),
-                                    used,
-                                    name_length,
-                                    (*vp).kind,
-                                    if text.is_null() {
-                                        c"".as_ptr().cast()
-                                    } else {
-                                        text
-                                    },
-                                    first,
-                                );
-                                crate::allocation::xfree(text.cast());
-                            }
-                            crate::value::typval_retired::entry_tv_clear(vp);
-                        }
-                    }
-                }
-                crate::allocation::xfree(owned.cast());
-            }
-            arg = whitespace(arg.cast_mut());
-        }
-        arg
-    }
+fn adopt_option_context(which: usize) {
+    let option = retired::get_option(retired::EXPR_OPTIONS[which]);
+    reovim_base::editor_globals::CURRENT_SCRIPT.set(option.context.get());
 }
-variable!(reovim_vars_list_arguments,(h,command:*mut userfunc::ExCommand,arg:*const u8,first:*mut i32)->*const u8,{
-    list_arguments(h, command, arg, first)
-});
-
-unsafe fn let_option(
-    h: &VarRuntimeHost,
-    mut arg: *mut u8,
-    input: *mut Value,
-    constant: bool,
-    endchars: *const u8,
-    op: *const u8,
-) -> *mut u8 {
-    unsafe {
-        let e = &*h.evaluator();
-        let _v = &crate::value::typval_retired::reovim_value_host;
-        if constant {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E996: Cannot lock an option".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        }
-        let mut index = 0;
-        let mut flags = 0;
-        let end = parser::reovim_find_option_var_end(
-            h.evaluator(),
-            (&mut arg as *mut *mut u8).cast(),
-            &mut index,
-            &mut flags,
+/// Evaluates the text of an option; false after an error.
+fn evaluate_option(expression: &CStr, value: &mut Value) -> bool {
+    super::with_evaluate_context(|context| {
+        super::eval0_simple(
+            &EvaluatorFrame::new(),
+            expression.into(),
+            value,
+            Some(context),
         )
-        .cast_mut();
-        if end.is_null() || (!endchars.is_null() && !contains_char(endchars, *whitespace(end))) {
-            (crate::value::typval_retired::reovim_value_message)(
-                c"E18: Unexpected characters in :let".as_ptr().cast(),
-            );
-            return ptr::null_mut();
-        }
-        let saved = *end;
-        *end = 0;
-        let tty =
-            crate::value::expression::evaluator::vars::retired::reovim_evaluator_option_tty(arg);
-        let hidden = retired::is_option_hidden(index);
-        let current: OptionValue = if tty {
-            core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                crate::options::reovim_get_tty_option(arg, lifecycle::option_host()),
-            )
-        } else {
-            core::mem::transmute::<crate::options::OptionValue, OptionValue>(
-                crate::options::reovim_get_option_value(index, flags, lifecycle::option_host()),
-            )
-        };
-        let mut new = OptionValue {
-            kind: -1,
-            data: OptionData {
-                string: NativeString {
-                    data: ptr::null_mut(),
-                    len: 0,
-                },
-            },
-        };
-        let mut result = ptr::null_mut();
-        'assign: {
-            if current.kind == -1 {
-                (crate::value::typval_retired::reovim_value_string_error)(e.unknown_option(), arg);
-                break 'assign;
-            }
-            if !op.is_null()
-                && *op != b'='
-                && ((current.kind != 2 && *op == b'.') || (current.kind == 2 && *op != b'.'))
-            {
-                (crate::value::typval_retired::reovim_value_string_error)(
-                    c"E734: Wrong variable type for %s=".as_ptr().cast(),
-                    op,
-                );
-                break 'assign;
-            }
-            let mut error = false;
-            new = reovim_tv_to_optval(h.evaluator(), input, index, arg, &mut error);
-            if error {
-                break 'assign;
-            }
-            assert_eq!(current.kind, new.kind);
-            if !op.is_null() && *op != b'=' {
-                if !hidden && matches!(current.kind, 0 | 1) {
-                    let old = if current.kind == 1 {
-                        current.data.number
-                    } else {
-                        i64::from(current.data.boolean)
-                    };
-                    let number = if new.kind == 1 {
-                        new.data.number
-                    } else {
-                        i64::from(new.data.boolean)
-                    };
-                    let changed = match *op {
-                        b'+' => old.wrapping_add(number),
-                        b'-' => old.wrapping_sub(number),
-                        b'*' => old.wrapping_mul(number),
-                        b'/' => {
-                            crate::value::expression::reovim_num_divide(e.expression(), old, number)
-                        }
-                        b'%' => crate::value::expression::reovim_num_modulus(
-                            e.expression(),
-                            old,
-                            number,
-                        ),
-                        _ => number,
-                    };
-                    if current.kind == 1 {
-                        new.data.number = changed;
-                    } else {
-                        new.data.boolean = if changed == 0 {
-                            0
-                        } else if changed >= 1 {
-                            1
-                        } else {
-                            -1
-                        };
-                    }
-                } else if !hidden && current.kind == 2 {
-                    let a = current.data.string.data;
-                    let b = new.data.string.data;
-                    if !a.is_null() && !b.is_null() {
-                        let alen = garray::string_len(a);
-                        let blen = garray::string_len(b);
-                        let combined = crate::allocation::xmalloc(alen + blen + 1).cast::<u8>();
-                        ptr::copy_nonoverlapping(a, combined, alen);
-                        ptr::copy_nonoverlapping(b, combined.add(alen), blen + 1);
-                        let old = new;
-                        new.data.string = NativeString {
-                            data: combined,
-                            len: alen + blen,
-                        };
-                        e.option_free(old);
-                    }
-                }
-            }
-            let error = crate::options::reovim_set_option_value_handle_tty(
-                arg,
-                index,
-                core::mem::transmute::<OptionValue, crate::options::OptionValue>(new),
-                flags,
-                lifecycle::option_host(),
-            );
-            result = end;
-            if !error.is_null() {
-                (crate::value::typval_retired::reovim_value_message)(error);
-            }
-        }
-        *end = saved;
-        e.option_free(current);
-        e.option_free(new);
-        result
-    }
+    })
 }
-variable!(reovim_vars_let_option,(h,arg:*mut u8,input:*mut Value,constant:bool,endchars:*const u8,op:*const u8)->*mut u8,{
-    let_option(h, arg, input, constant, endchars, op)
-});
-
-unsafe fn adopt_option_context(h: &VarRuntimeHost, which: usize) {
-    unsafe {
-        let context = retired::get_option_sctx(*h.expr_options().add(which));
-        if !context.is_null() {
-            ptr::copy_nonoverlapping(context.cast(), h.script_context(), 1);
-        }
+/// `eval_charconvert()`: whether 'charconvert' converted the file `input` to `output`.
+pub fn charconvert(from: &CStr, to: &CStr, input: &CStr, output: &CStr) -> bool {
+    let _sctx_guard = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
+    let indices = &retired::EXPR_VARIABLES[..4];
+    for (&index, text) in indices.iter().zip([from, to, input, output]) {
+        set_vim_string(index, Some(text.to_bytes()));
     }
-}
-variable!(reovim_vars_charconvert,(h,from:*const u8,to:*const u8,input:*const u8,output:*const u8)->i32,{
-    let saved = ptr::read(h.script_context());
-    for (index, text) in [from, to, input, output].into_iter().enumerate() {
-        reovim_set_vim_var_string(h.evaluator(), *h.expr_indices().add(index), text, -1);
-    }
-    adopt_option_context(h, 0);
+    adopt_option_context(0);
+    let expression = reovim_base::option_values::CHARCONVERT.read();
     let mut error = false;
-    if reovim_eval_to_bool(
-        h.evaluator(),
-        *h.charconvert_expr(),
-        &mut error,
-        ptr::null_mut(),
-        false,
-        true,
-    ) {
-        error = true;
+    let mut value = Value::unknown();
+    let failed = if evaluate_option(&expression, &mut value) {
+        value.get_number(Some(&mut error)) != 0
+    } else {
+        true
+    };
+    for &index in indices {
+        set_vim_string(index, None);
     }
-    for index in 0..4 {
-        reovim_set_vim_var_string(h.evaluator(), *h.expr_indices().add(index), ptr::null(), -1);
-    }
-    ptr::write(h.script_context(), saved);
-    i32::from(!error)
-});
-unsafe fn file_expression(
-    h: &VarRuntimeHost,
-    input: *const u8,
-    other: *const u8,
-    output: *const u8,
+    !(failed || error)
+}
+/// `eval_diff()`, or `eval_patch()` with `patch`: evaluates 'diffexpr' or 'patchexpr' for the files.
+pub fn file_expression(
+    input: Option<&CStr>,
+    other: Option<&CStr>,
+    output: Option<&CStr>,
     patch: bool,
 ) {
-    unsafe {
-        let saved = ptr::read(h.script_context());
-        let indices = [2, if patch { 5 } else { 4 }, 3];
-        for (index, text) in indices.into_iter().zip([input, other, output]) {
-            reovim_set_vim_var_string(h.evaluator(), *h.expr_indices().add(index), text, -1);
-        }
-        adopt_option_context(h, if patch { 2 } else { 1 });
-        let result = parser::reovim_eval_expr_ext(
-            h.evaluator(),
-            if patch {
-                *h.patch_expr()
-            } else {
-                *h.diff_expr()
-            },
-            ptr::null_mut(),
-            true,
-        );
-        if !result.is_null() {
-            let _v = &crate::value::typval_retired::reovim_value_host;
-            crate::value::typval_retired::entry_tv_clear(result);
-            crate::allocation::xfree(result.cast());
-        }
-        for index in indices {
-            reovim_set_vim_var_string(h.evaluator(), *h.expr_indices().add(index), ptr::null(), -1);
-        }
-        ptr::write(h.script_context(), saved);
+    let _sctx_guard = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
+    let variables = &retired::EXPR_VARIABLES;
+    let indices = [
+        variables[2],
+        variables[if patch { 5 } else { 4 }],
+        variables[3],
+    ];
+    for (index, text) in indices.into_iter().zip([input, other, output]) {
+        set_vim_string(index, text.map(CStr::to_bytes));
+    }
+    adopt_option_context(if patch { 2 } else { 1 });
+    let expression = if patch {
+        &reovim_base::option_values::PATCHEXPR
+    } else {
+        &reovim_base::option_values::DIFFEXPR
+    }
+    .read();
+    evaluate_option(&expression, &mut Value::unknown());
+    for index in indices {
+        set_vim_string(index, None);
     }
 }
-variable!(reovim_vars_diff,(h,input:*const u8,other:*const u8,output:*const u8)->(),{
-    file_expression(h, input, other, output, false)
-});
-variable!(reovim_vars_patch,(h,input:*const u8,other:*const u8,output:*const u8)->(),{
-    file_expression(h, input, other, output, true)
-});
-variable!(reovim_vars_spell_expr,(h,word:*const u8,expression:*mut u8)->*mut List,{
-    let e = &*h.evaluator();
-    let _v = &crate::value::typval_retired::reovim_value_host;
-    let mut cursor = whitespace(expression);
-    let saved = ptr::read(h.script_context());
-    let index = *h.expr_indices().add(6);
-    let mut old = core::mem::MaybeUninit::<Value>::uninit();
-    reovim_prepare_vimvar(h.evaluator(), index, old.as_mut_ptr());
-    reovim_set_vim_var_string(h.evaluator(), index, word, -1);
-    if *h.verbose() == 0 {
-        *e.emsg_off() += 1;
-    }
-    adopt_option_context(h, 3);
-    let mut result = core::mem::MaybeUninit::<Value>::uninit();
-    let mut status = reovim_may_call_simple_func(h.evaluator(), cursor, result.as_mut_ptr());
-    if status == 2 {
-        status = reovim_eval1(
-            h.evaluator(),
-            &mut cursor,
-            result.as_mut_ptr(),
-            e.evaluate_context(),
-        );
-    }
-    let mut list = ptr::null_mut();
-    if status == 1 {
-        if (*result.as_ptr()).kind != LIST {
-            crate::value::typval_retired::entry_tv_clear(result.as_mut_ptr());
-        } else {
-            list = (*result.as_ptr()).data.list;
-        }
-    }
-    if *h.verbose() == 0 {
-        *e.emsg_off() -= 1;
-    }
-    crate::value::typval_retired::entry_tv_clear(slot(h, index));
-    reovim_restore_vimvar(h.evaluator(), index, old.as_ptr());
-    ptr::write(h.script_context(), saved);
+/// `eval_spell_expr()`: the list that `expression` gives with `v:val` set to `word`.
+pub fn spell_expr(word: &CStr, expression: &CStr) -> Option<OwnedList> {
+    let _sctx_guard = reovim_base::editor_globals::CURRENT_SCRIPT.restore_on_drop();
+    let index = retired::EXPR_VARIABLES[6];
+    let old = prepare_vim_variable(index);
+    set_vim_string(index, Some(word.to_bytes()));
+    let mut result = Value::unknown();
+    let evaluated = {
+        let _emsg_guard = EmsgOffGuard::new(reovim_base::option_values::VERBOSE.get() == 0);
+        adopt_option_context(3);
+        let frame = EvaluatorFrame::new();
+        let mut cursor = Cursor::new(expression);
+        cursor.skip_white();
+        let result = &mut result;
+        super::simple_func_call(cursor.rest(), result).unwrap_or_else(|| {
+            super::with_evaluate_context(|context| {
+                super::eval1(&frame, &mut cursor, result, Some(context))
+            })
+        })
+    };
+    let list = result.as_list().cloned().filter(|_| evaluated);
+    set_vim_string(index, None);
+    restore_vim_variable(index, old);
     list
-});
+}
 
-variable!(reovim_vars_complete,(h,expand:*const c_void,index:i32)->*mut u8,{
-    let state = h.completion();
+/// `get_user_var_name()`: the name of the next variable to complete, null after the last one. It is
+/// valid until the next call.
+pub fn variable_completion(
+    expand: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let mut state = retired::completion_state();
     if index == 0 {
-        (*state).done = [0; 5];
+        state = VarCompletion::default();
     }
-    let global = ptr::addr_of_mut!((*(*h.evaluator()).global_dict()).table);
-    for scope in 0..4 {
-        let table = if scope == 0 {
-            global
-        } else {
-            h.completion_table(scope as i32)
+    let context = reovim_features::completion::boundary::command_context_window();
+    let scopes = [
+        Some(super::eval_host::global_scope()),
+        completion_dict(1, context),
+        completion_dict(2, context),
+        completion_dict(3, context),
+    ];
+    let mut found = None;
+    for (scope, dict) in scopes.iter().enumerate() {
+        let Some(dict) = dict else {
+            continue;
         };
-        if (*state).done[scope] < (*table).used {
-            let done = (*state).done[scope];
-            (*state).done[scope] = done + 1;
-            (*state).item = if done == 0 {
-                (*table).array
+        if state.done[scope] < dict.len() {
+            let start = if state.done[scope] == 0 {
+                0
             } else {
-                (*state).item.add(1)
+                state.slot + 1
             };
-            while (*(*state).item).key.is_null() || (*(*state).item).key == (*h.hash()).removed() {
-                (*state).item = (*state).item.add(1);
-            }
-            let key = (*(*state).item).key;
-            let prefix = match scope {
-                0 => b'g',
-                1 => b'b',
-                2 => b'w',
-                _ => b't',
+            state.done[scope] += 1;
+            let Some((at, name)) = dict.name_from(start) else {
+                continue;
             };
-            if scope == 0 && !starts_with(retired::reovim_vars_completion_pattern(expand), b"g:") {
-                return key.cast_mut();
-            }
-            return parser::reovim_cat_prefix_varname(h.evaluator(), i32::from(prefix), key);
+            state.slot = at;
+            found = Some((completion_prefix(scope), Cow::Owned(name)));
+            break;
         }
     }
-    if (*state).done[4] < retired::VIMVAR_COUNT {
-        let index = (*state).done[4];
-        (*state).done[4] = index + 1;
-        return parser::reovim_cat_prefix_varname(
-            h.evaluator(),
-            i32::from(b'v'),
-            (*h.vimvars().add(index)).name,
-        );
+    if found.is_none() && state.done[4] < retired::VIMVAR_COUNT {
+        found = Some((b'v', Cow::Borrowed(retired::vim_name(state.done[4]))));
+        state.done[4] += 1;
     }
-    let _v = &crate::value::typval_retired::reovim_value_host;
-    crate::allocation::xfree((*h.prefix_buffer()).cast());
-    *h.prefix_buffer() = ptr::null_mut();
-    *h.prefix_capacity() = 0;
-    ptr::null_mut()
-});
-variable!(reovim_vars_delete_menutrans,(h)->(),{
-    let table = ptr::addr_of_mut!((*(*h.evaluator()).global_dict()).table);
-    crate::hashtab::reovim_hash_lock(table);
-    let mut remaining = (*table).used;
-    let mut item = (*table).array;
-    while remaining > 0 {
-        let key = (*item).key;
-        if !key.is_null() && key != (*h.hash()).removed() {
-            remaining -= 1;
-            if starts_with(key, b"menutrans_") {
-                reovim_vars_delete(table, item, h);
-            }
+    retired::set_completion_state(state);
+    let Some((prefix, key)) = found else {
+        retired::drop_prefixed_name();
+        return false;
+    };
+    if prefix == b'g' && expand.pattern_head() != *b"g:" {
+        take(&key);
+    } else {
+        retired::give_prefixed_name(prefix, &key, take);
+    }
+    true
+}
+/// `del_menutrans_vars()`: removes the `g:menutrans_` variables.
+pub fn delete_menu_translations() {
+    let globals = super::eval_host::global_scope();
+    let Some(mut walk) = DictWalk::new(&globals.as_value()) else {
+        return;
+    };
+    while let Some((name, ..)) = walk.step() {
+        if name
+            .as_bytes()
+            .unwrap_or_default()
+            .starts_with(b"menutrans_")
+        {
+            walk.remove();
         }
-        item = item.add(1);
     }
-    crate::hashtab::reovim_hash_unlock_full(table, h.hash());
-});
+}
 
-variable_abi!(reovim_vars_new_script,(h,index:i32)->(),{
-    let _v = &crate::value::typval_retired::reovim_value_host;
-    let script = crate::allocation::xcalloc(1, core::mem::size_of::<ScriptVars>()).cast::<ScriptVars>();
-    reovim_init_var_dict(
-        h.evaluator(),
-        ptr::addr_of_mut!((*script).dict),
-        ptr::addr_of_mut!((*script).item).cast(),
-        1,
-    );
-    retired::reovim_vars_store_script(index, script);
-});
-variable!(reovim_vars_assert_error,(h,array:*const GArray)->(),{
-    let index = *h.init_indices().add(5);
-    let value = slot(h, index);
-    let v = &crate::value::typval_retired::reovim_value_host;
-    if (*value).kind != LIST || (*value).data.list.is_null() {
-        reovim_set_vim_var_list(h.evaluator(), index, reovim_tv_list_alloc(v, 1));
+/// `new_script_vars()`: makes the `s:` scope of the script `index`, which has none yet.
+/// `assert_error()`: adds `text` to `v:errors`, which becomes a List when it is none.
+pub fn assert_error(text: &[u8]) {
+    let index = retired::reovim_vars_init_indices[5];
+    let errors = share_vim_list(index).unwrap_or_else(|| {
+        let errors = OwnedList::with_capacity(1);
+        drop(retired::replace_vim_value(index, errors.clone().into()));
+        errors
+    });
+    errors.append_bytes(text);
+}
+
+/// `ex_unlet()`: `:unlet`.
+pub fn ex_unlet(mut command: ExCommand<'_>) {
+    let force = command.forceit != 0;
+    let flags = if force { retired::GLV_QUIET } else { 0 };
+    let skip = command.skip != 0;
+    let arg = super::command_argument(&command);
+    if let Some(end) = unletlock(arg, skip, flags, VarAction::Unlet { force }) {
+        let next = next_offset(arg, end);
+        command.set_next_in_arg(next);
     }
-    reovim_tv_list_append_string(
-        v,
-        (*slot(h, index)).data.list,
-        (*array).data,
-        (*array).len as isize,
-    );
-});
-
-variable!(reovim_vars_ex_unlet,(h,command:*mut userfunc::ExCommand)->(),{
-    unletlock(
-        h,
-        command,
-        (*command).arg,
-        0,
-        if (*command).force != 0 { crate::value::expression::evaluator::vars::retired::GLV_QUIET } else { 0 },
-        VarAction::Unlet,
-    )
-});
-variable!(reovim_vars_ex_lock,(h,command:*mut userfunc::ExCommand)->(),{
-    let mut arg = (*command).arg;
-    let deep = if (*command).force != 0 {
+}
+/// Where in `arg` the command after the bar at `end` starts, if there is one.
+fn next_offset(arg: LineText<'_>, end: usize) -> Option<usize> {
+    super::next_command(arg.after(end)).map(|next| arg.to_bytes().len() - next.to_bytes().len())
+}
+/// `ex_lockvar()`: `:lockvar` and `:unlockvar`.
+pub fn ex_lockvar(mut command: ExCommand<'_>) {
+    let arg = super::command_argument(&command);
+    let mut cursor = Cursor::new(arg);
+    let deep = if command.forceit != 0 {
         -1
-    } else if (*arg).is_ascii_digit() {
-        let value =
-            crate::value::expression::text::reovim_getdigits_int(h.text(), &mut arg, false, -1);
-        arg = whitespace(arg);
-        value
+    } else if cursor.peek().is_ascii_digit() {
+        let (deep, digits) = reovim_base::text::getdigits_i32_bytes(cursor.bytes(), false, -1);
+        cursor.advance_white(digits);
+        deep
     } else {
         2
     };
-    unletlock(h, command, arg, deep, 0, VarAction::Lock)
-});
-variable!(reovim_vars_list_global,(h,first:*mut i32)->(),{
-    reovim_vars_list_table(
-        ptr::addr_of_mut!((*(*h.evaluator()).global_dict()).table),
-        c"".as_ptr().cast(),
-        1,
-        first,
-        h,
-    )
-});
-variable!(reovim_vars_list_vim,(h,first:*mut i32)->(),{
-    reovim_vars_list_table(
-        ptr::addr_of_mut!((*(*h.evaluator()).vim_dict()).table),
-        c"v:".as_ptr().cast(),
-        0,
-        first,
-        h,
-    )
-});
-variable!(reovim_vars_list_script,(h,first:*mut i32)->(),{
-    let e = &*h.evaluator();
-    let id = (*h.script_context()).id;
-    if id > 0 && id <= *e.script_count() {
-        reovim_vars_list_table(
-            ptr::addr_of_mut!((*crate::value::expression::evaluator::vars::retired::reovim_evaluator_script_dict(id)).table),
-            c"s:".as_ptr().cast(),
-            0,
-            first,
-            h,
+    let start = cursor.pos();
+    let lock = command.cmdidx == retired::CMD_LOCKVAR;
+    let skip = command.skip != 0;
+    if let Some(end) = unletlock(cursor.rest(), skip, 0, VarAction::Lock { lock, deep }) {
+        let next = next_offset(arg, start + end);
+        command.set_next_in_arg(next);
+    }
+}
+/// The variables completed for scope `a0` (1 = `b:`, 2 = `w:`, 3 = `t:`); `b:` and `w:` come
+/// from `context`, the command line's context window.
+#[inline]
+pub(crate) fn completion_dict(
+    a0: i32,
+    context: Option<reovim_base::typed_refs::LiveWindow<'_>>,
+) -> Option<OwnedDict> {
+    use crate::value::window::scope_vars;
+    match a0 {
+        1 => scope_vars::of_buffer(context?.buffer()?),
+        2 => scope_vars::of_window(context?),
+        _ => scope_vars::of_current_tab(),
+    }
+}
+
+pub use self::{reovim_vars_get_global_dict as get_globvar_dict, set_vim_number as set_vim_var_nr};
+
+#[cfg(test)]
+mod vars_safe_tests {
+    use super::{
+        AssignOp, CmdArgOpts, DICT, FUNC, HeredocHeader, HeredocHeaderError, LIST, NUMBER, PARTIAL,
+        STRING, common_prefix_len, completion_prefix, format_cmdarg_bytes, format_filter_key,
+        is_restart_reason, leading_ws_len, next_offset, parse_heredoc_header_bytes,
+        value_list_marker, vimvar_item_flags,
+    };
+
+    #[test]
+    fn the_next_command_starts_after_the_bar() {
+        assert_eq!(next_offset(c"x | y".into(), 2), Some(3));
+        assert_eq!(next_offset(c"x\ny".into(), 1), Some(2));
+        assert_eq!(next_offset(c"x".into(), 1), None);
+        assert_eq!(next_offset(c"x \" note".into(), 2), None);
+    }
+
+    #[test]
+    fn assign_op_and_scope_helpers_match_vimscript_rules() {
+        assert_eq!(AssignOp::parse_ex_let(b"= 1"), Some((AssignOp::Assign, 1)));
+        assert_eq!(
+            AssignOp::parse_ex_let(b"=<< END"),
+            Some((AssignOp::Heredoc, 3))
+        );
+        assert_eq!(
+            AssignOp::parse_ex_let(b"..= 'a'"),
+            Some((AssignOp::Concat, 3))
+        );
+        assert_eq!(
+            AssignOp::parse_ex_let(b".= 'a'"),
+            Some((AssignOp::Concat, 2))
+        );
+        assert_eq!(AssignOp::parse_ex_let(b"+= 2"), Some((AssignOp::Add, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"-= 2"), Some((AssignOp::Sub, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"*= 2"), Some((AssignOp::Mul, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"/= 2"), Some((AssignOp::Div, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"%= 2"), Some((AssignOp::Mod, 2)));
+        assert_eq!(AssignOp::parse_ex_let(b"foo"), None);
+        assert_eq!(AssignOp::Concat.op_cstr(), c".");
+        assert_eq!(AssignOp::Heredoc.op_cstr(), c"=");
+
+        assert_eq!(completion_prefix(0), b'g');
+        assert_eq!(completion_prefix(3), b't');
+    }
+
+    #[test]
+    fn vimvar_flags_markers_and_filter_key_helpers() {
+        assert_eq!(value_list_marker(NUMBER), b'#');
+        assert_eq!(value_list_marker(FUNC), b'*');
+        assert_eq!(value_list_marker(PARTIAL), b'*');
+        assert_eq!(value_list_marker(LIST), b'[');
+        assert_eq!(value_list_marker(DICT), b'{');
+        assert_eq!(value_list_marker(STRING), b' ');
+
+        assert_eq!(vimvar_item_flags(2), 1 | 4);
+        assert_eq!(vimvar_item_flags(4), 2 | 4);
+        assert_eq!(vimvar_item_flags(0), 4);
+
+        assert!(is_restart_reason(b"restart"));
+        assert!(is_restart_reason(b"restart!"));
+        assert!(!is_restart_reason(b"normal"));
+
+        let mut buf = [0xAAu8; 1025];
+        let len = format_filter_key(b"v:", b"progname", &mut buf);
+        assert_eq!(len, 10);
+        assert_eq!(&buf[..11], b"v:progname\0");
+    }
+
+    #[test]
+    fn format_cmdarg_bytes_encodes_all_flags_in_vim_order() {
+        assert_eq!(
+            format_cmdarg_bytes(CmdArgOpts {
+                force_binary: 1,
+                read_edit: true,
+                file_format: 117,
+                encoding: Some(b"utf-8"),
+                bad_char: -1,
+                mkdir: true,
+            }),
+            b" ++bin ++edit ++ff=unix ++enc=utf-8 ++bad=keep ++p"
+        );
+        assert_eq!(
+            format_cmdarg_bytes(CmdArgOpts {
+                force_binary: 2,
+                read_edit: false,
+                file_format: 100,
+                encoding: None,
+                bad_char: -2,
+                mkdir: false,
+            }),
+            b" ++nobin ++ff=dos ++bad=drop"
+        );
+        assert_eq!(
+            format_cmdarg_bytes(CmdArgOpts {
+                force_binary: 0,
+                read_edit: false,
+                file_format: 109,
+                encoding: None,
+                bad_char: i32::from(b'?'),
+                mkdir: false,
+            }),
+            b" ++ff=mac ++bad=?"
         );
     }
-});
-variable!(reovim_vars_list_buffer,(h,first:*mut i32)->(),{
-    let dict = (*h.evaluator()).scope_dict(i32::from(b'b'));
-    reovim_vars_list_table(
-        ptr::addr_of_mut!((*dict).table),
-        c"b:".as_ptr().cast(),
-        1,
-        first,
-        h,
-    )
-});
-variable!(reovim_vars_list_window,(h,first:*mut i32)->(),{
-    let dict = (*h.evaluator()).scope_dict(i32::from(b'w'));
-    reovim_vars_list_table(
-        ptr::addr_of_mut!((*dict).table),
-        c"w:".as_ptr().cast(),
-        1,
-        first,
-        h,
-    )
-});
-variable!(reovim_vars_list_tab,(h,first:*mut i32)->(),{
-    let dict = (*h.evaluator()).scope_dict(i32::from(b't'));
-    reovim_vars_list_table(
-        ptr::addr_of_mut!((*dict).table),
-        c"t:".as_ptr().cast(),
-        1,
-        first,
-        h,
-    )
-});
-variable!(reovim_vars_gettabwinvar,(h,args:*mut Value,result:*mut Value)->(),{
-    reovim_getwinvar(h.evaluator(), args, result, 1)
-});
-variable!(reovim_vars_getwinvar,(h,args:*mut Value,result:*mut Value)->(),{
-    reovim_getwinvar(h.evaluator(), args, result, 0)
-});
-variable!(reovim_vars_settabwinvar,(h,args:*mut Value)->(),{
-    reovim_setwinvar(h.evaluator(), args, 1)
-});
-variable!(reovim_vars_setwinvar,(h,args:*mut Value)->(),{
-    reovim_setwinvar(h.evaluator(), args, 0)
-});
-variable!(reovim_vars_getbufvar,(h,args:*mut Value,result:*mut Value)->(),{
-    let e = &*h.evaluator();
-    let v = &crate::value::typval_retired::reovim_value_host;
-    let mut storage = [0u8; 65];
-    let name = reovim_tv_get_string_buf_chk(v, args.add(1), storage.as_mut_ptr());
-    // tv_get_buf_from_arg(): rejects non-number/string arguments and resolves "%", "#", "$" and patterns.
-    let buffer = crate::value::buffer::buf_arg(args);
-    reovim_get_var_from(
-        h.evaluator(),
-        name,
-        result,
-        args.add(2),
-        i32::from(b'b'),
-        *e.current_tab(),
-        *e.current_window(),
-        buffer,
-    )
-});
 
-impl VarRuntimeHost {
-    #[inline]
-    pub(crate) unsafe fn completion_table(&self, a0: i32) -> *mut HashTable {
-        unsafe {
-            let w = &*(*self.window_control()).windows();
-            let dict = if a0 == 1 || a0 == 2 {
-                let window =
-                    crate::value::window::control::reovim_prevwin_curwin(self.window_control());
-                if a0 == 1 {
-                    let buffer = *window
-                        .cast::<u8>()
-                        .add(crate::value::window::WIN_BUFFER)
-                        .cast::<*mut u8>();
-                    *buffer
-                        .add(crate::value::buffer::BUF_VARS)
-                        .cast::<*mut Dict>()
-                } else {
-                    *window
-                        .cast::<u8>()
-                        .add(crate::value::window::WIN_VARS)
-                        .cast::<*mut Dict>()
-                }
-            } else {
-                *(*w.current_tab())
-                    .cast::<u8>()
-                    .add(crate::value::window::TAB_VARS)
-                    .cast::<*mut Dict>()
-            };
-            core::ptr::addr_of_mut!((*dict).table)
-        }
+    #[test]
+    fn parse_heredoc_header_handles_flags_comments_and_errors() {
+        assert_eq!(
+            parse_heredoc_header_bytes(b"  trim eval END \" comment", false),
+            Ok(HeredocHeader {
+                trim: true,
+                evaluate: true,
+                marker: b"END",
+            })
+        );
+        assert_eq!(
+            parse_heredoc_header_bytes(b"   ", true),
+            Ok(HeredocHeader {
+                trim: false,
+                evaluate: false,
+                marker: b".",
+            })
+        );
+        assert_eq!(
+            parse_heredoc_header_bytes(b"   ", false),
+            Err(HeredocHeaderError::MissingMarker)
+        );
+        assert_eq!(
+            parse_heredoc_header_bytes(b"end", false),
+            Err(HeredocHeaderError::LowercaseMarker)
+        );
+        assert_eq!(
+            parse_heredoc_header_bytes(b"END extra", false),
+            Err(HeredocHeaderError::TrailingArg(3))
+        );
     }
-}
 
-pub unsafe fn get_globvar_dict() -> *mut Dict {
-    unsafe { reovim_vars_get_global_dict(crate::host_tables::var_runtime()) }
-}
+    #[test]
+    fn indent_helpers_measure_whitespace_and_common_prefix() {
+        assert_eq!(leading_ws_len(b" \t  hello"), 4);
+        assert_eq!(leading_ws_len(b"hello"), 0);
+        assert_eq!(common_prefix_len(b"  \tfoo", b"  \t "), 3);
+        assert_eq!(common_prefix_len(b"foo", b"  "), 0);
+    }
 
-pub unsafe fn get_globvar_ht() -> *mut HashTable {
-    unsafe { reovim_vars_get_global_table(crate::host_tables::var_runtime()) }
-}
+    fn heredoc_lines(
+        marker: &[u8],
+        indent: &[u8],
+        trim: bool,
+        text: &[&[u8]],
+    ) -> (Vec<Vec<u8>>, bool) {
+        let mut reader = super::HeredocReader {
+            marker: marker.to_vec(),
+            marker_indent: indent.to_vec(),
+            text_indent: (!trim).then(Vec::new),
+            evaluate: false,
+            failed: false,
+            lines: super::OwnedList::new(),
+        };
+        let ended = text.iter().any(|line| reader.ends_at(line));
+        let lines = reader.lines.items.read();
+        let lines = lines.iter().filter_map(super::Value::as_text);
+        (lines.map(|line| line.to_bytes().to_vec()).collect(), ended)
+    }
 
-pub unsafe fn get_vim_var_list(index: i32) -> *mut List {
-    unsafe { reovim_vars_get_list(index, crate::host_tables::var_runtime()) }
-}
+    #[test]
+    fn a_heredoc_ends_at_its_marker() {
+        let (lines, ended) =
+            heredoc_lines(b"END", b"", false, &[b" a", b"", b" END", b"END", b"b"]);
+        assert_eq!(lines, [b" a".to_vec(), Vec::new(), b" END".to_vec()]);
+        assert!(ended);
+        assert!(!heredoc_lines(b"END", b"", false, &[b"a"]).1);
+    }
 
-pub unsafe fn set_vim_var_nr(index: i32, value: i64) {
-    unsafe { reovim_vars_set_number(index, value, crate::host_tables::var_runtime()) }
+    #[test]
+    fn trim_takes_the_indent_of_the_first_text_off_every_line() {
+        let text: [&[u8]; 6] = [b"", b"    a", b"      b", b"  c", b"  END", b"d"];
+        let (lines, ended) = heredoc_lines(b"END", b"  ", true, &text);
+        assert_eq!(
+            lines,
+            [b"".to_vec(), b"a".to_vec(), b"  b".to_vec(), b"c".to_vec()]
+        );
+        assert!(ended);
+    }
 }

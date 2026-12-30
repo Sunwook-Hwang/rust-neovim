@@ -1,17 +1,24 @@
 //! Attribute ID tables, composition caches, inspection and UI publication.
 //! Storage remains Native owned; table slots never survive a publishing callback.
+use crate::script::api_build::{arena_array_of, arena_dict_of};
+use crate::script::{Call, Keep, api_own::OwnedObject};
+use crate::upcalls_l6_api::reovim_upcall_l6a_highlight_error as highlight_error;
 use crate::{
-    allocation::{self, AllocationHost, Arena},
+    allocation::{self, Arena},
     decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiPair, ApiString},
-    garray::{self, ArrayHost},
-    maps::{self, Map, Set},
+    options::field,
 };
 use ::core::{
-    ffi::c_void,
+    hash::{BuildHasherDefault, Hasher},
     mem, ptr,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering},
 };
-use reovim_state::highlight::{HlAttrs, combine, reovim_hl_blend, reovim_hl_force_colors};
+use reovim_base::group_attributes::GroupAttributes;
+use reovim_state::highlight::{HighlightError, HlAttrs, blend, combine, force_colors};
+use std::{
+    collections::HashMap,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 /// Monotonic counter bumped whenever `clear_hl_tables` resets/recycles attr IDs.
 /// Starts at 1 so default-initialized caches (`epoch = 0`) miss on first lookup.
@@ -21,132 +28,479 @@ static HL_TABLE_EPOCH: AtomicU64 = AtomicU64::new(1);
 pub fn hl_table_epoch() -> u64 {
     HL_TABLE_EPOCH.load(Ordering::Relaxed)
 }
+
+#[derive(Default)]
+struct FastU64Hasher(u64);
+
+impl Hasher for FastU64Hasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        let mut h = self.0;
+        for &b in bytes {
+            h = h
+                .wrapping_mul(0x9e37_79b9_7f4a_7c15)
+                .wrapping_add(u64::from(b));
+        }
+        self.0 = h;
+    }
+    #[inline]
+    fn write_u64(&mut self, i: u64) {
+        self.0 = (i >> 33) ^ i ^ (i << 11);
+    }
+}
+
+type FastU64Map<V> = HashMap<u64, V, BuildHasherDefault<FastU64Hasher>>;
+
+/// Hashes the integer fields of an `AttrEntryKey`: they need spreading, but no protection against
+/// chosen keys.
+#[derive(Default)]
+struct FieldHasher(u64);
+
+impl Hasher for FieldHasher {
+    #[inline]
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+    #[inline]
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.write_i32(i32::from(byte));
+        }
+    }
+    #[inline]
+    fn write_i16(&mut self, field: i16) {
+        self.write_i32(i32::from(field));
+    }
+    #[inline]
+    fn write_i32(&mut self, field: i32) {
+        self.0 =
+            (self.0.rotate_left(5) ^ u64::from(field as u32)).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
+}
+
+/// Value-equality key for deduplicating highlight `Entry` records without padding-byte UB.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct AttrEntryKey {
+    rgb_ae_attr: i32,
+    cterm_ae_attr: i32,
+    rgb_fg_color: i32,
+    rgb_bg_color: i32,
+    rgb_sp_color: i32,
+    cterm_fg_color: i16,
+    cterm_bg_color: i16,
+    hl_blend: i32,
+    url: i32,
+    kind: i32,
+    id1: i32,
+    id2: i32,
+    window: i32,
+}
+
+impl From<Entry> for AttrEntryKey {
+    #[inline]
+    fn from(e: Entry) -> Self {
+        Self {
+            rgb_ae_attr: e.attr.rgb_ae_attr,
+            cterm_ae_attr: e.attr.cterm_ae_attr,
+            rgb_fg_color: e.attr.rgb_fg_color,
+            rgb_bg_color: e.attr.rgb_bg_color,
+            rgb_sp_color: e.attr.rgb_sp_color,
+            cterm_fg_color: e.attr.cterm_fg_color,
+            cterm_bg_color: e.attr.cterm_bg_color,
+            hl_blend: e.attr.hl_blend,
+            url: e.attr.url,
+            kind: e.kind,
+            id1: e.id1,
+            id2: e.id2,
+            window: e.window,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InsertOutcome {
+    Existing(i32),
+    Inserted(i32),
+    Overflow,
+}
+
+/// Owned, `Send + Sync` highlight attribute table and composition caches replacing the C
+/// `Set(HlEntry)` and `Map(uint64_t, int)` tables.
+struct AttrTable {
+    entries: Vec<Entry>,
+    index: HashMap<AttrEntryKey, i32, BuildHasherDefault<FieldHasher>>,
+    combine_cache: FastU64Map<i32>,
+    blend_cache: FastU64Map<i32>,
+    blendthrough_cache: FastU64Map<i32>,
+}
+
+impl AttrTable {
+    fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            index: HashMap::default(),
+            combine_cache: FastU64Map::default(),
+            blend_cache: FastU64Map::default(),
+            blendthrough_cache: FastU64Map::default(),
+        }
+    }
+
+    fn init(&mut self) {
+        let key = entry(empty_attrs(), 7, 0, 0);
+        let _ = self.get_or_insert(key, usize::MAX);
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[inline]
+    fn read(&self, id: i32) -> Entry {
+        self.entries
+            .get(id as usize)
+            .copied()
+            .unwrap_or_else(|| entry(empty_attrs(), 0, 0, 0))
+    }
+
+    #[inline]
+    fn get_attrs(&self, id: i32) -> HlAttrs {
+        if id <= 0 || id as usize >= self.entries.len() {
+            empty_attrs()
+        } else {
+            self.entries[id as usize].attr
+        }
+    }
+
+    fn get_or_insert(&mut self, value: Entry, max_entries: usize) -> InsertOutcome {
+        let key = AttrEntryKey::from(value);
+        if let Some(&existing) = self.index.get(&key) {
+            return InsertOutcome::Existing(existing);
+        }
+        if self.entries.len() >= max_entries {
+            return InsertOutcome::Overflow;
+        }
+        let id = self.entries.len() as i32;
+        self.entries.push(value);
+        self.index.insert(key, id);
+        InsertOutcome::Inserted(id)
+    }
+
+    #[inline]
+    fn cached_combine(&self, tag: u64) -> i32 {
+        self.combine_cache.get(&tag).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    fn put_combine(&mut self, tag: u64, id: i32) {
+        self.combine_cache.insert(tag, id);
+    }
+
+    #[inline]
+    fn cached_blend(&self, through: bool, tag: u64) -> i32 {
+        let map = if through {
+            &self.blendthrough_cache
+        } else {
+            &self.blend_cache
+        };
+        map.get(&tag).copied().unwrap_or(0)
+    }
+
+    #[inline]
+    fn put_blend(&mut self, through: bool, tag: u64, id: i32) {
+        let map = if through {
+            &mut self.blendthrough_cache
+        } else {
+            &mut self.blend_cache
+        };
+        map.insert(tag, id);
+    }
+
+    fn clear_blends(&mut self) {
+        self.blend_cache.clear();
+        self.blendthrough_cache.clear();
+    }
+
+    fn clear_all(&mut self, reinit: bool) {
+        self.entries.clear();
+        self.index.clear();
+        self.combine_cache.clear();
+        self.blend_cache.clear();
+        self.blendthrough_cache.clear();
+        if reinit {
+            self.init();
+        }
+    }
+
+    fn inspect_size(&self, id: i32) -> usize {
+        if id <= 0 || id as usize >= self.entries.len() {
+            return 0;
+        }
+        let value = self.entries[id as usize];
+        if matches!(value.kind, 4..=6) {
+            self.inspect_size(value.id1) + self.inspect_size(value.id2)
+        } else {
+            1
+        }
+    }
+}
+
+/// Owned, `Send + Sync` namespace highlight tables replacing `ns_hls` and `ns_hl_attr`.
+///
+/// A table in `attrs` stays for the life of the editor: windows keep the one they are drawn with.
+struct NamespaceTable {
+    colors: HashMap<(i32, i32), ColorItem>,
+    attrs: HashMap<i32, &'static GroupAttributes>,
+}
+
+impl NamespaceTable {
+    fn new() -> Self {
+        Self {
+            colors: HashMap::new(),
+            attrs: HashMap::new(),
+        }
+    }
+
+    fn contains_color(&self, ns: i32, group: i32) -> bool {
+        self.colors.contains_key(&(ns, group))
+    }
+
+    fn get_color(&self, ns: i32, group: i32, default: ColorItem) -> ColorItem {
+        self.colors.get(&(ns, group)).copied().unwrap_or(default)
+    }
+
+    fn put_color(&mut self, ns: i32, group: i32, item: ColorItem) {
+        self.colors.insert((ns, group), item);
+    }
+
+    fn clear_colors(&mut self) {
+        self.colors.clear();
+    }
+
+    fn get_attrs(&self, ns: i32) -> Option<&'static GroupAttributes> {
+        self.attrs.get(&ns).copied()
+    }
+
+    fn get_or_alloc_attrs(&mut self, ns: i32) -> &'static GroupAttributes {
+        self.attrs
+            .entry(ns)
+            .or_insert_with(|| Box::leak(Box::new(GroupAttributes::new())))
+    }
+}
+
+static ATTR_TABLE: LazyLock<Mutex<AttrTable>> = LazyLock::new(|| Mutex::new(AttrTable::new()));
+static NS_TABLE: LazyLock<Mutex<NamespaceTable>> =
+    LazyLock::new(|| Mutex::new(NamespaceTable::new()));
+static HLSTATE_ACTIVE: AtomicBool = AtomicBool::new(false);
+static ATTRIBUTE_RECURSIVE: AtomicBool = AtomicBool::new(false);
+static NAMESPACE_RECURSIVE: AtomicI32 = AtomicI32::new(0);
+
+#[inline]
+pub(crate) fn ns_contains_color(ns: i32, group: i32) -> bool {
+    NS_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains_color(ns, group)
+}
+
+#[inline]
+pub(crate) fn ns_get_color(ns: i32, group: i32, default: ColorItem) -> ColorItem {
+    NS_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_color(ns, group, default)
+}
+
+#[inline]
+pub(crate) fn ns_put_color(ns: i32, group: i32, item: ColorItem) {
+    NS_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .put_color(ns, group, item);
+}
+
+#[inline]
+pub(crate) fn ns_get_attrs(ns: i32) -> Option<&'static GroupAttributes> {
+    NS_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_attrs(ns)
+}
+
+#[inline]
+pub(crate) fn ns_get_or_alloc_attrs(ns: i32) -> &'static GroupAttributes {
+    NS_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_or_alloc_attrs(ns)
+}
+
+#[inline]
+pub(crate) fn namespace_recursive_load() -> i32 {
+    NAMESPACE_RECURSIVE.load(Ordering::Relaxed)
+}
+
+/// RAII guard incrementing `NAMESPACE_RECURSIVE` on entry and decrementing on drop.
+pub(crate) struct NamespaceRecursiveGuard;
+
+impl NamespaceRecursiveGuard {
+    #[inline]
+    pub(crate) fn enter() -> Self {
+        NAMESPACE_RECURSIVE.fetch_add(1, Ordering::Relaxed);
+        Self
+    }
+}
+
+impl Drop for NamespaceRecursiveGuard {
+    #[inline]
+    fn drop(&mut self) {
+        NAMESPACE_RECURSIVE.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub mod abi;
 pub mod dictionary;
 pub mod namespace;
 pub mod retired;
 pub use reovim_state::highlight::core::{ColorItem, ColorKey, Entry};
-#[repr(C)]
-pub struct Host(pub u8);
+/// Safe Rust URL interner backing `hl_add_url` / `hl_get_url`.
+/// Each interned URL has an allocation of its own, so that the `*const u8` pointers
+/// remain valid across `Vec` reallocations until `clear()`.
+struct UrlInterner {
+    by_bytes: HashMap<Box<[u8]>, u32>,
+    entries: Vec<Arc<::core::ffi::CStr>>,
+}
 
-impl Host {
-    #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
-        (&raw const crate::foundations::memory_retired::reovim_allocation_host).cast()
+impl UrlInterner {
+    fn new() -> Self {
+        Self {
+            by_bytes: HashMap::new(),
+            entries: Vec::new(),
+        }
     }
-    #[inline(always)]
-    pub(crate) fn arrays(&self) -> *const ArrayHost {
-        (&raw const crate::foundations::garray_retired::reovim_array_host).cast()
+
+    fn intern(&mut self, bytes: &[u8]) -> u32 {
+        if let Some(&idx) = self.by_bytes.get(bytes) {
+            return idx;
+        }
+        let idx = self.entries.len() as u32;
+        let cstr = std::ffi::CString::new(bytes).expect("URL CStr contains no interior NUL");
+        self.entries.push(cstr.into());
+        self.by_bytes.insert(bytes.into(), idx);
+        idx
     }
-    #[inline(always)]
-    pub(crate) fn entries(&self) -> *mut Set {
-        &raw mut retired::attr_entries
+
+    fn get_ptr(&self, index: u32) -> *const u8 {
+        self.entries
+            .get(index as usize)
+            .map_or(ptr::null(), |s| s.as_ptr().cast())
     }
-    #[inline(always)]
-    pub(crate) fn combine(&self) -> *mut Map {
-        &raw mut retired::combine_attr_entries
+
+    fn clear(&mut self) {
+        self.by_bytes.clear();
+        self.entries.clear();
     }
-    #[inline(always)]
-    pub(crate) fn blend(&self) -> *mut Map {
-        &raw mut retired::blend_attr_entries
-    }
-    #[inline(always)]
-    pub(crate) fn through(&self) -> *mut Map {
-        &raw mut retired::blendthrough_attr_entries
-    }
-    #[inline(always)]
-    pub(crate) fn urls(&self) -> *mut Set {
-        &raw mut retired::urls
-    }
-    #[inline(always)]
-    pub(crate) fn namespace_colors(&self) -> *mut Map {
-        &raw mut retired::ns_hls
-    }
-    #[inline(always)]
-    pub(crate) fn namespace_attrs(&self) -> *mut Map {
-        &raw mut retired::ns_hl_attr
-    }
-    #[inline(always)]
-    pub(crate) fn active(&self) -> *mut bool {
-        &raw mut retired::hlstate_active
-    }
-    #[inline(always)]
-    pub(crate) fn recursive(&self) -> *mut bool {
-        &raw mut retired::reovim_attribute_recursive
-    }
-    #[inline(always)]
-    pub(crate) fn namespace_recursive(&self) -> *mut i32 {
-        &raw mut retired::reovim_namespace_recursive
-    }
-    #[inline(always)]
-    pub fn attributes(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::highlight_attr).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn last_attributes(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::highlight_attr_last).cast()
-    }
-    #[inline(always)]
-    pub fn active_attributes(&self) -> *mut *mut i32 {
-        (&raw mut crate::startup::globals_retired::hl_attr_active).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn names(&self) -> *const *const u8 {
-        (&raw const crate::startup::globals_retired::hlf_names).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn constants(&self) -> [i32; 6] {
-        [
-            retired::HLF_INACTIVE,
-            retired::HLF_NFLOAT,
-            retired::HLF_PNI,
-            retired::HLF_PST,
-            retired::HLF_BORDER,
-            0,
-        ]
-    }
-    #[inline(always)]
-    pub fn ns_fast(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::ns_hl_fast).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ns_win(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::ns_hl_win).cast()
-    }
-    #[inline(always)]
-    pub fn ns_global(&self) -> *const i32 {
-        (&raw const crate::startup::globals_retired::ns_hl_global).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn ns_active(&self) -> *mut i32 {
-        (&raw mut crate::startup::globals_retired::ns_hl_active).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn need_changed(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::need_highlight_changed).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn current_window(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curwin).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn popup_blend(&self) -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_pb).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn redraw_popup(&self) -> *mut bool {
-        (&raw mut crate::startup::globals_retired::must_redraw_pum).cast()
-    }
-    #[inline(always)]
-    pub fn window_offsets(&self) -> [usize; 13] {
-        retired::WINDOW_OFFSETS
-    }
-    #[inline(always)]
-    pub(crate) fn too_many_text(&self) -> *const u8 {
-        c"E424: Too many different highlighting attributes in use"
-            .as_ptr()
-            .cast()
-    }
+}
+
+static URL_TABLE: LazyLock<Mutex<UrlInterner>> = LazyLock::new(|| Mutex::new(UrlInterner::new()));
+/// Built-in highlight group names (`hlf_names[]`) indexed by `HLF_*`;
+/// `HLF_NONE` (index 0) has no group.
+pub const HLF_NAMES: [Option<&::core::ffi::CStr>; retired::HLF_COUNT as usize] = [
+    None,
+    Some(c"SpecialKey"),
+    Some(c"EndOfBuffer"),
+    Some(c"TermCursor"),
+    Some(c"NonText"),
+    Some(c"Directory"),
+    Some(c"ErrorMsg"),
+    Some(c"IncSearch"),
+    Some(c"Search"),
+    Some(c"CurSearch"),
+    Some(c"MoreMsg"),
+    Some(c"ModeMsg"),
+    Some(c"LineNr"),
+    Some(c"LineNrAbove"),
+    Some(c"LineNrBelow"),
+    Some(c"CursorLineNr"),
+    Some(c"CursorLineSign"),
+    Some(c"CursorLineFold"),
+    Some(c"Question"),
+    Some(c"StatusLine"),
+    Some(c"StatusLineNC"),
+    Some(c"WinSeparator"),
+    Some(c"VertSplit"),
+    Some(c"Title"),
+    Some(c"Visual"),
+    Some(c"VisualNC"),
+    Some(c"WarningMsg"),
+    Some(c"WildMenu"),
+    Some(c"Folded"),
+    Some(c"FoldColumn"),
+    Some(c"DiffAdd"),
+    Some(c"DiffChange"),
+    Some(c"DiffDelete"),
+    Some(c"DiffText"),
+    Some(c"DiffTextAdd"),
+    Some(c"SignColumn"),
+    Some(c"Conceal"),
+    Some(c"SpellBad"),
+    Some(c"SpellCap"),
+    Some(c"SpellRare"),
+    Some(c"SpellLocal"),
+    Some(c"Pmenu"),
+    Some(c"PmenuSel"),
+    Some(c"PmenuMatch"),
+    Some(c"PmenuMatchSel"),
+    Some(c"PmenuKind"),
+    Some(c"PmenuKindSel"),
+    Some(c"PmenuExtra"),
+    Some(c"PmenuExtraSel"),
+    Some(c"PmenuSbar"),
+    Some(c"PmenuThumb"),
+    Some(c"PmenuBorder"),
+    Some(c"TabLine"),
+    Some(c"TabLineSel"),
+    Some(c"TabLineFill"),
+    Some(c"CursorColumn"),
+    Some(c"CursorLine"),
+    Some(c"ColorColumn"),
+    Some(c"QuickFixLine"),
+    Some(c"Whitespace"),
+    Some(c"NormalNC"),
+    Some(c"MsgSeparator"),
+    Some(c"NormalFloat"),
+    Some(c"MsgArea"),
+    Some(c"FloatBorder"),
+    Some(c"WinBar"),
+    Some(c"WinBarNC"),
+    Some(c"Cursor"),
+    Some(c"FloatTitle"),
+    Some(c"FloatFooter"),
+    Some(c"StatusLineTerm"),
+    Some(c"StatusLineTermNC"),
+    Some(c"StderrMsg"),
+    Some(c"StdoutMsg"),
+    Some(c"OkMsg"),
+    Some(c"PreInsert"),
+];
+#[inline(always)]
+pub(crate) fn constants() -> [i32; 6] {
+    [
+        retired::HLF_INACTIVE,
+        retired::HLF_NFLOAT,
+        retired::HLF_PNI,
+        retired::HLF_PST,
+        retired::HLF_BORDER,
+        0,
+    ]
+}
+#[inline(always)]
+pub(crate) fn too_many_text() -> &'static core::ffi::CStr {
+    c"E424: Too many different highlighting attributes in use"
 }
 pub fn empty_attrs() -> HlAttrs {
     HlAttrs {
@@ -170,123 +524,15 @@ fn entry(attrs: HlAttrs, kind: i32, id1: i32, id2: i32) -> Entry {
         window: 0,
     }
 }
-unsafe fn read_entry(h: &Host, id: i32) -> Entry {
-    unsafe { *(*h.entries()).keys.cast::<Entry>().add(id as usize) }
+fn read_entry(id: i32) -> Entry {
+    ATTR_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .read(id)
 }
-unsafe fn field<T>(w: *mut c_void, off: usize) -> *mut T {
-    unsafe { w.cast::<u8>().add(off).cast() }
-}
-unsafe fn clear_map(map: *mut Map, h: &Host) {
-    unsafe {
-        maps::reovim_mh_clear(ptr::addr_of_mut!((*map).set.hash), h.arrays());
-    }
-}
-unsafe fn map_get<T: Copy>(
-    map: *mut Map,
-    key: *const u8,
-    size: usize,
-    kind: u32,
-    initial: T,
-    h: &Host,
-) -> T {
-    unsafe {
-        *maps::reovim_map_get(
-            map,
-            key,
-            size,
-            kind,
-            mem::size_of::<T>(),
-            ptr::addr_of!(initial).cast(),
-            h.arrays(),
-        )
-        .cast::<T>()
-    }
-}
-// These three caches have Native uint64_t keys and int values. Keep insertion,
-// ownership and invalidation in the shared map implementation.
-#[inline(always)]
-unsafe fn cached_attribute(map: *mut Map, tag: u64) -> i32 {
-    unsafe {
-        let set = &(*map).set;
-        if set.hash.buckets == 0 {
-            return 0;
-        }
-        let mask = set.hash.buckets - 1;
-        let mut index = ((tag >> 33) ^ tag ^ (tag << 11)) as u32 & mask;
-        let start = index;
-        let mut step = 0u32;
-        loop {
-            let entry = *set.hash.hash.add(index as usize);
-            if entry == 0 {
-                return 0;
-            }
-            if entry != u32::MAX {
-                let position = (entry - 1) as usize;
-                if ptr::read_unaligned(set.keys.cast::<u64>().add(position)) == tag {
-                    return ptr::read_unaligned((*map).values.cast::<i32>().add(position));
-                }
-            }
-            step = step.wrapping_add(1);
-            index = index.wrapping_add(step) & mask;
-            // Native probing aborts on a corrupt/full table as well.
-            if index == start {
-                std::process::abort();
-            }
-        }
-    }
-}
-unsafe fn map_put<T: Copy>(
-    map: *mut Map,
-    key: *const u8,
-    size: usize,
-    kind: u32,
-    value: T,
-    h: &Host,
-) {
-    unsafe {
-        *maps::reovim_map_put_ref(
-            map,
-            key,
-            size,
-            kind,
-            mem::size_of::<T>(),
-            ptr::addr_of!(value).cast(),
-            ptr::null_mut(),
-            ptr::null_mut(),
-            h.arrays(),
-        )
-        .cast::<T>() = value;
-    }
-}
-unsafe fn alloc_array(arena: *mut Arena, capacity: usize, h: &Host) -> ApiArray {
-    unsafe {
-        ApiArray {
-            size: 0,
-            capacity,
-            items: allocation::reovim_arena_alloc(
-                arena,
-                capacity * mem::size_of::<ApiObject>(),
-                true,
-                h.allocation(),
-            )
-            .cast(),
-        }
-    }
-}
-unsafe fn alloc_dict(arena: *mut Arena, capacity: usize, h: &Host) -> ApiDict {
-    unsafe {
-        ApiDict {
-            size: 0,
-            capacity,
-            items: allocation::reovim_arena_alloc(
-                arena,
-                capacity * mem::size_of::<ApiPair>(),
-                true,
-                h.allocation(),
-            )
-            .cast(),
-        }
-    }
+/// How many attributes there are, with the empty one of number 0.
+pub fn attr_table_len() -> usize {
+    ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).len()
 }
 fn empty_dict() -> ApiDict {
     ApiDict {
@@ -307,535 +553,437 @@ fn boolean(value: bool) -> ApiObject {
         data: ApiData { boolean: value },
     }
 }
-unsafe fn string(text: *const u8) -> ApiObject {
-    unsafe {
+/// A string object borrowing `text`'s bytes (`text` must outlive every copy of the object).
+fn borrowed_string(text: &::core::ffi::CStr) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: ApiString {
+                data: text.as_ptr().cast_mut().cast(),
+                size: text.count_bytes(),
+            },
+        },
+    }
+}
+/// A string object borrowing the name of highlight group `id` (`""` for an invalid id) from the
+/// group table, which keeps every name until exit.
+pub(crate) fn group_name_object(id: i32) -> ApiObject {
+    ApiObject {
+        kind: 4,
+        data: ApiData {
+            string: crate::highlight_group::boundary::syn_id2name_api_string(id),
+        },
+    }
+}
+/// A string object borrowing the `HLF_*` group name at `index` (an empty null string for the
+/// unused slot 0).
+fn hlf_name_object(index: usize) -> ApiObject {
+    HLF_NAMES[index].map_or(
         ApiObject {
             kind: 4,
             data: ApiData {
                 string: ApiString {
-                    data: text.cast_mut(),
-                    size: if text.is_null() {
-                        0
-                    } else {
-                        garray::string_len(text)
-                    },
+                    data: ptr::null_mut(),
+                    size: 0,
                 },
             },
-        }
+        },
+        borrowed_string,
+    )
+}
+const fn pair(name: &'static ::core::ffi::CStr, value: ApiObject) -> ApiPair {
+    ApiPair {
+        key: ApiString {
+            data: name.as_ptr().cast_mut().cast(),
+            size: name.count_bytes(),
+        },
+        value,
     }
 }
-unsafe fn put(dict: *mut ApiDict, name: *const u8, value: ApiObject) {
-    unsafe {
-        debug_assert!((*dict).size < (*dict).capacity);
-        (*dict).items.add((*dict).size).write(ApiPair {
-            key: ApiString {
-                data: name.cast_mut(),
-                size: garray::string_len(name),
-            },
-            value,
-        });
-        (*dict).size += 1;
-    }
+pub extern "C" fn highlight_init() {
+    ATTR_TABLE.lock().unwrap_or_else(|e| e.into_inner()).init();
 }
-/// # Safety
-/// Host points to exclusively updated Native attribute storage and event services.
-pub unsafe fn highlight_init(h: &Host) {
-    unsafe {
-        let key = entry(empty_attrs(), 7, 0, 0);
-        let mut status = 0;
-        maps::reovim_mh_put(
-            h.entries(),
-            ptr::addr_of!(key).cast(),
-            mem::size_of::<Entry>(),
-            4,
-            &mut status,
-            h.arrays(),
-        );
+/// Safe implementation of `highlight_use_hlstate`.
+pub fn highlight_use_hlstate_safe() -> bool {
+    if HLSTATE_ACTIVE.swap(true, Ordering::Relaxed) {
+        return false;
     }
+    clear_hl_tables_safe(true);
+    true
 }
-/// # Safety
-/// Host remains valid through highlight rebuild callbacks.
-pub unsafe fn highlight_use_hlstate(h: &Host) -> bool {
-    unsafe {
-        if *h.active() {
-            return false;
-        }
-        *h.active() = true;
-        clear_hl_tables(true, h);
-        true
-    }
+pub extern "C" fn highlight_use_hlstate() -> bool {
+    highlight_use_hlstate_safe()
 }
-/// # Safety
-/// Attribute/URL/maps and rebuild callbacks obey Native table ownership.
-pub unsafe fn clear_hl_tables(reinit: bool, h: &Host) {
+/// Safe implementation of `clear_hl_tables`.
+pub fn clear_hl_tables_safe(reinit: bool) {
     HL_TABLE_EPOCH.fetch_add(1, Ordering::Relaxed);
-    unsafe {
-        for i in 0..(*h.urls()).hash.keys {
-            let text = *(*h.urls()).keys.cast::<*mut u8>().add(i as usize);
-            allocation::reovim_xfree(text.cast(), h.allocation());
-        }
-        if reinit {
-            maps::reovim_mh_clear(ptr::addr_of_mut!((*h.entries()).hash), h.arrays());
-            highlight_init(h);
-            clear_map(h.combine(), h);
-            clear_map(h.blend(), h);
-            clear_map(h.through(), h);
-            maps::reovim_mh_clear(ptr::addr_of_mut!((*h.urls()).hash), h.arrays());
-            ptr::write_bytes(h.last_attributes(), 0xff, retired::HLF_COUNT as usize);
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_attr_set_all();
-            crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
-            crate::upcalls_l6_screen::reovim_upcall_l6s_screen_invalidate_highlights();
-        } else {
-            maps::reovim_set_destroy(h.entries(), h.arrays());
-            maps::reovim_map_destroy(h.combine(), h.arrays());
-            maps::reovim_map_destroy(h.blend(), h.arrays());
-            maps::reovim_map_destroy(h.through(), h.arrays());
-            maps::reovim_map_destroy(h.namespace_colors(), h.arrays());
-            maps::reovim_set_destroy(h.urls(), h.arrays());
-        }
+    ATTR_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear_all(reinit);
+    if !reinit {
+        NS_TABLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear_colors();
+    }
+    URL_TABLE.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    if reinit {
+        reovim_base::group_attributes::ANNOUNCED.fill(-1);
+        crate::highlight_group::retired::highlight_attr_set_all();
+        crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
+        crate::upcalls_l6_screen::reovim_upcall_l6s_screen_invalidate_highlights();
     }
 }
-/// # Safety
-/// Entry is initialized in every byte; host remains live across recursive rebuild/UI events.
-pub unsafe fn get_attr_entry(mut value: Entry, h: &Host) -> i32 {
-    unsafe {
-        if !*h.active() {
-            value.kind = 0;
-            value.id1 = 0;
-            value.id2 = 0;
-        }
-        let mut retried = false;
-        loop {
-            let mut status = 0;
-            let index = maps::reovim_mh_put(
-                h.entries(),
-                ptr::addr_of!(value).cast(),
-                mem::size_of::<Entry>(),
-                4,
-                &mut status,
-                h.arrays(),
-            );
-            if status == 0 {
-                return index as i32;
-            }
-            if (*h.entries()).hash.keys > retired::MAX_TYPENR as u32 {
-                if *h.recursive() || retried {
-                    {
-                        let messages =
-                            &*(&raw const crate::decoration_provider::reovim_message_core_host)
-                                .cast();
-                        crate::message::reovim_emsg(h.too_many_text(), messages);
-                    };
+pub extern "C" fn clear_hl_tables(reinit: bool) {
+    clear_hl_tables_safe(reinit);
+}
+/// Safe implementation of `get_attr_entry`.
+pub fn get_attr_entry_safe(mut value: Entry) -> i32 {
+    if !HLSTATE_ACTIVE.load(Ordering::Relaxed) {
+        value.kind = 0;
+        value.id1 = 0;
+        value.id2 = 0;
+    }
+    let mut retried = false;
+    loop {
+        let outcome = ATTR_TABLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get_or_insert(value, retired::MAX_TYPENR as usize);
+        match outcome {
+            InsertOutcome::Existing(id) => return id,
+            InsertOutcome::Overflow => {
+                if ATTRIBUTE_RECURSIVE.load(Ordering::Relaxed) || retried {
+                    crate::message::emsg_cstr(too_many_text());
                     return 0;
                 }
-                *h.recursive() = true;
-                clear_hl_tables(true, h);
-                *h.recursive() = false;
+                ATTRIBUTE_RECURSIVE.store(true, Ordering::Relaxed);
+                clear_hl_tables_safe(true);
+                ATTRIBUTE_RECURSIVE.store(false, Ordering::Relaxed);
                 if value.kind == 4 {
                     return 0;
                 }
                 retried = true;
-                continue;
             }
-            let mut arena = Arena {
-                block: ptr::null_mut(),
-                position: 0,
-                size: 0,
-            };
-            let inspect = if crate::upcalls_l6_ui::reovim_upcall_l6u_any_ui_has_hlstate() {
-                hl_inspect(index as i32, &mut arena, h)
-            } else {
-                ApiArray {
-                    size: 0,
-                    capacity: 0,
-                    items: ptr::null_mut(),
-                }
-            };
-            crate::highlight::core::retired::reovim_hl_define(
-                index as i32,
-                value.attr,
-                value.attr,
-                inspect,
-            );
-            let memory = allocation::reovim_arena_finish(&mut arena, h.allocation());
-            allocation::reovim_arena_mem_free(memory, h.allocation());
-            return index as i32;
+            InsertOutcome::Inserted(id) => {
+                crate::highlight::core::retired::reovim_hl_define(id, value.attr);
+                return id;
+            }
         }
     }
 }
-/// # Safety
-/// UI and host remain alive during each synchronous attribute event.
-pub unsafe fn ui_send_all_hls(ui: *mut c_void, h: &Host) {
-    unsafe {
-        let mut index = 1;
-        while index < (*h.entries()).hash.keys {
-            let mut arena = Arena {
-                block: ptr::null_mut(),
-                position: 0,
-                size: 0,
-            };
-            let inspect =
-                if crate::upcalls_l6_ui::reovim_upcall_l6u_remote_ui_has_hlstate(ui.cast()) {
-                    hl_inspect(index as i32, &mut arena, h)
-                } else {
-                    ApiArray {
-                        size: 0,
-                        capacity: 0,
-                        items: ptr::null_mut(),
-                    }
-                };
-            let attrs = read_entry(h, index as i32).attr;
-            crate::highlight::core::retired::hl_remote_define(
-                ui,
-                index as i64,
-                attrs,
-                attrs,
-                inspect,
-            );
-            let memory = allocation::reovim_arena_finish(&mut arena, h.allocation());
-            allocation::reovim_arena_mem_free(memory, h.allocation());
-            index += 1;
-        }
-        for i in 0..retired::HLF_COUNT as usize {
-            let object = string(*h.names().add(i));
-            crate::highlight::core::retired::reovim_hl_remote_group(
-                ui,
-                object.data.string,
-                *h.attributes().add(i) as i64,
-            );
-        }
-    }
+pub extern "C" fn get_attr_entry(value: Entry) -> i32 {
+    get_attr_entry_safe(value)
 }
-/// # Safety
-/// Namespace/group ID and host follow Native highlight registration rules.
-pub unsafe fn hl_get_syn_attr(ns: i32, id: i32, attrs: HlAttrs, h: &Host) -> i32 {
-    unsafe {
-        if attrs.cterm_fg_color != 0
-            || attrs.cterm_bg_color != 0
-            || attrs.rgb_fg_color != -1
-            || attrs.rgb_bg_color != -1
-            || attrs.rgb_sp_color != -1
-            || attrs.cterm_ae_attr != 0
-            || attrs.rgb_ae_attr != 0
-            || ns != 0
-        {
-            get_attr_entry(entry(attrs, 2, id, ns), h)
-        } else {
-            0
-        }
-    }
-}
-/// # Safety
-/// Attribute pointer references initialized Native attributes.
-pub unsafe fn hl_get_term_attr(attrs: *const HlAttrs, h: &Host) -> i32 {
-    unsafe { get_attr_entry(entry(*attrs, 3, 0, 0), h) }
-}
-/// # Safety
-/// Host owns the entry table; invalid IDs return the Native default attributes.
 #[inline]
-pub unsafe fn syn_attr2entry(id: i32, h: &Host) -> HlAttrs {
-    unsafe {
-        if id <= 0 || id >= (*h.entries()).hash.keys as i32 {
-            empty_attrs()
-        } else {
-            read_entry(h, id).attr
-        }
+fn has_syn_attrs(ns: i32, attrs: &HlAttrs) -> bool {
+    attrs.cterm_fg_color != 0
+        || attrs.cterm_bg_color != 0
+        || attrs.rgb_fg_color != -1
+        || attrs.rgb_bg_color != -1
+        || attrs.rgb_sp_color != -1
+        || attrs.cterm_ae_attr != 0
+        || attrs.rgb_ae_attr != 0
+        || ns != 0
+}
+
+/// Safe implementation of `hl_get_syn_attr`.
+pub fn hl_get_syn_attr_safe(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
+    if has_syn_attrs(ns, &attrs) {
+        get_attr_entry_safe(entry(attrs, 2, id, ns))
+    } else {
+        0
     }
 }
-/// # Safety
-/// Arena/error are caller owned and remain valid for returned dictionary storage.
-pub unsafe fn hl_get_attr_by_id(
+pub extern "C" fn hl_get_syn_attr(ns: i32, id: i32, attrs: HlAttrs) -> i32 {
+    hl_get_syn_attr_safe(ns, id, attrs)
+}
+/// The attribute of a cell of `:terminal` with `attrs`.
+pub fn term_attr(attrs: HlAttrs) -> i32 {
+    get_attr_entry_safe(entry(attrs, 3, 0, 0))
+}
+/// Safe lookup of `HlAttrs` for a highlight ID.
+#[inline]
+pub fn syn_attr2entry_safe(id: i32) -> HlAttrs {
+    ATTR_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_attrs(id)
+}
+#[inline]
+pub extern "C" fn syn_attr2entry(id: i32) -> HlAttrs {
+    syn_attr2entry_safe(id)
+}
+/// The attribute dictionary of attribute `id`, allocated in `arena` (the editor heap when `None`).
+pub fn hl_get_attr_by_id_safe(
     id: i64,
     rgb: bool,
-    arena: *mut Arena,
-    error: *mut ApiError,
-    h: &Host,
+    arena: Option<&mut Arena>,
+    error: &mut ApiError,
 ) -> ApiDict {
-    unsafe {
-        if id == 0 {
-            return empty_dict();
+    if id == 0 {
+        return empty_dict();
+    }
+    if id < 0 || id as usize >= attr_table_len() {
+        highlight_error(error, HighlightError::Attribute(id));
+        return empty_dict();
+    }
+    let pairs: Vec<ApiPair> =
+        dictionary::hlattrs_pairs(syn_attr2entry_safe(id as i32), rgb, false).collect();
+    arena_dict_of(arena, 24, &pairs)
+}
+pub extern "C" fn hl_get_ui_attr(ns: i32, index: i32, final_id: i32, mut optional: bool) -> i32 {
+    let found = (final_id > 0)
+        .then(|| namespace::ns_group_attrs(ns, final_id, &mut optional))
+        .flatten();
+    let mut attrs = found.unwrap_or_else(empty_attrs);
+    if self::constants()[2] <= index && index <= self::constants()[3] {
+        if attrs.hl_blend == -1 && reovim_base::option_values::PUMBLEND.get() > 0 {
+            attrs.hl_blend = reovim_base::option_values::PUMBLEND.get() as i32;
         }
-        if id < 0 || id >= (*h.entries()).hash.keys as i64 {
-            crate::highlight::core::retired::hl_invalid_attribute(error, id);
-            return empty_dict();
+        if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() {
+            reovim_base::editor_globals::set_must_redraw_pum(true);
         }
-        let mut dict = alloc_dict(arena, 24, h);
-        dictionary::hlattrs2dict(
-            &mut dict,
-            ptr::null_mut(),
-            syn_attr2entry(id as i32, h),
-            rgb,
-            false,
-            h,
-        );
-        dict
+    }
+    if optional && found.is_none() {
+        return 0;
+    }
+    get_attr_entry_safe(entry(attrs, 1, index, final_id))
+}
+#[inline]
+fn combine_attr_cache_tag(low: i32, high: i32) -> u64 {
+    ((low as u32 as u64) << 32) | (high as u32 as u64)
+}
+
+#[inline]
+fn apply_winblend_attrs(mut attrs: HlAttrs, blend: i32) -> Option<HlAttrs> {
+    if attrs.hl_blend == -1 && blend > 0 {
+        attrs.hl_blend = blend;
+        Some(attrs)
+    } else {
+        None
     }
 }
-/// # Safety
-/// Namespace lookup and publication services may update tables but remain live.
-pub unsafe fn hl_get_ui_attr(
-    ns: i32,
-    index: i32,
-    final_id: i32,
-    mut optional: bool,
-    h: &Host,
-) -> i32 {
-    unsafe {
-        let mut attrs = empty_attrs();
-        let available =
-            final_id > 0 && namespace::hl_ns_get_attrs(ns, final_id, &mut optional, &mut attrs, h);
-        if h.constants()[2] <= index && index <= h.constants()[3] {
-            if attrs.hl_blend == -1 && *h.popup_blend() > 0 {
-                attrs.hl_blend = *h.popup_blend() as i32;
-            }
-            if crate::upcalls_l6_grid::reovim_upcall_l6g_pum_drawn() {
-                *h.redraw_popup() = true;
-            }
-        }
-        if optional && !available {
-            return 0;
-        }
-        get_attr_entry(entry(attrs, 1, index, final_id), h)
+
+/// Safe implementation of `hl_apply_winblend`.
+pub fn hl_apply_winblend_safe(blend: i32, id: i32) -> i32 {
+    let mut value = read_entry(id);
+    if let Some(updated) = apply_winblend_attrs(value.attr, blend) {
+        value.attr = updated;
+        get_attr_entry_safe(value)
+    } else {
+        id
     }
 }
-/// # Safety
-/// ID selects an existing Native entry and host owns mutable ID storage.
-pub unsafe fn hl_apply_winblend(blend: i32, id: i32, h: &Host) -> i32 {
-    unsafe {
-        let mut value = read_entry(h, id);
-        if value.attr.hl_blend == -1 && blend > 0 {
-            value.attr.hl_blend = blend;
-            get_attr_entry(value, h)
-        } else {
-            id
-        }
-    }
+pub extern "C" fn hl_apply_winblend(blend: i32, id: i32) -> i32 {
+    hl_apply_winblend_safe(blend, id)
 }
 // Only a read-only cache hit can be reused without invoking Native callbacks.
 #[inline(always)]
-pub unsafe fn cached_combination(low: i32, high: i32, h: &Host) -> i32 {
-    unsafe {
-        if low == 0 {
-            return high;
-        }
-        if high == 0 {
-            return low;
-        }
-        let tag = ((low as u32 as u64) << 32) | (high as u32 as u64);
-        cached_attribute(h.combine(), tag)
+pub fn cached_combination(low: i32, high: i32) -> i32 {
+    if low == 0 {
+        return high;
     }
+    if high == 0 {
+        return low;
+    }
+    ATTR_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .cached_combine(combine_attr_cache_tag(low, high))
 }
 #[cold]
 #[inline(never)]
-unsafe fn hl_combine_attr_miss(low: i32, high: i32, tag: u64, h: &Host) -> i32 {
-    unsafe {
-        let attrs = combine(syn_attr2entry(low, h), syn_attr2entry(high, h));
-        let id = get_attr_entry(entry(attrs, 4, low, high), h);
-        if id > 0 {
-            map_put(h.combine(), ptr::addr_of!(tag).cast(), 8, 1, id, h);
-        }
-        id
+fn hl_combine_attr_miss(low: i32, high: i32, tag: u64) -> i32 {
+    let attrs = combine(syn_attr2entry_safe(low), syn_attr2entry_safe(high));
+    let id = get_attr_entry_safe(entry(attrs, 4, low, high));
+    if id > 0 {
+        ATTR_TABLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .put_combine(tag, id);
     }
+    id
 }
-/// # Safety
-/// Host owns attribute IDs and their composition cache.
+/// Safe implementation of `hl_combine_attr`.
 #[inline(always)]
-pub unsafe fn hl_combine_attr(low: i32, high: i32, h: &Host) -> i32 {
-    unsafe {
-        if low == 0 {
-            return high;
-        }
-        if high == 0 {
-            return low;
-        }
-        let tag = ((low as u32 as u64) << 32) | (high as u32 as u64);
-        let cached = cached_attribute(h.combine(), tag);
-        if cached > 0 {
-            return cached;
-        }
-        hl_combine_attr_miss(low, high, tag, h)
+pub fn hl_combine_attr_safe(low: i32, high: i32) -> i32 {
+    if low == 0 {
+        return high;
     }
-}
-/// # Safety
-/// Normal-color pointers and background option obey Native option lifetimes.
-pub unsafe fn get_colors_force(mut attrs: HlAttrs, _h: &Host) -> HlAttrs {
-    unsafe {
-        reovim_hl_force_colors(
-            &mut attrs,
-            *(&raw const crate::startup::globals_retired::normal_fg).cast::<i32>(),
-            *(&raw const crate::startup::globals_retired::normal_bg).cast::<i32>(),
-            *(&raw const crate::startup::globals_retired::normal_sp).cast::<i32>(),
-            **(&raw const crate::startup::globals_retired::p_bg).cast::<*mut u8>() == b'd',
-        );
-        attrs
+    if high == 0 {
+        return low;
     }
-}
-/// # Safety
-/// IDs, through flag and cache storage are live; callbacks may rebuild the table.
-pub unsafe fn hl_blend_attrs(back: i32, front: i32, through: *mut bool, h: &Host) -> i32 {
-    unsafe {
-        if front < 0 || back < 0 {
-            return front;
-        }
-        let raw_front = syn_attr2entry(front, h);
-        // Color forcing does not change blend strength. Neither a disabled blend
-        // nor an existing cache entry needs normal-color reads or conversions.
-        if raw_front.hl_blend <= 0 {
-            *through = false;
-            return front;
-        }
-        let tag = ((back as u32 as u64) << 32) | (front as u32 as u64);
-        let map = if *through { h.through() } else { h.blend() };
-        let cached = cached_attribute(map, tag);
-        if cached > 0 {
-            return cached;
-        }
-        let forced_front = get_colors_force(raw_front, h);
-        let raw_back = syn_attr2entry(back, h);
-        let forced_back = get_colors_force(raw_back, h);
-        let mut attrs = empty_attrs();
-        reovim_hl_blend(
-            &raw_back,
-            &raw_front,
-            &forced_back,
-            &forced_front,
-            *through,
-            &mut attrs,
-        );
-        let id = get_attr_entry(entry(attrs, if *through { 6 } else { 5 }, back, front), h);
-        if id > 0 {
-            map_put(map, ptr::addr_of!(tag).cast(), 8, 1, id, h);
-        }
-        id
+    let tag = combine_attr_cache_tag(low, high);
+    let cached = ATTR_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .cached_combine(tag);
+    if cached > 0 {
+        return cached;
     }
+    hl_combine_attr_miss(low, high, tag)
 }
-/// # Safety
-/// Host references mutable Native attribute IDs.
-pub unsafe fn hl_get_underline(h: &Host) -> i32 {
-    unsafe {
-        let mut attrs = empty_attrs();
-        attrs.rgb_ae_attr = 8;
-        attrs.cterm_ae_attr = 8;
-        get_attr_entry(entry(attrs, 1, 0, 0), h)
+#[inline(always)]
+pub extern "C" fn hl_combine_attr(low: i32, high: i32) -> i32 {
+    hl_combine_attr_safe(low, high)
+}
+/// Safe implementation of `get_colors_force`.
+pub fn get_colors_force_safe(mut attrs: HlAttrs) -> HlAttrs {
+    let normal_fg = reovim_base::editor_globals::normal_fg();
+    let normal_bg = reovim_base::editor_globals::normal_bg();
+
+    let dark_bg = reovim_base::option_values::BACKGROUND.first_byte() == b'd';
+    force_colors(
+        &mut attrs,
+        normal_fg,
+        normal_bg,
+        reovim_base::editor_globals::normal_sp(),
+        dark_bg,
+    );
+    attrs
+}
+pub extern "C" fn get_colors_force(attrs: HlAttrs) -> HlAttrs {
+    get_colors_force_safe(attrs)
+}
+/// Safe implementation of `hl_blend_attrs`.
+pub fn hl_blend_attrs_safe(back: i32, front: i32, through: &mut bool) -> i32 {
+    if front < 0 || back < 0 {
+        return front;
     }
+    let raw_front = syn_attr2entry_safe(front);
+    // Color forcing does not change blend strength. Neither a disabled blend
+    // nor an existing cache entry needs normal-color reads or conversions.
+    if raw_front.hl_blend <= 0 {
+        *through = false;
+        return front;
+    }
+    let tag = combine_attr_cache_tag(back, front);
+    let is_through = *through;
+    let cached = ATTR_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .cached_blend(is_through, tag);
+    if cached > 0 {
+        return cached;
+    }
+    let forced_front = get_colors_force_safe(raw_front);
+    let raw_back = syn_attr2entry_safe(back);
+    let forced_back = get_colors_force_safe(raw_back);
+    let attrs = blend(
+        &raw_back,
+        &raw_front,
+        &forced_back,
+        &forced_front,
+        is_through,
+    );
+    let id = get_attr_entry_safe(entry(attrs, if is_through { 6 } else { 5 }, back, front));
+    if id > 0 {
+        ATTR_TABLE
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .put_blend(is_through, tag, id);
+    }
+    id
 }
-/// # Safety
-/// URL is NUL-terminated; host owns the URL set and attribute caches.
-pub unsafe fn hl_add_url(id: i32, url: *const u8, h: &Host) -> i32 {
-    unsafe {
-        let mut status = 0;
-        let index = maps::reovim_mh_put(
-            h.urls(),
-            ptr::addr_of!(url).cast(),
-            mem::size_of::<*const u8>(),
-            2,
-            &mut status,
-            h.arrays(),
-        );
-        if status != 0 {
-            *(*h.urls()).keys.cast::<*mut u8>().add(index as usize) =
-                allocation::reovim_xstrdup(url, h.allocation());
+/// Safe implementation of `hl_get_underline`.
+pub fn hl_get_underline_safe() -> i32 {
+    let mut attrs = empty_attrs();
+    attrs.rgb_ae_attr = 8;
+    attrs.cterm_ae_attr = 8;
+    get_attr_entry_safe(entry(attrs, 1, 0, 0))
+}
+pub extern "C" fn hl_get_underline() -> i32 {
+    hl_get_underline_safe()
+}
+/// Safe implementation of `hl_add_url` operating on a byte slice.
+pub fn hl_add_url_bytes(id: i32, bytes: &[u8]) -> i32 {
+    let index = URL_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .intern(bytes);
+    let mut attrs = empty_attrs();
+    attrs.url = index as i32;
+    let added = get_attr_entry_safe(entry(attrs, 1, 0, 0));
+    hl_combine_attr_safe(id, added)
+}
+/// The address with the number `index`, or `None` when the attributes were cleared since.
+pub fn hl_url(index: u32) -> Option<Arc<::core::ffi::CStr>> {
+    URL_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entries
+        .get(index as usize)
+        .cloned()
+}
+pub extern "C" fn hl_get_url(index: u32) -> *const u8 {
+    URL_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get_ptr(index)
+}
+/// Safe implementation of `hl_inspect_size`.
+pub fn hl_inspect_size_safe(id: i32) -> usize {
+    ATTR_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .inspect_size(id)
+}
+pub extern "C" fn hl_inspect_size(id: i32) -> usize {
+    hl_inspect_size_safe(id)
+}
+/// Appends the inspection dictionaries of attribute `id` (its composition history, oldest
+/// component first) to `out`, allocating them in `arena` (the editor heap when `None`).
+fn inspect_entries(id: i32, arena: &mut Option<&mut Arena>, out: &mut Vec<ApiObject>) {
+    if id <= 0 || id as usize >= attr_table_len() {
+        return;
+    }
+    let value = read_entry(id);
+    let id_pair = pair(c"id", integer(i64::from(id)));
+    let syntax;
+    let ui;
+    let term;
+    let pairs: &[ApiPair] = match value.kind {
+        2 => {
+            syntax = [
+                pair(c"kind", borrowed_string(c"syntax")),
+                pair(c"hi_name", group_name_object(value.id1)),
+                id_pair,
+            ];
+            &syntax
         }
-        let mut attrs = empty_attrs();
-        attrs.url = index as i32;
-        let added = get_attr_entry(entry(attrs, 1, 0, 0), h);
-        hl_combine_attr(id, added, h)
-    }
-}
-/// # Safety
-/// Index is a live URL-table entry.
-pub unsafe fn hl_get_url(index: u32, h: &Host) -> *const u8 {
-    unsafe {
-        debug_assert!(!(*h.urls()).keys.is_null());
-        *(*h.urls()).keys.cast::<*const u8>().add(index as usize)
-    }
-}
-/// # Safety
-/// ID table is live; composite entries form the Native acyclic composition history.
-pub unsafe fn hl_inspect_size(id: i32, h: &Host) -> usize {
-    unsafe {
-        if id <= 0 || id >= (*h.entries()).hash.keys as i32 {
-            return 0;
+        1 => {
+            let ui_name = if value.id1 == -1 {
+                borrowed_string(c"Normal")
+            } else {
+                hlf_name_object(value.id1 as usize)
+            };
+            ui = [
+                pair(c"kind", borrowed_string(c"ui")),
+                pair(c"ui_name", ui_name),
+                pair(c"hi_name", group_name_object(value.id2)),
+                id_pair,
+            ];
+            &ui
         }
-        let value = read_entry(h, id);
-        if matches!(value.kind, 4..=6) {
-            hl_inspect_size(value.id1, h) + hl_inspect_size(value.id2, h)
-        } else {
-            1
+        3 => {
+            term = [pair(c"kind", borrowed_string(c"term")), id_pair];
+            &term
         }
-    }
-}
-/// # Safety
-/// Array and arena have sufficient caller-owned capacity for the entry history.
-pub unsafe fn hl_inspect_impl(array: *mut ApiArray, id: i32, arena: *mut Arena, h: &Host) {
-    unsafe {
-        if id <= 0 || id >= (*h.entries()).hash.keys as i32 {
+        4..=6 => {
+            inspect_entries(value.id1, arena, out);
+            inspect_entries(value.id2, arena, out);
             return;
         }
-        let value = read_entry(h, id);
-        let mut dict = match value.kind {
-            2 => {
-                let mut d = alloc_dict(arena, 3, h);
-                put(
-                    &mut d,
-                    c"kind".as_ptr().cast(),
-                    string(c"syntax".as_ptr().cast()),
-                );
-                put(
-                    &mut d,
-                    c"hi_name".as_ptr().cast(),
-                    string(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2name(
-                        value.id1,
-                    )),
-                );
-                d
-            }
-            1 => {
-                let mut d = alloc_dict(arena, 4, h);
-                put(
-                    &mut d,
-                    c"kind".as_ptr().cast(),
-                    string(c"ui".as_ptr().cast()),
-                );
-                let name = if value.id1 == -1 {
-                    c"Normal".as_ptr().cast()
-                } else {
-                    *h.names().add(value.id1 as usize)
-                };
-                put(&mut d, c"ui_name".as_ptr().cast(), string(name));
-                put(
-                    &mut d,
-                    c"hi_name".as_ptr().cast(),
-                    string(crate::upcalls_l4_display::reovim_upcall_l4d_hg_syn_id2name(
-                        value.id2,
-                    )),
-                );
-                d
-            }
-            3 => {
-                let mut d = alloc_dict(arena, 2, h);
-                put(
-                    &mut d,
-                    c"kind".as_ptr().cast(),
-                    string(c"term".as_ptr().cast()),
-                );
-                d
-            }
-            4..=6 => {
-                hl_inspect_impl(array, value.id1, arena, h);
-                hl_inspect_impl(array, value.id2, arena, h);
-                return;
-            }
-            _ => return,
-        };
-        put(&mut dict, c"id".as_ptr().cast(), integer(id as i64));
-        debug_assert!((*array).size < (*array).capacity);
-        (*array).items.add((*array).size).write(ApiObject {
-            kind: 6,
-            data: ApiData { dict },
-        });
-        (*array).size += 1;
-    }
+        _ => return,
+    };
+    out.push(ApiObject {
+        kind: 6,
+        data: ApiData {
+            dict: arena_dict_of(arena.as_deref_mut(), pairs.len(), pairs),
+        },
+    });
 }
 static HL_INSPECT_CALLS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -849,86 +997,179 @@ pub fn dump_hl_inspect_stats() {
     }
 }
 
-/// # Safety
-/// Arena outlives all returned inspection dictionary storage.
-pub unsafe fn hl_inspect(id: i32, arena: *mut Arena, h: &Host) -> ApiArray {
-    unsafe {
-        HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut array = alloc_array(arena, hl_inspect_size(id, h), h);
-        hl_inspect_impl(&mut array, id, arena, h);
-        array
-    }
+/// The inspection array of attribute `id`, allocated in `arena` (the editor heap when `None`).
+pub fn hl_inspect_safe(id: i32, mut arena: Option<&mut Arena>) -> ApiArray {
+    HL_INSPECT_CALLS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut entries = Vec::with_capacity(hl_inspect_size_safe(id));
+    inspect_entries(id, &mut arena, &mut entries);
+    arena_array_of(arena, &entries)
 }
-/// # Safety
-/// Host and current window remain live through highlight callbacks.
-pub unsafe fn hl_invalidate_blends(h: &Host) {
-    unsafe {
-        clear_map(h.blend(), h);
-        clear_map(h.through(), h);
-        crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
-        namespace::update_window_hl(*h.current_window(), true, h);
+pub extern "C" fn hl_invalidate_blends() {
+    ATTR_TABLE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clear_blends();
+    crate::upcalls_l4_display::reovim_upcall_l4d_hg_changed();
+    if let Some(window) =
+        reovim_base::typed_refs::LiveWindowMut::find(reovim_base::live_state::current_window_ptr())
+    {
+        namespace::update_window_hl(window, true);
     }
 }
 
-unsafe fn call_definition(
-    reference: i32,
-    args: ApiArray,
-    error: *mut ApiError,
-    _h: &Host,
-) -> ApiObject {
-    unsafe {
-        crate::upcalls::reovim_lua_call_ref(
-            reference,
-            c"hl_def".as_ptr().cast(),
-            args,
-            0,
-            core::ptr::null_mut(),
-            error,
-            crate::host_tables::lua_runtime(),
-        )
-    }
+fn call_definition(reference: i32, args: &[ApiObject], error: &mut ApiError) -> OwnedObject {
+    Call::named(c"hl_def", args, Keep::First).function(reference, Some(error))
 }
 
 #[cfg(test)]
 mod cache_tests {
     use super::*;
-    use crate::maps::{MapHash, Set};
 
     #[test]
-    fn fixed_cache_preserves_collisions_tombstones_and_misses() {
-        // Keys 1 and 17 collide in a 16-bucket table. The second lives at
-        // the next quadratic-probe slot, behind a tombstone.
-        let mut keys = [1u64, 17];
-        let mut values = [23i32, 47];
-        let mut buckets = [0u32; 16];
-        buckets[1] = 1;
-        buckets[2] = 2;
-        let mut map = Map {
-            set: Set {
-                hash: MapHash {
-                    buckets: 16,
-                    size: 2,
-                    occupied: 2,
-                    upper: 12,
-                    keys: 2,
-                    capacity: 2,
-                    hash: buckets.as_mut_ptr(),
-                },
-                keys: keys.as_mut_ptr().cast(),
-            },
-            values: values.as_mut_ptr().cast(),
+    fn attr_table_init_dedup_overflow_and_clear() {
+        let mut table = AttrTable::new();
+        table.init();
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.get_attrs(0).rgb_fg_color, -1);
+
+        let mut a = empty_attrs();
+        a.rgb_fg_color = 0x112233;
+        let e1 = entry(a, 2, 10, 0);
+        assert_eq!(table.get_or_insert(e1, 4), InsertOutcome::Inserted(1));
+        assert_eq!(table.get_or_insert(e1, 4), InsertOutcome::Existing(1));
+        assert_eq!(table.get_attrs(1).rgb_fg_color, 0x112233);
+        assert_eq!(table.get_attrs(99).rgb_fg_color, -1);
+
+        let mut b = empty_attrs();
+        b.rgb_bg_color = 0x445566;
+        let e2 = entry(b, 2, 11, 0);
+        assert_eq!(table.get_or_insert(e2, 4), InsertOutcome::Inserted(2));
+
+        let combined = entry(empty_attrs(), 4, 1, 2);
+        assert_eq!(table.get_or_insert(combined, 4), InsertOutcome::Inserted(3));
+        assert_eq!(table.inspect_size(1), 1);
+        assert_eq!(table.inspect_size(3), 2);
+        assert_eq!(table.inspect_size(0), 0);
+
+        // Overflow once len reaches max_entries.
+        let mut c = empty_attrs();
+        c.rgb_sp_color = 0x778899;
+        assert_eq!(
+            table.get_or_insert(entry(c, 2, 12, 0), 4),
+            InsertOutcome::Overflow
+        );
+
+        // Caches store and clear independently.
+        let tag = combine_attr_cache_tag(1, 2);
+        table.put_combine(tag, 3);
+        table.put_blend(false, tag, 1);
+        table.put_blend(true, tag, 2);
+        assert_eq!(table.cached_combine(tag), 3);
+        assert_eq!(table.cached_blend(false, tag), 1);
+        assert_eq!(table.cached_blend(true, tag), 2);
+
+        table.clear_blends();
+        assert_eq!(table.cached_combine(tag), 3);
+        assert_eq!(table.cached_blend(false, tag), 0);
+        assert_eq!(table.cached_blend(true, tag), 0);
+
+        table.clear_all(true);
+        assert_eq!(table.len(), 1);
+        assert_eq!(table.cached_combine(tag), 0);
+    }
+
+    #[test]
+    fn namespace_table_colors_and_stable_attrs_allocation() {
+        let mut ns = NamespaceTable::new();
+        assert!(!ns.contains_color(1, 5));
+        let default = ColorItem {
+            attr: -1,
+            link: -1,
+            version: -1,
+            default: false,
+            global: false,
         };
-        unsafe {
-            assert_eq!(cached_attribute(&mut map, 1), 23);
-            assert_eq!(cached_attribute(&mut map, 17), 47);
-            assert_eq!(cached_attribute(&mut map, 33), 0);
-            buckets[1] = u32::MAX;
-            assert_eq!(cached_attribute(&mut map, 1), 0);
-            assert_eq!(cached_attribute(&mut map, 17), 47);
-            buckets.fill(0);
-            assert_eq!(cached_attribute(&mut map, 17), 0);
-            map.set.hash.buckets = 0;
-            assert_eq!(cached_attribute(&mut map, 17), 0);
+        assert_eq!(ns.get_color(1, 5, default).attr, -1);
+
+        let item = ColorItem {
+            attr: 42,
+            link: -1,
+            version: 3,
+            default: true,
+            global: false,
+        };
+        ns.put_color(1, 5, item);
+        assert!(ns.contains_color(1, 5));
+        assert_eq!(ns.get_color(1, 5, default).attr, 42);
+
+        assert!(ns.get_attrs(1).is_none());
+        ns.get_or_alloc_attrs(1).set(3, 42);
+        // Another namespace has a table of its own.
+        ns.get_or_alloc_attrs(2).set(3, 1);
+        assert_eq!(ns.get_attrs(1).map(|attrs| attrs.get(3)), Some(42));
+
+        ns.clear_colors();
+        assert!(!ns.contains_color(1, 5));
+        assert_eq!(ns.get_attrs(1).map(|attrs| attrs.get(3)), Some(42));
+    }
+
+    #[test]
+    fn combine_attr_cache_tag_packs_low_high_without_sign_extension() {
+        assert_eq!(combine_attr_cache_tag(1, 2), (1u64 << 32) | 2);
+        assert_eq!(
+            combine_attr_cache_tag(-1, 5),
+            (u64::from(u32::MAX) << 32) | 5
+        );
+        assert_eq!(
+            combine_attr_cache_tag(5, -1),
+            (5u64 << 32) | u64::from(u32::MAX)
+        );
+    }
+
+    #[test]
+    fn apply_winblend_attrs_sets_blend_only_when_unset_and_positive() {
+        let mut base = empty_attrs();
+        assert_eq!(base.hl_blend, -1);
+        assert!(apply_winblend_attrs(base, 0).is_none());
+        assert!(apply_winblend_attrs(base, -5).is_none());
+        let blended = apply_winblend_attrs(base, 30).unwrap();
+        assert_eq!(blended.hl_blend, 30);
+        base.hl_blend = 10;
+        assert!(apply_winblend_attrs(base, 30).is_none());
+    }
+
+    #[test]
+    fn has_syn_attrs_detects_non_default_fields_and_namespace() {
+        let base = empty_attrs();
+        assert!(!has_syn_attrs(0, &base));
+        assert!(has_syn_attrs(1, &base));
+        assert_eq!(hl_get_syn_attr_safe(0, 0, base), 0);
+
+        let mut fg = base;
+        fg.rgb_fg_color = 0xff0000;
+        assert!(has_syn_attrs(0, &fg));
+
+        let mut cterm = base;
+        cterm.cterm_ae_attr = 1;
+        assert!(has_syn_attrs(0, &cterm));
+    }
+
+    #[test]
+    fn url_interner_dedups_preserves_addresses_and_clears() {
+        let mut urls = UrlInterner::new();
+        let i0 = urls.intern(b"https://example.com");
+        let i1 = urls.intern(b"https://neovim.io");
+        assert_eq!(i0, 0);
+        assert_eq!(i1, 1);
+        assert_eq!(urls.intern(b"https://example.com"), 0);
+        let p0 = urls.get_ptr(i0);
+        assert!(!p0.is_null());
+        for k in 0..32 {
+            let _ = urls.intern(format!("https://example.com/{k}").as_bytes());
         }
+        assert_eq!(urls.get_ptr(i0), p0);
+        assert!(urls.get_ptr(999).is_null());
+        urls.clear();
+        assert!(urls.get_ptr(0).is_null());
     }
 }

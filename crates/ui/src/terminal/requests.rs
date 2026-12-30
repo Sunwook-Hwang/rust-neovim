@@ -1,58 +1,69 @@
 //! Collect libvterm string fragments and deliver terminal requests after scrollback refresh.
 use super::*;
+use super::{
+    record::{TermData, TermRetainGuard},
+    retired::{AUGROUP_ALL, EVENT_TERMREQUEST, VTERM_SELECTION_PRIMARY, VV_TERMREQUEST},
+    vterm::parser::StringFragment,
+};
 use crate::{
-    allocation::{xfree, xmalloc, xmemdup, xmemdupz},
-    api::helpers::{api_clear_error, dict_set_var},
+    api::{helpers::clear_error, variables::Variables},
     autocmd::dispatch::direct::has_event,
     decoration::{ApiArray, ApiData, ApiDict, ApiObject, ApiPair},
-    highlight::core::abi::direct::hl_add_url,
+    highlight::core::hl_add_url_bytes,
     screen::status_redraw_buf,
-    value::{
-        expression::evaluator::{direct::set_vim_var_string, provider::direct::eval_call_provider},
-        tv_list_alloc, tv_list_append_list, tv_list_append_string,
-    },
+    value::expression::evaluator::{provider, vars::set_vim_string},
 };
-use core::ffi::CStr;
+use core::{cell::RefCell, ffi::CStr};
+use reovim_base::{
+    buffer_store::BufferNumber,
+    typed_refs::{LiveBuffer, LiveBufferMut, buf},
+};
+use std::{collections::VecDeque, rc::Rc};
 
-#[repr(C)]
-pub(super) struct Requests {
-    pub(super) buffer: usize,
-    pub(super) terminator: usize,
-    pub(super) pending: usize,
-    pub(super) events: usize,
-    pub(super) cursor_row: usize,
-    pub(super) cursor_col: usize,
-    pub(super) deleted: usize,
-    pub(super) refcount: usize,
-    pub(super) destroy: usize,
-    pub(super) close: usize,
-    pub(super) selection: usize,
-    pub(super) event: i32,
-    pub(super) vvar: i32,
-    pub(super) group: i32,
-    pub(super) primary: i32,
+/// What a TermRequest autocommand answers, kept back until the request itself was handled.
+pub(super) type Reply = Rc<RefCell<Vec<u8>>>;
+
+/// A sequence of the job that waits for its TermRequest event.
+pub(super) struct TermRequest {
+    buf_handle: i32,
+    sequence: Vec<u8>,
+    reply: Reply,
+    /// The cursor when the sequence came: buffer line and column, and the rows deleted until then.
+    line: i32,
+    col: i32,
+    deleted: usize,
+    terminator: i32,
 }
-unsafe fn queue(q: *mut Queue, handler: unsafe extern "C" fn(*mut Terminal), args: &[Terminal]) {
-    let mut argv = [ptr::null_mut(); 10];
-    argv[..args.len()].copy_from_slice(args);
-    unsafe {
-        reovim_multiqueue_put_event(
-            q,
-            Event {
-                handler: Some(handler),
-                argv,
-            },
-            crate::allocation::host(),
-        );
+
+/// Work of a terminal for the main loop.
+pub(super) enum MainWork {
+    Request(TermRequest),
+    /// OSC 52: the selection mask and the text.
+    SetClipboard(i32, Vec<u8>),
+    /// A synchronized update ended in the terminal of this buffer.
+    SyncFlush(i32),
+}
+
+/// Does `work` from the main queue.
+pub(super) fn post(work: MainWork) {
+    crate::event::loop_state::queue(move || run_main_work(work));
+}
+
+fn run_main_work(work: MainWork) {
+    match work {
+        MainWork::Request(request) => emit_termrequest(request),
+        MainWork::SetClipboard(mask, text) => set_clipboard(mask, &text),
+        MainWork::SyncFlush(buf_handle) => refresh::flush_sync(buf_handle),
     }
 }
-fn obj_string(data: *const u8, len: usize) -> ApiObject {
+
+fn obj_string(data: &[u8]) -> ApiObject {
     ApiObject {
         kind: 4,
         data: ApiData {
             string: ApiString {
-                data: data.cast_mut(),
-                size: len,
+                data: data.as_ptr().cast_mut(),
+                size: data.len(),
             },
         },
     }
@@ -72,431 +83,310 @@ pub(super) fn integer(value: i64) -> ApiObject {
         data: ApiData { integer: value },
     }
 }
-unsafe fn fire(
-    term: Terminal,
-    buf: Terminal,
-    seq: *const u8,
-    len: usize,
-    row: i64,
-    col: i64,
-    bel: bool,
-) {
-    unsafe {
-        let h = retired::requests();
-        let mut cursor = [integer(row), integer(col)];
-        let bytes = if bel { c"\x07" } else { c"\x1b\\" };
-        let mut items = [
-            pair(c"sequence", obj_string(seq, len)),
-            pair(
-                c"cursor",
-                ApiObject {
-                    kind: 5,
-                    data: ApiData {
-                        array: ApiArray {
-                            size: 2,
-                            capacity: 2,
-                            items: cursor.as_mut_ptr(),
-                        },
+fn fire(term: &TermData, buf: LiveBuffer<'_>, seq: &[u8], row: i64, col: i64, bel: bool) {
+    let mut cursor = [integer(row), integer(col)];
+    let bytes = if bel { c"\x07" } else { c"\x1b\\" };
+    let mut items = [
+        pair(c"sequence", obj_string(seq)),
+        pair(
+            c"cursor",
+            ApiObject {
+                kind: 5,
+                data: ApiData {
+                    array: ApiArray {
+                        size: 2,
+                        capacity: 2,
+                        items: cursor.as_mut_ptr(),
                     },
                 },
-            ),
-            pair(
-                c"terminator",
-                obj_string(bytes.as_ptr().cast(), bytes.to_bytes().len()),
-            ),
-        ];
-        let mut data = ApiObject {
-            kind: 6,
-            data: ApiData {
-                dict: ApiDict {
-                    size: 3,
-                    capacity: 3,
-                    items: items.as_mut_ptr(),
-                },
             },
-        };
-        write(term, h.refcount, read::<usize>(term, h.refcount) + 1);
-        crate::autocmd::apply_autocmds_group(
-            h.event,
-            ptr::null(),
-            ptr::null(),
-            true,
-            h.group,
-            buf,
-            ptr::null_mut(),
-            &raw mut data,
-        );
-        write(term, h.refcount, read::<usize>(term, h.refcount) - 1);
+        ),
+        pair(c"terminator", obj_string(bytes.to_bytes())),
+    ];
+    let data = ApiObject {
+        kind: 6,
+        data: ApiData {
+            dict: ApiDict {
+                size: 3,
+                capacity: 3,
+                items: items.as_mut_ptr(),
+            },
+        },
+    };
+    let _retain = TermRetainGuard::new(term);
+    let event = crate::autocmd::AutoEvent::new(EVENT_TERMREQUEST, BufferNumber::of(buf));
+    crate::autocmd::fire_group(event.forced(), AUGROUP_ALL, Some(&data));
+}
+fn emit_termrequest(request: TermRequest) {
+    let Some(buffer) = BufferNumber::from(request.buf_handle).get() else {
+        return;
+    };
+    let Some(term) = buffer.read(buf::TERMINAL).and_then(record::find) else {
+        return;
+    };
+    if term.sb_pending.get() > 0 {
+        term.pending_requests.borrow_mut().push(request);
+        return;
+    }
+    let TermRequest {
+        sequence, reply, ..
+    } = &request;
+    set_vim_string(VV_TERMREQUEST, Some(sequence));
+    let diff = term.sb_deleted.get().wrapping_sub(request.deleted) as i64;
+    fire(
+        &term,
+        buffer,
+        sequence,
+        i64::from(request.line).wrapping_sub(diff),
+        i64::from(request.col),
+        request.terminator == 0,
+    );
+    let saved = term.pending_send.take();
+    let answer = reply.take();
+    if !answer.is_empty() {
+        reovim_terminal_send(&term, &answer);
+    }
+    if !saved.as_ref().is_some_and(|saved| Rc::ptr_eq(saved, reply)) {
+        term.pending_send.replace(saved);
+    }
+    // The buffer was closed by the autocommand.
+    if term.buf_handle.get() == 0 && !term.is_retained() {
+        term.close_job();
     }
 }
-unsafe extern "C" fn reovim_terminal_emit_termrequest(argv: *mut Terminal) {
-    unsafe {
-        let h = retired::requests();
-        let t = retired::transport();
-        let args = slice::from_raw_parts(argv, 8);
-        let seq = args[1].cast::<u8>();
-        let len = args[2] as usize;
-        let pending = args[3].cast::<Builder>();
-        let buf = reovim_api_helpers_host.find_buffer(args[0] as isize as i32);
-        let term = if buf.is_null() {
-            ptr::null_mut()
-        } else {
-            read::<Terminal>(buf, t.buf_term)
-        };
-        if term.is_null() {
-            xfree(seq.cast());
-            xfree((*pending).items.cast());
-            xfree(pending.cast());
-            return;
-        }
-        if read::<i32>(term, h.pending) > 0 {
-            queue(read(term, h.events), reovim_terminal_emit_termrequest, args);
-            return;
-        }
-        set_vim_var_string(h.vvar, seq, len as isize);
-        let diff = read::<usize>(term, h.deleted).wrapping_sub(args[6] as usize) as i64;
-        fire(
-            term,
-            buf,
-            seq,
-            len,
-            (args[4] as isize as i32 as i64).wrapping_sub(diff),
-            args[5] as isize as i32 as i64,
-            args[7].is_null(),
-        );
-        xfree(seq.cast());
-        let saved = read::<*mut Builder>(term, t.pending_send);
-        write(term, t.pending_send, ptr::null_mut::<Builder>());
-        if (*pending).size != 0 {
-            reovim_terminal_send(term, (*pending).items, (*pending).size);
-            xfree((*pending).items.cast());
-        }
-        if saved != pending {
-            write(term, t.pending_send, saved);
-        }
-        xfree(pending.cast());
-        if reovim_terminal_buf(term) == 0 && read::<usize>(term, h.refcount) == 0 {
-            write(term, h.destroy, true);
-            read::<unsafe extern "C" fn(Terminal)>(term, h.close)(read(term, t.data));
-        }
-    }
+fn schedule_termrequest(term: &TermData, sequence: &[u8]) {
+    let reply = Reply::default();
+    term.pending_send.replace(Some(Rc::clone(&reply)));
+    let cursor = term.cursor.get();
+    post(MainWork::Request(TermRequest {
+        buf_handle: term.buf_handle.get(),
+        sequence: sequence.to_vec(),
+        reply,
+        line: super::cells::reovim_terminal_row_to_linenr(term, cursor.row),
+        col: cursor.col,
+        deleted: term.sb_deleted.get(),
+        terminator: term.termrequest_terminator.get(),
+    }));
 }
-unsafe extern "C" fn reovim_terminal_schedule_termrequest(term: Terminal) {
-    unsafe {
-        let h = retired::requests();
-        let t = retired::transport();
-        let pending = xmalloc(core::mem::size_of::<Builder>()).cast::<Builder>();
-        pending.write(Builder {
-            size: 0,
-            capacity: 0,
-            items: ptr::null_mut(),
-        });
-        write(term, t.pending_send, pending);
-        let line = super::cells::reovim_terminal_row_to_linenr(term, read(term, h.cursor_row));
-        let b = term.byte_add(h.buffer).cast::<Builder>();
-        queue(
-            *t.events,
-            reovim_terminal_emit_termrequest,
-            &[
-                reovim_terminal_buf(term) as isize as Terminal,
-                xmemdup((*b).items.cast(), (*b).size),
-                (*b).size as Terminal,
-                pending.cast(),
-                line as isize as Terminal,
-                read::<i32>(term, h.cursor_col) as isize as Terminal,
-                read::<usize>(term, h.deleted) as Terminal,
-                read::<i32>(term, h.terminator) as isize as Terminal,
-            ],
-        );
-    }
+/// Parses an OSC 8 payload (`params;uri`), returning `Some(uri)` (empty slice clears the URL)
+/// or `None` when the `;` separator is missing.
+fn parse_osc8_uri(text: &[u8]) -> Option<&[u8]> {
+    let sep = text.iter().position(|&v| v == b';')?;
+    Some(&text[sep + 1..])
 }
-unsafe extern "C" fn reovim_terminal_parse_osc8(data: *const u8, attr: *mut i32) -> i32 {
-    unsafe {
-        let text = CStr::from_ptr(data.cast()).to_bytes();
-        let Some(i) = text.iter().position(|&v| v == b';') else {
-            return 0;
-        };
-        *attr = if i + 1 == text.len() {
-            0
-        } else {
-            hl_add_url(0, data.add(i + 1))
-        };
-        1
-    }
-}
+
 #[derive(Clone, Copy)]
-enum Request<'a> {
+pub(super) enum Request<'a> {
     Osc(i32),
     Dcs(&'a [u8]),
     Apc,
 }
+
+/// Formats an OSC prefix (`\x1b]{n};`) into a stack buffer without heap allocation.
+fn format_osc_prefix(n: i32, buf: &mut [u8; 24]) -> &[u8] {
+    use core::fmt::Write;
+    struct BufWriter<'a> {
+        buf: &'a mut [u8],
+        pos: usize,
+    }
+    impl Write for BufWriter<'_> {
+        fn write_str(&mut self, s: &str) -> core::fmt::Result {
+            let bytes = s.as_bytes();
+            let avail = self.buf.len().saturating_sub(self.pos);
+            let n = bytes.len().min(avail);
+            self.buf[self.pos..self.pos + n].copy_from_slice(&bytes[..n]);
+            self.pos += n;
+            Ok(())
+        }
+    }
+    let mut w = BufWriter { buf, pos: 0 };
+    let _ = write!(w, "\x1b]{n};");
+    let len = w.pos;
+    &buf[..len]
+}
+
+/// Returns the DCS command slice truncated at its first NUL byte.
+fn dcs_command_prefix(cmd: &[u8]) -> &[u8] {
+    let len = cmd.iter().position(|&x| x == 0).unwrap_or(cmd.len());
+    &cmd[..len]
+}
+
 /// Collects one string fragment. An OSC 8 hyperlink stores its URI attribute
 /// in `uri`, for the emulator to set on the pen.
-unsafe fn collect(
+pub(super) fn collect(
     kind: Request<'_>,
-    term: Terminal,
+    term: &TermData,
     data: &[u8],
     initial: bool,
     last: bool,
     end: i32,
     uri: &mut Option<i32>,
 ) -> i32 {
-    unsafe {
-        let h = retired::requests();
-        let (data, len) = (data.as_ptr(), data.len());
-        if len == 0 && !matches!(kind, Request::Dcs(..)) {
-            return 0;
+    if data.is_empty() && !matches!(kind, Request::Dcs(..)) {
+        return 0;
+    }
+    if !matches!(kind, Request::Osc(8)) && !has_event(EVENT_TERMREQUEST) {
+        return 1;
+    }
+    let mut buf = term.termrequest_buffer.borrow_mut();
+    if initial {
+        buf.clear();
+        match kind {
+            Request::Osc(n) => {
+                let mut prefix_buf = [0u8; 24];
+                let start = format_osc_prefix(n, &mut prefix_buf);
+                buf.extend_from_slice(start);
+            }
+            Request::Dcs(cmd) => {
+                buf.extend_from_slice(b"\x1bP");
+                buf.extend_from_slice(dcs_command_prefix(cmd));
+            }
+            Request::Apc => buf.extend_from_slice(b"\x1b_"),
         }
-        if !matches!(kind, Request::Osc(8)) && !has_event(h.event) {
-            return 1;
+    }
+    buf.extend_from_slice(data);
+    if last {
+        term.termrequest_terminator.set(end);
+        if !matches!(kind, Request::Osc(_)) || has_event(EVENT_TERMREQUEST) {
+            schedule_termrequest(term, &buf);
         }
-        let buf = term.byte_add(h.buffer).cast::<Builder>();
-        if initial {
-            (*buf).size = 0;
-            match kind {
-                Request::Osc(n) => {
-                    let start = format!("\x1b]{n};");
-                    append(buf, start.as_ptr(), start.len());
-                }
-                Request::Dcs(cmd) => {
-                    append(buf, b"\x1bP".as_ptr(), 2);
-                    append(
-                        buf,
-                        cmd.as_ptr(),
-                        cmd.iter().position(|x| *x == 0).unwrap_or(cmd.len()),
-                    );
-                }
-                Request::Apc => append(buf, b"\x1b_".as_ptr(), 2),
+        if matches!(kind, Request::Osc(8)) {
+            buf.push(0);
+            if buf.len() > 4
+                && let Ok(payload) = CStr::from_bytes_until_nul(&buf[4..])
+                && let Some(url) = parse_osc8_uri(payload.to_bytes())
+            {
+                *uri = Some(if url.is_empty() {
+                    0
+                } else {
+                    hl_add_url_bytes(0, url)
+                });
             }
         }
-        append(buf, data, len);
-        if last {
-            write(term, h.terminator, end);
-            if !matches!(kind, Request::Osc(_)) || has_event(h.event) {
-                reovim_terminal_schedule_termrequest(term);
-            }
-            if matches!(kind, Request::Osc(8)) {
-                append(buf, c"".as_ptr().cast(), 1);
-                let mut attr = 0;
-                if reovim_terminal_parse_osc8((*buf).items.add(4), &raw mut attr) != 0 {
-                    *uri = Some(attr);
-                }
-            }
-        }
-        1
     }
+    1
 }
-pub(super) unsafe fn reovim_terminal_on_osc(
-    command: i32,
-    p: &[u8],
-    initial: bool,
-    last: bool,
-    end: i32,
-    term: Terminal,
-    uri: &mut Option<i32>,
-) -> i32 {
-    unsafe { collect(Request::Osc(command), term, p, initial, last, end, uri) }
-}
-pub(super) unsafe fn reovim_terminal_on_dcs(
-    command: &[u8],
-    p: &[u8],
-    initial: bool,
-    last: bool,
-    end: i32,
-    term: Terminal,
-) -> i32 {
-    unsafe {
-        collect(
-            Request::Dcs(command),
-            term,
-            p,
-            initial,
-            last,
-            end,
-            &mut None,
-        )
+fn set_clipboard(mask: i32, text: &[u8]) {
+    let reg = if mask == VTERM_SELECTION_PRIMARY {
+        b'*'
+    } else {
+        b'+'
+    };
+    let lines = crate::value::shared::OwnedList::with_capacity(-3);
+    let bytes = text.split(|&b| b == 0).next().unwrap_or(&[]);
+    for line in bytes.split(|&b| b == b'\n') {
+        lines.append_bytes(line);
     }
+    let args = crate::value::shared::OwnedList::with_capacity(3);
+    args.append_list(lines);
+    args.append_bytes(b"v");
+    args.append_bytes(&[reg]);
+    provider::provider_call(c"clipboard", Some(c"set"), Some(&args), true);
 }
-pub(super) unsafe fn reovim_terminal_on_apc(
-    p: &[u8],
-    initial: bool,
-    last: bool,
-    end: i32,
-    term: Terminal,
-) -> i32 {
-    unsafe { collect(Request::Apc, term, p, initial, last, end, &mut None) }
-}
-unsafe extern "C" fn reovim_term_clipboard_set(argv: *mut Terminal) {
-    unsafe {
-        let reg = if *argv as isize as i32 == retired::requests().primary {
-            b'*'
-        } else {
-            b'+'
-        };
-        let data = (*argv.add(1)).cast::<u8>();
-        let lines = tv_list_alloc(-3);
-        let bytes = CStr::from_ptr(data.cast()).to_bytes();
-        for line in bytes.split(|&b| b == b'\n') {
-            tv_list_append_string(lines, line.as_ptr(), line.len() as isize);
-        }
-        xfree(data.cast());
-        let args = tv_list_alloc(3);
-        tv_list_append_list(args, lines);
-        tv_list_append_string(args, b"v".as_ptr(), 1);
-        tv_list_append_string(args, &raw const reg, 1);
-        eval_call_provider(
-            c"clipboard".as_ptr().cast_mut().cast(),
-            c"set".as_ptr().cast_mut().cast(),
-            args,
-            true,
-        );
-    }
-}
-pub(super) unsafe extern "C" fn reovim_term_selection_set(
+pub(super) fn reovim_term_selection_set(
     mask: i32,
-    p: *const u8,
-    len: usize,
+    data: &[u8],
     initial: bool,
     last: bool,
-    term: Terminal,
-) -> i32 {
-    unsafe {
-        let b = term
-            .byte_add(retired::requests().selection)
-            .cast::<Builder>();
-        if initial {
-            (*b).size = 0;
-        }
-        append(b, p, len);
-        if last {
-            let data = xmemdupz((*b).items.cast(), (*b).size);
-            queue(
-                *retired::transport().events,
-                reovim_term_clipboard_set,
-                &[mask as isize as Terminal, data.cast()],
-            );
-        }
-        1
-    }
-}
-#[repr(C)]
-pub(super) struct Properties {
-    pub(super) alt: usize,
-    pub(super) visible: usize,
-    pub(super) forward: usize,
-    pub(super) blink: usize,
-    pub(super) shape: usize,
-    pub(super) pending: usize,
-    pub(super) theme: usize,
-    pub(super) sync: usize,
-    pub(super) title: usize,
-    pub(super) len: usize,
-    pub(super) capacity: usize,
-    pub(super) locked: usize,
-    pub(super) vars: usize,
-    pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
-}
-pub(super) unsafe extern "C" fn reovim_terminal_buf_set_term_title(
-    buf: Terminal,
-    title: *const u8,
-    len: usize,
+    term: &TermData,
 ) {
-    if buf.is_null() {
-        return;
+    let mut selection = term.selection.borrow_mut();
+    if initial {
+        selection.clear();
     }
-    unsafe {
-        let h = retired::properties();
-        let key = c"term_title";
-        let mut err = crate::decoration::ApiError {
-            kind: -1,
-            message: ptr::null_mut(),
-        };
-        write(buf, h.locked, read::<i32>(buf, h.locked) + 1);
-        dict_set_var(
-            read(buf, h.vars),
-            ApiString {
-                data: key.as_ptr().cast_mut().cast(),
-                size: key.to_bytes().len(),
-            },
-            obj_string(title, len),
-            false,
-            false,
-            ptr::null_mut(),
-            &raw mut err,
-        );
-        write(buf, h.locked, read::<i32>(buf, h.locked) - 1);
-        api_clear_error(&raw mut err);
-        status_redraw_buf(buf);
+    selection.extend_from_slice(data);
+    if last {
+        post(MainWork::SetClipboard(mask, selection.clone()));
     }
 }
-pub(super) unsafe extern "C" fn reovim_term_settermprop(
-    prop: i32,
-    value: i32,
-    p: *const u8,
-    len: usize,
-    first: bool,
-    last: bool,
-    term: Terminal,
-) -> i32 {
-    unsafe {
-        let h = retired::properties();
-        match prop {
-            1 => {
-                write(term, h.visible, value != 0);
-                (h.invalidate)(term, -1, -1);
-            }
-            2 => {
-                write(term, h.blink, value != 0);
-                write(term, h.pending, true);
-                (h.invalidate)(term, -1, -1);
-            }
-            3 => write(term, h.alt, value != 0),
-            4 => {
-                let buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
-                if first && last {
-                    reovim_terminal_buf_set_term_title(buf, p, len);
-                    return 1;
-                }
-                if first {
-                    let capacity = len.max(1024);
-                    write(term, h.len, 0usize);
-                    write(term, h.capacity, capacity);
-                    write(term, h.title, xmalloc(capacity));
-                }
-                let used: usize = read(term, h.len);
-                let required = used + len;
-                let capacity: usize = read(term, h.capacity);
-                if required > capacity {
-                    let next = required.max(capacity * 2);
-                    write(term, h.capacity, next);
-                    write(term, h.title, xrealloc(read(term, h.title), next));
-                }
-                let title = read::<*mut u8>(term, h.title);
-                if len != 0 {
-                    ptr::copy_nonoverlapping(p, title.add(used), len);
-                }
-                write(term, h.len, required);
-                if last {
-                    reovim_terminal_buf_set_term_title(buf, title, required);
-                    xfree(title.cast());
-                    write(term, h.title, ptr::null_mut::<u8>());
-                }
-            }
-            7 => {
-                write(term, h.shape, value);
-                write(term, h.pending, true);
-                (h.invalidate)(term, -1, -1);
-            }
-            8 => write(term, h.forward, value != 0),
-            10 => write(term, h.theme, value != 0),
-            11 => {
-                write(term, h.sync, value != 0);
-                if value == 0 {
-                    write(term, retired::transport().sync_pending, true);
-                }
-            }
-            _ => return 0,
+/// Sets `b:term_title`. Its watchers may run.
+pub(super) fn reovim_terminal_buf_set_term_title(mut buffer: LiveBufferMut<'_>, title: &[u8]) {
+    let name = c"term_title".to_bytes();
+    let key = ApiString {
+        data: name.as_ptr().cast_mut(),
+        size: name.len(),
+    };
+    let mut err = crate::decoration::ApiError::NONE;
+    buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) + 1);
+    if let Some(dict) = crate::value::window::scope_vars::of_buffer(buffer.as_ref()) {
+        Variables::from(dict).set(&key, obj_string(title), false, None, &mut err);
+    }
+    buffer.write(buf::LOCKED, buffer.read(buf::LOCKED) - 1);
+    clear_error(&mut err);
+    status_redraw_buf(buffer.raw());
+}
+pub(super) fn set_title(term: &TermData, title: &[u8]) {
+    if let Some(buffer) = BufferNumber::from(term.buf_handle.get()).get_mut() {
+        reovim_terminal_buf_set_term_title(buffer, title);
+    }
+}
+/// Adds a piece of a title. Returns the title when it is complete.
+pub(super) fn collect_title(term: &TermData, frag: &StringFragment<'_>) -> Option<Vec<u8>> {
+    let mut title = term.title.borrow_mut();
+    if frag.initial {
+        title.clear();
+    }
+    title.extend_from_slice(frag.bytes);
+    frag.final_.then(|| core::mem::take(&mut *title))
+}
+pub(super) fn reovim_term_settermprop(prop: i32, value: i32, term: &TermData) -> i32 {
+    let on = value != 0;
+    let invalidate = || refresh::reovim_terminal_invalidate_terminal(term, -1, -1);
+    match prop {
+        1 => {
+            term.update_cursor(|cursor| cursor.visible = on);
+            invalidate();
         }
-        1
+        2 => {
+            term.update_cursor(|cursor| cursor.blink = on);
+            term.pending_cursor.set(true);
+            invalidate();
+        }
+        3 => term.in_altscreen.set(on),
+        7 => {
+            term.update_cursor(|cursor| cursor.shape = value);
+            term.pending_cursor.set(true);
+            invalidate();
+        }
+        8 => term.forward_mouse.set(on),
+        10 => term.theme_updates.set(on),
+        11 => {
+            term.synchronized_output.set(on);
+            if !on {
+                term.sync_flush_pending.set(true);
+            }
+        }
+        _ => return 0,
+    }
+    1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_osc8_uri_extracts_url_or_clear() {
+        assert_eq!(
+            parse_osc8_uri(b"id=1;https://example.com"),
+            Some(&b"https://example.com"[..])
+        );
+        assert_eq!(parse_osc8_uri(b";https://a.b"), Some(&b"https://a.b"[..]));
+        assert_eq!(parse_osc8_uri(b";"), Some(&b""[..]));
+        assert_eq!(parse_osc8_uri(b"id=1;"), Some(&b""[..]));
+        assert_eq!(parse_osc8_uri(b"no-semicolon"), None);
+        assert_eq!(parse_osc8_uri(b""), None);
+    }
+
+    #[test]
+    fn format_osc_prefix_and_dcs_command_prefix() {
+        let mut buf = [0u8; 24];
+        assert_eq!(format_osc_prefix(8, &mut buf), b"\x1b]8;");
+        assert_eq!(format_osc_prefix(52, &mut buf), b"\x1b]52;");
+        assert_eq!(format_osc_prefix(-1, &mut buf), b"\x1b]-1;");
+
+        assert_eq!(dcs_command_prefix(b"$q\0ignored"), b"$q");
+        assert_eq!(dcs_command_prefix(b"+q"), b"+q");
+        assert_eq!(dcs_command_prefix(b"\0"), b"");
     }
 }

@@ -1,293 +1,213 @@
 //! Resolve filenames in line text, Visual selections and the include expression.
-use super::{Context, StateCfg, state::reovim_file_search_cleanup};
-use crate::paths::{reovim_path_drive, reovim_path_separator, reovim_path_url};
-use core::{
-    ffi::{c_long, c_void},
-    ptr, slice,
-};
-use reovim_base::allocation::{reovim_xfree, reovim_xstrnsave};
-use reovim_base::grapheme::reovim_cluster_len;
-use reovim_base::text::{length, reovim_text_chartab, reovim_text_skipwhite};
-use reovim_base::text_unicode::starts;
+use super::find::{PathSearch, until_nul};
+use crate::paths::{drive_bytes, reovim_path_separator, url_bytes};
+use core::ffi::{CStr, c_long};
+use reovim_base::grapheme::cluster_len;
+use reovim_base::unicode::{CHARTAB, CharTable};
+use std::ffi::CString;
 const MESS: i32 = 1;
 const EXP: i32 = 2;
 const HYP: i32 = 4;
 const INCL: i32 = 8;
-const REL: i32 = 16;
-const UNESC: i32 = 32;
 
-#[repr(C)]
-pub struct CursorCfg<S: Copy> {
-    pub state: *const StateCfg,
-    pub script: *mut S,
-    pub visual: *const bool,
-    pub file: unsafe extern "C" fn() -> *mut u8,
-    pub line: unsafe extern "C" fn() -> *mut u8,
-    pub column: unsafe extern "C" fn() -> i32,
-    pub selection: unsafe extern "C-unwind" fn(*mut c_void, *mut *mut u8, *mut usize) -> bool,
-    pub expr: unsafe extern "C" fn() -> *mut u8,
-    pub expr_script: unsafe extern "C" fn() -> S,
-    pub insecure: unsafe extern "C" fn() -> bool,
-    pub fname: unsafe extern "C-unwind" fn(*const u8, isize),
-    pub eval: unsafe extern "C-unwind" fn(*mut u8, bool, bool) -> *mut u8,
-    pub find: unsafe extern "C-unwind" fn(
-        *mut u8,
-        usize,
-        i32,
-        i32,
-        *mut u8,
-        *mut *mut u8,
-        *mut *mut Context,
-    ) -> *mut u8,
-    pub error: unsafe extern "C-unwind" fn(*const u8),
-    pub line_msg: unsafe extern "C" fn() -> *const u8,
+/// Evaluates 'includeexpr' of the current buffer for a name; `None` when it is empty or fails.
+type Include = fn(&[u8]) -> Option<CString>;
+
+/// How a name is looked for.
+#[derive(Clone, Copy)]
+pub struct Lookup<'a> {
+    /// The `FNAME_` flags.
+    pub flags: i32,
+    /// Which match is wanted, from 1.
+    pub count: c_long,
+    /// The file that a relative name can be beside.
+    pub related: Option<&'a CStr>,
+    pub platform: u32,
+    pub include: Include,
 }
 
-unsafe fn reovim_file_search_include<S: Copy>(
-    p: *const u8,
+/// The file that `text` names. `text` is a copy, because 'includeexpr' can change the buffer.
+pub fn find_name(mut text: &[u8], lookup: Lookup<'_>) -> Option<CString> {
+    let Lookup {
+        flags,
+        mut count,
+        related,
+        platform,
+        include,
+    } = lookup;
+    if text.is_empty() {
+        return None;
+    }
+    if flags & HYP != 0
+        && text.len() > 6
+        && text.starts_with(b"file:/")
+        && !reovim_path_separator(text[6].into(), platform, false)
+    {
+        text = &text[if drive_bytes(&text[6..]) { 6 } else { 5 }..];
+    }
+    let included = (flags & INCL != 0).then(|| include(text)).flatten();
+    let mut text = included.as_deref().map_or(text, CStr::to_bytes);
+    if flags & EXP == 0 {
+        return Some(until_nul(text));
+    }
+    let search = |text: &[u8]| {
+        let mut search = PathSearch::in_path(text, flags, related, platform);
+        let found = search.as_mut().and_then(|search| search.next(false));
+        (search, found)
+    };
+    let (mut searched, mut found) = search(text);
+    let retried;
+    if found.is_none()
+        && flags & INCL == 0
+        && let Some(name) = include(text)
+    {
+        retried = name;
+        text = retried.to_bytes();
+        (searched, found) = search(text);
+    }
+    if found.is_none() && flags & MESS != 0 {
+        reovim_base::upcalls::semsg(&[b"E447: Can't find file \"", text, b"\" in path"].concat());
+    }
+    while found.is_some() && count > 1 {
+        count -= 1;
+        found = searched
+            .as_mut()
+            .and_then(|search| search.next(flags & MESS != 0));
+    }
+    found
+}
+
+/// The file that is named in `line` at or after `col`, and the line number that follows the name.
+pub fn find_in_line(line: &CStr, col: usize, lookup: Lookup<'_>) -> (Option<CString>, Option<i32>) {
+    let line_bytes = line.to_bytes();
+    let arabic = crate::upcalls::arabic_shaping();
+    let Some((start, n)) = scan_filename_span(
+        line_bytes,
+        col,
+        lookup.flags & HYP != 0,
+        |c| CHARTAB.has(c.into(), CharTable::FNAME, true),
+        |off| cluster_len(&line.to_bytes_with_nul()[off..], arabic),
+        |off| reovim_base::mbyte::head_off(line.to_bytes(), off),
+    ) else {
+        if lookup.flags & MESS != 0 {
+            reovim_base::upcalls::emsg_cstr(c"E446: No file name under cursor");
+        }
+        return (None, None);
+    };
+    let number = parse_line_number_suffix(&line_bytes[start + n..], b" line ");
+    (find_name(&line_bytes[start..start + n], lookup), number)
+}
+
+/// The file whose name is selected: `text` is the line from the start of the selection, of which
+/// `size` bytes are selected.
+pub fn find_selected(
+    text: &[u8],
     size: usize,
-    h: &CursorCfg<S>,
-) -> *mut u8 {
-    unsafe {
-        let saved = *h.script;
-        (h.fname)(p, size as isize);
-        *h.script = (h.expr_script)();
-        let expr = (h.expr)();
-        let result = (h.eval)(expr, (h.insecure)(), true);
-        (h.fname)(ptr::null(), 0);
-        *h.script = saved;
-        result
-    }
+    lookup: Lookup<'_>,
+) -> (Option<CString>, Option<i32>) {
+    let (name, rest) = text.split_at(size);
+    let number = rest
+        .strip_prefix(b":")
+        .filter(|digits| digits.first().is_some_and(u8::is_ascii_digit))
+        .map(|digits| reovim_base::text::getdigits_i32_bytes(digits, false, 0).0);
+    (find_name(name, lookup), number)
 }
 
-pub unsafe fn reovim_file_search_name<S: Copy>(
-    mut p: *mut u8,
-    mut size: usize,
-    flags: i32,
-    mut count: c_long,
-    related: *mut u8,
-    platform: u32,
-    h: &CursorCfg<S>,
-) -> *mut u8 {
-    unsafe {
-        if size == 0 {
-            return ptr::null_mut();
+/// A line of a buffer as text of its own.
+pub fn line_text(line: &[u8]) -> CString {
+    until_nul(line)
+}
+
+fn scan_filename_span(
+    line: &[u8],
+    col: usize,
+    hyperlink: bool,
+    filechar: impl Fn(u8) -> bool,
+    cluster_at: impl Fn(usize) -> usize,
+    head_off_at: impl Fn(usize) -> usize,
+) -> Option<(usize, usize)> {
+    let mut start = col.min(line.len());
+    while start < line.len() && !filechar(line[start]) {
+        start += cluster_at(start);
+    }
+    if start >= line.len() {
+        return None;
+    }
+    while start > 0 {
+        let prev = start - 1;
+        let head = head_off_at(prev);
+        if head != 0 {
+            start = prev - head;
+        } else if filechar(line[prev]) || (hyperlink && url_bytes(&line[prev..]) != 0) {
+            start = prev;
+        } else {
+            break;
         }
-        if flags & HYP != 0
-            && size > 6
-            && starts(p, b"file:/")
-            && !reovim_path_separator((*p.add(6)).into(), platform, false)
+    }
+    let tail = &line[start..];
+    let mut n = if drive_bytes(tail) { 2 } else { 0 };
+    let (mut in_scheme, mut is_url) = (true, false);
+    while n < tail.len() {
+        let c = tail[n];
+        let escaped = c == b'\\' && tail.get(n + 1) == Some(&b' ');
+        if !(filechar(c)
+            || escaped
+            || (hyperlink && url_bytes(&tail[n..]) != 0)
+            || (is_url && b":?&=".contains(&c)))
         {
-            let n = if reovim_path_drive(p.add(6), size - 6) {
-                6
-            } else {
-                5
-            };
-            p = p.add(n);
-            size -= n;
+            break;
         }
-        let state = &*h.state;
-        let mut owned = ptr::null_mut();
-        if flags & INCL != 0 && *(h.expr)() != 0 {
-            owned = reovim_file_search_include(p, size, h);
-            if !owned.is_null() {
-                p = owned;
-                size = length(p);
-            }
-        }
-        let result = if flags & EXP != 0 {
-            let mut searched = ptr::null_mut();
-            let mut ctx = ptr::null_mut();
-            let mut name = (h.find)(p, size, flags & !MESS, 1, related, &mut searched, &mut ctx);
-            if name.is_null() && flags & INCL == 0 && *(h.expr)() != 0 {
-                owned = reovim_file_search_include(p, size, h);
-                if !owned.is_null() {
-                    p = owned;
-                    size = length(p);
-                    name = (h.find)(p, size, flags & !MESS, 1, related, &mut searched, &mut ctx);
-                }
-            }
-            if name.is_null() && flags & MESS != 0 {
-                let end = p.add(size);
-                let saved = *end;
-                *end = 0;
-                (h.error)(p);
-                *end = saved;
-            }
-            while !name.is_null() && count > 1 {
-                count -= 1;
-                reovim_xfree(name.cast(), state.alloc);
-                name = (h.find)(p, size, flags, 0, related, &mut searched, &mut ctx);
-            }
-            reovim_xfree(searched.cast(), state.alloc);
-            reovim_file_search_cleanup(ctx, state);
-            name
+        if c.is_ascii_alphabetic() {
+            is_url |= in_scheme && url_bytes(&tail[n + 1..]) != 0;
         } else {
-            reovim_xstrnsave(p, size, state.alloc)
-        };
-        reovim_xfree(owned.cast(), state.alloc);
-        result
+            in_scheme = false;
+        }
+        n += usize::from(escaped);
+        n += cluster_at(start + n);
     }
+    if n > 2 && b".,:;!".contains(&tail[n - 1]) && tail[n - 2] != b'.' {
+        n -= 1;
+    }
+    Some((start, n))
 }
 
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_file_search_in_line<S: Copy>(
-    line: *mut u8,
-    col: i32,
-    flags: i32,
-    count: i32,
-    related: *mut u8,
-    lnum: *mut i32,
-    platform: u32,
-    h: &CursorCfg<S>,
-) -> *mut u8 {
-    unsafe {
-        let state = &*h.state;
-        let _mb = &*state.mbyte;
-        let cluster = |p| {
-            reovim_cluster_len(
-                p,
-                0,
-                false,
-                state.breaks,
-                crate::upcalls::reovim_upcall_l2_path_arabic_shaping(),
-            ) as usize
-        };
-        let filechar = |c: u8| {
-            reovim_text_chartab(
-                c.into(),
-                crate::upcalls::reovim_upcall_l4e_t_chartab(),
-                64,
-                true,
-            )
-        };
-        let hyperlink = flags & HYP != 0;
-        let mut p = line.add(col as usize);
-        while *p != 0 && !filechar(*p) {
-            p = p.add(cluster(p));
-        }
-        if *p == 0 {
-            if flags & MESS != 0 {
-                (h.error)(ptr::null());
-            }
-            return ptr::null_mut();
-        }
-        while p > line {
-            let prev = p.sub(1);
-            let head = crate::upcalls::reovim_upcall_l2_ml_utf_head_off(line, prev) as usize;
-            if head != 0 {
-                p = prev.sub(head);
-            } else if filechar(*prev) || (hyperlink && reovim_path_url(prev) != 0) {
-                p = prev;
-            } else {
-                break;
-            }
-        }
-        let mut n = if reovim_path_drive(p, length(p)) {
-            2
-        } else {
-            0
-        };
-        let (mut in_scheme, mut is_url) = (true, false);
-        loop {
-            let pos = p.add(n);
-            let c = *pos;
-            let escaped = c == b'\\' && *pos.add(1) == b' ';
-            if !(filechar(c)
-                || escaped
-                || (hyperlink && reovim_path_url(pos) != 0)
-                || (is_url && b":?&=".contains(&c)))
-            {
-                break;
-            }
-            if c.is_ascii_alphabetic() {
-                if in_scheme && reovim_path_url(pos.add(1)) != 0 {
-                    is_url = true;
-                }
-            } else {
-                in_scheme = false;
-            }
-            n += usize::from(escaped);
-            n += cluster(p.add(n));
-        }
-        if n > 2 && b".,:;!".contains(&*p.add(n - 1)) && *p.add(n - 2) != b'.' {
-            n -= 1;
-        }
-        if !lnum.is_null() {
-            let mut suffix = p.add(n);
-            if starts(suffix, b" line ") {
-                suffix = suffix.add(6);
-            } else {
-                let localized = (h.line_msg)();
-                let len = length(localized);
-                if starts(suffix, slice::from_raw_parts(localized, len)) {
-                    suffix = suffix.add(len);
-                } else {
-                    suffix = reovim_text_skipwhite(suffix);
-                }
-            }
-            if *suffix != 0 {
-                if !(*suffix).is_ascii_digit() {
-                    suffix = suffix.add(1);
-                }
-                suffix = reovim_text_skipwhite(suffix);
-                if (*suffix).is_ascii_digit() {
-                    *lnum = crate::upcalls::reovim_upcall_l4e_t_getdigits_long(
-                        &raw mut suffix,
-                        false,
-                        0,
-                    ) as i32;
-                }
-            }
-        }
-        reovim_file_search_name(p, n, flags, count.into(), related, platform, h)
+fn parse_line_number_suffix(suffix: &[u8], localized: &[u8]) -> Option<i32> {
+    fn skip(b: &[u8]) -> &[u8] {
+        &b[b.iter()
+            .position(|&c| !matches!(c, b' ' | b'\t'))
+            .unwrap_or(b.len())..]
     }
+    let mut rest = suffix
+        .strip_prefix(b" line ")
+        .or_else(|| suffix.strip_prefix(localized))
+        .unwrap_or_else(|| skip(suffix));
+    let &first = rest.first()?;
+    if !first.is_ascii_digit() {
+        rest = &rest[1..];
+    }
+    rest = skip(rest);
+    rest.first()
+        .is_some_and(u8::is_ascii_digit)
+        .then(|| reovim_base::text::getdigits_i64_bytes(rest, 0).0 as i32)
 }
 
-pub unsafe fn reovim_file_search_at_cursor<S: Copy>(
-    flags: i32,
-    count: i32,
-    lnum: *mut i32,
-    platform: u32,
-    h: &CursorCfg<S>,
-) -> *mut u8 {
-    unsafe {
-        reovim_file_search_in_line(
-            (h.line)(),
-            (h.column)(),
-            flags,
-            count,
-            (h.file)(),
-            lnum,
-            platform,
-            h,
-        )
+#[cfg(test)]
+mod tests {
+    use super::{parse_line_number_suffix, scan_filename_span};
+
+    #[test]
+    fn scan_filename_and_line_suffix_slices() {
+        let fc = |c: u8| c.is_ascii_alphanumeric() || matches!(c, b'/' | b'.' | b'_' | b'-');
+        assert_eq!(
+            scan_filename_span(b"see src/foo.rs:42,", 4, false, fc, |_| 1, |_| 0),
+            Some((4, 10))
+        );
+        assert_eq!(
+            scan_filename_span(b"open https://a.b/x?k=1.", 6, true, fc, |_| 1, |_| 0),
+            Some((5, 17))
+        );
+        assert_eq!(parse_line_number_suffix(b":42 rest", b" ligne "), Some(42));
+        assert_eq!(parse_line_number_suffix(b" line 99", b" ligne "), Some(99));
+        assert_eq!(parse_line_number_suffix(b" ligne 7", b" ligne "), Some(7));
     }
 }
-
-pub unsafe fn reovim_file_search_grab<S: Copy>(
-    count: i32,
-    lnum: *mut i32,
-    platform: u32,
-    h: &CursorCfg<S>,
-) -> *mut u8 {
-    unsafe {
-        let flags = MESS | EXP | REL | UNESC;
-        if !*h.visual {
-            return reovim_file_search_at_cursor(flags | HYP, count, lnum, platform, h);
-        }
-        let mut p = ptr::null_mut();
-        let mut size = 0;
-        if !(h.selection)(ptr::null_mut(), &mut p, &mut size) {
-            return ptr::null_mut();
-        }
-        if !lnum.is_null() && *p.add(size) == b':' && (*p.add(size + 1)).is_ascii_digit() {
-            let mut digits = p.add(size + 1);
-            *lnum = crate::upcalls::reovim_upcall_l4e_t_getdigits_int32(&raw mut digits, false, 0);
-        }
-        reovim_file_search_name(p, size, flags, count.into(), (h.file)(), platform, h)
-    }
-}
-
-// SAFETY: `CursorCfg` holds immutable static callbacks and global pointers.
-unsafe impl<S: Copy> Sync for CursorCfg<S> {}

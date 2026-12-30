@@ -3,72 +3,46 @@
 //! C initializer and every pointer names the same object or function (checked by
 //! `tests/display_retired_cursor_verify.py`).
 #![allow(non_upper_case_globals)]
-use super::CursorHost;
 use crate::{input::edit::text::CharacterSizeContext, value::mbyte::Position};
-use core::{
-    ffi::{c_char, c_void},
-    mem::MaybeUninit,
-};
-
-use crate::fold::retired::entry_hasAnyFolding as hasAnyFolding;
-pub(super) use crate::options::option_retired::c_get_sidescrolloff_value as get_sidescrolloff_value;
-pub(crate) use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
-use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later;
-
-/// `CharsizeArg` scratch the C entry points kept on their stack.
-const _: () =
-    assert!(size_of::<CharacterSizeContext>() == 256 && align_of::<CharacterSizeContext>() == 8);
+use core::ffi::{c_char, c_void};
+use reovim_state::typed_refs::{LiveBuffer, LiveWindow};
 
 // Static C callbacks of the retired file whose C signature differs from the host field.
-/// `static bool reovim_cursor_anyfold(void *w) { return hasAnyFolding(w); }`
-pub(crate) unsafe extern "C" fn any_fold(window: *mut c_void) -> bool {
-    unsafe { hasAnyFolding(window) != 0 }
-}
-/// `static void reovim_cursor_redraw(void *w) { redraw_later(w, UPD_NOT_VALID); }`
-pub(crate) unsafe extern "C" fn redraw(window: *mut c_void) {
-    // UPD_NOT_VALID
-    unsafe { redraw_later(window, 40) }
-}
 
 /// `reovim_cursor_host` of the retired `cursor.c`.
-#[unsafe(no_mangle)]
-pub static reovim_cursor_host: CursorHost = CursorHost(0);
-
-const HOST: &CursorHost = &reovim_cursor_host;
-
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `cursor.c`; same contract as the C function.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$body}}
-}}
-/// C entry points that kept a `CharsizeArg` on their stack for the Rust kernel.
-macro_rules! scratch {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$kernel:path,($($pass:expr),*))=>{
- entry!($c,$name,($($arg:$ty),*)->$ret,{
-  let mut context=MaybeUninit::<CharacterSizeContext>::uninit();
-  $kernel(HOST,$($pass,)*context.as_mut_ptr().cast())
- });
-}}
+macro_rules! entry {
+    ($c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, safe $body:expr) => {
+        entry!(@emit [] $c, $name, ($($arg: $ty),*) -> $ret, $body);
+    };
+    (@emit [$($uns:tt)*] $c:literal, $name:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty, $body:expr) => {
+        /// # Safety
+        /// Retains the C entry point of the retired `cursor.c`; same contract as the C function.
+        #[unsafe(export_name = $c)]
+        pub $($uns)* extern "C" fn $name($($arg: $ty),*) -> $ret {
+            $body
+        }
+    };
+}
 type Window = *mut c_void;
-entry!("getviscol",entry_getviscol,()->i32,super::getviscol(HOST));
-entry!("getviscol2",entry_getviscol2,(col:i32,coladd:i32)->i32,super::getviscol2(HOST,col,coladd));
-scratch!("coladvance_force",entry_coladvance_force,(wcol:i32)->i32,super::coladvance_force,(wcol));
-scratch!("coladvance",entry_coladvance,(wp:Window,wcol:i32)->i32,super::coladvance,(wp,wcol));
-scratch!("getvpos",entry_getvpos,(wp:Window,pos:*mut Position,wcol:i32)->i32,super::getvpos,(wp,pos,wcol));
-entry!("inc_cursor",entry_inc_cursor,()->i32,super::inc_cursor(HOST));
-entry!("dec_cursor",entry_dec_cursor,()->i32,super::dec_cursor(HOST));
-entry!("get_cursor_rel_lnum",entry_get_cursor_rel_lnum,(wp:Window,lnum:i32)->i32,
-    super::get_cursor_rel_lnum(HOST,wp,lnum));
-entry!("check_pos",entry_check_pos,(buf:*mut c_void,pos:*mut Position)->(),super::check_pos(HOST,buf,pos));
-entry!("check_cursor_lnum",entry_check_cursor_lnum,(win:Window)->(),super::check_cursor_lnum(HOST,win));
-entry!("check_cursor_col",entry_check_cursor_col,(win:Window)->(),super::check_cursor_col(HOST,win));
-entry!("check_cursor",entry_check_cursor,(wp:Window)->(),super::check_cursor(HOST,wp));
-entry!("check_visual_pos",entry_check_visual_pos,()->(),super::check_visual_pos(HOST));
-entry!("adjust_cursor_col",entry_adjust_cursor_col,()->(),super::adjust_cursor_col(HOST));
-scratch!("set_leftcol",entry_set_leftcol,(leftcol:i32)->bool,super::set_leftcol,(leftcol));
-entry!("gchar_cursor",entry_gchar_cursor,()->i32,super::gchar_cursor(HOST));
-entry!("char_before_cursor",entry_char_before_cursor,()->i32,super::char_before_cursor(HOST));
-entry!("pchar_cursor",entry_pchar_cursor,(c:c_char)->(),super::pchar_cursor(HOST,c as u8));
-entry!("get_cursor_line_ptr",entry_get_cursor_line_ptr,()->*mut u8,super::get_cursor_line_ptr(HOST));
-entry!("get_cursor_pos_ptr",entry_get_cursor_pos_ptr,()->*mut u8,super::get_cursor_pos_ptr(HOST));
-entry!("get_cursor_line_len",entry_get_cursor_line_len,()->i32,super::get_cursor_line_len(HOST));
-entry!("get_cursor_pos_len",entry_get_cursor_pos_len,()->i32,super::get_cursor_pos_len(HOST));
+entry!("getviscol", entry_getviscol, () -> i32, safe super::reovim_getviscol());
+entry!("getviscol2", entry_getviscol2, (col: i32, coladd: i32) -> i32, safe super::reovim_getviscol2(col, coladd));
+entry!("coladvance_force", entry_coladvance_force, (wcol: i32) -> i32, safe super::reovim_coladvance_force(wcol));
+entry!("coladvance", entry_coladvance, (wp: Window, wcol: i32) -> i32, safe super::reovim_coladvance(LiveWindow::from_raw(wp).expect("a window"), wcol));
+entry!("getvpos", entry_getvpos, (wp: Window, pos: &mut Position, wcol: i32) -> i32, safe super::reovim_getvpos(LiveWindow::from_raw(wp).expect("a window"), pos, wcol));
+entry!("inc_cursor", entry_inc_cursor, () -> i32, safe super::reovim_inc_cursor());
+entry!("dec_cursor", entry_dec_cursor, () -> i32, safe super::reovim_dec_cursor());
+entry!("get_cursor_rel_lnum", entry_get_cursor_rel_lnum, (wp: Window, lnum: i32) -> i32, safe super::get_cursor_rel_lnum(LiveWindow::from_raw(wp).expect("a window"), lnum));
+entry!("check_pos", entry_check_pos, (buf: *mut c_void, pos: &mut Position) -> (), safe super::reovim_check_pos(LiveBuffer::from_raw(buf).expect("a buffer"), pos));
+entry!("check_cursor_lnum", entry_check_cursor_lnum, (win: Window) -> (), safe super::check_cursor_lnum(LiveWindow::from_raw(win).expect("a window")));
+entry!("check_cursor_col", entry_check_cursor_col, (win: Window) -> (), safe super::check_cursor_col(LiveWindow::from_raw(win).expect("a window")));
+entry!("check_cursor", entry_check_cursor, (wp: Window) -> (), safe super::check_cursor(LiveWindow::from_raw(wp).expect("a window")));
+entry!("check_visual_pos", entry_check_visual_pos, () -> (), safe super::reovim_check_visual_pos());
+entry!("adjust_cursor_col", entry_adjust_cursor_col, () -> (), safe super::reovim_adjust_cursor_col());
+entry!("set_leftcol", entry_set_leftcol, (leftcol: i32) -> bool, safe super::reovim_set_leftcol(leftcol));
+entry!("gchar_cursor", entry_gchar_cursor, () -> i32, safe super::reovim_gchar_cursor());
+entry!("char_before_cursor", entry_char_before_cursor, () -> i32, safe super::reovim_char_before_cursor());
+entry!("pchar_cursor", entry_pchar_cursor, (c: c_char) -> (), safe super::reovim_pchar_cursor(c as u8));
+entry!("get_cursor_line_ptr", entry_get_cursor_line_ptr, () -> *mut u8, safe super::reovim_get_cursor_line_ptr());
+entry!("get_cursor_pos_ptr", entry_get_cursor_pos_ptr, () -> *mut u8, safe super::reovim_get_cursor_pos_ptr());
+entry!("get_cursor_line_len", entry_get_cursor_line_len, () -> i32, safe super::reovim_get_cursor_line_len());
+entry!("get_cursor_pos_len", entry_get_cursor_pos_len, () -> i32, safe super::reovim_get_cursor_pos_len());

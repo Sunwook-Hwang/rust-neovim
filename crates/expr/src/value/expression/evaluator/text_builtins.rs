@@ -1,141 +1,119 @@
 //! Scalar/string builtin conversion and ownership; SHA uses the adopted Rust codec.
 use super::*;
 use crate::codec::sha256;
-unsafe fn values() -> &'static ValueHost {
-    &crate::value::typval_retired::reovim_value_host
-}
-unsafe fn string(tv: *const Value, buf: *mut u8) -> *const u8 {
-    unsafe {
-        let p = crate::value::reovim_tv_get_string_buf_chk(values(), tv, buf);
-        if p.is_null() { values().empty() } else { p }
-    }
-}
-macro_rules! text_builtin {
-    ($name:ident,$symbol:ident,$body:block) => {
-        unsafe fn $name(args: *mut Value, ret: *mut Value) {
-            ($body)(args, ret)
-        }
-        /// # Safety
-        /// Values and host allocations follow the native builtin ownership contract.
-        pub unsafe extern "C" fn $symbol(args: *mut Value, ret: *mut Value) {
-            unsafe { $name(args, ret) }
-        }
-    };
-}
-text_builtin!(f_setfperm, reovim_f_setfperm, {
-    |args: *mut Value, ret: *mut Value| unsafe {
-        let v = values();
-        (*ret).data.number = 0;
-        let mut namebuf = [0u8; 65];
-        let name = crate::value::reovim_tv_get_string_buf_chk(v, args, namebuf.as_mut_ptr());
-        if name.is_null() {
-            return;
-        }
-        let mut modebuf = [0u8; 65];
-        let mode = crate::value::reovim_tv_get_string_buf_chk(v, args.add(1), modebuf.as_mut_ptr());
-        if mode.is_null() {
-            return;
-        }
-        if garray::string_len(mode) != 9 {
-            (crate::value::typval_retired::reovim_value_string_error)(
-                c"E475: Invalid argument: %s".as_ptr().cast(),
-                mode,
-            );
-            return;
-        }
-        let mut bits = 0;
-        let mut mask = 1;
-        for i in (0..9).rev() {
-            if *mode.add(i) != b'-' {
-                bits |= mask;
-            }
-            mask <<= 1;
-        }
-        (*ret).data.number = i64::from(funcs_retired::native::os_setperm(name, bits) == 1);
-    }
-});
-text_builtin!(f_sha256, reovim_f_sha256, {
-    |args: *mut Value, ret: *mut Value| unsafe {
-        let _v = values();
-        (*ret).kind = STRING;
-        (*ret).data.string = ptr::null_mut();
-        let mut buffer = [0u8; 65];
-        let (data, len) = if (*args).kind == BLOB {
-            let blob = (*args).data.blob;
-            if blob.is_null() {
-                (c"".as_ptr().cast::<u8>(), 0)
-            } else {
-                (
-                    (*blob).array.data.cast::<u8>().cast_const(),
-                    (*blob).array.len as usize,
-                )
-            }
-        } else {
-            let data = string(args, buffer.as_mut_ptr());
-            (data, garray::string_len(data))
-        };
-        let hash = sha256::reovim_sha256_bytes(data, len, ptr::null(), 0);
-        let output = crate::allocation::xmalloc(65).cast::<u8>();
-        ptr::copy_nonoverlapping(hash, output, 65);
-        (*ret).data.string = output;
-    }
-});
-text_builtin!(f_shellescape, reovim_f_shellescape, {
-    |args: *mut Value, ret: *mut Value| unsafe {
-        let expr = vars::retired::reovim_evaluator_host.expression();
-        let special = crate::value::expression::reovim_non_zero_arg(expr, args.add(1));
-        let mut buffer = [0u8; 65];
-        (*ret).data.string = funcs_retired::native::vim_strsave_shellescape(
-            string(args, buffer.as_mut_ptr()),
-            special,
-            special,
-        );
-        (*ret).kind = STRING;
-    }
-});
-text_builtin!(f_keytrans, reovim_f_keytrans, {
-    |args: *mut Value, ret: *mut Value| unsafe {
-        (*ret).kind = STRING;
-        if crate::value::expression::reovim_tv_check_for_string_arg(
-            vars::retired::reovim_evaluator_host.expression(),
-            args,
-            0,
-        ) == 0
-            || (*args).data.string.is_null()
-        {
-            return;
-        }
-        let escaped = funcs_retired::native::vim_strsave_escape_ks((*args).data.string);
-        (*ret).data.string = funcs_retired::native::str2special_save(escaped, true, true);
-        crate::allocation::xfree(escaped.cast());
-    }
-});
+use crate::value::ValueMut;
+use crate::value::expression::safe_tv;
+use core::ffi::CStr;
+use reovim_features::safe_facade::TypvalRef;
 
-text_builtin!(f_gettext, reovim_f_gettext, {
-    |args: *mut Value, ret: *mut Value| unsafe {
-        if crate::value::expression::reovim_tv_check_for_nonempty_string_arg(
-            vars::retired::reovim_evaluator_host.expression(),
-            args,
-            0,
-        ) == 0
-        {
-            return;
+/// Pure Safe Rust parser for `setfperm()` 9-character permission mask (e.g. `"rwxr-xr-x"` -> `0o755`).
+#[inline]
+pub(crate) fn parse_perm_bits(mode: &[u8]) -> Option<i32> {
+    if mode.len() != 9 {
+        return None;
+    }
+    let mut bits = 0i32;
+    let mut mask = 1i32;
+    for &b in mode.iter().rev() {
+        if b != b'-' {
+            bits |= mask;
         }
-        let _v = values();
-        (*ret).kind = STRING;
-        let text = crate::value::typval_retired::reovim_value_translate((*args).data.string);
-        let size = garray::string_len(text) + 1;
-        let output = crate::allocation::xmalloc(size).cast::<u8>();
-        ptr::copy_nonoverlapping(text, output, size);
-        (*ret).data.string = output;
+        mask <<= 1;
     }
-});
-text_builtin!(f_interrupt, reovim_f_interrupt, {
-    |args: *mut Value, ret: *mut Value| unsafe {
-        let _ = (args, ret);
-        *values().got_int().cast_mut() = true;
+    Some(bits)
+}
+
+pub fn reovim_f_setfperm(args: &mut [Value], ret: &mut Value) {
+    safe_tv::set_number(ret, 0);
+    let mut namebuf = [0u8; 65];
+    let Some(name) = safe_tv::get_string_buf(&args[0], &mut namebuf) else {
+        return;
+    };
+    let mut modebuf = [0u8; 65];
+    let Some(mode) = safe_tv::get_string_buf(&args[1], &mut modebuf) else {
+        return;
+    };
+    let Some(bits) = parse_perm_bits(mode.to_bytes()) else {
+        safe_tv::emit_string_error(c"E475: Invalid argument: %s", mode);
+        return;
+    };
+    let ok = crate::runtime_rs::uv::fs::chmod(name, bits).is_ok();
+    safe_tv::set_number(ret, i64::from(ok));
+}
+
+pub fn reovim_f_sha256(args: &mut [Value], ret: &mut Value) {
+    let mut buffer = [0u8; 65];
+    let hex = if args[0].kind() == BLOB {
+        sha256::sha256_hex(&args[0].blob_bytes())
+    } else {
+        let input = safe_tv::get_string_buf(&args[0], &mut buffer);
+        sha256::sha256_hex(input.map_or(&[], CStr::to_bytes))
+    };
+    safe_tv::set_string_bytes(ret, &hex);
+}
+
+pub fn reovim_f_shellescape(args: &mut [Value], ret: &mut Value) {
+    let special = args.get(1).is_some_and(safe_tv::is_non_zero);
+    let mut buffer = [0u8; 65];
+    let text = safe_tv::get_string_buf(&args[0], &mut buffer).unwrap_or(c"");
+    let escaped = crate::value::expression::text::shellescape(text.to_bytes(), special, special);
+    safe_tv::set_string_bytes(ret, &escaped);
+}
+
+pub fn reovim_f_keytrans(args: &mut [Value], ret: &mut Value) {
+    ValueMut::from_value(ret).set_empty_string();
+    if !safe_tv::check_string_arg(args, 0) {
+        return;
     }
-});
+    let Some(text) = TypvalRef::from_ref(&args[0]).as_nonnull_str_bytes() else {
+        return;
+    };
+    let mut escaped = vec![0u8; text.len() * 4 + 1];
+    crate::text_unicode::escape_keys_into(text, &mut escaped, 128, 254, 88);
+    let length = escaped
+        .iter()
+        .position(|&b| b == 0)
+        .unwrap_or(escaped.len());
+    let special = crate::message::with_str2special(
+        &escaped[..length],
+        true,
+        true,
+        reovim_base::heap_text::HeapText::copy_of,
+    );
+    ValueMut::from_value(ret).set_owned_string(Some(special));
+}
+
+pub fn reovim_f_gettext(args: &mut [Value], ret: &mut Value) {
+    if !safe_tv::check_string_arg(args, 0) {
+        return;
+    }
+    let Some(bytes) = TypvalRef::from_ref(&args[0])
+        .as_nonnull_str_bytes()
+        .filter(|b| !b.is_empty())
+    else {
+        safe_tv::emit_arg_error(c"E1175: Non-empty string required for argument %d", 1);
+        return;
+    };
+    safe_tv::set_string_bytes(ret, bytes);
+}
+
+pub fn reovim_f_interrupt(_ret: &mut Value) {
+    reovim_base::editor_globals::set_got_int(true);
+}
 
 #[path = "text_builtins_funcs_retired.rs"]
 pub(crate) mod text_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::parse_perm_bits;
+
+    #[test]
+    fn parse_perm_bits_decodes_nine_char_unix_modes() {
+        assert_eq!(parse_perm_bits(b"rwxr-xr-x"), Some(0o755));
+        assert_eq!(parse_perm_bits(b"rw-r--r--"), Some(0o644));
+        assert_eq!(parse_perm_bits(b"---------"), Some(0));
+        assert_eq!(parse_perm_bits(b"rwx"), None);
+        assert_eq!(parse_perm_bits(b"rwxrwxrwx!"), None);
+    }
+}

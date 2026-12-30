@@ -1,201 +1,242 @@
 //! Augmented assignment stays in Rust through numeric and container operations.
 use super::*;
-unsafe fn tv_op_blob(
-    e: &ExpressionFrame<'_>,
-    a: *mut Value,
-    b: *const Value,
-    op: *const u8,
-) -> i32 {
-    unsafe {
-        if *op != b'+' || (*b).kind != BLOB {
-            return 0;
+use core::cell::Cell;
+use reovim_base::cstr_arg::CStrArg;
+fn try_assign_null_container(a: &mut Value, b: &Value, kind: i32) -> Option<i32> {
+    if safe_tv::is_null_container(b, kind) {
+        return Some(1);
+    }
+    if safe_tv::is_null_container(a, kind) {
+        let lock = a.lock();
+        safe_tv::copy_temporary(b, a);
+        a.set_lock(lock);
+        return Some(1);
+    }
+    None
+}
+
+fn tv_op_blob(a: &mut Value, b: &Value, op: u8) -> i32 {
+    if op != b'+' || b.kind() != BLOB {
+        return 0;
+    }
+    if let Some(done) = try_assign_null_container(a, b, BLOB) {
+        return done;
+    }
+    // Snapshot source bytes first in case `a` and `b` alias the same underlying `Blob`.
+    let src_bytes = b.blob_bytes();
+    safe_tv::with_blob(a, |dest| dest.extend(&src_bytes));
+    1
+}
+
+fn tv_op_list(a: &mut Value, b: &Value, op: u8) -> i32 {
+    if op != b'+' || b.kind() != LIST {
+        return 0;
+    }
+    if let Some(done) = try_assign_null_container(a, b, LIST) {
+        return done;
+    }
+    // All copies are made before the list changes: `b` may be the same list, or refer to it.
+    let copies = b
+        .as_list()
+        .map_or_else(Vec::new, |list| list.items.copies_from(0));
+    if let Some(list) = a.as_list() {
+        list.items.extend(copies);
+    }
+    1
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NumericOp {
+    Add,
+    Sub,
+    Mul,
+    Div,
+    Mod,
+}
+
+impl NumericOp {
+    fn from_byte(op: u8) -> Option<Self> {
+        match op {
+            b'+' => Some(Self::Add),
+            b'-' => Some(Self::Sub),
+            b'*' => Some(Self::Mul),
+            b'/' => Some(Self::Div),
+            b'%' => Some(Self::Mod),
+            _ => None,
         }
-        let src = (*b).data.blob;
-        if src.is_null() {
-            return 1;
-        }
-        let dest = (*a).data.blob;
-        if dest.is_null() {
-            (*a).data.blob = src;
-            (*src).refs += 1;
-            return 1;
-        }
-        let n = (*src).array.len;
-        if n > 0 {
-            garray::grow(values(e).array(), &raw mut (*dest).array, n);
-            ptr::copy(
-                (*src).array.data.cast::<u8>(),
-                (*dest)
-                    .array
-                    .data
-                    .cast::<u8>()
-                    .add((*dest).array.len as usize),
-                n as usize,
-            );
-            (*dest).array.len += n;
-        }
-        1
     }
 }
-unsafe fn tv_op_list(
-    e: &ExpressionFrame<'_>,
-    a: *mut Value,
-    b: *const Value,
-    op: *const u8,
-) -> i32 {
-    unsafe {
-        if *op != b'+' || (*b).kind != LIST {
-            return 0;
-        }
-        let src = (*b).data.list;
-        if src.is_null() {
-            return 1;
-        }
-        if (*a).data.list.is_null() {
-            (*a).data.list = src;
-            (*src).refs += 1;
-        } else {
-            list_extend(values(e), (*a).data.list, src, ptr::null_mut());
-        }
-        1
+
+fn apply_float_op(lhs: f64, rhs: f64, op: Option<NumericOp>) -> Option<f64> {
+    match op {
+        Some(NumericOp::Mod) => None,
+        Some(NumericOp::Add) => Some(lhs + rhs),
+        Some(NumericOp::Sub) => Some(lhs - rhs),
+        Some(NumericOp::Mul) => Some(lhs * rhs),
+        Some(NumericOp::Div) => Some(lhs / rhs),
+        None => Some(lhs),
     }
 }
-unsafe fn tv_op_number(
-    e: &ExpressionFrame<'_>,
-    a: *mut Value,
-    b: *const Value,
-    op: *const u8,
-) -> i32 {
-    unsafe {
-        let mut error = false;
-        let mut n = value_number(values(e), a, &mut error);
-        if (*b).kind == FLOAT {
-            if *op == b'%' {
-                return 0;
-            }
-            let mut f = n as f64;
-            let rhs = (*b).data.float;
-            match *op {
-                b'+' => f += rhs,
-                b'-' => f -= rhs,
-                b'*' => f *= rhs,
-                b'/' => f /= rhs,
-                _ => {}
-            }
-            clear_value(values(e), a);
-            (*a).kind = FLOAT;
-            (*a).data.float = f;
-        } else {
-            match *op {
-                b'+' => n = n.wrapping_add(value_number(values(e), b, &mut error)),
-                b'-' => n = n.wrapping_sub(value_number(values(e), b, &mut error)),
-                b'*' => n = n.wrapping_mul(value_number(values(e), b, &mut error)),
-                b'/' => n = num_divide(e, n, value_number(values(e), b, &mut error)),
-                b'%' => n = num_modulus(e, n, value_number(values(e), b, &mut error)),
-                _ => {}
-            }
-            clear_value(values(e), a);
-            (*a).kind = NUMBER;
-            (*a).data.number = n;
-        }
-        1
+
+fn apply_int_op(lhs: i64, rhs: i64, op: Option<NumericOp>) -> i64 {
+    match op {
+        Some(NumericOp::Add) => lhs.wrapping_add(rhs),
+        Some(NumericOp::Sub) => lhs.wrapping_sub(rhs),
+        Some(NumericOp::Mul) => lhs.wrapping_mul(rhs),
+        Some(NumericOp::Div) => vim_num_divide(lhs, rhs),
+        Some(NumericOp::Mod) => vim_num_modulus(lhs, rhs),
+        None => lhs,
     }
 }
-unsafe fn tv_op_string(
-    e: &ExpressionFrame<'_>,
-    a: *mut Value,
-    b: *const Value,
-    _op: *const u8,
-) -> i32 {
-    unsafe {
-        if (*b).kind == FLOAT {
+
+fn tv_op_number(a: &mut Value, b: &Value, op: u8) -> i32 {
+    let parsed_op = NumericOp::from_byte(op);
+    let n = crate::value::ValueRef::from_value(a).number_or_zero();
+    if let Some(rhs_float) = safe_tv::as_float(b) {
+        let Some(f) = apply_float_op(n as f64, rhs_float, parsed_op) else {
             return 0;
-        }
-        let mut buf = [0u8; 65];
-        let rhs = value_string(values(e), b, buf.as_mut_ptr());
-        let rhs = if rhs.is_null() {
-            values(e).empty()
-        } else {
-            rhs
         };
-        if grow_string_tv(e, a, rhs) == 1 {
-            return 1;
-        }
-        let mut left_buf = [0u8; 65];
-        let lhs = value_string(values(e), a, left_buf.as_mut_ptr());
-        let lhs = if lhs.is_null() {
-            values(e).empty()
+        safe_tv::clear_val(a);
+        safe_tv::set_float(a, f);
+    } else {
+        let rhs = if parsed_op.is_some() {
+            crate::value::ValueRef::from_value(b).number_or_zero()
         } else {
-            lhs
+            0
         };
-        let n1 = garray::string_len(lhs);
-        let n2 = garray::string_len(rhs);
-        let dest = crate::allocation::xmalloc(n1.wrapping_add(n2).wrapping_add(1)).cast::<u8>();
-        ptr::copy_nonoverlapping(lhs, dest, n1);
-        ptr::copy_nonoverlapping(rhs, dest.add(n1), n2 + 1);
-        clear_value(values(e), a);
-        (*a).kind = STRING;
-        (*a).data.string = dest;
-        1
+        let result = apply_int_op(n, rhs, parsed_op);
+        safe_tv::clear_val(a);
+        ValueMut::from_value(a).set_number(result);
+    }
+    1
+}
+fn tv_op_string(a: &mut Value, b: &Value) -> i32 {
+    if b.kind() == FLOAT {
+        return 0;
+    }
+    let mut buf = [0u8; 65];
+    let tail = b.str_bytes(&mut buf).unwrap_or_default();
+    if !a.append_text(tail) {
+        let mut head = [0u8; 65];
+        let mut joined = a.str_bytes(&mut head).unwrap_or_default().to_vec();
+        joined.extend_from_slice(tail);
+        safe_tv::clear_val(a);
+        safe_tv::set_string_bytes(a, &joined);
+    }
+    1
+}
+fn tv_op_nr_or_string(a: &mut Value, b: &Value, op: u8) -> i32 {
+    if b.kind() == LIST {
+        return 0;
+    }
+    if matches!(op, b'+' | b'-' | b'*' | b'/' | b'%') {
+        tv_op_number(a, b, op)
+    } else {
+        tv_op_string(a, b)
     }
 }
-unsafe fn tv_op_nr_or_string(
-    e: &ExpressionFrame<'_>,
-    a: *mut Value,
-    b: *const Value,
-    op: *const u8,
-) -> i32 {
-    unsafe {
-        if (*b).kind == LIST {
-            return 0;
-        }
-        if matches!(*op, b'+' | b'-' | b'*' | b'/' | b'%') {
-            tv_op_number(e, a, b, op)
-        } else {
-            tv_op_string(e, a, b, op)
-        }
+fn tv_op_float(a: &mut Value, b: &Value, op: u8) -> i32 {
+    if matches!(op, b'%' | b'.') || !matches!(b.kind(), FLOAT | NUMBER | STRING) {
+        return 0;
+    }
+    let Some(lhs) = safe_tv::as_float(a) else {
+        return 0;
+    };
+    let rhs = safe_tv::as_float(b)
+        .unwrap_or_else(|| crate::value::ValueRef::from_value(b).number_or_zero() as f64);
+    if let Some(next) = apply_float_op(lhs, rhs, NumericOp::from_byte(op)) {
+        safe_tv::set_float(a, next);
+    }
+    1
+}
+pub fn mod_op_value(a: &mut Value, b: &Value, op_cstr: &core::ffi::CStr) -> i32 {
+    let op_byte = op_cstr.to_bytes().first().copied().unwrap_or(0);
+    if matches!(b.kind(), FUNC | DICT) || (matches!(b.kind(), BOOL | SPECIAL) && op_byte == b'.') {
+        safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);
+        return 0;
+    }
+    let result = match a.kind() {
+        BLOB => tv_op_blob(a, b, op_byte),
+        LIST => tv_op_list(a, b, op_byte),
+        NUMBER | STRING => tv_op_nr_or_string(a, b, op_byte),
+        FLOAT => tv_op_float(a, b, op_byte),
+        UNKNOWN => std::process::abort(),
+        _ => 0,
+    };
+    if result != 1 {
+        safe_tv::emit_string_error(c"E734: Wrong variable type for %s=", op_cstr);
+    }
+    result
+}
+
+/// Applies `op` to a value that stays where it is, a variable. False, with nothing changed, when
+/// the operator may report an error: a message can run a script, which can remove the variable.
+pub(crate) fn mod_op_in_place(a: &mut Value, b: &Value, op: &core::ffi::CStr) -> bool {
+    let scalar = |v: &Value| matches!(v.kind(), NUMBER | FLOAT | STRING);
+    let refuses_float = matches!(op.to_bytes().first(), Some(b'.' | b'%'));
+    let float = a.kind() == FLOAT || b.kind() == FLOAT;
+    scalar(a) && scalar(b) && !(float && refuses_float) && mod_op_value(a, b, op) == 1
+}
+
+/// `eexe_mod_op()`, for code that calls the C name. `a` and `b` may be the same value.
+#[unsafe(export_name = "eexe_mod_op")]
+pub extern "C" fn entry_eexe_mod_op(a: &Cell<Value>, b: &Cell<Value>, op: CStrArg<'_>) -> i32 {
+    // Copies: an error message can run a script, which finds the two as they were.
+    let copy = |cell: &Cell<Value>| {
+        let value = cell.take();
+        let copy = Value::duplicate(&value);
+        cell.set(value);
+        copy
+    };
+    let (mut left, right) = (copy(a), copy(b));
+    let done = mod_op_value(&mut left, &right, op.text());
+    if done == 1 {
+        let mut old = a.take();
+        a.set(left.locked(old.lock()));
+        old.clear();
+    }
+    done
+}
+
+#[cfg(test)]
+mod numeric_op_tests {
+    use super::{
+        BLOB, LIST, NUMBER, NumericOp, ScalarSnapshot, Value, apply_float_op, apply_int_op,
+        tv_op_blob, tv_op_list,
+    };
+
+    #[test]
+    fn numeric_op_handles_int_and_float_arithmetic() {
+        assert_eq!(NumericOp::from_byte(b'+'), Some(NumericOp::Add));
+        assert_eq!(NumericOp::from_byte(b'?'), None);
+
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Add)), 13);
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Sub)), 7);
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Mul)), 30);
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Div)), 3);
+        assert_eq!(apply_int_op(10, 3, Some(NumericOp::Mod)), 1);
+        assert_eq!(apply_int_op(10, 0, Some(NumericOp::Mod)), 0);
+
+        assert_eq!(apply_float_op(2.5, 1.5, Some(NumericOp::Add)), Some(4.0));
+        assert_eq!(apply_float_op(2.5, 1.5, Some(NumericOp::Mod)), None);
+        assert_eq!(apply_float_op(2.5, 1.5, None), Some(2.5));
+    }
+
+    #[test]
+    fn blob_and_list_ops_handle_null_containers_and_invalid_ops() {
+        let mut null_blob_a = Value::from_scalar(ScalarSnapshot::NullContainer(BLOB), 0);
+        let null_blob_b = Value::from_scalar(ScalarSnapshot::NullContainer(BLOB), 0);
+        let num = Value::from_scalar(ScalarSnapshot::Number(1), 0);
+        assert_eq!(tv_op_blob(&mut null_blob_a, &null_blob_b, b'+'), 1);
+        assert_eq!(tv_op_blob(&mut null_blob_a, &null_blob_b, b'-'), 0);
+        assert_eq!(tv_op_blob(&mut null_blob_a, &num, b'+'), 0);
+
+        let mut null_list_a = Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0);
+        let null_list_b = Value::from_scalar(ScalarSnapshot::NullContainer(LIST), 0);
+        assert_eq!(tv_op_list(&mut null_list_a, &null_list_b, b'+'), 1);
+        assert_eq!(tv_op_list(&mut null_list_a, &null_list_b, b'-'), 0);
+        assert_eq!(tv_op_list(&mut null_list_a, &num, b'+'), 0);
+        assert_eq!(null_list_a.kind(), LIST);
+        assert_eq!(null_blob_a.kind(), BLOB);
+        assert_eq!(num.kind(), NUMBER);
     }
 }
-unsafe fn tv_op_float(
-    e: &ExpressionFrame<'_>,
-    a: *mut Value,
-    b: *const Value,
-    op: *const u8,
-) -> i32 {
-    unsafe {
-        if matches!(*op, b'%' | b'.') || !matches!((*b).kind, FLOAT | NUMBER | STRING) {
-            return 0;
-        }
-        let mut error = false;
-        let rhs = if (*b).kind == FLOAT {
-            (*b).data.float
-        } else {
-            value_number(values(e), b, &mut error) as f64
-        };
-        match *op {
-            b'+' => (*a).data.float += rhs,
-            b'-' => (*a).data.float -= rhs,
-            b'*' => (*a).data.float *= rhs,
-            b'/' => (*a).data.float /= rhs,
-            _ => {}
-        }
-        1
-    }
-}
-expression!(entry "eexe_mod_op", entry_eexe_mod_op, eexe_mod_op, (e: *const ExpressionHost, a: *mut Value, b: *const Value, op: *const u8) -> i32, {
-    unsafe {
-        if matches!((*b).kind, FUNC | DICT) || (matches!((*b).kind, BOOL | SPECIAL) && *op == b'.') {
-            (crate::value::typval_retired::reovim_value_string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); return 0;
-        }
-        let result = match (*a).kind {
-            BLOB => tv_op_blob(e, a, b, op),
-            LIST => tv_op_list(e, a, b, op),
-            NUMBER | STRING => tv_op_nr_or_string(e, a, b, op),
-            FLOAT => tv_op_float(e, a, b, op),
-            UNKNOWN => std::process::abort(),
-            _ => 0,
-        };
-        if result != 1 { (crate::value::typval_retired::reovim_value_string_error)(c"E734: Wrong variable type for %s=".as_ptr().cast(), op); }
-        result
-    }
-});

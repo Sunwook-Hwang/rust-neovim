@@ -1,41 +1,31 @@
-//! L2 upcall bridge for `reovim_storage::change`.
-#![allow(non_upper_case_globals, non_snake_case, dead_code)]
-use super::{ChangeHost, common, views};
-use crate::upcalls::*;
-use core::{ffi::c_void, mem};
-
-pub(super) static reovim_storage_change_host: ChangeHost = ChangeHost(0);
-pub(super) static reovim_storage_update_host: u8 = 0;
+//! L2 upcall bridge and typed host-global keys for `reovim_storage::change`.
+#![allow(non_upper_case_globals, non_snake_case)]
+use reovim_base::typed_refs::LiveBuffer;
 
 pub(super) use crate::upcalls::{
-    reovim_upcall_l2_chg_extmark_adjust as extmark_adjust,
-    reovim_upcall_l2_chg_extmark_splice as extmark_splice,
-    reovim_upcall_l2_chg_find_wl_entry as find_wl_entry, reovim_upcall_l2_chg_fold as fold,
-    reovim_upcall_l2_chg_fold_update as foldUpdate,
-    reovim_upcall_l2_chg_get_ve_flags as get_ve_flags,
-    reovim_upcall_l2_chg_has_folding as has_folding,
-    reovim_upcall_l2_chg_invalid_count as invalid_count,
+    reovim_autocmd_fire, reovim_upcall_feat_fold_has_any_folding as has_folding,
+    reovim_upcall_feat_fold_has_folding_win as fold, reovim_upcall_feat_fold_update as foldUpdate,
+    reovim_upcall_l2_chg_buffer_increment_tick as buffer_increment_tick,
     reovim_upcall_l2_chg_mb_adjust_cursor as mb_adjust_cursor,
-    reovim_upcall_l2_chg_mb_prevptr as mb_prevptr, reovim_upcall_l2_chg_msg_clr_eos as msg_clr_eos,
-    reovim_upcall_l2_chg_msg_delay as msg_delay,
+    reovim_upcall_l2_chg_msg_clr_eos as msg_clr_eos, reovim_upcall_l2_chg_msg_delay as msg_delay,
     reovim_upcall_l2_chg_open_lisp_indent as open_lisp_indent,
-    reovim_upcall_l2_chg_readonly_event as readonly_event,
     reovim_upcall_l2_chg_readonly_warning as readonly_warning,
-    reovim_upcall_l2_chg_ui_active as active,
-    reovim_upcall_l2_chg_ui_ext_messages as external_messages,
-    reovim_upcall_l2_chg_utf_head_off as utf_head_off,
-    reovim_upcall_l2_chg_utf_iscomposing_first as utf_iscomposing_first,
-    reovim_upcall_l2_chg_utfc_ptr2len as utfc_ptr2len,
+    reovim_upcall_l2_chg_update_changes as update_changes,
     reovim_upcall_l2_chg_wait_return as wait_return,
-    reovim_upcall_l2_undo_extmark_splice_cols as extmark_splice_cols,
-    reovim_upcall_l2_undo_msg_end as msg_end, reovim_upcall_l2_undo_msg_start as msg_start,
+    reovim_upcall_l2_chg_window_redraw_line as window_redraw_line,
+    reovim_upcall_l2_undo_bt_dontwrite as bt_dontwrite, reovim_upcall_l2_undo_msg_end as msg_end,
+    reovim_upcall_l2_undo_msg_start as msg_start,
+    reovim_upcall_l2s_storage_open_file as storage_open_file,
+    reovim_upcall_l2s_storage_set_flags as storage_set_flags,
     reovim_upcall_l3_check_linecomment as check_linecomment,
     reovim_upcall_l3_linewhite as linewhite, reovim_upcall_l3_showmatch as showmatch,
     reovim_upcall_l3_spell_check_window as spell_check_window,
     reovim_upcall_l4d_diff_internal as diff_internal,
     reovim_upcall_l4d_diff_lnum_win as diff_lnum_win,
     reovim_upcall_l4d_diff_update_line as diff_update_line,
-    reovim_upcall_l4e_t_ptr2cells as ptr2cells, reovim_upcall_l4e_t_vim_strnsize as vim_strnsize,
+    reovim_upcall_l4d_em_adjust as extmark_adjust, reovim_upcall_l4d_em_splice as extmark_splice,
+    reovim_upcall_l4d_em_splice_cols as extmark_splice_cols,
+    reovim_upcall_l4e_t_getwhitecols_curline as getwhitecols_curline,
     reovim_upcall_l5c_approximate_botline_win as approximate_botline_win,
     reovim_upcall_l5c_changed_cline_bef_curs as changed_cline_bef_curs,
     reovim_upcall_l5c_changed_line_abv_curs_win as changed_line_abv_curs_win,
@@ -50,84 +40,45 @@ pub(super) use crate::upcalls::{
     reovim_upcall_l5c_win_chartabsize as win_chartabsize,
     reovim_upcall_l5e_ci_cin_is_cinword as cin_is_cinword,
     reovim_upcall_l5e_ci_do_c_expr_indent as do_c_expr_indent,
-    reovim_upcall_l5e_ci_in_cinkeys as in_cinkeys,
+    reovim_upcall_l5e_ci_in_cinkeys as in_cinkeys, reovim_upcall_l5e_i_copy_indent as copy_indent,
     reovim_upcall_l5e_i_get_sw_value as get_sw_value, reovim_upcall_l5e_i_may_do_si as may_do_si,
+    reovim_upcall_l5e_i_set_indent as set_indent,
     reovim_upcall_l5e_i_use_indentexpr_for_lisp as use_indentexpr_for_lisp,
     reovim_upcall_l5e_m_adjust as mark_adjust, reovim_upcall_l5e_m_col_adjust as mark_col_adjust,
     reovim_upcall_l5e_tf_comp_textwidth as comp_textwidth,
     reovim_upcall_l5e_tf_has_format_option as has_format_option,
     reovim_upcall_l5i_compl_active as ins_compl_active,
-    reovim_upcall_l5i_edit_prompt_text as prompt_text,
     reovim_upcall_l5i_edit_replace_push as replace_push,
     reovim_upcall_l5i_edit_replace_push_nul as replace_push_nul,
+    reovim_upcall_l5i_st_virtual_active as virtual_active,
     reovim_upcall_l6s_redraw_buf_status_later as redraw_buf_status_later,
     reovim_upcall_l6s_redraw_later as redraw_later,
     reovim_upcall_l6s_set_must_redraw as set_must_redraw, reovim_upcall_l6s_showmode as showmode,
+    reovim_upcall_l6u_active as active, reovim_upcall_l6u_has as ui_has,
 };
+pub(super) use reovim_base::grapheme::utf_iscomposing_first;
+pub(super) use reovim_base::upcalls::os_time_secs as undo_os_time;
 
 pub(super) const FORWARD: i32 = 1;
 const KEY_OPEN_FORW: i32 = 0x101;
 const KEY_OPEN_BACK: i32 = 0x102;
-const FO_NO_OPEN_COMS: i32 = b'/' as i32;
+pub(super) const FO_NO_OPEN_COMS: i32 = b'/' as i32;
 const K_MT_META_INLINE: usize = 0;
 const K_MT_META_LINES: usize = 1;
 
-pub(super) unsafe extern "C" fn utf_composinglike(
-    p1: *const u8,
-    p2: *const u8,
-    state: *mut i32,
-) -> bool {
-    unsafe { reovim_upcall_l2_chg_utf_composinglike(p1, p2, state) }
+pub(super) fn metadata(buffer: LiveBuffer<'_>, kind: i32) -> u32 {
+    buffer.extmark_meta()[if kind == 0 {
+        K_MT_META_LINES
+    } else {
+        K_MT_META_INLINE
+    }]
 }
 
-pub(super) unsafe extern "C" fn metadata(buffer: *mut c_void, kind: i32) -> u32 {
-    unsafe {
-        let offset = views::B_MARKTREE;
-        let tree = buffer.cast::<u8>().add(offset);
-        let meta = tree.add(mem::size_of::<*const c_void>()).cast::<u32>();
-        *meta.add(if kind == 0 {
-            K_MT_META_LINES
-        } else {
-            K_MT_META_INLINE
-        })
-    }
-}
-
-pub(super) unsafe extern "C-unwind" fn changed_common(
-    buffer: *mut c_void,
-    line: i32,
-    column: i32,
-    end: i32,
-    extra: i32,
-) {
-    unsafe { common::change_common(buffer, line, column, end, extra) }
-}
-
-pub(super) unsafe extern "C" fn open_cinkeys(dir: i32, white: bool) -> bool {
+pub(super) fn open_cinkeys(dir: i32, white: bool) -> bool {
     let key = if dir == FORWARD {
         KEY_OPEN_FORW
     } else {
         KEY_OPEN_BACK
     };
-    unsafe { in_cinkeys(key, i32::from(b' '), white) }
-}
-
-pub(super) unsafe extern "C" fn open_no_comments() -> bool {
-    unsafe { has_format_option(FO_NO_OPEN_COMS) }
-}
-
-pub(super) unsafe extern "C" fn open_previous(base: *const u8, p: *const u8) -> *mut u8 {
-    unsafe { mb_prevptr(base.cast_mut(), p.cast_mut()) }
-}
-
-pub(super) unsafe extern "C" fn open_head(base: *const u8, p: *const u8) -> i32 {
-    unsafe { utf_head_off(base, p) }
-}
-
-pub(super) unsafe extern "C" fn open_white() -> i32 {
-    unsafe { reovim_upcall_l4e_t_getwhitecols_curline() as i32 }
-}
-
-pub(super) unsafe fn global_ptr<T>(which: i32) -> *mut T {
-    unsafe { reovim_upcall_l2_chg_global_ptr(which).cast() }
+    in_cinkeys(key, i32::from(b' '), white)
 }

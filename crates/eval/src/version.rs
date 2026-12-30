@@ -1,28 +1,29 @@
 //! Neovim version feature tests and membership in the pinned Vim patch sets.
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::c_int;
 mod display;
 mod patchsets;
 pub mod retired;
 
-use crate::ffi::libc_ext::atoi;
+/// Parses the leading ASCII decimal digits of a version component, matching C
+/// `atoi` (`(int)strtol(s, NULL, 10)`) saturation on 64-bit targets.
+fn parse_c_decimal_prefix(bytes: &[u8]) -> c_int {
+    let mut acc: i64 = 0;
+    for &b in bytes {
+        if !b.is_ascii_digit() {
+            break;
+        }
+        acc = acc.saturating_mul(10).saturating_add(i64::from(b - b'0'));
+    }
+    acc as c_int
+}
 
-/// # Safety
-/// `version` points to a NUL-terminated feature name suffix.
-pub unsafe extern "C" fn reovim_has_nvim_version(
-    version: *const c_char,
-    major: c_int,
-    minor: c_int,
-    patch: c_int,
-) -> bool {
-    let bytes = unsafe { CStr::from_ptr(version) }.to_bytes();
+pub(crate) fn has_nvim_version(bytes: &[u8], major: c_int, minor: c_int, patch: c_int) -> bool {
     let mut requested = [0; 3];
     for (value, component) in requested.iter_mut().zip(bytes.split(|&b| b == b'.')) {
         if !component.first().is_some_and(u8::is_ascii_digit) {
             return false;
         }
-        // The component is followed by a dot or the original NUL. Preserve
-        // the host C runtime's conversion of out-of-range version numbers.
-        *value = unsafe { atoi(component.as_ptr()) };
+        *value = parse_c_decimal_prefix(component);
     }
     requested <= [major, minor, patch]
 }
@@ -71,19 +72,33 @@ mod tests {
     #[test]
     fn nvim_query_keeps_the_original_dot_and_decimal_prefix_rules() {
         for (version, expected) in [
-            (c"", false),
-            (c"0.", false),
-            (c"0.13.", false),
-            (c"0beta.13.1.99", true),
-            (c"0.13.2foo", false),
-            (c"0.12.x", false),
-            (c"00.13x.1", true),
-            (c"0", true),
+            (b"".as_slice(), false),
+            (b"0.", false),
+            (b"0.13.", false),
+            (b"0beta.13.1.99", true),
+            (b"0.13.2foo", false),
+            (b"0.12.x", false),
+            (b"00.13x.1", true),
+            (b"0", true),
         ] {
-            assert_eq!(
-                unsafe { reovim_has_nvim_version(version.as_ptr(), 0, 13, 1) },
-                expected
-            );
+            assert_eq!(has_nvim_version(version, 0, 13, 1), expected);
         }
+    }
+
+    #[test]
+    fn parse_c_decimal_prefix_handles_leading_zeros_suffixes_and_overflow() {
+        assert_eq!(parse_c_decimal_prefix(b"0"), 0);
+        assert_eq!(parse_c_decimal_prefix(b"0042abc"), 42);
+        assert_eq!(parse_c_decimal_prefix(b"123.45"), 123);
+        assert_eq!(parse_c_decimal_prefix(b"99999999999999999999"), -1);
+    }
+
+    #[test]
+    fn has_nvim_version_compares_major_minor_patch_boundaries() {
+        assert!(has_nvim_version(b"0.10.0", 0, 10, 0));
+        assert!(!has_nvim_version(b"0.10.1", 0, 10, 0));
+        assert!(has_nvim_version(b"0.9.99", 0, 10, 0));
+        assert!(has_nvim_version(b"1.0", 1, 0, 0));
+        assert!(!has_nvim_version(b"2", 1, 99, 99));
     }
 }

@@ -1,5 +1,6 @@
 //! Screen cell deltas, including the continuation cell of wide glyphs.
 use std::ffi::c_int;
+use std::iter::zip;
 pub mod upcall_exports;
 
 #[repr(C)]
@@ -11,7 +12,7 @@ pub struct GridDelta {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn update_cells(
+pub(crate) fn update_cells(
     chars: &mut [u32],
     attrs: &mut [i32],
     vcols: &mut [i32],
@@ -22,35 +23,99 @@ fn update_cells(
     end: usize,
     force: bool,
 ) -> GridDelta {
+    vcols[start..end].copy_from_slice(&next_vcols[start..end]);
+    let attrs = &mut attrs[start..end];
+    let next_chars = &next_chars[start..end];
+    let next_attrs = &next_attrs[start..end];
+    if !force && chars[start..end] == *next_chars && *attrs == *next_attrs {
+        return GridDelta {
+            start: -1,
+            end: 0,
+            clear_next: false,
+        };
+    }
+    write_cells(
+        &mut chars[start..],
+        attrs,
+        next_chars,
+        next_attrs,
+        start,
+        force,
+    )
+}
+
+/// Cells that are compared at once.
+const BLOCK: usize = 16;
+
+type Block<'a> = (&'a [u32; BLOCK], &'a [i32; BLOCK]);
+
+/// The whole blocks of a row from its start on.
+fn blocks<'a>(chars: &'a [u32], attrs: &'a [i32]) -> impl Iterator<Item = Block<'a>> {
+    zip(chars.as_chunks().0, attrs.as_chunks().0)
+}
+
+/// The whole blocks of a row from its end back.
+fn blocks_from_end<'a>(chars: &'a [u32], attrs: &'a [i32]) -> impl Iterator<Item = Block<'a>> {
+    zip(chars.as_rchunks().1, attrs.as_rchunks().1).rev()
+}
+
+/// Writes the cells that differ (all of them with `force`) and tells which columns they cover.
+/// Every slice begins at column `start`; `chars` goes on to the end of the row, the others stop where
+/// `next_chars` stops.
+fn write_cells(
+    chars: &mut [u32],
+    attrs: &mut [i32],
+    next_chars: &[u32],
+    next_attrs: &[i32],
+    start: usize,
+    force: bool,
+) -> GridDelta {
+    let cells = next_chars.len();
+    let (chars, after) = chars.split_at_mut(cells);
+    let (attrs, next_attrs) = (&mut attrs[..cells], &next_attrs[..cells]);
     let mut delta = GridDelta {
         start: -1,
         end: 0,
         clear_next: false,
     };
-    if !force
-        && chars[start..end] == next_chars[start..end]
-        && attrs[start..end] == next_attrs[start..end]
-    {
-        vcols[start..end].copy_from_slice(&next_vcols[start..end]);
+    // Without the second half of a wide character each cell is on its own.
+    if !force && !next_chars.contains(&0) {
+        let differs = |at: usize| next_chars[at] != chars[at] || next_attrs[at] != attrs[at];
+        let before = zip(blocks(next_chars, next_attrs), blocks(chars, attrs))
+            .take_while(|(next, old)| next == old)
+            .count()
+            * BLOCK;
+        let behind = zip(
+            blocks_from_end(next_chars, next_attrs),
+            blocks_from_end(chars, attrs),
+        )
+        .take_while(|(next, old)| next == old)
+        .count()
+            * BLOCK;
+        if let Some(first) = (before..cells).find(|&at| differs(at))
+            && let Some(last) = (first..cells - behind).rfind(|&at| differs(at))
+        {
+            chars[first..=last].copy_from_slice(&next_chars[first..=last]);
+            attrs[first..=last].copy_from_slice(&next_attrs[first..=last]);
+            delta.start = (start + first) as c_int;
+            delta.end = (start + last + 1) as c_int;
+            delta.clear_next = last + 1 == cells && after.first() == Some(&0);
+        }
         return delta;
     }
-    vcols[start..end].copy_from_slice(&next_vcols[start..end]);
-    let mut col = start;
-    while col < end {
-        let wide = col + 1 < end && next_chars[col + 1] == 0;
-        let cells = if wide { 2 } else { 1 };
+    let mut col = 0;
+    while col < cells {
+        let wide = col + 1 < cells && next_chars[col + 1] == 0;
+        let next = col + if wide { 2 } else { 1 };
         if force
             || next_chars[col] != chars[col]
             || next_attrs[col] != attrs[col]
             || (wide && chars[col + 1] != 0)
         {
             if delta.start == -1 {
-                delta.start = col as c_int;
+                delta.start = (start + col) as c_int;
             }
-            delta.end = (col + cells) as c_int;
-            if col + cells == end && end < chars.len() && chars[end] == 0 {
-                delta.clear_next = true;
-            }
+            delta.end = (start + next) as c_int;
             chars[col] = next_chars[col];
             attrs[col] = next_attrs[col];
             if wide {
@@ -58,47 +123,11 @@ fn update_cells(
                 attrs[col + 1] = next_attrs[col];
             }
         }
-        col += cells;
+        col = next;
     }
+    delta.clear_next =
+        delta.start != -1 && delta.end == (start + cells) as c_int && after.first() == Some(&0);
     delta
-}
-
-/// Apply a buffered row and return the changed range for the host's UI events.
-///
-/// # Safety
-/// The three destination arrays must each contain `width` writable elements,
-/// and be disjoint from each other and from the three source arrays. The source
-/// arrays must each contain `end` readable elements. `start <= end <= width`,
-/// and `width <= c_int::MAX`. All pointers must be aligned and nonnull, even
-/// for an empty row. The host owns allocation, glyph decoding and UI events.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_grid_update(
-    chars: *mut u32,
-    attrs: *mut i32,
-    vcols: *mut i32,
-    width: usize,
-    next_chars: *const u32,
-    next_attrs: *const i32,
-    next_vcols: *const i32,
-    start: usize,
-    end: usize,
-    force: bool,
-) -> GridDelta {
-    // SAFETY: the host guarantees the array lengths, alignment and disjointness.
-    unsafe {
-        update_cells(
-            std::slice::from_raw_parts_mut(chars, width),
-            std::slice::from_raw_parts_mut(attrs, width),
-            std::slice::from_raw_parts_mut(vcols, width),
-            std::slice::from_raw_parts(next_chars, end),
-            std::slice::from_raw_parts(next_attrs, end),
-            std::slice::from_raw_parts(next_vcols, end),
-            start,
-            end,
-            force,
-        )
-    }
 }
 
 #[cfg(test)]
@@ -130,6 +159,58 @@ mod tests {
             }
         );
         assert_eq!(vcols, [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_row_without_wide_cells_changes_from_its_first_to_its_last_difference() {
+        let (old, old_attrs) = ([1, 2, 3, 0, 5, 6], [7; 6]);
+        for changed in 0u32..1 << 10 {
+            let mut chars = old;
+            let mut attrs = old_attrs;
+            let (mut next, mut next_attrs) = ([1, 2, 3, 4, 5], [7; 5]);
+            for at in 0..5 {
+                next[at] += 100 * (changed >> at & 1);
+                next_attrs[at] += (changed >> (5 + at) & 1) as i32;
+            }
+            // The fourth cell was the right half of a wide character.
+            let differs: Vec<usize> = (0..5)
+                .filter(|&at| next[at] != old[at] || next_attrs[at] != old_attrs[at])
+                .collect();
+            let delta = update_cells(
+                &mut chars,
+                &mut attrs,
+                &mut [0; 6],
+                &next,
+                &next_attrs,
+                &[0; 5],
+                0,
+                5,
+                false,
+            );
+            assert_eq!((&chars[..5], &attrs[..5]), (&next[..], &next_attrs[..]));
+            assert_eq!((chars[5], attrs[5]), (6, 7));
+            assert_eq!(delta.start, differs[0] as c_int);
+            assert_eq!(delta.end, *differs.last().unwrap() as c_int + 1);
+            assert!(!delta.clear_next);
+        }
+    }
+
+    #[test]
+    fn a_long_row_changes_from_its_first_to_its_last_difference() {
+        for cells in [15, 16, 17, 40, 48] {
+            for (first, last) in (0..cells).flat_map(|a| (a..cells).map(move |b| (a, b))) {
+                let (mut chars, mut attrs) = (vec![32; cells], vec![0; cells]);
+                let (mut next, mut next_attrs) = (chars.clone(), attrs.clone());
+                next[first] = 65;
+                next_attrs[last] = 3;
+                let delta = write_cells(&mut chars, &mut attrs, &next, &next_attrs, 5, false);
+                assert_eq!((&chars, &attrs), (&next, &next_attrs));
+                assert_eq!(
+                    (delta.start, delta.end),
+                    (first as c_int + 5, last as c_int + 6)
+                );
+            }
+        }
     }
 
     #[test]
@@ -210,13 +291,4 @@ pub mod controller;
 pub mod retired;
 pub mod tui;
 
-pub(crate) unsafe fn line_puts(col: i32, s: *const u8, len: i32, attr: i32) -> i32 {
-    // SAFETY: Caller guarantees `s` is valid for `len` bytes on the main UI thread.
-    unsafe { controller::abi::reovim_grid_grid_line_puts(col, s, len, attr) }
-}
-
-pub(crate) unsafe fn line_flush() {
-    unsafe {
-        controller::abi::reovim_grid_grid_line_flush();
-    }
-}
+pub(crate) use controller::abi::reovim_grid_grid_line_flush as line_flush;

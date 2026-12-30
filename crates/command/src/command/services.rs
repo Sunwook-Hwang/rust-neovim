@@ -1,192 +1,157 @@
 //! Ex command depth accounting and uncredited thin service entry points.
-use super::{files::FileHost, lines::Getter, ranges::Exarg};
-use core::{ffi::c_void, ptr};
-#[repr(C)]
-pub struct ServiceHost(pub u8);
-impl ServiceHost {
-    #[inline(always)]
-    pub(crate) fn files(&self) -> *const FileHost {
-        &raw const super::ex_docmd_retired::reovim_ex_file_host
-    }
-    #[inline(always)]
-    pub(crate) fn depth(&self) -> *mut i32 {
-        &raw mut super::ex_docmd_retired::cmdline_call_depth
-    }
-    #[inline(always)]
-    pub(crate) fn maximum_depth(&self) -> *const i64 {
-        (&raw const crate::startup::globals_retired::p_mfd).cast::<i64>()
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn end(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn command(
-        &self,
-        cmdline: *mut u8,
-        fgetline: Option<Getter>,
-        cookie: *mut c_void,
-        flags: i32,
-    ) -> i32 {
-        unsafe { super::ex_docmd_retired::do_cmdline(cmdline, fgetline, cookie, flags) }
-    }
-    #[inline(always)]
-    pub(crate) fn command_flags(&self) -> i32 {
-        11
-    }
-    #[inline(always)]
-    pub(crate) fn error_buffer(&self) -> *mut u8 {
-        (&raw mut super::ex_docmd_retired::ex_error_buf).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn error_capacity(&self) -> usize {
-        super::ex_docmd_retired::MSG_BUF_LEN
-    }
-}
-pub(super) unsafe fn format_single_string(
-    out: *mut u8,
-    capacity: usize,
-    format: *const u8,
-    arg: *const u8,
-) {
-    unsafe {
-        if capacity == 0 {
-            return;
-        }
-        let max_len = capacity - 1;
-        let mut written = 0usize;
-        let mut fmt = format;
-        let mut inserted = false;
-        while *fmt != 0 && written < max_len {
-            if *fmt == b'%' {
-                let next = *fmt.add(1);
-                if next == b'%' {
-                    *out.add(written) = b'%';
-                    written += 1;
-                    fmt = fmt.add(2);
-                    continue;
-                }
-                if next == b's' && !inserted {
-                    inserted = true;
-                    fmt = fmt.add(2);
-                    let mut s = if arg.is_null() {
-                        c"(null)".as_ptr().cast::<u8>()
-                    } else {
-                        arg
-                    };
-                    while *s != 0 && written < max_len {
-                        *out.add(written) = *s;
-                        written += 1;
-                        s = s.add(1);
-                    }
-                    continue;
-                }
-            }
-            *out.add(written) = *fmt;
-            written += 1;
-            fmt = fmt.add(1);
-        }
-        *out.add(written) = 0;
-    }
-}
-/// # Safety
-/// Depth and maximum-depth globals retain Native command nesting contracts.
-pub unsafe extern "C" fn reovim_do_cmdline_start(host: *const ServiceHost) -> i32 {
-    unsafe {
-        let h = &*host;
-        assert!(*h.depth() >= 0);
-        if *h.depth() >= 200 && i64::from(*h.depth()) >= *h.maximum_depth() {
-            return 0;
-        }
-        *h.depth() += 1;
-        super::ex_docmd_retired::start_batch_changes();
-        1
-    }
-}
-/// # Safety
-/// Matching command start has incremented the depth counter.
-pub unsafe extern "C" fn reovim_do_cmdline_end(host: *const ServiceHost) {
-    unsafe {
-        let h = &*host;
-        *h.depth() -= 1;
-        assert!(*h.depth() >= 0);
-        h.end();
-    }
-}
-/// # Safety
-/// Command is borrowed and the Native command-line service owns any returned parser state.
-pub unsafe extern "C-unwind" fn reovim_do_cmdline_cmd(
-    command: *const u8,
-    host: *const ServiceHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        super::commandline::do_cmdline(command.cast_mut(), None, ptr::null_mut(), h.command_flags())
-    }
-}
-/// # Safety
-/// Message/argument are terminated; the returned error buffer is shared Native storage.
-pub unsafe extern "C" fn reovim_ex_errmsg(
-    message: *const u8,
-    arg: *const u8,
-    host: *const ServiceHost,
-) -> *mut u8 {
-    unsafe {
-        let h = &*host;
-        format_single_string(h.error_buffer(), h.error_capacity(), message, arg);
-        h.error_buffer()
-    }
-}
-/// # Safety
-/// Exarg follows Native byte-navigation contracts.
-pub unsafe extern "C" fn reovim_ex_goto(e: *mut Exarg, _host: *const ServiceHost) {
-    unsafe {
-        super::ex_docmd_retired::goto_byte((*e).line2);
-    }
-}
-/// # Safety
-/// Native redo service owns undo state.
-pub unsafe extern "C-unwind" fn reovim_ex_redo(_e: *mut Exarg, _host: *const ServiceHost) {
-    unsafe {
-        super::ex_docmd_retired::u_redo(1);
-    }
-}
-/// # Safety
-/// Exarg remains borrowed across the Native bang service.
-pub unsafe extern "C-unwind" fn reovim_ex_bang(e: *mut Exarg, _host: *const ServiceHost) {
-    unsafe {
-        crate::command::ex_docmd_retired::do_bang(
-            (*e).addr_count,
-            e,
-            (*e).forceit != 0,
-            true,
-            true,
-        );
-    }
-}
-/// # Safety
-/// Exarg follows Native floating-window removal contracts.
-pub unsafe extern "C-unwind" fn reovim_ex_fclose(e: *mut Exarg, _host: *const ServiceHost) {
-    unsafe {
-        super::ex_docmd_retired::win_float_remove((*e).forceit != 0, (*e).line1);
-    }
-}
-/// # Safety
-/// Popup pathname remains borrowed through the Native service.
-pub unsafe extern "C-unwind" fn reovim_ex_popup(e: *mut Exarg, _host: *const ServiceHost) {
-    unsafe {
-        super::ex_docmd_retired::pum_make_popup((*e).arg, (*e).forceit);
-    }
-}
-/// # Safety
-/// Current buffer and preserve service remain valid.
-pub unsafe extern "C-unwind" fn reovim_ex_preserve(_e: *mut Exarg, host: *const ServiceHost) {
-    unsafe {
-        let h = &*host;
-        super::ex_docmd_retired::ml_preserve(*(*(*h.files()).range()).buffer(), true, true);
-    }
+use core::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+    ptr,
+};
+use reovim_features::ex_command::ExCommand;
+
+std::thread_local! {
+    static CMDLINE_CALL_DEPTH: Cell<i32> = const { Cell::new(0) };
+    static EX_ERROR_BUF: RefCell<[u8; super::ex_docmd_retired::MSG_BUF_LEN]> =
+        const { RefCell::new([0; super::ex_docmd_retired::MSG_BUF_LEN]) };
 }
 
-pub unsafe fn do_cmdline_cmd(command: *const u8) -> i32 {
-    unsafe { reovim_do_cmdline_cmd(command, crate::host_tables::ex_service()) }
+pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_cb_end_batch as end;
+#[inline(always)]
+pub(crate) fn command_flags() -> i32 {
+    11
+}
+#[inline(always)]
+pub(crate) fn error_buffer() -> *mut u8 {
+    EX_ERROR_BUF.with(|buf| buf.as_ptr().cast::<u8>())
+}
+#[inline(always)]
+pub(crate) fn error_capacity() -> usize {
+    super::ex_docmd_retired::MSG_BUF_LEN
+}
+pub(crate) fn format_single_string_into(
+    out: &mut [u8],
+    format: &[u8],
+    arg: Option<&[u8]>,
+) -> usize {
+    if out.is_empty() {
+        return 0;
+    }
+    let max_len = out.len() - 1;
+    let mut written = 0usize;
+    let mut i = 0usize;
+    let mut inserted = false;
+    while i < format.len() && written < max_len {
+        if format[i] == b'%' && i + 1 < format.len() {
+            match format[i + 1] {
+                b'%' => {
+                    out[written] = b'%';
+                    written += 1;
+                    i += 2;
+                    continue;
+                }
+                b's' if !inserted => {
+                    inserted = true;
+                    i += 2;
+                    let replacement = arg.unwrap_or(b"(null)");
+                    let copy_len = replacement.len().min(max_len - written);
+                    out[written..written + copy_len].copy_from_slice(&replacement[..copy_len]);
+                    written += copy_len;
+                    continue;
+                }
+                _ => {}
+            }
+        }
+        out[written] = format[i];
+        written += 1;
+        i += 1;
+    }
+    out[written] = 0;
+    written
+}
+pub fn reovim_do_cmdline_start() -> i32 {
+    let depth = CMDLINE_CALL_DEPTH.get();
+    assert!(depth >= 0);
+    if reovim_base::main_stack::is_exhausted()
+        || depth >= 200 && i64::from(depth) >= reovim_base::option_values::MAXFUNCDEPTH.get()
+    {
+        return 0;
+    }
+    CMDLINE_CALL_DEPTH.set(depth + 1);
+    super::ex_docmd_retired::start_batch_changes();
+    1
+}
+pub fn reovim_do_cmdline_end() {
+    let depth = CMDLINE_CALL_DEPTH.get() - 1;
+    CMDLINE_CALL_DEPTH.set(depth);
+    assert!(depth >= 0);
+    self::end();
+}
+/// Runs the Ex commands in `text`; the result is 0 if there was an error.
+pub fn run_command(text: &CStr) -> i32 {
+    run_command_with(text, self::command_flags())
+}
+/// Runs the Ex commands in `text` with the `DOCMD_` flags `flags`.
+pub(crate) fn run_command_with(text: &CStr, flags: i32) -> i32 {
+    super::commandline::run_lines(Some(text), None, flags)
+}
+/// `message` with `arg` in place of its `%s`, in the buffer for error texts.
+pub fn reovim_ex_errmsg(message: &CStr, arg: Option<&CStr>) -> super::parser::CommandError {
+    error_with_arg(message.to_bytes(), arg.unwrap_or_default().to_bytes())
+}
+/// `format` with `arg` in it, cut like any other error message.
+pub(super) fn error_with_arg(format: &[u8], arg: &[u8]) -> super::parser::CommandError {
+    let mut text = vec![0; error_capacity()];
+    let length = format_single_string_into(&mut text, format, Some(arg));
+    text.truncate(length);
+    std::ffi::CString::new(text).unwrap_or_default().into()
+}
+/// Reports `before`, `arg` and `after` as one error message, cut like a formatted one.
+pub(crate) fn emsg_with_arg(before: &[u8], arg: &[u8], after: &[u8]) {
+    crate::message::emsg_bytes(&[before, arg, after].concat());
+}
+pub(crate) fn reovim_ex_goto(e: &mut ExCommand<'_>) {
+    super::ex_docmd_retired::goto_byte(e.line2);
+}
+pub(crate) fn reovim_ex_redo(_e: &mut ExCommand<'_>) {
+    super::ex_docmd_retired::u_redo(1);
+}
+pub(crate) fn reovim_ex_bang(e: &mut ExCommand<'_>) {
+    super::ex_docmd_retired::do_bang(e.addr_count, e, e.forceit != 0, true, true);
+}
+pub(crate) fn reovim_ex_fclose(e: &mut ExCommand<'_>) {
+    super::ex_docmd_retired::win_float_remove(e.forceit != 0, e.line1);
+}
+pub(crate) fn reovim_ex_popup(e: &mut ExCommand<'_>) {
+    super::ex_docmd_retired::pum_make_popup(e.arg_cstr(), e.forceit);
+}
+pub(crate) fn reovim_ex_preserve(_e: &mut ExCommand<'_>) {
+    crate::storage::memline::lifecycle::preserve_command(&mut super::ranges::live_buffer_mut());
+}
+
+pub use run_command as do_cmdline_cmd;
+
+/// Shows `prompt`, or without one the prompt for a number, and returns the key or number typed.
+pub(super) fn prompt_for_input(prompt: Option<&CStr>, highlight: i32, one_key: bool) -> i32 {
+    crate::upcalls_l5_input::reovim_upcall_l5i_prompt_for_input(prompt, highlight, one_key, None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_single_string_into;
+
+    #[test]
+    fn format_single_string_into_handles_percent_null_and_truncation() {
+        let mut buf = [0xAAu8; 32];
+        let n = format_single_string_into(&mut buf, b"E1: %s (100%%) %s", Some(b"foo"));
+        assert_eq!(&buf[..n], b"E1: foo (100%) %s");
+        assert_eq!(buf[n], 0);
+
+        let n_null = format_single_string_into(&mut buf, b"val=%s", None);
+        assert_eq!(&buf[..n_null], b"val=(null)");
+        assert_eq!(buf[n_null], 0);
+
+        let mut small = [0xAAu8; 6];
+        let n_trunc = format_single_string_into(&mut small, b"ab%scd", Some(b"12345"));
+        assert_eq!(&small[..n_trunc], b"ab123");
+        assert_eq!(small[n_trunc], 0);
+
+        assert_eq!(format_single_string_into(&mut [], b"%s", Some(b"x")), 0);
+    }
 }

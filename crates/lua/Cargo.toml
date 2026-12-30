@@ -5,7 +5,6 @@ edition = "2024"
 publish = false
 
 [features]
-exitfree = ["reovim-command/exitfree", "reovim-state/exitfree"]
 alloc-hooks = ["reovim-state/alloc-hooks"]
 selftest = ["reovim-state/selftest"]
 
@@ -18,3 +17,4 @@ reovim-edit = { path = "../edit" }
 reovim-state = { path = "../state" }
 reovim-ui = { path = "../ui" }
 reovim-lpeg = { path = "../lpeg" }
+xdiff = { path = "../xdiff" }

@@ -7,10 +7,12 @@ publish = false
 [features]
 
 [dependencies]
+memchr = "2.8"
 reovim-features = { path = "../features" }
 reovim-command = { path = "../command" }
 reovim-base = { path = "../base" }
 reovim-display = { path = "../display" }
 reovim-edit = { path = "../edit" }
+reovim-expr = { path = "../expr" }
 reovim-state = { path = "../state" }
 reovim-ui = { path = "../ui" }

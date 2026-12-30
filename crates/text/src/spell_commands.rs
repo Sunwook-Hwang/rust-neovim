@@ -1,18 +1,18 @@
 //! Spell command entry points: 'mkspellmem' validation, :mkspell, the :spell* word commands
 //! and reloading a spell file after it changed.
-use crate::spell_affix::{self as affix, strlen};
+use crate::spell_affix as affix;
 use crate::spell_builder as builder;
-use crate::spell_dictionary::{self as dictionary, first_lang};
-use crate::spell_file_read as file_read;
-use crate::spell_language::{reovim_spell_language_parse_direct, same_file};
+use crate::spell_files::SpellFile;
+use crate::spell_language::{is_from, parse};
+use crate::spell_models::Slang;
 use crate::spell_wordlist as wordlist;
 use crate::spell_wordtree::{compress_added, compress_inc, compress_start};
 use crate::upcalls::{
-    reovim_upcall_l3_curwin_ptr as curwin_ptr, reovim_upcall_l3_free_wild as free_wild,
-    reovim_upcall_l3_p_msm_ptr as p_msm_ptr, reovim_upcall_l3_redraw_all_later as redraw_all_later,
-    reovim_upcall_l3_spell_command_arglist as reovim_spell_command_arglist,
+    reovim_upcall_l4e_alist_exp as expand_arguments,
+    reovim_upcall_l6s_redraw_all_later as redraw_all_later,
 };
-use core::{ffi::c_void, ptr};
+use core::sync::atomic::Ordering;
+use reovim_base::live_state;
 
 const CMD_SPELLWRONG: i32 = 427;
 const CMD_SPELLRARE: i32 = 425;
@@ -25,149 +25,125 @@ const OK: i32 = 1;
 const FAIL: i32 = 0;
 const SBLOCKSIZE: i32 = 16000;
 
-const OFF_EA_ARG: usize = 0;
-const OFF_EA_CMDIDX: usize = 64;
-const OFF_EA_FORCEIT: usize = 76;
-const OFF_EA_LINE2: usize = 88;
+/// Pure Safe Rust parsed limits for the `'mkspellmem'` option (`start,increment,added`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MkspellMemLimits {
+    pub start: i32,
+    pub incr: i32,
+    pub added: i32,
+}
 
-/// Check the 'mkspellmem' value "start,increment,added" and store its three limits.
-unsafe fn check_msm() -> i32 {
-    unsafe {
-        let mut p = *p_msm_ptr();
-        // start value: number of blocks, given in Kbyte
-        if !(*p).is_ascii_digit() {
-            return FAIL;
-        }
-        let start = affix::getdigits_int(&mut p).wrapping_mul(10) / (SBLOCKSIZE / 102);
-        if *p != b',' {
-            return FAIL;
-        }
-        p = p.add(1);
-        // increment: number of blocks, given in Kbyte
-        if !(*p).is_ascii_digit() {
-            return FAIL;
-        }
-        let incr = affix::getdigits_int(&mut p).wrapping_mul(102) / (SBLOCKSIZE / 10);
-        if *p != b',' {
-            return FAIL;
-        }
-        p = p.add(1);
-        // added: number of words, given in thousands
-        if !(*p).is_ascii_digit() {
-            return FAIL;
-        }
-        let added = affix::getdigits_int(&mut p).wrapping_mul(1024);
-        if *p != 0 {
-            return FAIL;
-        }
-        if start == 0 || incr == 0 || added == 0 || incr > start {
-            return FAIL;
-        }
-        compress_start = start;
-        compress_inc = incr;
-        compress_added = added;
-        OK
+/// Pure Safe Rust parser and validator for `'mkspellmem'` (`"start,increment,added"`).
+pub fn parse_mkspellmem(input: &[u8]) -> Option<MkspellMemLimits> {
+    if !input.first().is_some_and(u8::is_ascii_digit) {
+        return None;
     }
+    let (start_kb, used1) = affix::parse_signed_digits(input);
+    let start = start_kb.wrapping_mul(10) / (SBLOCKSIZE / 102);
+    let rest = input.get(used1..)?;
+    if rest.first() != Some(&b',') {
+        return None;
+    }
+    let rest = &rest[1..];
+    if !rest.first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let (incr_kb, used2) = affix::parse_signed_digits(rest);
+    let incr = incr_kb.wrapping_mul(102) / (SBLOCKSIZE / 10);
+    let rest = rest.get(used2..)?;
+    if rest.first() != Some(&b',') {
+        return None;
+    }
+    let rest = &rest[1..];
+    if !rest.first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let (added_k, used3) = affix::parse_signed_digits(rest);
+    let added = added_k.wrapping_mul(1024);
+    if used3 != rest.len() {
+        return None;
+    }
+    if start == 0 || incr == 0 || added == 0 || incr > start {
+        return None;
+    }
+    Some(MkspellMemLimits { start, incr, added })
 }
 /// Reload every loaded language that uses the spell file `fname`.
-pub unsafe fn reload_one(fname: *const u8, added_word: bool) {
-    unsafe {
-        let mut didit = false;
-        let mut slang = first_lang;
-        while !slang.is_null() {
-            if same_file(fname, (*slang).sl_fname) {
-                dictionary::reovim_spell_dictionary_clear(slang);
-                if file_read::reovim_spell_file_load(
-                    fname.cast_mut(),
-                    ptr::null_mut(),
-                    slang,
-                    false,
-                )
-                .is_null()
-                {
-                    // reloading failed, clear the language
-                    dictionary::reovim_spell_dictionary_clear(slang);
-                }
-                redraw_all_later(35);
-                didit = true;
-            }
-            slang = (*slang).sl_next;
-        }
-        // When a word was added to a new file, 'spelllang' needs to find it.
-        if added_word && !didit {
-            reovim_spell_language_parse_direct(*curwin_ptr());
-        }
+pub fn reload_one(fname: &core::ffi::CStr, added_word: bool) {
+    let uses_file = |slang: &Slang| is_from(slang, fname);
+    let newest = SpellFile::find(uses_file);
+    let mut next = newest;
+    while let Some(file) = next {
+        file.reload(fname);
+        redraw_all_later(35);
+        next = file.find_older(uses_file);
+    }
+    // When a word was added to a new file, 'spelllang' needs to find it.
+    if added_word && newest.is_none() {
+        parse(live_state::current_window().expect("curwin is set"));
     }
 }
-unsafe fn ex_spell(eap: *mut c_void) {
-    unsafe {
-        let field = |offset: usize| *eap.cast::<u8>().add(offset).cast::<i32>();
-        let arg = *eap.cast::<u8>().add(OFF_EA_ARG).cast::<*mut u8>();
-        let cmd = field(OFF_EA_CMDIDX);
-        let what = if cmd == CMD_SPELLWRONG {
-            SPELL_ADD_BAD
-        } else if cmd == CMD_SPELLRARE {
-            SPELL_ADD_RARE
-        } else {
-            SPELL_ADD_GOOD
-        };
-        let idx = if field(OFF_EA_FORCEIT) != 0 {
-            0
-        } else {
-            field(OFF_EA_LINE2)
-        };
-        wordlist::reovim_spell_wordlist_add(
-            arg,
-            strlen(arg) as i32,
-            what,
-            idx,
-            cmd == CMD_SPELLUNDO,
-        );
-    }
-}
-unsafe fn ex_mkspell(eap: *mut c_void) {
-    unsafe {
-        let mut arg = *eap.cast::<u8>().add(OFF_EA_ARG).cast::<*mut u8>();
-        let mut ascii = false;
-        if b"-ascii".iter().enumerate().all(|(i, c)| *arg.add(i) == *c) {
-            ascii = true;
-            arg = arg.add(6);
-            while *arg == b' ' || *arg == b'\t' {
-                arg = arg.add(1);
-            }
-        }
-        // Expand all the remaining arguments (e.g., $VIMRUNTIME).
-        let mut fcount = 0i32;
-        let mut fnames: *mut *mut u8 = ptr::null_mut();
-        if !reovim_spell_command_arglist(arg, &mut fcount, &mut fnames) {
-            return;
-        }
-        let forceit = *eap.cast::<u8>().add(OFF_EA_FORCEIT).cast::<i32>() != 0;
-        builder::reovim_spell_build(fcount, fnames, ascii, forceit, false);
-        free_wild(fcount, fnames);
-    }
+/// `:spellgood`, `:spellwrong`, `:spellrare` and `:spellundo`.
+pub fn ex_spell(id: i32, force: bool, count: i32, word: &[u8]) {
+    let what = match id {
+        CMD_SPELLWRONG => SPELL_ADD_BAD,
+        CMD_SPELLRARE => SPELL_ADD_RARE,
+        _ => SPELL_ADD_GOOD,
+    };
+    let index = if force { 0 } else { count };
+    wordlist::add_word(word, what, index, id == CMD_SPELLUNDO);
 }
 
-/// # Safety
-/// Live `'mkspellmem'` option string is NUL-terminated.
-pub unsafe extern "C" fn reovim_spell_command_check_msm() -> i32 {
-    unsafe { check_msm() }
+/// `:mkspell[!] [-ascii] {outname} {inname} ...`
+pub fn ex_mkspell(argument: &[u8], force: bool) {
+    let (names, ascii) = match argument.strip_prefix(b"-ascii") {
+        Some(rest) => {
+            let blanks = rest.iter().take_while(|&&b| b == b' ' || b == b'\t');
+            (&rest[blanks.count()..], true)
+        }
+        None => (argument, false),
+    };
+    let names = [names, b"\0"].concat();
+    let names = core::ffi::CStr::from_bytes_until_nul(&names).unwrap_or_default();
+    // Expands the names too, `$VIMRUNTIME` in them for one.
+    let Some(expanded) = expand_arguments(names, false) else {
+        return;
+    };
+    let files: Vec<&core::ffi::CStr> = expanded.names().collect();
+    builder::build(&files, ascii, force, false);
 }
-/// # Safety
-/// `fname` is a NUL-terminated file name.
-pub unsafe extern "C-unwind" fn reovim_spell_command_reload_one(
-    fname: *const u8,
-    added_word: bool,
-) {
-    unsafe { reload_one(fname, added_word) }
+
+/// Takes the compression limits from 'mkspellmem'; `FAIL` when it does not parse.
+pub extern "C" fn reovim_spell_command_check_msm() -> i32 {
+    let Some(limits) = parse_mkspellmem(reovim_base::option_values::MKSPELLMEM.read().to_bytes())
+    else {
+        return FAIL;
+    };
+    compress_start.store(limits.start, Ordering::Relaxed);
+    compress_inc.store(limits.incr, Ordering::Relaxed);
+    compress_added.store(limits.added, Ordering::Relaxed);
+    OK
 }
-/// # Safety
-/// `eap` is a live `exarg_T`.
-pub unsafe extern "C-unwind" fn reovim_spell_command_ex_spell(eap: *mut c_void) {
-    unsafe { ex_spell(eap) }
-}
-/// # Safety
-/// `eap` is a live `exarg_T`.
-pub unsafe extern "C-unwind" fn reovim_spell_command_ex_mkspell(eap: *mut c_void) {
-    unsafe { ex_mkspell(eap) }
+
+#[cfg(test)]
+mod spell_commands_safe_tests {
+    use super::{MkspellMemLimits, parse_mkspellmem};
+
+    #[test]
+    fn parse_mkspellmem_validates_default_and_invalid_values() {
+        assert_eq!(
+            parse_mkspellmem(b"460000,2000,500"),
+            Some(MkspellMemLimits {
+                start: 460000 * 10 / (super::SBLOCKSIZE / 102),
+                incr: 2000 * 102 / (super::SBLOCKSIZE / 10),
+                added: 500 * 1024,
+            })
+        );
+        assert_eq!(parse_mkspellmem(b""), None);
+        assert_eq!(parse_mkspellmem(b"abc,2000,500"), None);
+        assert_eq!(parse_mkspellmem(b"460000,2000"), None);
+        assert_eq!(parse_mkspellmem(b"460000,2000,500,1"), None);
+        assert_eq!(parse_mkspellmem(b"0,2000,500"), None);
+        assert_eq!(parse_mkspellmem(b"100,200000,500"), None);
+    }
 }

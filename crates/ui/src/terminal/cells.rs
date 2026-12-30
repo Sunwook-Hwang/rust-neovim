@@ -5,320 +5,289 @@ use super::vterm::{
         Attrs, BLINK, BOLD, CONCEAL, DIM, ITALIC, OVERLINE, REVERSE, STRIKE, Screen,
         ScreenCell as Cell, UNDERLINE,
     },
-    state::{Pos, State},
+    state::State,
 };
-use super::*;
+use super::{
+    record::TermData,
+    retired::{K_EXTMARK_UNDO, K_MARK_ADJUST_TERM, SB_MAX, TERM_ATTRS_MAX},
+    *,
+};
 use crate::{
-    allocation::{xfree, xmalloc},
-    grid::controller::abi::direct::schar_get_adv,
+    grid::controller::{schar_len, schar_write_into},
     highlight::{
         HlAttrs,
-        core::abi::direct::{hl_combine_attr, hl_get_term_attr},
+        core::{hl_combine_attr_safe, term_attr},
     },
     storage::{
         change::{appended_lines_buf, deleted_lines_buf, views::changed_lines},
-        memline::{
-            ml_append_buf, ml_delete_buf, ml_replace_buf,
-            native::{ml_get_buf, ml_get_buf_len},
-        },
-        updates::buf_updates_active,
+        memline::{self, ml_mirror_line},
     },
     value::marks::direct::mark_adjust_buf,
 };
-use core::{mem, slice};
-#[repr(C)]
-struct Row {
-    cols: usize,
-    cells: [Cell; 0],
-}
-#[repr(C)]
-pub(super) struct Cells {
-    pub(super) rows: usize,
-    pub(super) current: usize,
-    pub(super) capacity: usize,
-    pub(super) head: usize,
-    pub(super) pending: usize,
-    pub(super) deleted: usize,
-    pub(super) old_deleted: usize,
-    pub(super) old_height: usize,
-    pub(super) altscreen: usize,
-    pub(super) sync: usize,
-    pub(super) text: usize,
-    pub(super) colors: usize,
-    pub(super) opt: usize,
-    pub(super) lines: usize,
-    pub(super) pause: usize,
-    pub(super) invalid_set: *mut c_void,
-    pub(super) insert: unsafe extern "C" fn(*mut c_void, Terminal, *mut *mut Terminal) -> bool,
-    pub(super) invalidate: unsafe extern "C" fn(Terminal, i32, i32),
-    pub(super) max_scrollback: i64,
-    pub(super) max_attrs: i32,
-    pub(super) mark_term: i32,
-    pub(super) ext_undo: i32,
-    pub(super) highlight: [i32; 13],
-}
-/// Maps logical scrollback index `0..count` (0 = newest) to its physical slot in `0..cap`.
-pub(super) const fn sb_slot(head: usize, logical: usize, cap: usize) -> usize {
-    let idx = head + logical;
-    if idx >= cap { idx - cap } else { idx }
+use core::slice;
+use reovim_base::terminal_id::TerminalId;
+use reovim_base::{
+    buffer_store::BufferNumber,
+    typed_refs::{LiveBufferMut, buf},
+};
+use std::collections::VecDeque;
+
+pub(super) const TEXTBUF_SIZE: usize = 0x1fff;
+
+/// The highlight flags of the cell attributes: eight single ones in the order of [`term_attr_bits`],
+/// the three underlines, and an indexed foreground and background.
+const HIGHLIGHT_FLAGS: [i32; 13] = [
+    2, 512, 32768, 65536, 131072, 4, 1, 128, 8, 24, 16, 4096, 2048,
+];
+
+/// Safe Rust terminal scrollback ring buffer (index 0 = newest pushed row).
+/// Replaces the C flexible-array `Row` and manual `xmalloc`/`xrealloc`/`xfree` pointer ring.
+#[derive(Default)]
+pub(super) struct Scrollback {
+    allocated: bool,
+    capacity: usize,
+    rows: VecDeque<Vec<Cell>>,
 }
 
-const fn sb_prev_head(head: usize, cap: usize) -> usize {
-    if head == 0 { cap - 1 } else { head - 1 }
-}
+impl Scrollback {
+    pub(super) fn is_allocated(&self) -> bool {
+        self.allocated
+    }
 
-const fn sb_next_head(head: usize, cap: usize) -> usize {
-    let next = head + 1;
-    if next == cap { 0 } else { next }
-}
+    pub(super) fn len(&self) -> usize {
+        self.rows.len()
+    }
 
-unsafe fn rows(term: Terminal) -> *mut *mut Row {
-    unsafe { read(term, retired::cells().rows) }
-}
-unsafe fn option(buf: Terminal) -> usize {
-    unsafe {
-        let h = retired::cells();
-        let value: i64 = read(buf, h.opt);
-        if value < 1 {
-            write(buf, h.opt, h.max_scrollback);
-            h.max_scrollback as usize
-        } else {
-            value as usize
+    pub(super) fn ensure_allocated(&mut self, capacity: usize) {
+        if !self.allocated {
+            self.allocated = true;
+            self.capacity = capacity;
         }
     }
-}
-pub(super) unsafe fn mark_dirty(term: Terminal) {
-    unsafe {
-        let h = retired::cells();
-        if !read::<bool>(term, h.sync) {
-            (h.insert)(h.invalid_set, term, ptr::null_mut());
-        }
-    }
-}
-pub(super) unsafe extern "C" fn reovim_term_may_alloc_scrollback(
-    term: Terminal,
-    mut buf: Terminal,
-) -> bool {
-    unsafe {
-        let h = retired::cells();
-        if !rows(term).is_null() {
-            return true;
-        }
-        if buf.is_null() {
-            buf = reovim_api_helpers_host.find_buffer(reovim_terminal_buf(term));
-            if buf.is_null() {
-                return false;
-            }
-        }
-        let n = option(buf);
-        write(term, h.capacity, n);
-        write(term, h.head, 0usize);
-        write(term, h.rows, xmalloc(n * mem::size_of::<*mut Row>()));
-        true
-    }
-}
-pub(super) unsafe fn reovim_term_sb_push(cells: &[Cell], term: Terminal) {
-    unsafe {
-        if !reovim_term_may_alloc_scrollback(term, ptr::null_mut()) {
-            return;
-        }
-        let h = retired::cells();
-        let rows = rows(term);
-        let count: usize = read(term, h.current);
-        let limit: usize = read(term, h.capacity);
-        if limit == 0 {
-            return;
-        }
-        let head: usize = read(term, h.head);
-        let new_head = sb_prev_head(head, limit);
-        let cols = cells.len();
-        let mut row = ptr::null_mut();
-        if count == limit {
-            // When full, logical index `limit - 1` (oldest) is at physical slot `new_head`.
-            let last = *rows.add(new_head);
-            if (*last).cols == cols {
-                row = last
-            } else {
-                xfree(last.cast());
-            }
-            write(term, h.deleted, read::<usize>(term, h.deleted) + 1);
-        }
-        if row.is_null() {
-            row = xmalloc(mem::size_of::<Row>() + mem::size_of_val(cells)).cast::<Row>();
-            (*row).cols = cols;
-        }
-        write(term, h.head, new_head);
-        *rows.add(new_head) = row;
-        if count < limit {
-            write(term, h.current, count + 1);
-        }
-        let pending: i32 = read(term, h.pending);
-        if pending < (limit as i32) {
-            write(term, h.pending, pending + 1);
-        }
-        ptr::copy_nonoverlapping(cells.as_ptr(), (*row).cells.as_mut_ptr(), cols);
-        mark_dirty(term);
-    }
-}
-pub(super) unsafe fn reovim_term_sb_pop(cells: &mut [Cell], term: Terminal) -> bool {
-    unsafe {
-        let h = retired::cells();
-        let count: usize = read(term, h.current);
-        if count == 0 {
+
+    /// Push a row onto the front (newest). Returns `true` if the oldest row was evicted.
+    pub(super) fn push(&mut self, cells: &[Cell]) -> bool {
+        if self.capacity == 0 {
             return false;
         }
-        let pending: i32 = read(term, h.pending);
-        if pending > 0 {
-            write(term, h.pending, pending - 1)
+        if self.rows.len() == self.capacity {
+            let mut reused = self.rows.pop_back().unwrap_or_default();
+            reused.clear();
+            reused.extend_from_slice(cells);
+            self.rows.push_front(reused);
+            true
         } else {
-            write(term, h.old_height, read::<i32>(term, h.old_height) + 1)
+            self.rows.push_front(cells.to_vec());
+            false
         }
-        let rows = rows(term);
-        let limit: usize = read(term, h.capacity);
-        let head: usize = read(term, h.head);
-        let row = *rows.add(head);
-        write(term, h.current, count - 1);
-        write(
-            term,
-            h.head,
-            if count == 1 {
-                0usize
-            } else {
-                sb_next_head(head, limit)
-            },
-        );
-        let copy = cells.len().min((*row).cols);
-        ptr::copy_nonoverlapping((*row).cells.as_ptr(), cells.as_mut_ptr(), copy);
+    }
+
+    /// Pop the newest row into `cells`, padding any remaining cells with blank defaults.
+    pub(super) fn pop_into(&mut self, cells: &mut [Cell]) -> bool {
+        let Some(row) = self.rows.pop_front() else {
+            return false;
+        };
+        let copy = cells.len().min(row.len());
+        cells[..copy].copy_from_slice(&row[..copy]);
         for cell in &mut cells[copy..] {
             cell.schar = 0;
             cell.width = 1;
         }
-        xfree(row.cast());
-        mark_dirty(term);
         true
     }
-}
-pub(super) unsafe extern "C" fn reovim_term_sb_clear(term: Terminal) -> i32 {
-    unsafe {
-        let h = retired::cells();
-        let count: usize = read(term, h.current);
-        let cap: usize = read(term, h.capacity);
-        if read::<bool>(term, h.altscreen) || cap == 0 || count == 0 {
-            return 1;
+
+    /// Clear all stored rows and return how many were removed.
+    pub(super) fn clear(&mut self) -> usize {
+        let count = self.rows.len();
+        self.rows.clear();
+        count
+    }
+
+    pub(super) fn get_cell(&self, logical_row: usize, col: usize) -> Option<Cell> {
+        self.rows.get(logical_row)?.get(col).copied()
+    }
+
+    pub(super) fn row_to_linenr(&self, row: i32) -> i32 {
+        if row == i32::MAX {
+            return row;
         }
-        let rows = rows(term);
-        let head: usize = read(term, h.head);
-        for i in 0..count {
-            xfree((*rows.add(sb_slot(head, i, cap))).cast());
+        row.wrapping_add(self.len() as i32).wrapping_add(1)
+    }
+
+    pub(super) fn linenr_to_row(&self, line: i32) -> i32 {
+        line.wrapping_sub(self.len() as i32).wrapping_sub(1)
+    }
+
+    pub(super) fn fetch_row(&self, row: i32) -> Option<&[Cell]> {
+        let logical_row = usize::try_from(-i64::from(row) - 1).ok()?;
+        self.rows.get(logical_row).map(Vec::as_slice)
+    }
+
+    pub(super) fn fetch_cell(&self, row: i32, col: usize) -> Option<Cell> {
+        self.fetch_row(row)?.get(col).copied()
+    }
+
+    /// Update scrollback capacity, dropping oldest rows if shrinking.
+    /// Returns the number of dropped rows.
+    pub(super) fn set_capacity(&mut self, limit: usize) -> usize {
+        let mut dropped = 0;
+        while self.rows.len() > limit {
+            self.rows.pop_back();
+            dropped += 1;
         }
-        write(term, h.deleted, read::<usize>(term, h.deleted) + count);
-        write(term, h.current, 0usize);
-        write(term, h.head, 0usize);
-        write(term, h.pending, 0i32);
-        (h.invalidate)(term, -1, -1);
-        1
+        self.capacity = limit;
+        dropped
     }
 }
-pub(super) unsafe extern "C" fn reovim_terminal_row_to_linenr(term: Terminal, row: i32) -> i32 {
-    if row == i32::MAX {
-        return row;
-    }
-    unsafe {
-        row.wrapping_add(read::<usize>(term, retired::cells().current) as i32)
-            .wrapping_add(1)
-    }
-}
-unsafe extern "C" fn reovim_terminal_linenr_to_row(term: Terminal, line: i32) -> i32 {
-    unsafe {
-        line.wrapping_sub(read::<usize>(term, retired::cells().current) as i32)
-            .wrapping_sub(1)
+
+/// 'scrollback' of the terminal buffer, which gets the largest value when it has none yet.
+fn option(terminal: &mut LiveBufferMut<'_>) -> usize {
+    let value = terminal.read(buf::SCROLLBACK);
+    if value < 1 {
+        terminal.write(buf::SCROLLBACK, SB_MAX);
+        SB_MAX as usize
+    } else {
+        value as usize
     }
 }
-unsafe extern "C" fn reovim_terminal_fetch_cell(
-    term: Terminal,
-    row: i32,
-    col: i32,
-    cell: *mut Cell,
-) -> bool {
-    unsafe {
-        if row < 0 {
-            let h = retired::cells();
-            let head: usize = read(term, h.head);
-            let cap: usize = read(term, h.capacity);
-            let saved = *rows(term).add(sb_slot(head, (-row - 1) as usize, cap));
-            if col as usize >= (*saved).cols {
-                cell.write(Cell {
-                    width: 1,
-                    ..Default::default()
-                });
-                return false;
-            }
-            ptr::copy_nonoverlapping((*saved).cells.as_ptr().add(col as usize), cell, 1);
-        } else {
-            match emulator::get(term, |vt| vt.screen.get_cell(Pos { row, col })) {
-                Some(Some(c)) => {
-                    cell.write(c);
-                }
-                Some(None) => {}
-                // The emulator is in use: report the cell as unavailable.
-                None => {
-                    cell.write(Cell {
-                        width: 1,
-                        ..Default::default()
-                    });
-                    return false;
-                }
-            }
+/// Gives the scrollback its size on first use. False when the buffer is gone.
+pub(super) fn reovim_term_may_alloc_scrollback(term: &TermData) -> bool {
+    if term.scrollback.borrow().is_allocated() {
+        return true;
+    }
+    let Some(mut buffer) = BufferNumber::from(term.buf_handle.get()).get_mut() else {
+        return false;
+    };
+    let limit = option(&mut buffer);
+    term.scrollback.borrow_mut().ensure_allocated(limit);
+    true
+}
+pub(super) fn reovim_term_sb_push(cells: &[Cell], term: &TermData) {
+    if !reovim_term_may_alloc_scrollback(term) {
+        return;
+    }
+    let mut sb = term.scrollback.borrow_mut();
+    let limit = sb.capacity;
+    if limit == 0 {
+        return;
+    }
+    if sb.push(cells) {
+        term.sb_deleted.set(term.sb_deleted.get() + 1);
+    }
+    let pending = term.sb_pending.get();
+    if pending < (limit as i32) {
+        term.sb_pending.set(pending + 1);
+    }
+    term.mark_dirty();
+}
+pub(super) fn reovim_term_sb_pop(cells: &mut [Cell], term: &TermData) -> bool {
+    if !term.scrollback.borrow_mut().pop_into(cells) {
+        return false;
+    }
+    let pending = term.sb_pending.get();
+    if pending > 0 {
+        term.sb_pending.set(pending - 1);
+    } else {
+        term.old_height.set(term.old_height.get() + 1);
+    }
+    term.mark_dirty();
+    true
+}
+pub(super) fn reovim_term_sb_clear(term: &TermData) {
+    let count = {
+        let mut sb = term.scrollback.borrow_mut();
+        if term.in_altscreen.get() || sb.capacity == 0 || sb.len() == 0 {
+            return;
         }
-        true
+        sb.clear()
+    };
+    term.sb_deleted.set(term.sb_deleted.get() + count);
+    term.sb_pending.set(0);
+    refresh::reovim_terminal_invalidate_terminal(term, -1, -1);
+}
+pub(super) fn reovim_terminal_row_to_linenr(term: &TermData, row: i32) -> i32 {
+    term.scrollback.borrow().row_to_linenr(row)
+}
+
+struct RowTextWriter<'a> {
+    buf: &'a mut [u8],
+    cursor: usize,
+    end: usize,
+}
+
+impl<'a> RowTextWriter<'a> {
+    fn new(buf: &'a mut [u8]) -> Self {
+        Self {
+            buf,
+            cursor: 0,
+            end: 0,
+        }
+    }
+
+    fn push_schar(&mut self, schar: u32) {
+        let max_len = self.buf.len().saturating_sub(1);
+        if schar != 0 {
+            let needed = schar_len(schar);
+            if self.cursor + needed <= max_len {
+                let written =
+                    schar_write_into(schar, &mut self.buf[self.cursor..self.cursor + needed]);
+                self.cursor += written;
+                self.end = self.cursor;
+            }
+        } else if self.cursor < max_len {
+            self.buf[self.cursor] = b' ';
+            self.cursor += 1;
+        }
+    }
+
+    fn finish(self) -> usize {
+        if !self.buf.is_empty() {
+            self.buf[self.end] = 0;
+        }
+        self.end
     }
 }
-/// Writes the text of `row` to the terminal's text buffer, NUL-terminated
-/// after the last non-blank cell, and returns its length.
-unsafe extern "C" fn reovim_terminal_fetch_row(term: Terminal, row: i32, end_col: i32) -> usize {
-    unsafe {
-        let base = term.byte_add(retired::cells().text).cast::<u8>();
-        let mut dest = base;
-        let mut end = base;
-        // Appends one cell; the text ends after the last non-blank cell.
-        let mut put = |schar: u32| {
-            if schar != 0 {
-                schar_get_adv(&raw mut dest, schar);
-                end = dest;
-            } else {
-                *dest = b' ';
-                dest = dest.add(1);
-            }
+
+/// Formats scrollback row `row` (< 0) into `textbuf`, NUL-terminated after the
+/// last non-blank cell, and returns its byte length.
+fn format_scrollback_row(textbuf: &mut [u8], sb: &Scrollback, row: i32, end_col: i32) -> usize {
+    let mut writer = RowTextWriter::new(textbuf);
+    let limit = end_col.max(0) as usize;
+    let cells = sb.fetch_row(row).unwrap_or(&[]);
+    let mut col = 0usize;
+    while col < limit && col < cells.len() {
+        let cell = cells[col];
+        writer.push_schar(cell.schar);
+        col += usize::try_from(cell.width).unwrap_or(0);
+    }
+    writer.finish()
+}
+
+/// Writes the text of `row` into `textbuf`, NUL-terminated after the last
+/// non-blank cell, and returns its byte length.
+fn format_row_into(textbuf: &mut [u8], term: &TermData, row: i32, end_col: i32) -> usize {
+    if row < 0 {
+        return format_scrollback_row(textbuf, &term.scrollback.borrow(), row, end_col);
+    }
+    let mut writer = RowTextWriter::new(textbuf);
+    // One emulator read and one row slice for the whole row. While the
+    // emulator is in use every cell reads as blank, so the row stays empty.
+    emulator::get(term, |vt| {
+        let Some(cells) = vt.screen.row_cells(row) else {
+            return;
         };
-        if row < 0 {
-            let mut col = 0;
-            while col < end_col {
-                let mut cell = Cell::default();
-                reovim_terminal_fetch_cell(term, row, col, &raw mut cell);
-                put(cell.schar);
-                col += i32::from(cell.width);
-            }
-        } else {
-            // One emulator read and one row slice for the whole row. While the
-            // emulator is in use every cell reads as blank, so the row stays empty.
-            emulator::get(term, |vt| {
-                let Some(cells) = vt.screen.row_cells(row) else {
-                    return;
-                };
-                let limit = (end_col.max(0) as usize).min(cells.len());
-                let mut col = 0;
-                while col < limit {
-                    let (schar, width) = Screen::row_char_at(cells, col);
-                    put(schar);
-                    col += width;
-                }
-            });
+        let limit = (end_col.max(0) as usize).min(cells.len());
+        let mut col = 0usize;
+        while col < limit {
+            let (schar, width) = Screen::row_char_at(cells, col);
+            writer.push_schar(schar);
+            col += width;
         }
-        *end = 0;
-        end.offset_from_unsigned(base)
-    }
+    });
+    writer.finish()
 }
-/// The cell attributes in the order of `highlight[..8]`, underline from bit 8.
+
+/// The cell attributes in the order of `HIGHLIGHT_FLAGS[..8]`, underline from bit 8.
 fn term_attr_bits(a: Attrs) -> u32 {
     let bit = |f| u32::from(a.get(f));
     bit(BOLD)
@@ -336,13 +305,12 @@ fn reovim_terminal_get_rgb(state: &State, source: &Color) -> i32 {
     state.convert_color_to_rgb(&mut col);
     i32::from(col.red) << 16 | i32::from(col.green) << 8 | i32::from(col.blue)
 }
-unsafe extern "C" fn reovim_terminal_get_underline_hl_flag(underline: u32) -> i32 {
-    let f = retired::cells().highlight;
+fn underline_hl_flag(highlight: &[i32; 13], underline: u32) -> i32 {
     match underline {
         0 => 0,
-        2 => f[9],
-        3 => f[10],
-        _ => f[8],
+        2 => highlight[9],
+        3 => highlight[10],
+        _ => highlight[8],
     }
 }
 #[derive(Clone, Copy)]
@@ -357,474 +325,515 @@ struct ResolvedTermPen {
     uri: i32,
 }
 
+impl ResolvedTermPen {
+    fn to_hl_attrs(self) -> Option<HlAttrs> {
+        if self.flags == 0 && self.fg_default && self.bg_default {
+            return None;
+        }
+        Some(HlAttrs {
+            cterm_ae_attr: self.flags,
+            cterm_fg_color: self.fg_index,
+            cterm_bg_color: self.bg_index,
+            rgb_ae_attr: self.flags,
+            rgb_fg_color: self.fg,
+            rgb_bg_color: self.bg,
+            rgb_sp_color: -1,
+            hl_blend: -1,
+            url: -1,
+        })
+    }
+}
+
+fn resolve_pen(
+    highlight: &[i32; 13],
+    color_set: &[bool; 16],
+    state: &State,
+    valid: bool,
+    pen_attrs: Attrs,
+    (pen_fg, pen_bg): (&Color, &Color),
+    uri: i32,
+) -> ResolvedTermPen {
+    let color = |c: &Color, def: u8| {
+        let default = !valid || c.type_ & def != 0;
+        let rgb = if default {
+            -1
+        } else {
+            reovim_terminal_get_rgb(state, c)
+        };
+        let indexed = c.is_indexed();
+        let index = if indexed && !default {
+            i16::from(c.red) + 1
+        } else {
+            0
+        };
+        let changed = index > 0
+            && usize::try_from(index - 1)
+                .ok()
+                .and_then(|i| color_set.get(i).copied())
+                .unwrap_or(false);
+        (default, rgb, index, indexed && !changed)
+    };
+    let (fg_default, fg, fg_index, fg_indexed) = color(pen_fg, COLOR_DEFAULT_FG);
+    let (bg_default, bg, bg_index, bg_indexed) = color(pen_bg, COLOR_DEFAULT_BG);
+    let bits = term_attr_bits(pen_attrs);
+    let mut flags = 0;
+    for (bit, flag) in highlight[..8].iter().enumerate() {
+        if bits & (1 << bit) != 0 {
+            flags |= flag;
+        }
+    }
+    flags |= underline_hl_flag(highlight, bits >> 8);
+    if fg_indexed {
+        flags |= highlight[11];
+    }
+    if bg_indexed {
+        flags |= highlight[12];
+    }
+    ResolvedTermPen {
+        flags,
+        fg,
+        bg,
+        fg_index,
+        bg_index,
+        fg_default,
+        bg_default,
+        uri,
+    }
+}
+
+fn collect_line_attr_runs(
+    term: &TermData,
+    line: i32,
+    runs: &mut Vec<(usize, ResolvedTermPen)>,
+) -> Option<bool> {
+    runs.clear();
+    let sb = term.scrollback.borrow();
+    let row = sb.linenr_to_row(line);
+    let (highlight, color_set) = (&HIGHLIGHT_FLAGS, &term.color_set.get());
+    emulator::get(term, |vt| {
+        let height = vt.screen.rows;
+        if row >= height {
+            return false;
+        }
+        let limit = (vt.screen.cols.max(0) as usize).min(TERM_ATTRS_MAX);
+        if row >= 0 {
+            let Some(cells) = vt.screen.row_cells(row) else {
+                return true;
+            };
+            let limit = limit.min(cells.len());
+            let mut col = 0;
+            while col < limit {
+                let pen = cells[col].pen;
+                let mut next = col + 1;
+                while next < limit && cells[next].pen == pen {
+                    next += 1;
+                }
+                let resolved = resolve_pen(
+                    highlight,
+                    color_set,
+                    &vt.state,
+                    true,
+                    vt.screen.export_attrs(pen.attrs),
+                    (&pen.fg, &pen.bg),
+                    pen.uri,
+                );
+                runs.push((next, resolved));
+                col = next;
+            }
+        } else {
+            let mut last_key = None;
+            for col in 0..limit {
+                let (cell, valid) = match sb.fetch_cell(row, col) {
+                    Some(saved) => (saved, true),
+                    None => (
+                        Cell {
+                            width: 1,
+                            ..Default::default()
+                        },
+                        false,
+                    ),
+                };
+                let key = (valid, cell.attrs, cell.fg, cell.bg, cell.uri);
+                if last_key == Some(key) {
+                    if let Some(last_run) = runs.last_mut() {
+                        last_run.0 = col + 1;
+                    }
+                    continue;
+                }
+                last_key = Some(key);
+                let resolved = resolve_pen(
+                    highlight,
+                    color_set,
+                    &vt.state,
+                    valid,
+                    cell.attrs,
+                    (&cell.fg, &cell.bg),
+                    cell.uri,
+                );
+                runs.push((col + 1, resolved));
+            }
+        }
+        true
+    })
+}
+
 std::thread_local! {
     static TERM_ATTR_RUNS: core::cell::RefCell<Vec<(usize, ResolvedTermPen)>> =
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
-pub(super) unsafe extern "C" fn reovim_terminal_get_line_attributes(
-    term: Terminal,
-    _win: Terminal,
+/// Writes the attributes of buffer line `line`, for as many cells as the terminal has.
+pub fn reovim_terminal_get_line_attributes(
+    term: TerminalId,
     line: i32,
-    attrs: *mut i32,
+    attrs: &mut [i32; TERM_ATTRS_MAX],
 ) {
-    unsafe {
-        let h = retired::cells();
-        debug_assert_ne!(line, 0);
-        let row = reovim_terminal_linenr_to_row(term, line);
-        let custom = term.byte_add(h.colors).cast::<bool>();
+    debug_assert_ne!(line, 0);
+    let Some(term) = record::find(term) else {
+        return;
+    };
 
-        let resolve_pen = |state: &State,
-                           valid: bool,
-                           pen_attrs: Attrs,
-                           pen_fg: &Color,
-                           pen_bg: &Color,
-                           uri: i32|
-         -> ResolvedTermPen {
-            let color = |c: &Color, def: u8| {
-                let default = !valid || c.type_ & def != 0;
-                let rgb = if default {
-                    -1
-                } else {
-                    reovim_terminal_get_rgb(state, c)
-                };
-                let indexed = c.is_indexed();
-                let index = if indexed && !default {
-                    i16::from(c.red) + 1
-                } else {
-                    0
-                };
-                let changed = index > 0 && index <= 16 && *custom.add(index as usize - 1);
-                (default, rgb, index, indexed && !changed)
+    // Hoist emulator access and RGB conversion to one read per row, then
+    // resolve Neovim highlight IDs after releasing the emulator guard.
+    let mut runs = TERM_ATTR_RUNS.with(|slot| core::mem::take(&mut *slot.borrow_mut()));
+    let collected = collect_line_attr_runs(&term, line, &mut runs);
+    let total_len = runs.last().map_or(0, |&(end, _)| end);
+    if collected == Some(true) && total_len > 0 {
+        // A run ends at the last column at most, and the columns are cut at `TERM_ATTRS_MAX`.
+        let out = &mut attrs[..total_len];
+        let mut start = 0usize;
+        for &(end, spec) in &runs {
+            let mut id = match spec.to_hl_attrs() {
+                Some(attrs) => term_attr(attrs),
+                None => 0,
             };
-            let (fg_default, fg, fg_index, fg_indexed) = color(pen_fg, COLOR_DEFAULT_FG);
-            let (bg_default, bg, bg_index, bg_indexed) = color(pen_bg, COLOR_DEFAULT_BG);
-            let bits = term_attr_bits(pen_attrs);
-            let mut flags = 0;
-            for (bit, flag) in h.highlight[..8].iter().enumerate() {
-                if bits & (1 << bit) != 0 {
-                    flags |= flag;
-                }
+            if spec.uri > 0 {
+                id = hl_combine_attr_safe(id, spec.uri);
             }
-            flags |= reovim_terminal_get_underline_hl_flag(bits >> 8);
-            if fg_indexed {
-                flags |= h.highlight[11];
-            }
-            if bg_indexed {
-                flags |= h.highlight[12];
-            }
-            ResolvedTermPen {
-                flags,
-                fg,
-                bg,
-                fg_index,
-                bg_index,
-                fg_default,
-                bg_default,
-                uri,
-            }
-        };
+            out[start..end].fill(id);
+            start = end;
+        }
+    }
 
-        // Hoist emulator access and RGB conversion to one read per row, then
-        // resolve Neovim highlight IDs after releasing the emulator guard.
-        let mut runs = TERM_ATTR_RUNS.with(|slot| core::mem::take(&mut *slot.borrow_mut()));
-        runs.clear();
-        let collected = emulator::get(term, |vt| {
-            let height = vt.screen.rows;
-            if row >= height {
-                return false;
-            }
-            let limit = vt.screen.cols.min(h.max_attrs).max(0) as usize;
-            if row >= 0 {
-                let Some(cells) = vt.screen.row_cells(row) else {
-                    return true;
-                };
-                let limit = limit.min(cells.len());
-                let mut col = 0;
-                while col < limit {
-                    let pen = cells[col].pen;
-                    let mut next = col + 1;
-                    while next < limit && cells[next].pen == pen {
-                        next += 1;
-                    }
-                    let resolved = resolve_pen(
-                        &vt.state,
-                        true,
-                        vt.screen.export_attrs(pen.attrs),
-                        &pen.fg,
-                        &pen.bg,
-                        pen.uri,
-                    );
-                    runs.push((next, resolved));
-                    col = next;
-                }
-            } else {
-                let mut last_key = None;
-                for col in 0..limit {
-                    let mut cell = Cell::default();
-                    let valid = reovim_terminal_fetch_cell(term, row, col as i32, &raw mut cell);
-                    let key = (valid, cell.attrs, cell.fg, cell.bg, cell.uri);
-                    if last_key == Some(key) {
-                        if let Some(last_run) = runs.last_mut() {
-                            last_run.0 = col + 1;
-                        }
-                        continue;
-                    }
-                    last_key = Some(key);
-                    let resolved =
-                        resolve_pen(&vt.state, valid, cell.attrs, &cell.fg, &cell.bg, cell.uri);
-                    runs.push((col + 1, resolved));
-                }
-            }
-            true
-        });
-
-        if collected == Some(true) {
-            let mut start = 0usize;
-            for &(end, spec) in &runs {
-                let mut id = 0;
-                if spec.flags != 0 || !spec.fg_default || !spec.bg_default {
-                    let mut a = HlAttrs {
-                        cterm_ae_attr: spec.flags,
-                        cterm_fg_color: spec.fg_index,
-                        cterm_bg_color: spec.bg_index,
-                        rgb_ae_attr: spec.flags,
-                        rgb_fg_color: spec.fg,
-                        rgb_bg_color: spec.bg,
-                        rgb_sp_color: -1,
-                        hl_blend: -1,
-                        url: -1,
-                    };
-                    id = hl_get_term_attr(&raw mut a);
-                }
-                if spec.uri > 0 {
-                    id = hl_combine_attr(id, spec.uri);
-                }
-                core::slice::from_raw_parts_mut(attrs.add(start), end - start).fill(id);
-                start = end;
-            }
+    runs.clear();
+    let _ = TERM_ATTR_RUNS.try_with(|slot| {
+        let mut guard = slot.borrow_mut();
+        if guard.capacity() < runs.capacity() {
+            *guard = runs;
         }
-
-        runs.clear();
-        let _ = TERM_ATTR_RUNS.try_with(|slot| {
-            let mut guard = slot.borrow_mut();
-            if guard.capacity() < runs.capacity() {
-                *guard = runs;
-            }
-        });
+    });
+}
+fn adjust_marks(buf: &LiveBufferMut<'_>, count: i32) {
+    mark_adjust_buf(
+        buf.as_ref(),
+        1,
+        count,
+        i32::MAX,
+        -count,
+        true,
+        K_MARK_ADJUST_TERM,
+        K_EXTMARK_UNDO,
+    );
+}
+pub fn reovim_terminal_on_scrollback_option_changed(term: TerminalId) {
+    if let Some(term) = record::find(term)
+        && term.scrollback.borrow().is_allocated()
+    {
+        refresh::reovim_terminal_refresh_terminal(&term);
     }
 }
-unsafe fn adjust_marks(buf: Terminal, count: i32) {
-    unsafe {
-        let h = retired::cells();
-        mark_adjust_buf(
-            buf,
-            1,
-            count,
-            i32::MAX,
-            -count,
-            true,
-            h.mark_term,
-            h.ext_undo,
-        );
-    }
+fn delete_line(buf: &LiveBufferMut<'_>, line: i32) {
+    memline::delete_line(&mut buf.as_ref().to_mut(), line);
 }
-pub(super) unsafe extern "C" fn reovim_terminal_on_scrollback_option_changed(term: Terminal) {
-    unsafe {
-        if !rows(term).is_null() {
-            (retired::transport().refresh)(term);
-        }
-    }
+/// Tells the windows, marks and watchers of `buf` that `count` lines from `first` on are gone.
+fn report_deleted(buf: &LiveBufferMut<'_>, first: i32, count: i32) {
+    deleted_lines_buf(buf.as_ptr(), first, count);
 }
-unsafe extern "C" fn reovim_terminal_adjust_scrollback(term: Terminal, buf: Terminal) {
-    unsafe {
-        let h = retired::cells();
-        let limit = option(buf);
-        let count: usize = read(term, h.current);
-        let cap: usize = read(term, h.capacity);
-        let head: usize = read(term, h.head);
-        if read::<i32>(term, h.pending) > 0 {
-            std::process::abort();
-        }
-        if limit < count {
-            let diff = count - limit;
-            for _ in 0..diff {
-                ml_delete_buf(buf, 1, false);
-                let n = read::<usize>(term, h.current) - 1;
-                write(term, h.current, n);
-                xfree((*rows(term).add(sb_slot(head, n, cap))).cast());
-            }
-            adjust_marks(buf, diff as i32);
-            deleted_lines_buf(buf, 1, diff as i32);
-        }
-        if limit != cap {
-            let remaining: usize = read(term, h.current);
-            if head != 0 && remaining > 0 {
-                // Linearize live ring entries into `0..remaining` before resizing.
-                // `MaybeUninit` avoids reading uninitialized pointer slots outside `0..remaining`.
-                slice::from_raw_parts_mut(rows(term).cast::<mem::MaybeUninit<*mut Row>>(), cap)
-                    .rotate_left(head);
-            }
-            write(term, h.head, 0usize);
-            write(
-                term,
-                h.rows,
-                xrealloc(rows(term).cast(), limit * mem::size_of::<*mut Row>()),
-            );
-        }
-        write(term, h.capacity, limit);
-    }
+/// Appends `text`, which holds its NUL, below line `after`.
+fn append_line(buf: &LiveBufferMut<'_>, after: i32, text: &[u8]) {
+    let line = core::ffi::CStr::from_bytes_until_nul(text).expect("a row ends with its NUL");
+    memline::append_line(&mut buf.as_ref().to_mut(), after, line);
 }
-pub(super) unsafe extern "C" fn reovim_terminal_refresh_scrollback(term: Terminal, buf: Terminal) {
-    unsafe {
-        let h = retired::cells();
-        let pause = |on: bool| {
-            read::<unsafe extern "C" fn(bool, Terminal)>(term, h.pause)(
-                on,
-                read(term, retired::transport().data),
-            )
-        };
-        let lines = || read::<i32>(buf, h.lines);
-        pause(true);
-        let mut deleted = (read::<usize>(term, h.deleted).wrapping_sub(read(term, h.old_deleted))
-            as i32)
-            .min(lines());
-        adjust_marks(buf, deleted);
-        write(term, h.old_deleted, read::<usize>(term, h.deleted));
-        let mut old: i32 = read(term, h.old_height);
-        let (height, width) = emulator::size(term).unwrap_or_default();
-        while deleted > 0 && lines() > old {
-            ml_delete_buf(buf, 1, false);
-            deleted_lines_buf(buf, 1, 1);
-            deleted -= 1;
-        }
-        old = old.min(lines());
-        while read::<i32>(term, h.pending) > 0 {
-            reovim_terminal_fetch_row(term, -read::<i32>(term, h.pending), width);
-            let index = lines() - old;
-            ml_append_buf(buf, index, term.byte_add(h.text).cast(), 0, false);
-            appended_lines_buf(buf, index, 1);
-            write(term, h.pending, read::<i32>(term, h.pending) - 1);
-        }
-        let max = read::<usize>(term, h.current) as i32 + height;
-        while lines() > max {
-            ml_delete_buf(buf, lines(), false);
-            deleted_lines_buf(buf, lines(), 1);
-        }
-        reovim_terminal_adjust_scrollback(term, buf);
-        pause(false);
+/// Empties a buffer that becomes a terminal.
+pub(super) fn delete_all_lines(buf: &LiveBufferMut<'_>) {
+    if buf.as_ref().has_no_lines() {
+        return;
     }
+    let lines = buf.as_ref().line_count();
+    while !buf.as_ref().has_no_lines() {
+        delete_line(buf, 1);
+    }
+    report_deleted(buf, 1, lines);
 }
-pub(super) unsafe extern "C" fn reovim_terminal_refresh_screen(term: Terminal, buf: Terminal) {
-    unsafe {
-        let h = retired::cells();
-        let t = retired::transport();
-        let (height, width) = emulator::size(term).unwrap_or_default();
-        let end = read::<i32>(term, t.end).min(height);
-        write(term, t.end, end);
-        let mut row = read::<i32>(term, t.start);
-        if row >= end {
-            write(term, t.start, i32::MAX);
-            write(term, t.end, -1i32);
-            return;
-        }
-        let (mut changed, mut added) = (0, 0);
-        let mut line = reovim_terminal_row_to_linenr(term, row);
-        let text = term.byte_add(h.text).cast();
-        let attached = buf_updates_active(buf);
-        while row < read::<i32>(term, t.end) {
-            let len = reovim_terminal_fetch_row(term, row, width);
-            if line <= read::<i32>(buf, h.lines) {
-                // Replacement counts the old bytes and Unicode lengths for
-                // attached listeners even when damage only changed attributes.
-                let skip = !attached
-                    && usize::try_from(ml_get_buf_len(buf, line)) == Ok(len)
-                    && slice::from_raw_parts(ml_get_buf(buf, line), len)
-                        == slice::from_raw_parts(text, len);
-                if !skip {
-                    ml_replace_buf(buf, line, text, true, false);
-                }
-                changed += 1;
-            } else {
-                ml_append_buf(buf, line - 1, text, 0, false);
-                added += 1;
-            }
-            row += 1;
-            line += 1;
-        }
-        write(term, h.old_height, height);
-        let first = reovim_terminal_row_to_linenr(term, read(term, t.start));
-        write(term, t.start, i32::MAX);
-        write(term, t.end, -1i32);
-        changed_lines(buf, first, 0, first + changed, added, true);
+/// Deletes the first `count` lines of the terminal buffer: the rows its scrollback dropped.
+fn delete_dropped_rows(buf: &LiveBufferMut<'_>, count: usize) {
+    if count == 0 {
+        return;
     }
+    for _ in 0..count {
+        delete_line(buf, 1);
+    }
+    adjust_marks(buf, count as i32);
+    report_deleted(buf, 1, count as i32);
+}
+pub(super) fn reovim_terminal_refresh_scrollback(term: &TermData, buf: &mut LiveBufferMut<'_>) {
+    let (height, width) = emulator::size(term).unwrap_or_default();
+    let mut text = term.take_textbuf();
+    term.pause_reads(true);
+    let mut deleted = (term
+        .sb_deleted
+        .get()
+        .wrapping_sub(term.old_sb_deleted.get()) as i32)
+        .min(buf.as_ref().line_count());
+    adjust_marks(buf, deleted);
+    term.old_sb_deleted.set(term.sb_deleted.get());
+    let mut old = term.old_height.get();
+    while deleted > 0 && buf.as_ref().line_count() > old {
+        delete_line(buf, 1);
+        report_deleted(buf, 1, 1);
+        deleted -= 1;
+    }
+    old = old.min(buf.as_ref().line_count());
+    while term.sb_pending.get() > 0 {
+        format_row_into(&mut text, term, -term.sb_pending.get(), width);
+        let index = buf.as_ref().line_count() - old;
+        append_line(buf, index, &text);
+        appended_lines_buf(buf.as_ptr(), index, 1);
+        term.sb_pending.set(term.sb_pending.get() - 1);
+    }
+    let max = term.scrollback.borrow().len() as i32 + height;
+    while buf.as_ref().line_count() > max {
+        delete_line(buf, buf.as_ref().line_count());
+        report_deleted(buf, buf.as_ref().line_count(), 1);
+    }
+    let limit = option(buf);
+    if term.sb_pending.get() > 0 {
+        std::process::abort();
+    }
+    let dropped = term.scrollback.borrow_mut().set_capacity(limit);
+    delete_dropped_rows(buf, dropped);
+    term.pause_reads(false);
+    term.put_textbuf(text);
+}
+pub(super) fn reovim_terminal_refresh_screen(term: &TermData, buf: &mut LiveBufferMut<'_>) {
+    let (height, width) = emulator::size(term).unwrap_or_default();
+    let end = term.invalid_end.get().min(height);
+    term.invalid_end.set(end);
+    let mut row = term.invalid_start.get();
+    if row >= end {
+        term.set_invalid(i32::MAX, -1);
+        return;
+    }
+    let mut text = term.take_textbuf();
+    let (mut changed, mut added) = (0, 0);
+    let mut line = reovim_terminal_row_to_linenr(term, row);
+    while row < term.invalid_end.get() {
+        let len = format_row_into(&mut text, term, row, width);
+        if line <= buf.as_ref().line_count() {
+            ml_mirror_line(buf, line, &text[..len]);
+            changed += 1;
+        } else {
+            append_line(buf, line - 1, &text);
+            added += 1;
+        }
+        row += 1;
+        line += 1;
+    }
+    term.put_textbuf(text);
+    term.old_height.set(height);
+    let first = reovim_terminal_row_to_linenr(term, term.invalid_start.get());
+    term.set_invalid(i32::MAX, -1);
+    changed_lines(buf.as_ptr(), first, 0, first + changed, added, true);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::VecDeque;
 
-    /// Safe model mirroring the exact ring operations in `cells.rs` / `owner.rs`.
-    struct RingModel {
-        slots: Vec<Option<u64>>,
-        count: usize,
-        head: usize,
-        deleted: usize,
-    }
-
-    impl RingModel {
-        fn new(cap: usize) -> Self {
-            Self {
-                slots: vec![None; cap],
-                count: 0,
-                head: 0,
-                deleted: 0,
-            }
-        }
-
-        fn cap(&self) -> usize {
-            self.slots.len()
-        }
-
-        fn push(&mut self, val: u64) {
-            let cap = self.cap();
-            let new_head = sb_prev_head(self.head, cap);
-            if self.count == cap {
-                assert!(self.slots[new_head].is_some());
-                self.deleted += 1;
-            } else {
-                assert!(self.slots[new_head].is_none());
-                self.count += 1;
-            }
-            self.head = new_head;
-            self.slots[new_head] = Some(val);
-        }
-
-        fn pop(&mut self) -> Option<u64> {
-            if self.count == 0 {
-                return None;
-            }
-            let cap = self.cap();
-            let val = self.slots[self.head].take().expect("live head slot");
-            self.count -= 1;
-            self.head = if self.count == 0 {
-                0
-            } else {
-                sb_next_head(self.head, cap)
-            };
-            Some(val)
-        }
-
-        fn clear(&mut self) {
-            let cap = self.cap();
-            for i in 0..self.count {
-                let slot = sb_slot(self.head, i, cap);
-                assert!(self.slots[slot].take().is_some());
-            }
-            self.deleted += self.count;
-            self.count = 0;
-            self.head = 0;
-        }
-
-        fn adjust(&mut self, limit: usize) {
-            let cap = self.cap();
-            if limit < self.count {
-                let diff = self.count - limit;
-                for _ in 0..diff {
-                    self.count -= 1;
-                    let slot = sb_slot(self.head, self.count, cap);
-                    assert!(self.slots[slot].take().is_some());
-                }
-            }
-            if limit != cap {
-                if self.head != 0 && self.count > 0 {
-                    self.slots.rotate_left(self.head);
-                }
-                self.head = 0;
-                self.slots.resize(limit, None);
-            }
-        }
-
-        fn logical_items(&self) -> Vec<u64> {
-            let cap = self.cap();
-            (0..self.count)
-                .map(|i| self.slots[sb_slot(self.head, i, cap)].expect("live slot"))
-                .collect()
-        }
-
-        fn live_slot_count(&self) -> usize {
-            self.slots.iter().filter(|s| s.is_some()).count()
-        }
+    fn make_row(tag: u32, cols: usize) -> Vec<Cell> {
+        (0..cols)
+            .map(|c| Cell {
+                schar: tag * 100 + c as u32,
+                width: 1,
+                ..Default::default()
+            })
+            .collect()
     }
 
     #[test]
-    fn scrollback_ring_matches_vecdeque_oracle() {
-        let mut ring = RingModel::new(1);
-        let mut oracle: VecDeque<u64> = VecDeque::new();
-        let mut next_val = 1u64;
-        let mut rng = 0x9e37_79b9_7f4a_7c15u64;
-        let mut rand = || {
-            rng ^= rng << 13;
-            rng ^= rng >> 7;
-            rng ^= rng << 17;
-            rng
-        };
+    fn scrollback_push_pop_clear_get_cell_and_resize_without_unsafe() {
+        let mut sb = Scrollback::default();
+        assert!(!sb.is_allocated());
+        assert_eq!(sb.len(), 0);
 
-        // Cover cap=1, wrap-around, shrink-below-count, shrink-above-count, grow, pop-to-empty, clear.
-        for step in 0..10_000usize {
-            match rand() % 20 {
-                0..=11 => {
-                    let v = next_val;
-                    next_val += 1;
-                    ring.push(v);
-                    if oracle.len() == ring.cap() {
-                        oracle.pop_back();
-                    }
-                    oracle.push_front(v);
-                }
-                12..=15 => {
-                    assert_eq!(ring.pop(), oracle.pop_front(), "step {step} pop");
-                }
-                16..=18 => {
-                    let new_cap = match rand() % 6 {
-                        0 => 1,
-                        1 => 2,
-                        2 => 5,
-                        3 => 13,
-                        4 => 64,
-                        _ => (rand() as usize % 32) + 1,
-                    };
-                    ring.adjust(new_cap);
-                    oracle.truncate(new_cap);
-                }
-                _ => {
-                    ring.clear();
-                    oracle.clear();
-                }
-            }
-            assert_eq!(ring.count, oracle.len(), "step {step} len");
-            assert_eq!(
-                ring.live_slot_count(),
-                ring.count,
-                "step {step} leaked/missing slot"
-            );
-            assert_eq!(
-                ring.logical_items(),
-                oracle.iter().copied().collect::<Vec<_>>(),
-                "step {step} contents"
-            );
-        }
+        sb.ensure_allocated(3);
+        assert!(sb.is_allocated());
+        // Second call is a no-op.
+        sb.ensure_allocated(10);
+        assert_eq!(sb.capacity, 3);
 
-        // Verify destroy visits every live slot exactly once.
-        let cap = ring.cap();
-        let mut freed = 0usize;
-        for i in 0..ring.count {
-            let slot = sb_slot(ring.head, i, cap);
-            assert!(ring.slots[slot].take().is_some());
-            freed += 1;
-        }
-        assert_eq!(freed, oracle.len());
-        assert_eq!(ring.live_slot_count(), 0);
+        // Push up to capacity (no eviction).
+        assert!(!sb.push(&make_row(1, 2)));
+        assert!(!sb.push(&make_row(2, 3)));
+        assert!(!sb.push(&make_row(3, 1)));
+        assert_eq!(sb.len(), 3);
+        // Logical row 0 = newest (tag 3), row 2 = oldest (tag 1).
+        assert_eq!(sb.get_cell(0, 0).map(|c| c.schar), Some(300));
+        assert!(sb.get_cell(0, 1).is_none());
+        assert_eq!(sb.get_cell(2, 1).map(|c| c.schar), Some(101));
+
+        // Overflow evicts oldest (tag 1) and reuses its buffer.
+        assert!(sb.push(&make_row(4, 2)));
+        assert_eq!(sb.len(), 3);
+        assert_eq!(sb.get_cell(0, 0).map(|c| c.schar), Some(400));
+        assert_eq!(sb.get_cell(2, 0).map(|c| c.schar), Some(200));
+
+        // Pop into wider slice pads trailing cells with blank width=1.
+        let mut out = vec![
+            Cell {
+                schar: 999,
+                width: 2,
+                ..Default::default()
+            };
+            4
+        ];
+        assert!(sb.pop_into(&mut out));
+        assert_eq!(out[0].schar, 400);
+        assert_eq!(out[1].schar, 401);
+        assert_eq!(out[2].schar, 0);
+        assert_eq!(out[2].width, 1);
+        assert_eq!(out[3].schar, 0);
+        assert_eq!(out[3].width, 1);
+        assert_eq!(sb.len(), 2);
+
+        // Shrink drops oldest rows and returns drop count.
+        assert_eq!(sb.set_capacity(1), 1);
+        assert_eq!(sb.len(), 1);
+        assert_eq!(sb.get_cell(0, 0).map(|c| c.schar), Some(300));
+
+        // Grow capacity preserves existing rows.
+        assert_eq!(sb.set_capacity(5), 0);
+        assert_eq!(sb.capacity, 5);
+        assert_eq!(sb.len(), 1);
+
+        // Clear returns removed count and empties buffer.
+        assert_eq!(sb.clear(), 1);
+        assert_eq!(sb.len(), 0);
+        assert!(!sb.pop_into(&mut out));
+    }
+
+    #[test]
+    fn scrollback_linenr_mapping_and_fetch_row_without_unsafe() {
+        let mut sb = Scrollback::default();
+        sb.ensure_allocated(4);
+        sb.push(&make_row(1, 2));
+        sb.push(&make_row(2, 3));
+
+        // 2 scrollback lines -> row 0 maps to line 3, row -1 maps to line 2.
+        assert_eq!(sb.row_to_linenr(0), 3);
+        assert_eq!(sb.row_to_linenr(-1), 2);
+        assert_eq!(sb.row_to_linenr(i32::MAX), i32::MAX);
+        assert_eq!(sb.linenr_to_row(3), 0);
+        assert_eq!(sb.linenr_to_row(2), -1);
+
+        assert_eq!(sb.fetch_cell(-1, 0).map(|c| c.schar), Some(200));
+        assert!(sb.fetch_cell(-3, 0).is_none());
+        assert!(sb.fetch_cell(0, 0).is_none());
+    }
+
+    #[test]
+    fn format_scrollback_row_trims_trailing_blanks_and_writes_nul() {
+        use crate::grid::controller::schar_from_slice;
+
+        let mut sb = Scrollback::default();
+        sb.ensure_allocated(2);
+        let row = vec![
+            Cell {
+                schar: 0,
+                width: 1,
+                ..Default::default()
+            },
+            Cell {
+                schar: schar_from_slice(b"A"),
+                width: 1,
+                ..Default::default()
+            },
+            Cell {
+                schar: schar_from_slice("한".as_bytes()),
+                width: 2,
+                ..Default::default()
+            },
+            Cell {
+                schar: 0,
+                width: 1,
+                ..Default::default()
+            },
+        ];
+        sb.push(&row);
+
+        let mut buf = [0xffu8; 32];
+        let len = format_scrollback_row(&mut buf, &sb, -1, 10);
+        assert_eq!(&buf[..len], " A한".as_bytes());
+        assert_eq!(buf[len], 0);
+
+        // Missing scrollback row yields an empty NUL-terminated string.
+        let empty_len = format_scrollback_row(&mut buf, &sb, -2, 10);
+        assert_eq!(empty_len, 0);
+        assert_eq!(buf[0], 0);
+    }
+
+    #[test]
+    fn resolve_pen_and_underline_hl_flag_without_unsafe() {
+        let mut highlight = [0i32; 13];
+        highlight[0] = 2; // BOLD
+        highlight[8] = 8; // single underline
+        highlight[9] = 24; // double underline
+        highlight[10] = 16; // curly underline
+        highlight[11] = 4096; // fg indexed
+        highlight[12] = 2048; // bg indexed
+
+        assert_eq!(underline_hl_flag(&highlight, 0), 0);
+        assert_eq!(underline_hl_flag(&highlight, 1), 8);
+        assert_eq!(underline_hl_flag(&highlight, 2), 24);
+        assert_eq!(underline_hl_flag(&highlight, 3), 16);
+
+        let state = State::new(4, 10);
+        let mut color_set = [false; 16];
+        color_set[1] = true; // palette index 1 overridden -> not cterm-indexed
+
+        let mut fg = Color::default();
+        fg.set_indexed(1); // index 1 -> 1-based 2, overridden in color_set[1]
+        let mut bg = Color::default();
+        bg.set_indexed(2); // index 2 -> 1-based 3, not overridden in color_set[2]
+
+        let mut attrs = Attrs::default();
+        attrs.set(BOLD, 1);
+        attrs.set(UNDERLINE, 2);
+
+        let pen = resolve_pen(&highlight, &color_set, &state, true, attrs, (&fg, &bg), 7);
+        assert_eq!(pen.flags, 2 | 24 | 2048);
+        assert_eq!(pen.fg_index, 2);
+        assert_eq!(pen.bg_index, 3);
+        assert!(!pen.fg_default);
+        assert!(!pen.bg_default);
+        assert_eq!(pen.uri, 7);
+
+        let hl = pen.to_hl_attrs().expect("non-default pen produces HlAttrs");
+        assert_eq!(hl.cterm_fg_color, 2);
+        assert_eq!(hl.cterm_bg_color, 3);
+        assert_eq!(hl.rgb_ae_attr, pen.flags);
+
+        fg.type_ = COLOR_DEFAULT_FG;
+        bg.type_ = COLOR_DEFAULT_BG;
+        let default_pen = resolve_pen(
+            &highlight,
+            &color_set,
+            &state,
+            false,
+            Attrs::default(),
+            (&fg, &bg),
+            0,
+        );
+        assert!(default_pen.to_hl_attrs().is_none());
     }
 }

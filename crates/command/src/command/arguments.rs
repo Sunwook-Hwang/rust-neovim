@@ -1,416 +1,619 @@
 //! Ex command prefixes, separators and ++ arguments retain Native byte contracts.
-use crate::{
-    allocation::{AllocationHost, reovim_xstrdup},
-    os_shell::utfc_ptr2len,
-    text::{case_compare::strcasecmp, reovim_text_skipwhite},
-};
+use super::ranges::Exarg;
 use core::{
     ffi::{CStr, c_void},
     ptr,
 };
-#[repr(C)]
-pub struct ArgumentHost(pub u8);
-impl ArgumentHost {
-    #[inline(always)]
-    pub(crate) fn offsets(&self) -> *const usize {
-        super::ex_docmd_retired::reovim_ex_argument_offsets.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn ids(&self) -> *const i32 {
-        super::ex_docmd_retired::reovim_ex_argument_ids.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
-        &raw const crate::foundations::memory_retired::reovim_allocation_host
-    }
-    #[inline(always)]
-    pub(crate) fn dollar(&self) -> *mut u8 {
-        (&raw mut super::ex_docmd_retired::dollar_command).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn byte_lengths(&self) -> *const u8 {
-        ((&raw const crate::value::mbyte::retired::utf8len_tab).cast::<[u8; 256]>()).cast()
-    }
+use reovim_features::ex_command::{ExCommand, FileOption};
+use std::ffi::CString;
+
+#[inline(always)]
+pub(crate) fn ids() -> &'static [i32] {
+    &super::ex_docmd_retired::reovim_ex_argument_ids
 }
-pub(super) unsafe fn field<T>(e: *mut c_void, i: usize, h: &ArgumentHost) -> *mut T {
-    unsafe { e.cast::<u8>().add(*h.offsets().add(i)).cast() }
-}
-unsafe fn arg(e: *mut c_void, h: &ArgumentHost) -> *mut u8 {
-    unsafe { *field(e, 0, h) }
-}
-unsafe fn prefix(p: *const u8, s: &[u8]) -> bool {
-    unsafe {
-        for (i, b) in s.iter().enumerate() {
-            if *p.add(i) != *b {
-                return false;
-            }
-        }
-        true
-    }
-}
+/// The `+cmd` that is only a `+`: the last line.
+pub(crate) static DOLLAR: &CStr = c"$";
 fn space(b: u8) -> bool {
     matches!(b, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
 }
-/// # Safety
-/// Input is readable through NUL; output points within the same allocation or is null.
-pub unsafe extern "C" fn reovim_cmd_find_nextcmd(mut p: *const u8) -> *mut u8 {
-    unsafe {
-        while !matches!(*p, b'|' | b'\n') {
-            if *p == 0 {
-                return ptr::null_mut();
-            }
-            p = p.add(1);
-        }
-        p.add(1).cast_mut()
+
+pub(crate) fn skipwhite_offset(bytes: &[u8]) -> usize {
+    bytes
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(bytes.len())
+}
+
+/// Map a command flag prefix byte (`l`, `p`, `#`) to its Exarg `flags` bit.
+pub(crate) fn parse_cmd_flag(b: u8) -> Option<i32> {
+    match b {
+        b'l' => Some(1),
+        b'p' => Some(4),
+        b'#' => Some(2),
+        _ => None,
     }
 }
-/// # Safety
-/// Input is readable through NUL.
-pub unsafe extern "C" fn reovim_cmd_check_nextcmd(p: *mut u8) -> *mut u8 {
-    unsafe {
-        let s = reovim_text_skipwhite(p);
-        if matches!(*s, b'|' | b'\n') {
-            s.add(1)
-        } else {
-            ptr::null_mut()
+
+/// Key kind for `++<opt>=<val>` Ex command arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ValueArgOpt {
+    FileFormat,
+    Encoding,
+    Bad,
+}
+
+/// Parse a `++<opt>=` prefix starting after `++`, returning `(offset_after_eq, kind)`.
+pub(crate) fn parse_value_argopt(bytes: &[u8]) -> Option<(usize, ValueArgOpt)> {
+    const PREFIXES: [(&[u8], ValueArgOpt); 5] = [
+        (b"fileformat=", ValueArgOpt::FileFormat),
+        (b"ff=", ValueArgOpt::FileFormat),
+        (b"encoding=", ValueArgOpt::Encoding),
+        (b"enc=", ValueArgOpt::Encoding),
+        (b"bad=", ValueArgOpt::Bad),
+    ];
+    for (pat, kind) in PREFIXES {
+        if bytes.starts_with(pat) {
+            return Some((pat.len(), kind));
         }
+    }
+    None
+}
+
+/// Return `true` if `bytes` is a valid `++fileformat=` value (`dos`, `unix`, or `mac`).
+pub(crate) fn is_valid_fileformat(bytes: &[u8]) -> bool {
+    matches!(bytes, b"dos" | b"unix" | b"mac")
+}
+
+/// Finds the offset immediately after the first `|` or `\n` command separator.
+pub(crate) fn find_nextcmd_offset(bytes: &[u8]) -> Option<usize> {
+    bytes
+        .iter()
+        .position(|&b| matches!(b, b'|' | b'\n'))
+        .map(|pos| pos + 1)
+}
+
+/// If `bytes` begins with optional spaces/tabs followed by `|` or `\n`,
+/// returns the offset immediately after that separator.
+pub(crate) fn check_nextcmd_offset(bytes: &[u8]) -> Option<usize> {
+    let i = skipwhite_offset(bytes);
+    match bytes.get(i) {
+        Some(b'|' | b'\n') => Some(i + 1),
+        _ => None,
     }
 }
-/// # Safety
-/// Pointer slot and both strings follow checkforcmd's Native contract.
-pub unsafe extern "C" fn reovim_cmd_checkforcmd(
-    pp: *mut *mut u8,
-    cmd: *const u8,
-    min: i32,
-) -> bool {
-    unsafe {
-        let mut i = 0;
-        while *cmd.add(i) != 0 {
-            if *cmd.add(i) != *(*pp).add(i) {
-                break;
-            }
-            i += 1;
-        }
-        if i as i32 >= min && !(*(*pp).add(i)).is_ascii_alphabetic() {
-            *pp = reovim_text_skipwhite((*pp).add(i));
-            true
-        } else {
-            false
-        }
+
+/// Matches `input` against an Ex command name prefix of at least `min` bytes,
+/// ensuring the match is not followed by an ASCII letter. On match, returns
+/// how many bytes matched. One byte of `input` more than `cmd` has is enough.
+pub(crate) fn checkforcmd_match(input: &[u8], cmd: &[u8], min: i32) -> Option<usize> {
+    let matched = input
+        .iter()
+        .zip(cmd.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let next = input.get(matched).copied().unwrap_or(0);
+    if matched as i32 >= min && !next.is_ascii_alphabetic() {
+        Some(matched)
+    } else {
+        None
     }
 }
-/// # Safety
-/// Command and output index are valid; host provides Native command IDs.
-pub unsafe extern "C" fn reovim_cmd_one_letter(
-    p: *const u8,
-    index: *mut i32,
-    host: *const ArgumentHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        if *p == b'k' && (*p.add(1) != b'e' || (*p.add(1) == b'e' && *p.add(2) != b'e')) {
-            *index = *h.ids();
-            return 1;
-        }
-        if *p == b's'
-            && ((*p.add(1) == b'c'
-                && (*p.add(2) == 0
-                    || (!matches!(*p.add(2), b's' | b'r')
-                        && (*p.add(3) == 0 || (*p.add(3) != b'i' && *p.add(4) != b'p')))))
-                || *p.add(1) == b'g'
-                || (*p.add(1) == b'i' && !matches!(*p.add(2), b'm' | b'l' | b'g'))
-                || *p.add(1) == b'I'
-                || (*p.add(1) == b'r' && *p.add(2) != b'e'))
-        {
-            *index = *h.ids().add(1);
-            return 1;
-        }
-        0
+
+/// Special single-letter Ex commands recognized before general lookup.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OneLetterCmd {
+    Mark,
+    Substitute,
+}
+
+/// Detects Neovim's special single-letter Ex commands (`:k` and `:s` variants).
+pub(crate) fn match_one_letter_cmd(bytes: &[u8]) -> Option<OneLetterCmd> {
+    let b = |idx: usize| bytes.get(idx).copied().unwrap_or(0);
+    if b(0) == b'k' && (b(1) != b'e' || (b(1) == b'e' && b(2) != b'e')) {
+        return Some(OneLetterCmd::Mark);
+    }
+    if b(0) == b's'
+        && ((b(1) == b'c'
+            && (b(2) == 0
+                || (!matches!(b(2), b's' | b'r')
+                    && (b(3) == 0 || (b(3) != b'i' && b(4) != b'p')))))
+            || b(1) == b'g'
+            || (b(1) == b'i' && !matches!(b(2), b'm' | b'l' | b'g'))
+            || b(1) == b'I'
+            || (b(1) == b'r' && b(2) != b'e'))
+    {
+        return Some(OneLetterCmd::Substitute);
+    }
+    None
+}
+
+/// Parses a `++bad=<val>` option value (`keep`, `drop`, or a single-byte character).
+pub(crate) fn parse_bad_opt(bytes: &[u8]) -> Option<i32> {
+    if bytes.eq_ignore_ascii_case(b"keep") {
+        Some(-1)
+    } else if bytes.eq_ignore_ascii_case(b"drop") {
+        Some(-2)
+    } else if bytes.len() == 1 && crate::value::mbyte::retired::utf8len_tab[bytes[0] as usize] == 1
+    {
+        Some(i32::from(bytes[0]))
+    } else {
+        None
     }
 }
-/// # Safety
-/// Host IDs are the five Native expression command IDs.
-pub unsafe extern "C" fn reovim_cmd_has_expr_args(id: i32, host: *const ArgumentHost) -> bool {
-    unsafe {
-        let ids = (*host).ids();
-        id == *ids.add(6)
-            || id == *ids.add(7)
-            || id == *ids.add(8)
-            || id == *ids.add(9)
-            || id == *ids.add(10)
+
+/// The command index when `text` starts with one of the one-letter commands.
+pub(crate) fn reovim_cmd_one_letter(text: &[u8]) -> Option<i32> {
+    // They start with one of two letters: do not look at the rest of any other command.
+    if !matches!(text.first(), Some(b'k' | b's')) {
+        return None;
     }
+    match_one_letter_cmd(&text[..text.len().min(5)]).map(|command| match command {
+        OneLetterCmd::Mark => ids()[0],
+        OneLetterCmd::Substitute => ids()[1],
+    })
+}
+pub extern "C" fn reovim_cmd_has_expr_args(id: i32) -> bool {
+    super::ex_docmd_retired::reovim_ex_argument_ids[6..=10].contains(&id)
 }
 /// # Safety
 /// Input is writable through NUL; compose implements the existing Native Unicode policy.
-pub unsafe extern "C" fn reovim_cmd_skip_arg(
-    mut p: *mut u8,
-    remove: bool,
-    _host: *const ArgumentHost,
-) -> *mut u8 {
-    unsafe {
-        if !remove {
-            while *p != 0 && !space(*p) {
-                if *p == b'\\' && *p.add(1) != 0 {
-                    p = p.add(1);
-                }
-                p = p.add(utfc_ptr2len(p) as usize);
-            }
-            return p;
+/// Unescapes a leading backslash-escaped Ex argument in-place within `buf`
+/// (which includes its terminating NUL byte) and returns the byte offset of
+/// the argument's end.
+fn skip_arg_unescape_with(buf: &mut [u8], char_len: impl Fn(&[u8]) -> usize) -> usize {
+    let mut pos = 0usize;
+    while pos < buf.len() && buf[pos] != 0 && !space(buf[pos]) && buf[pos] != b'\\' {
+        let step = char_len(&buf[pos..]).max(1);
+        pos = (pos + step).min(buf.len());
+    }
+    if pos >= buf.len() || buf[pos] == 0 || space(buf[pos]) {
+        return pos;
+    }
+    let mut src = pos;
+    let mut dst = pos;
+    while src < buf.len() && buf[src] != 0 && !space(buf[src]) {
+        if buf[src] == b'\\' && buf.get(src + 1).is_some_and(|&b| b != 0) {
+            src += 1;
         }
-        while *p != 0 && !space(*p) && *p != b'\\' {
-            p = p.add(utfc_ptr2len(p) as usize);
+        let step = char_len(&buf[src..]).max(1).min(buf.len() - src);
+        if dst != src {
+            buf.copy_within(src..src + step, dst);
         }
-        if *p == 0 || space(*p) {
-            return p;
-        }
-        let mut source = p;
-        let mut destination = p;
-        while *source != 0 && !space(*source) {
-            if *source == b'\\' && *source.add(1) != 0 {
-                source = source.add(1);
-            }
-            let length = utfc_ptr2len(source) as usize;
-            if destination != source {
-                ptr::copy(source, destination, length);
-            }
-            source = source.add(length);
-            destination = destination.add(length);
-        }
-        if destination != source {
-            // Shift the untouched suffix once, including its terminating NUL.
-            let suffix = CStr::from_ptr(source.cast()).count_bytes() + 1;
-            ptr::copy(source, destination, suffix);
-            // Repeated Native STRMOVE leaves each removed trailing byte zeroed.
-            ptr::write_bytes(
-                destination.add(suffix),
-                0,
-                source.offset_from(destination) as usize,
-            );
-        }
-        destination
+        src += step;
+        dst += step;
+    }
+    if dst != src {
+        // Shift the untouched suffix once, including its terminating NUL.
+        let suffix_nul = buf[src..]
+            .iter()
+            .position(|&b| b == 0)
+            .map_or(buf.len() - src, |i| i + 1);
+        buf.copy_within(src..src + suffix_nul, dst);
+        // Repeated Native STRMOVE leaves each removed trailing byte zeroed.
+        let removed = src - dst;
+        let zero_start = dst + suffix_nul;
+        let zero_end = (zero_start + removed).min(buf.len());
+        buf[zero_start..zero_end].fill(0);
+    }
+    dst
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ArgCmdTarget {
+    Dollar,
+    Slice(usize),
+}
+
+fn parse_argcmd_with(
+    buf: &mut [u8],
+    char_len: impl Fn(&[u8]) -> usize,
+) -> Option<(ArgCmdTarget, usize)> {
+    if buf.first().copied() != Some(b'+') {
+        return None;
+    }
+    let rest = &mut buf[1..];
+    let (target, mut next) = if rest.first().is_none_or(|&b| b == 0 || space(b)) {
+        (ArgCmdTarget::Dollar, 1)
+    } else {
+        let arg_end = 1 + skip_arg_unescape_with(rest, char_len);
+        let next = if buf.get(arg_end).is_some_and(|&b| b != 0) {
+            buf[arg_end] = 0;
+            arg_end + 1
+        } else {
+            arg_end
+        };
+        (ArgCmdTarget::Slice(1), next)
+    };
+    next += skipwhite_offset(&buf[next..]);
+    Some((target, next))
+}
+
+fn parse_cmd_flags(bytes: &[u8]) -> (i32, usize) {
+    let mut flags = 0;
+    let mut pos = 0;
+    while let Some(&b) = bytes.get(pos) {
+        let Some(flag) = parse_cmd_flag(b) else {
+            break;
+        };
+        flags |= flag;
+        pos += 1;
+        pos += skipwhite_offset(&bytes[pos..]);
+    }
+    (flags, pos)
+}
+
+/// Whether `first_byte`, the one after the command name, makes it the `!` form of the command.
+pub(crate) fn should_parse_bang(cmdidx: i32, first_byte: u8) -> bool {
+    first_byte == b'!' && !ids()[1..4].contains(&cmdidx)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ParsedRegister {
+    regname: i32,
+    expr_offset: Option<usize>,
+    advance: usize,
+}
+
+/// `EX_REGSTR`: the command takes a register name.
+const EX_REGSTR: u32 = 0x200;
+
+fn parse_register_arg(
+    cmdidx: i32,
+    argt: u32,
+    bytes: &[u8],
+    valid_reg: impl Fn(i32, bool) -> bool,
+) -> Option<ParsedRegister> {
+    let &reg = bytes.first()?;
+    if argt & EX_REGSTR == 0
+        || (cmdidx < 0 && reg == b'=')
+        || (argt & 0x400 != 0 && reg.is_ascii_digit())
+    {
+        return None;
+    }
+    let allow_unnamed = cmdidx >= 0 && cmdidx != ids()[4] && cmdidx != ids()[5];
+    if !valid_reg(i32::from(reg as i8), allow_unnamed) {
+        return None;
+    }
+    let rest = &bytes[1..];
+    if reg == b'=' && !rest.is_empty() {
+        Some(ParsedRegister {
+            regname: i32::from(reg),
+            expr_offset: Some(1),
+            advance: bytes.len(),
+        })
+    } else {
+        Some(ParsedRegister {
+            regname: i32::from(reg),
+            expr_offset: None,
+            advance: 1 + skipwhite_offset(rest),
+        })
     }
 }
-/// # Safety
-/// Writable argument and pointer slot follow getargcmd's Native contract.
-pub unsafe extern "C" fn reovim_cmd_getargcmd(
-    pp: *mut *mut u8,
-    host: *const ArgumentHost,
-) -> *mut u8 {
-    unsafe {
-        let h = &*host;
-        let mut p = *pp;
-        let mut command = ptr::null_mut();
-        if *p == b'+' {
-            p = p.add(1);
-            if space(*p) || *p == 0 {
-                command = h.dollar();
-            } else {
-                command = p;
-                p = reovim_cmd_skip_arg(command, true, host);
-                if *p != 0 {
-                    *p = 0;
-                    p = p.add(1);
-                }
-            }
-            p = reovim_text_skipwhite(p);
-            *pp = p;
+
+/// Parses the `++opt` whose name `buf`, a text with its NUL, starts with. Returns what it asks for,
+/// `None` when it is not valid, and where the next argument starts. A value is ended by a NUL.
+fn parse_argopt_with(buf: &mut [u8]) -> (Option<FileOption>, usize) {
+    let nul_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let bytes = &buf[..nul_len];
+    if bytes.starts_with(b"bin") || bytes.starts_with(b"nobin") {
+        let start = if bytes[0] == b'n' { 2 } else { 0 };
+        let Some(matched) = checkforcmd_match(&bytes[start..], b"binary", 3) else {
+            return (None, 0);
+        };
+        let next = start + matched;
+        let option = FileOption::Binary(start == 0);
+        return (Some(option), next + skipwhite_offset(&bytes[next..]));
+    }
+    if bytes.starts_with(b"edit") && !bytes.get(4).is_some_and(u8::is_ascii_alphabetic) {
+        let next = 4 + skipwhite_offset(&bytes[4..]);
+        return (Some(FileOption::ReadEdit), next);
+    }
+    if bytes.first() == Some(&b'p') && !bytes.get(1).is_some_and(u8::is_ascii_alphabetic) {
+        let next = 1 + skipwhite_offset(&bytes[1..]);
+        return (Some(FileOption::MakeParents), next);
+    }
+    let Some((val_start, opt_kind)) = parse_value_argopt(bytes) else {
+        return (None, 0);
+    };
+    let val_end = val_start + reovim_base::ex_scan::skip_argument(&buf[val_start..]);
+    let next_arg = val_end + skipwhite_offset(&buf[val_end..]);
+    if val_end < buf.len() {
+        buf[val_end] = 0;
+    }
+    let val = &mut buf[val_start..val_end];
+    let option = match opt_kind {
+        ValueArgOpt::FileFormat => is_valid_fileformat(val).then(|| FileOption::Format(val[0])),
+        ValueArgOpt::Encoding => {
+            val.make_ascii_lowercase();
+            Some(FileOption::Encoding(next_arg - val_start))
         }
-        command
+        ValueArgOpt::Bad => parse_bad_opt(val).map(FileOption::Bad),
+    };
+    (option, next_arg)
+}
+
+/// Takes the `+cmd` at the start of the argument of a command that may have one.
+pub fn reovim_cmd_getargcmd(e: &mut ExCommand<'_>) {
+    if e.arg().first() != Some(&b'+') {
+        e.set_plus_cmd_constant(None);
+        return;
+    }
+    let char_len = reovim_base::mbyte::cluster_len;
+    let back = e.edit_arg(|text| match parse_argcmd_with(text, char_len) {
+        Some((ArgCmdTarget::Slice(start), next)) => (Some(next - start), next),
+        Some((ArgCmdTarget::Dollar, next)) => (None, next),
+        None => (None, 0),
+    });
+    match back {
+        Some(back) => e.set_plus_cmd_before_arg(back),
+        None => e.set_plus_cmd_constant(Some(DOLLAR)),
     }
 }
-/// # Safety
-/// Command fields and host offsets follow the Native Ex argument layout.
-pub unsafe extern "C" fn reovim_cmd_get_flags(e: *mut c_void, host: *const ArgumentHost) {
-    unsafe {
-        let h = &*host;
-        while matches!(*arg(e, h), b'l' | b'p' | b'#') {
-            *field::<i32>(e, 4, h) |= match *arg(e, h) {
-                b'l' => 1,
-                b'p' => 4,
-                _ => 2,
-            };
-            *field::<*mut u8>(e, 0, h) = reovim_text_skipwhite(arg(e, h).add(1));
-        }
-    }
+/// Takes the print flags at the start of the argument.
+pub(crate) fn reovim_cmd_get_flags(e: &mut ExCommand<'_>) {
+    let (flags, consumed) = parse_cmd_flags(e.arg());
+    e.add_flags(flags);
+    e.advance_arg(consumed);
 }
-/// # Safety
-/// Native command IDs and writable argument slot are valid.
-pub unsafe extern "C" fn reovim_cmd_parse_bang(
-    e: *const c_void,
-    pp: *mut *mut u8,
-    host: *const ArgumentHost,
+/// Takes the register name at the start of the argument, for a command that has one.
+pub(crate) fn reovim_cmd_parse_register(e: &mut ExCommand<'_>) {
+    if e.argt & EX_REGSTR == 0 {
+        return;
+    }
+    let Some(parsed) = parse_register_arg(e.cmdidx, e.argt, e.arg(), |reg, allow| {
+        super::ex_docmd_retired::valid_yank_reg(reg, allow)
+    }) else {
+        return;
+    };
+    e.set_regname(parsed.regname);
+    if let Some(expr_offset) = parsed.expr_offset
+        && e.skip == 0
+    {
+        super::ex_docmd_retired::set_expr_line(Some(&e.arg()[expr_offset..]));
+    }
+    e.advance_arg(parsed.advance);
+}
+/// Gives the completion candidate name for `++bad=` at `index` to `take`; false when out of range.
+pub fn reovim_cmd_get_bad_name(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
 ) -> bool {
-    unsafe {
-        let h = &*host;
-        let id = *field::<i32>(e.cast_mut(), 1, h);
-        if **pp == b'!' && !core::slice::from_raw_parts(h.ids().add(1), 3).contains(&id) {
-            *pp = (*pp).add(1);
-            true
-        } else {
-            false
-        }
-    }
+    let name = match index {
+        0 => c"?",
+        1 => c"keep",
+        2 => c"drop",
+        _ => return false,
+    };
+    take(name);
+    true
 }
-/// # Safety
-/// Register callbacks preserve ownership of the duplicated expression string.
-pub unsafe extern "C-unwind" fn reovim_cmd_parse_register(
-    e: *mut c_void,
-    host: *const ArgumentHost,
-) {
-    unsafe {
-        let h = &*host;
-        let id = *field::<i32>(e, 1, h);
-        if *field::<u32>(e, 2, h) & 0x200 != 0
-            && *arg(e, h) != 0
-            && (id >= 0 || *arg(e, h) != b'=')
-            && !(*field::<u32>(e, 2, h) & 0x400 != 0 && (*arg(e, h)).is_ascii_digit())
-            && super::ex_docmd_retired::valid_yank_reg(
-                i32::from(*arg(e, h) as i8),
-                id >= 0 && id != *h.ids().add(4) && id != *h.ids().add(5),
-            )
-        {
-            *field::<i32>(e, 5, h) = i32::from(*arg(e, h));
-            *field::<*mut u8>(e, 0, h) = arg(e, h).add(1);
-            if *arg(e, h).sub(1) == b'=' && *arg(e, h) != 0 {
-                if *field::<i32>(e, 3, h) == 0 {
-                    super::ex_docmd_retired::set_expr_line(reovim_xstrdup(
-                        arg(e, h),
-                        h.allocation(),
-                    ));
-                }
-                *field::<*mut u8>(e, 0, h) =
-                    arg(e, h).add(CStr::from_ptr(arg(e, h).cast()).count_bytes());
-            }
-            *field::<*mut u8>(e, 0, h) = reovim_text_skipwhite(arg(e, h));
-        }
-    }
+/// Gives the completion candidate name for `++` option arguments at `index` to `take`; false when out of range.
+pub fn reovim_cmd_get_argopt_name(
+    _context: &reovim_base::expand::Expand,
+    index: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let name = match index {
+        0 => c"fileformat=",
+        1 => c"encoding=",
+        2 => c"binary",
+        3 => c"nobinary",
+        4 => c"bad=",
+        5 => c"edit",
+        6 => c"p",
+        _ => return false,
+    };
+    take(name);
+    true
 }
-/// # Safety
-/// Input is terminated and command fields use Native offsets.
-pub unsafe extern "C" fn reovim_cmd_get_bad_opt(
-    p: *const u8,
-    e: *mut c_void,
-    host: *const ArgumentHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let value = if strcasecmp(p, c"keep".as_ptr().cast()) == 0 {
-            -1
-        } else if strcasecmp(p, c"drop".as_ptr().cast()) == 0 {
-            -2
-        } else if *h.byte_lengths().add(*p as usize) == 1 && *p.add(1) == 0 {
-            i32::from(*p)
-        } else {
-            return 0;
+/// Takes the `++opt` at the start of the argument. One that is not valid is returned: up to the end
+/// of its value when it has a name that is known, else with all that is behind it.
+pub fn reovim_cmd_getargopt(e: &mut ExCommand<'_>) -> Result<(), CString> {
+    let option = e.edit_arg(|text| {
+        let (option, next) = parse_argopt_with(&mut text[2..]);
+        let option = option.ok_or_else(|| {
+            CStr::from_bytes_until_nul(text).map_or_else(|_| CString::default(), CStr::to_owned)
+        });
+        (option, if next == 0 { 0 } else { next + 2 })
+    })?;
+    e.set_file_option(option);
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ArgCmdTarget, FileOption, OneLetterCmd, ParsedRegister, ValueArgOpt, checkforcmd_match,
+        ids, is_valid_fileformat, match_one_letter_cmd, parse_argcmd_with, parse_argopt_with,
+        parse_bad_opt, parse_cmd_flag, parse_cmd_flags, parse_register_arg, parse_value_argopt,
+        should_parse_bang,
+    };
+
+    fn utf8_char_len(s: &[u8]) -> usize {
+        core::str::from_utf8(s)
+            .ok()
+            .and_then(|t| t.chars().next().map(char::len_utf8))
+            .unwrap_or(1)
+    }
+
+    #[test]
+    fn checkforcmd_matches_abbreviations() {
+        assert_eq!(checkforcmd_match(b"sil! foo", b"silent", 3), Some(3));
+        assert_eq!(checkforcmd_match(b"silent \t foo", b"silent", 3), Some(6));
+        assert_eq!(checkforcmd_match(b"sil", b"silent", 3), Some(3));
+        assert_eq!(checkforcmd_match(b"si foo", b"silent", 3), None);
+        assert_eq!(checkforcmd_match(b"silentx foo", b"silent", 3), None);
+    }
+
+    #[test]
+    fn match_one_letter_cmd_distinguishes_k_and_s_exceptions() {
+        assert_eq!(match_one_letter_cmd(b"ka"), Some(OneLetterCmd::Mark));
+        assert_eq!(match_one_letter_cmd(b"ke"), Some(OneLetterCmd::Mark));
+        assert_eq!(match_one_letter_cmd(b"keepalt"), None);
+
+        assert_eq!(match_one_letter_cmd(b"sc"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"scg"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"scriptnames"), None);
+        assert_eq!(match_one_letter_cmd(b"scs"), None);
+        assert_eq!(match_one_letter_cmd(b"sg"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"si"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"silent"), None);
+        assert_eq!(match_one_letter_cmd(b"sI"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"sr"), Some(OneLetterCmd::Substitute));
+        assert_eq!(match_one_letter_cmd(b"srewind"), None);
+        assert_eq!(match_one_letter_cmd(b""), None);
+    }
+
+    #[test]
+    fn parse_bad_opt_accepts_keep_drop_and_single_byte() {
+        assert_eq!(parse_bad_opt(b"keep"), Some(-1));
+        assert_eq!(parse_bad_opt(b"KeEp"), Some(-1));
+        assert_eq!(parse_bad_opt(b"drop"), Some(-2));
+        assert_eq!(parse_bad_opt(b"DROP"), Some(-2));
+        assert_eq!(parse_bad_opt(b"?"), Some(i32::from(b'?')));
+        assert_eq!(parse_bad_opt(b""), None);
+        assert_eq!(parse_bad_opt(b"??"), None);
+        assert_eq!(parse_bad_opt(&[0xC3]), None);
+    }
+
+    #[test]
+    fn parse_cmd_flag_maps_l_p_and_hash() {
+        assert_eq!(parse_cmd_flag(b'l'), Some(1));
+        assert_eq!(parse_cmd_flag(b'p'), Some(4));
+        assert_eq!(parse_cmd_flag(b'#'), Some(2));
+        assert_eq!(parse_cmd_flag(b'x'), None);
+    }
+
+    #[test]
+    fn parse_value_argopt_and_fileformat_validate_keys_and_values() {
+        assert_eq!(
+            parse_value_argopt(b"ff=unix"),
+            Some((3, ValueArgOpt::FileFormat))
+        );
+        assert_eq!(
+            parse_value_argopt(b"fileformat=dos"),
+            Some((11, ValueArgOpt::FileFormat))
+        );
+        assert_eq!(
+            parse_value_argopt(b"enc=utf-8"),
+            Some((4, ValueArgOpt::Encoding))
+        );
+        assert_eq!(
+            parse_value_argopt(b"encoding=latin1"),
+            Some((9, ValueArgOpt::Encoding))
+        );
+        assert_eq!(parse_value_argopt(b"bad=drop"), Some((4, ValueArgOpt::Bad)));
+        assert_eq!(parse_value_argopt(b"ff"), None);
+        assert_eq!(parse_value_argopt(b"encx=utf-8"), None);
+
+        assert!(is_valid_fileformat(b"dos"));
+        assert!(is_valid_fileformat(b"unix"));
+        assert!(is_valid_fileformat(b"mac"));
+        assert!(!is_valid_fileformat(b"crlf"));
+    }
+
+    #[test]
+    fn skip_arg_scan_and_unescape_handle_escapes_and_suffix() {
+        use super::skip_arg_unescape_with;
+
+        let mut buf = b"foo\\ bar\\ baz next\0".to_vec();
+        let end = skip_arg_unescape_with(&mut buf, utf8_char_len);
+        assert_eq!(end, 11);
+        assert_eq!(&buf[..end], b"foo bar baz");
+        assert_eq!(&buf[end..end + 6], b" next\0");
+        assert_eq!(&buf[end + 6..], &[0, 0]);
+    }
+
+    #[test]
+    fn parse_cmd_flags_accumulates_and_skips_whitespace() {
+        assert_eq!(parse_cmd_flags(b"l \tp# rest"), (7, 5));
+        assert_eq!(parse_cmd_flags(b"rest"), (0, 0));
+        assert_eq!(parse_cmd_flags(b""), (0, 0));
+    }
+
+    #[test]
+    fn should_parse_bang_respects_command_exceptions() {
+        assert!(should_parse_bang(ids()[0], b'!'));
+        assert!(!should_parse_bang(ids()[1], b'!'));
+        assert!(!should_parse_bang(ids()[2], b'!'));
+        assert!(!should_parse_bang(ids()[3], b'!'));
+        assert!(!should_parse_bang(ids()[0], b'x'));
+    }
+
+    #[test]
+    fn parse_register_arg_handles_expr_and_named_registers() {
+        assert_eq!(
+            parse_register_arg(0, 0x200, b"a \trest", |_, allow| allow),
+            Some(ParsedRegister {
+                regname: i32::from(b'a'),
+                expr_offset: None,
+                advance: 3,
+            })
+        );
+        assert_eq!(
+            parse_register_arg(0, 0x200, b"=1+2", |_, allow| allow),
+            Some(ParsedRegister {
+                regname: i32::from(b'='),
+                expr_offset: Some(1),
+                advance: 4,
+            })
+        );
+        assert_eq!(parse_register_arg(-1, 0x200, b"=1+2", |_, _| true), None);
+        assert_eq!(parse_register_arg(0, 0x600, b"1 rest", |_, _| true), None);
+        assert_eq!(
+            parse_register_arg(ids()[4], 0x200, b"a rest", |_, allow| !allow),
+            Some(ParsedRegister {
+                regname: i32::from(b'a'),
+                expr_offset: None,
+                advance: 2,
+            })
+        );
+    }
+
+    #[test]
+    fn parse_argcmd_with_handles_dollar_and_escaped_commands() {
+        let mut plain = b"file\0".to_vec();
+        assert_eq!(parse_argcmd_with(&mut plain, utf8_char_len), None);
+
+        let mut dollar = b"+  \tfile\0".to_vec();
+        assert_eq!(
+            parse_argcmd_with(&mut dollar, utf8_char_len),
+            Some((ArgCmdTarget::Dollar, 4))
+        );
+
+        let mut escaped = b"+echo\\ 1  file\0".to_vec();
+        assert_eq!(
+            parse_argcmd_with(&mut escaped, utf8_char_len),
+            Some((ArgCmdTarget::Slice(1), 10))
+        );
+        assert_eq!(&escaped[1..7], b"echo 1");
+        assert_eq!(escaped[7], 0);
+        assert_eq!(&escaped[10..14], b"file");
+    }
+
+    #[test]
+    fn argument_options_end_their_value_and_say_where_the_next_one_starts() {
+        let parse = |text: &[u8]| {
+            let mut buf = text.to_vec();
+            (parse_argopt_with(&mut buf), buf)
         };
-        *field::<i32>(e, 11, h) = value;
-        1
-    }
-}
-/// # Safety
-/// Index is nonnegative; returned static strings are borrowed and must not be mutated.
-pub unsafe extern "C" fn reovim_cmd_get_bad_name(_context: *mut c_void, index: i32) -> *mut u8 {
-    match index {
-        0 => c"?".as_ptr(),
-        1 => c"keep".as_ptr(),
-        2 => c"drop".as_ptr(),
-        _ => return ptr::null_mut(),
-    }
-    .cast_mut()
-    .cast()
-}
-/// # Safety
-/// Index is nonnegative; returned static strings are borrowed and must not be mutated.
-pub unsafe extern "C" fn reovim_cmd_get_argopt_name(_context: *mut c_void, index: i32) -> *mut u8 {
-    match index {
-        0 => c"fileformat=".as_ptr(),
-        1 => c"encoding=".as_ptr(),
-        2 => c"binary".as_ptr(),
-        3 => c"nobinary".as_ptr(),
-        4 => c"bad=".as_ptr(),
-        5 => c"edit".as_ptr(),
-        6 => c"p".as_ptr(),
-        _ => return ptr::null_mut(),
-    }
-    .cast_mut()
-    .cast()
-}
-/// # Safety
-/// Command is mutable through NUL and option callbacks follow getargopt's Native contract.
-pub unsafe extern "C" fn reovim_cmd_getargopt(e: *mut c_void, host: *const ArgumentHost) -> i32 {
-    unsafe {
-        let h = &*host;
-        let mut p = arg(e, h).add(2);
-        if prefix(p, b"bin") || prefix(p, b"nobin") {
-            if *p == b'n' {
-                p = p.add(2);
-                *field::<i32>(e, 6, h) = 2;
-            } else {
-                *field::<i32>(e, 6, h) = 1;
-            }
-            if !reovim_cmd_checkforcmd(&mut p, c"binary".as_ptr().cast(), 3) {
-                return 0;
-            }
-            *field::<*mut u8>(e, 0, h) = reovim_text_skipwhite(p);
-            return 1;
-        }
-        if prefix(p, b"edit") && !(*p.add(4)).is_ascii_alphabetic() {
-            *field::<i32>(e, 7, h) = 1;
-            *field::<*mut u8>(e, 0, h) = reovim_text_skipwhite(p.add(4));
-            return 1;
-        }
-        if *p == b'p' && !(*p.add(1)).is_ascii_alphabetic() {
-            *field::<i32>(e, 8, h) = 1;
-            *field::<*mut u8>(e, 0, h) = reovim_text_skipwhite(p.add(1));
-            return 1;
-        }
-        let kind = if prefix(p, b"ff") {
-            p = p.add(2);
-            9
-        } else if prefix(p, b"fileformat") {
-            p = p.add(10);
-            9
-        } else if prefix(p, b"enc") {
-            p = p.add(if prefix(p, b"encoding") { 8 } else { 3 });
-            10
-        } else if prefix(p, b"bad") {
-            p = p.add(3);
-            11
-        } else {
-            return 0;
-        };
-        if *p != b'=' {
-            return 0;
-        }
-        p = p.add(1);
-        let index = p.offset_from(*field::<*mut u8>(e, 12, h)) as i32;
-        if kind != 11 {
-            *field::<i32>(e, kind, h) = index;
-        }
-        p = reovim_cmd_skip_arg(p, false, host);
-        *field::<*mut u8>(e, 0, h) = reovim_text_skipwhite(p);
-        *p = 0;
-        if kind == 9 {
-            let start = (*field::<*mut u8>(e, 12, h)).add(*field::<i32>(e, 9, h) as usize);
-            if !matches!(
-                CStr::from_ptr(start.cast()).to_bytes(),
-                b"dos" | b"unix" | b"mac"
-            ) {
-                return 0;
-            }
-            *field::<i32>(e, 9, h) =
-                i32::from(*(*field::<*mut u8>(e, 12, h)).add(*field::<i32>(e, 9, h) as usize));
-        } else if kind == 10 {
-            let mut q = (*field::<*mut u8>(e, 12, h)).add(*field::<i32>(e, 10, h) as usize);
-            while *q != 0 {
-                *q = q.read().to_ascii_lowercase();
-                q = q.add(1);
-            }
-        } else if reovim_cmd_get_bad_opt((*field::<*mut u8>(e, 12, h)).add(index as usize), e, host)
-            == 0
-        {
-            return 0;
-        }
-        1
+        assert_eq!(
+            parse(b"nobin  file\0").0,
+            (Some(FileOption::Binary(false)), 7)
+        );
+        assert_eq!(parse(b"bin file\0").0, (Some(FileOption::Binary(true)), 4));
+        assert_eq!(parse(b"bino file\0").0, (None, 0));
+        assert_eq!(parse(b"edit\t file\0").0, (Some(FileOption::ReadEdit), 6));
+        assert_eq!(parse(b"p file\0").0, (Some(FileOption::MakeParents), 2));
+        let (unix, text) = parse(b"ff=unix file\0");
+        assert_eq!(unix, (Some(FileOption::Format(b'u')), 8));
+        assert_eq!(text, b"ff=unix\0file\0");
+        assert_eq!(parse(b"ff=crlf file\0").0, (None, 8));
+        let (encoding, text) = parse(b"enc=UTF-8\0");
+        assert_eq!(encoding, (Some(FileOption::Encoding(5)), 9));
+        assert_eq!(text, b"enc=utf-8\0");
+        assert_eq!(parse(b"bad=keep file\0").0, (Some(FileOption::Bad(-1)), 9));
+        assert_eq!(parse(b"bad=bogus file\0").0, (None, 10));
     }
 }

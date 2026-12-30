@@ -1,33 +1,93 @@
 //! Process enumeration, process-group termination and liveness.
-use crate::allocation::xrealloc;
-#[allow(unused_imports)]
-use core::{ffi::c_void, ptr};
+use core::ptr;
 
-#[cfg(unix)]
-const UV_ESRCH: i32 = -3;
-#[cfg(windows)]
-const UV_ESRCH: i32 = -4040;
-#[cfg(not(windows))]
-const SIGTERM: i32 = 15;
-
-#[cfg(any(
-    target_vendor = "apple",
-    target_os = "freebsd",
-    target_os = "netbsd",
-    target_os = "openbsd",
-    target_os = "dragonfly"
-))]
-use crate::ffi::libc_ext::sysctl;
-#[cfg(any(target_os = "linux", target_os = "android"))]
-use crate::ffi::libc_ext::{fclose, fopen, fscanf};
 use crate::runtime_rs::uv::{error::UvError, os};
 
-unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
-    unsafe {
-        *list = xrealloc((*list).cast(), (*count + 1) * size_of::<i32>()).cast();
-        (*list).add(*count).write(pid);
-        *count += 1;
+const UV_ESRCH: UvError = UvError(if cfg!(windows) { -4040 } else { -3 });
+const SIGTERM: i32 = 15;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+enum ChildrenError {
+    NotFound = 1,
+    Failed = 2,
+}
+
+impl ChildrenError {
+    const fn status_code(self) -> i32 {
+        self as i32
     }
+}
+
+/// Extracts the NUL-terminated prefix of a fixed-size C byte buffer.
+fn cstr_prefix(bytes: &[u8]) -> &[u8] {
+    let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
+    &bytes[..end]
+}
+
+fn read_ne_i32(row: &[u8], offset: usize) -> Option<i32> {
+    let end = offset.checked_add(4)?;
+    let bytes: [u8; 4] = row.get(offset..end)?.try_into().ok()?;
+    Some(i32::from_ne_bytes(bytes))
+}
+
+/// Pure Safe Rust parser for BSD/Apple `kinfo_proc` byte buffers: extracts whether `pid`
+/// exists in the process table and collects all direct child PIDs whose `ppid == pid`.
+#[allow(dead_code)]
+pub(crate) fn extract_children_from_kinfo(
+    buf: &[u8],
+    pid: i32,
+    row_size: usize,
+    pid_offset: usize,
+    ppid_offset: usize,
+) -> (bool, Vec<i32>) {
+    if row_size == 0
+        || pid_offset.checked_add(4).is_none_or(|end| end > row_size)
+        || ppid_offset.checked_add(4).is_none_or(|end| end > row_size)
+    {
+        return (false, Vec::new());
+    }
+    let mut exists = false;
+    let mut children = Vec::new();
+    for row in buf.chunks_exact(row_size) {
+        let (Some(child), Some(parent)) =
+            (read_ne_i32(row, pid_offset), read_ne_i32(row, ppid_offset))
+        else {
+            continue;
+        };
+        exists |= child == pid;
+        if parent == pid {
+            children.push(child);
+        }
+    }
+    (exists, children)
+}
+
+/// Pure Safe Rust parser for Linux `/proc/<pid>/task/<pid>/children` whitespace-delimited PIDs.
+#[allow(dead_code)]
+pub(crate) fn parse_proc_children_text(text: &str) -> Vec<i32> {
+    text.split_whitespace()
+        .filter_map(|tok| tok.parse::<i32>().ok())
+        .collect()
+}
+
+/// Pure Safe Rust filter over `(pid, ppid)` snapshot pairs; fails when the snapshot is empty.
+fn collect_children_from_pairs(
+    target_pid: u32,
+    mut pairs: impl Iterator<Item = (u32, u32)>,
+) -> Result<Vec<i32>, ChildrenError> {
+    let Some(first) = pairs.next() else {
+        return Err(ChildrenError::Failed);
+    };
+    let list = core::iter::once(first)
+        .chain(pairs)
+        .filter_map(|(child_pid, ppid)| {
+            (ppid == target_pid)
+                .then(|| i32::try_from(child_pid).ok())
+                .flatten()
+        })
+        .collect();
+    Ok(list)
 }
 
 #[cfg(any(
@@ -37,97 +97,81 @@ unsafe fn add_child(list: &mut *mut i32, count: &mut usize, pid: i32) {
     target_os = "openbsd",
     target_os = "dragonfly"
 ))]
-unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
-    use crate::allocation::{xfree, xmalloc};
-    struct Table {
-        size: usize,
-        pid: usize,
-        ppid: usize,
-        mib_count: u32,
-        mib: [i32; 6],
+fn children(pid: i32) -> Result<Vec<i32>, ChildrenError> {
+    use core::ffi::c_void;
+
+    use crate::ffi::libc_ext::sysctl;
+
+    struct KinfoLayout {
+        row_size: usize,
+        pid_offset: usize,
+        ppid_offset: usize,
+        mib: &'static [i32],
     }
     #[cfg(target_vendor = "apple")]
-    const TABLE: Table = Table {
-        size: 648,
-        pid: 40,
-        ppid: 560,
-        mib_count: 3,
-        mib: [1, 14, 0, 0, 0, 0], // CTL_KERN, KERN_PROC, KERN_PROC_ALL
+    const LAYOUT: KinfoLayout = KinfoLayout {
+        row_size: 648,
+        pid_offset: 40,
+        ppid_offset: 560,
+        mib: &[1, 14, 0], // CTL_KERN, KERN_PROC, KERN_PROC_ALL
     };
     #[cfg(target_os = "freebsd")]
-    const TABLE: Table = Table {
-        size: 1088,
-        pid: 72,
-        ppid: 76,
-        mib_count: 3,
-        mib: [1, 14, 0, 0, 0, 0],
+    const LAYOUT: KinfoLayout = KinfoLayout {
+        row_size: 1088,
+        pid_offset: 72,
+        ppid_offset: 76,
+        mib: &[1, 14, 0],
     };
     #[cfg(target_os = "netbsd")]
-    const TABLE: Table = Table {
-        size: 648,
-        pid: 40,
-        ppid: 44,
-        mib_count: 5,
-        mib: [1, 47, 0, 0, 648, 0],
+    const LAYOUT: KinfoLayout = KinfoLayout {
+        row_size: 648,
+        pid_offset: 40,
+        ppid_offset: 44,
+        mib: &[1, 47, 0, 0, 648],
     };
     #[cfg(any(target_os = "openbsd", target_os = "dragonfly"))]
-    const TABLE: Table = Table {
-        size: 648,
-        pid: 40,
-        ppid: 44,
-        mib_count: 3,
-        mib: [1, 14, 0, 0, 0, 0],
+    const LAYOUT: KinfoLayout = KinfoLayout {
+        row_size: 648,
+        pid_offset: 40,
+        ppid_offset: 44,
+        mib: &[1, 14, 0],
     };
-    // SAFETY: sysctl first reports the needed length, the buffer is then allocated with exactly that length, and each row read stays inside len.
-    unsafe {
-        let mut len = 0;
-        let load = |out, len| {
-            sysctl(
-                TABLE.mib.as_ptr(),
-                TABLE.mib_count,
-                out,
-                len,
-                ptr::null_mut(),
-                0,
-            )
-        };
-        if load(ptr::null_mut(), &mut len) != 0 {
-            return 2;
-        }
-        let procs = xmalloc(len);
-        if load(procs, &mut len) != 0 {
-            xfree(procs);
-            return 2;
-        }
-        let mut exists = false;
-        for i in 0..len / TABLE.size {
-            let row = procs.byte_add(i * TABLE.size);
-            let child = row.byte_add(TABLE.pid).cast::<i32>().read();
-            exists |= child == pid;
-            if row.byte_add(TABLE.ppid).cast::<i32>().read() == pid {
-                add_child(list, count, child);
-            }
-        }
-        xfree(procs);
-        i32::from(!exists)
+
+    fn sysctl_read(mib: &[i32], out: Option<&mut [u8]>) -> Option<usize> {
+        let mib_len = u32::try_from(mib.len()).ok()?;
+        let mut len = out.as_deref().map_or(0, <[u8]>::len);
+        let out_ptr = out.map_or(ptr::null_mut(), |buf| buf.as_mut_ptr().cast::<c_void>());
+        // SAFETY: `mib` has `mib_len` valid elements and `out_ptr` is either null
+        // (size query) or points to `len` writable bytes in `out`.
+        let rc = unsafe { sysctl(mib.as_ptr(), mib_len, out_ptr, &mut len, ptr::null_mut(), 0) };
+        (rc == 0).then_some(len)
+    }
+
+    let len = sysctl_read(LAYOUT.mib, None).ok_or(ChildrenError::Failed)?;
+    let mut procs = vec![0u8; len];
+    let actual_len = sysctl_read(LAYOUT.mib, Some(&mut procs)).ok_or(ChildrenError::Failed)?;
+    procs.truncate(actual_len);
+    let (exists, list) = extract_children_from_kinfo(
+        &procs,
+        pid,
+        LAYOUT.row_size,
+        LAYOUT.pid_offset,
+        LAYOUT.ppid_offset,
+    );
+    if exists {
+        Ok(list)
+    } else {
+        Err(ChildrenError::NotFound)
     }
 }
+
 #[cfg(any(target_os = "linux", target_os = "android"))]
-unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
-    unsafe {
-        let path = format!("/proc/{pid}/task/{pid}/children\0");
-        let file = fopen(path.as_ptr(), c"r".as_ptr().cast());
-        if file.is_null() {
-            return 2;
-        }
-        let mut child = 0i32;
-        while fscanf(file, c"%d".as_ptr().cast(), &mut child as *mut i32) > 0 {
-            add_child(list, count, child);
-        }
-        fclose(file);
-        0
-    }
+fn children(pid: i32) -> Result<Vec<i32>, ChildrenError> {
+    let path = format!("/proc/{pid}/task/{pid}/children");
+    let text = std::fs::read_to_string(path).map_err(|_| ChildrenError::Failed)?;
+    Ok(parse_proc_children_text(&text))
 }
+
 #[cfg(not(any(
     target_os = "linux",
     target_os = "android",
@@ -138,113 +182,187 @@ unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
     target_os = "openbsd",
     target_os = "dragonfly"
 )))]
-unsafe fn children(_: i32, _: &mut *mut i32, _: &mut usize) -> i32 {
-    0
+fn children(_: i32) -> Result<Vec<i32>, ChildrenError> {
+    Ok(Vec::new())
 }
 
-/// # Safety
-/// `out` and `count` are valid writable pointers per Neovim's `os_proc_children` contract.
-pub unsafe extern "C" fn os_proc_children(pid: i32, out: *mut *mut i32, count: *mut usize) -> i32 {
+/// The status of the query and the child processes of `pid`.
+pub(crate) fn os_proc_children(pid: i32) -> (i32, Vec<i32>) {
     if pid < 0 {
-        return 2;
-    }
-    unsafe {
-        *out = ptr::null_mut();
-        *count = 0;
-        let mut list = ptr::null_mut();
-        #[cfg(windows)]
-        use win::children;
-        let status = children(pid, &mut list, &mut *count);
-        if status == 0 {
-            *out = list;
-        } else if !list.is_null() {
-            crate::allocation::xfree(list.cast());
-        }
-        status
-    }
-}
-
-#[cfg(windows)]
-unsafe extern "C" fn reovim_os_proc_children(
-    pid: i32,
-    out: *mut *mut i32,
-    count: *mut usize,
-) -> i32 {
-    unsafe { os_proc_children(pid, out, count) }
-}
-
-/// # Safety
-/// Calls libuv `uv_kill(pid, 0)` per Neovim's `os_proc_running` contract.
-pub unsafe extern "C" fn os_proc_running(pid: i32) -> bool {
-    os::kill(pid, 0) != Err(UvError(UV_ESRCH))
-}
-
-/// # Safety
-/// Signals the process group led by `pid` per Neovim's `os_proc_tree_kill` contract.
-pub unsafe extern "C" fn os_proc_tree_kill(pid: i32, sig: i32) -> bool {
-    #[cfg(not(windows))]
-    unsafe {
-        if pid == 0 {
-            return false;
-        }
-        let name = if sig == SIGTERM { "SIGTERM" } else { "SIGKILL" };
-        crate::logging::log_fmt(
-            2,
-            ptr::null(),
-            c"os_proc_tree_kill",
-            line!(),
-            true,
-            format_args!("sending {name} to PID {}", pid.wrapping_neg()),
-        );
-        os::kill(pid.wrapping_neg(), sig).is_ok()
+        return (ChildrenError::Failed.status_code(), Vec::new());
     }
     #[cfg(windows)]
-    // SAFETY: Windows process APIs get only a positive pid and a signal value; logging takes static C strings.
-    unsafe {
-        if pid > 0 {
-            crate::logging::log_fmt(
-                2,
-                ptr::null(),
-                c"os_proc_tree_kill",
-                line!(),
-                true,
-                format_args!("terminating process tree: {pid}"),
-            );
-            win::kill_tree(pid as u32, sig)
+    use win::children;
+    match children(pid) {
+        Ok(pids) => (0, pids),
+        Err(err) => (err.status_code(), Vec::new()),
+    }
+}
+
+/// Checks whether process `pid` is currently running via `uv_kill(pid, 0)`.
+pub extern "C" fn os_proc_running(pid: i32) -> bool {
+    os::kill(pid, 0) != Err(UV_ESRCH)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TargetOs {
+    Unix,
+    Windows,
+}
+
+impl TargetOs {
+    const fn current() -> Self {
+        if cfg!(windows) {
+            Self::Windows
         } else {
-            crate::logging::log_fmt(
-                4,
-                ptr::null(),
-                c"os_proc_tree_kill",
-                line!(),
-                true,
-                format_args!("invalid pid: {pid}"),
-            );
-            false
+            Self::Unix
         }
     }
 }
 
-#[cfg(windows)]
-unsafe extern "C" fn reovim_os_proc_tree_kill(
-    pid: i32,
-    sig: i32,
-    log: unsafe extern "C" fn(i32, i32),
-) -> bool {
-    unsafe {
-        log(pid, sig);
-        if pid <= 0 {
-            return false;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KillTarget {
+    UnixPgid(i32),
+    WindowsPid(u32),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TreeKillLog {
+    UnixSignal {
+        signal_name: &'static str,
+        pgid: i32,
+    },
+    WindowsTerminate {
+        pid: u32,
+    },
+    WindowsInvalidPid {
+        pid: i32,
+    },
+}
+
+impl TreeKillLog {
+    const fn level(self) -> i32 {
+        match self {
+            Self::UnixSignal { .. } | Self::WindowsTerminate { .. } => 2,
+            Self::WindowsInvalidPid { .. } => 4,
         }
-        win::kill_tree(pid as u32, sig)
     }
 }
+
+impl core::fmt::Display for TreeKillLog {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match *self {
+            Self::UnixSignal { signal_name, pgid } => {
+                write!(f, "sending {signal_name} to PID {pgid}")
+            }
+            Self::WindowsTerminate { pid } => write!(f, "terminating process tree: {pid}"),
+            Self::WindowsInvalidPid { pid } => write!(f, "invalid pid: {pid}"),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TreeKillAction {
+    AbortSilent,
+    AbortWithLog(TreeKillLog),
+    Kill {
+        target: KillTarget,
+        log: TreeKillLog,
+    },
+}
+
+fn plan_tree_kill(target_os: TargetOs, pid: i32, sig: i32) -> TreeKillAction {
+    match target_os {
+        TargetOs::Unix => {
+            // The groups 0 and -1 are the editor itself and every process of the user.
+            if pid <= 1 {
+                return TreeKillAction::AbortSilent;
+            }
+            let signal_name = if sig == SIGTERM { "SIGTERM" } else { "SIGKILL" };
+            let pgid = pid.wrapping_neg();
+            TreeKillAction::Kill {
+                target: KillTarget::UnixPgid(pgid),
+                log: TreeKillLog::UnixSignal { signal_name, pgid },
+            }
+        }
+        TargetOs::Windows => match u32::try_from(pid).ok().filter(|&p| p > 0) {
+            Some(win_pid) => TreeKillAction::Kill {
+                target: KillTarget::WindowsPid(win_pid),
+                log: TreeKillLog::WindowsTerminate { pid: win_pid },
+            },
+            None => TreeKillAction::AbortWithLog(TreeKillLog::WindowsInvalidPid { pid }),
+        },
+    }
+}
+
+fn dispatch_tree_kill(target: KillTarget, sig: i32) -> bool {
+    match target {
+        KillTarget::UnixPgid(pgid) => {
+            #[cfg(not(windows))]
+            {
+                os::kill(pgid, sig).is_ok()
+            }
+            #[cfg(windows)]
+            {
+                let _ = (pgid, sig);
+                false
+            }
+        }
+        KillTarget::WindowsPid(pid) => {
+            #[cfg(windows)]
+            {
+                win::kill_tree(pid, sig)
+            }
+            #[cfg(not(windows))]
+            {
+                let _ = (pid, sig);
+                false
+            }
+        }
+    }
+}
+
+/// Signals the process group led by `pid`.
+pub fn os_proc_tree_kill(pid: crate::event::proc::ChildPid, sig: i32) -> bool {
+    let action = plan_tree_kill(TargetOs::current(), pid.get(), sig);
+    let log = match action {
+        TreeKillAction::AbortSilent => return false,
+        TreeKillAction::AbortWithLog(log) | TreeKillAction::Kill { log, .. } => log,
+    };
+    crate::logging::log_line(
+        log.level(),
+        c"os_proc_tree_kill",
+        line!(),
+        true,
+        format_args!("{log}"),
+    );
+    match action {
+        TreeKillAction::Kill { target, .. } => dispatch_tree_kill(target, sig),
+        TreeKillAction::AbortSilent | TreeKillAction::AbortWithLog(_) => false,
+    }
+}
+
+#[cfg(windows)]
+pub(crate) use win::os_proc_info;
+
 #[cfg(windows)]
 mod win {
+    use core::{ffi::c_void, marker::PhantomData, ptr::NonNull};
+
     use super::*;
-    use crate::{allocation::Arena, decoration::ApiDict, script::api_object as vim};
-    type Handle = *mut c_void;
+    use crate::{
+        allocation::Arena,
+        decoration::ApiDict,
+        os_win_conpty::{OwnedProcessHandle, OwnedWinHandle},
+        script::api_object as vim,
+    };
+
+    #[repr(transparent)]
+    #[derive(Clone, Copy)]
+    struct SnapshotRef<'a>(NonNull<c_void>, PhantomData<&'a Snapshot>);
+
     #[repr(C)]
+    #[derive(Clone, Copy)]
     struct Process {
         size: u32,
         uses: u32,
@@ -257,137 +375,271 @@ mod win {
         flags: u32,
         name: [u8; 260],
     }
+
+    impl Default for Process {
+        fn default() -> Self {
+            Self {
+                size: size_of::<Self>() as u32,
+                uses: 0,
+                pid: 0,
+                default_heap: 0,
+                module: 0,
+                threads: 0,
+                ppid: 0,
+                priority: 0,
+                flags: 0,
+                name: [0; 260],
+            }
+        }
+    }
+
+    impl Process {
+        fn name_bytes(&self) -> &[u8] {
+            cstr_prefix(&self.name)
+        }
+    }
+
     #[link(name = "kernel32")]
     unsafe extern "system" {
-        fn GetProcessId(h: Handle) -> u32;
-        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
-        fn Process32First(h: Handle, entry: *mut Process) -> i32;
-        fn Process32Next(h: Handle, entry: *mut Process) -> i32;
-        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
-        fn TerminateProcess(h: Handle, status: u32) -> i32;
-        fn CloseHandle(h: Handle) -> i32;
+        safe fn Process32First(h: SnapshotRef<'_>, entry: &mut Process) -> i32;
+        safe fn Process32Next(h: SnapshotRef<'_>, entry: &mut Process) -> i32;
     }
+
     const PROCESS_ALL_ACCESS: u32 = 0x001F_0FFF;
-    pub(super) unsafe fn open(pid: u32) -> Handle {
-        unsafe { OpenProcess(PROCESS_ALL_ACCESS, 0, pid) }
-    }
-    struct Snapshot(Handle);
-    impl Drop for Snapshot {
-        fn drop(&mut self) {
-            unsafe {
-                CloseHandle(self.0);
-            }
-        }
-    }
+    const TH32CS_SNAPPROCESS: u32 = 2;
+
+    struct Snapshot(OwnedWinHandle);
+
     impl Snapshot {
-        unsafe fn new() -> Option<Self> {
-            let h = unsafe { CreateToolhelp32Snapshot(2, 0) };
-            if h.addr() == usize::MAX {
-                None
+        fn new() -> Option<Self> {
+            OwnedWinHandle::toolhelp_snapshot(TH32CS_SNAPPROCESS, 0).map(Self)
+        }
+
+        fn as_ref(&self) -> SnapshotRef<'_> {
+            SnapshotRef(self.0.as_non_null(), PhantomData)
+        }
+
+        fn iter(&self) -> SnapshotIter<'_> {
+            SnapshotIter {
+                snap: self,
+                entry: Process::default(),
+                started: false,
+            }
+        }
+    }
+
+    struct SnapshotIter<'a> {
+        snap: &'a Snapshot,
+        entry: Process,
+        started: bool,
+    }
+
+    impl Iterator for SnapshotIter<'_> {
+        type Item = Process;
+
+        fn next(&mut self) -> Option<Self::Item> {
+            let ok = if !self.started {
+                self.started = true;
+                Process32First(self.snap.as_ref(), &mut self.entry)
             } else {
-                Some(Self(h))
-            }
-        }
-        unsafe fn visit(&self, mut f: impl FnMut(&Process) -> bool) -> bool {
-            unsafe {
-                let mut entry: Process = core::mem::zeroed();
-                entry.size = size_of::<Process>() as u32;
-                if Process32First(self.0, &mut entry) == 0 {
-                    return false;
-                }
-                loop {
-                    if !f(&entry) || Process32Next(self.0, &mut entry) == 0 {
-                        break;
-                    }
-                }
-                true
-            }
-        }
-    }
-    pub(super) unsafe fn kill_tree(pid: u32, sig: i32) -> bool {
-        unsafe {
-            let h = open(pid);
-            if h.is_null() {
-                return false;
-            }
-            let killed = reovim_os_proc_tree_kill_rec(h, sig);
-            CloseHandle(h);
-            killed
-        }
-    }
-    pub(super) unsafe fn children(pid: i32, list: &mut *mut i32, count: &mut usize) -> i32 {
-        unsafe {
-            let Some(snapshot) = Snapshot::new() else {
-                return 2;
+                Process32Next(self.snap.as_ref(), &mut self.entry)
             };
-            if snapshot.visit(|entry| {
-                if entry.ppid == pid as u32 {
-                    add_child(list, count, entry.pid as i32);
+            (ok != 0).then_some(self.entry)
+        }
+    }
+
+    pub(super) fn kill_tree(pid: u32, sig: i32) -> bool {
+        let Some(proc) = OwnedProcessHandle::open(PROCESS_ALL_ACCESS, pid) else {
+            return false;
+        };
+        if pid != 0
+            && let Some(snapshot) = Snapshot::new()
+        {
+            for entry in snapshot.iter() {
+                if entry.ppid == pid {
+                    kill_tree(entry.pid, sig);
                 }
-                true
-            }) {
-                0
-            } else {
-                2
             }
         }
+        proc.terminate(sig as u32)
     }
-    pub(super) unsafe extern "C" fn reovim_os_proc_tree_kill_rec(proc: Handle, sig: i32) -> bool {
-        unsafe {
-            if proc.is_null() {
-                return false;
+
+    pub(super) fn children(pid: i32) -> Result<Vec<i32>, ChildrenError> {
+        let target_pid = u32::try_from(pid).map_err(|_| ChildrenError::Failed)?;
+        let snapshot = Snapshot::new().ok_or(ChildrenError::Failed)?;
+        collect_children_from_pairs(
+            target_pid,
+            snapshot.iter().map(|entry| (entry.pid, entry.ppid)),
+        )
+    }
+
+    fn find_proc_entry(pid: u32) -> Option<Process> {
+        Snapshot::new()?.iter().find(|entry| entry.pid == pid)
+    }
+
+    pub use reovim_os_proc_info as os_proc_info;
+
+    pub(crate) fn reovim_os_proc_info(pid: i32, arena: Option<&mut Arena>) -> ApiDict {
+        let Some(arena) = arena else {
+            return vim::empty_dict();
+        };
+        let Ok(target_pid) = u32::try_from(pid) else {
+            return vim::empty_dict();
+        };
+        let Some(entry) = find_proc_entry(target_pid) else {
+            return vim::empty_dict();
+        };
+        let name = arena_bytes(Some(&mut *arena), entry.name_bytes());
+        let pairs = [
+            pair(c"pid", vim::integer(i64::from(pid))),
+            pair(c"ppid", vim::integer(i64::from(entry.ppid))),
+            pair(c"name", vim::string(name)),
+        ];
+        arena_dict_of(Some(arena), 3, &pairs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ChildrenError, KillTarget, SIGTERM, TargetOs, TreeKillAction, TreeKillLog,
+        collect_children_from_pairs, cstr_prefix, extract_children_from_kinfo,
+        parse_proc_children_text, plan_tree_kill, read_ne_i32,
+    };
+
+    #[test]
+    fn extract_children_from_kinfo_finds_parent_and_direct_children() {
+        let row_size = 16;
+        let mut buf = vec![0u8; row_size * 3];
+        // Row 0: pid=100, ppid=1
+        buf[4..8].copy_from_slice(&100i32.to_ne_bytes());
+        buf[8..12].copy_from_slice(&1i32.to_ne_bytes());
+        // Row 1: pid=101, ppid=100
+        buf[row_size + 4..row_size + 8].copy_from_slice(&101i32.to_ne_bytes());
+        buf[row_size + 8..row_size + 12].copy_from_slice(&100i32.to_ne_bytes());
+        // Row 2: pid=102, ppid=100
+        buf[row_size * 2 + 4..row_size * 2 + 8].copy_from_slice(&102i32.to_ne_bytes());
+        buf[row_size * 2 + 8..row_size * 2 + 12].copy_from_slice(&100i32.to_ne_bytes());
+
+        assert_eq!(
+            extract_children_from_kinfo(&buf, 100, row_size, 4, 8),
+            (true, vec![101, 102])
+        );
+        assert_eq!(
+            extract_children_from_kinfo(&buf, 999, row_size, 4, 8),
+            (false, vec![])
+        );
+        assert_eq!(
+            extract_children_from_kinfo(&buf, 100, 0, 4, 8),
+            (false, vec![])
+        );
+        assert_eq!(
+            extract_children_from_kinfo(&buf, 100, row_size, usize::MAX, 8),
+            (false, vec![])
+        );
+    }
+
+    #[test]
+    fn parse_proc_children_text_parses_whitespace_separated_pids() {
+        assert_eq!(parse_proc_children_text(""), Vec::<i32>::new());
+        assert_eq!(parse_proc_children_text("12 34\t56\n"), vec![12, 34, 56]);
+        assert_eq!(parse_proc_children_text("10 bad 20"), vec![10, 20]);
+    }
+
+    #[test]
+    fn cstr_prefix_stops_at_first_nul_or_slice_end() {
+        assert_eq!(cstr_prefix(b"nvim.exe\0garbage"), b"nvim.exe");
+        assert_eq!(cstr_prefix(b"\0ignored"), b"");
+        assert_eq!(cstr_prefix(b"unterminated"), b"unterminated");
+    }
+
+    #[test]
+    fn read_ne_i32_checks_bounds_and_overflow() {
+        let bytes = 42i32.to_ne_bytes();
+        assert_eq!(read_ne_i32(&bytes, 0), Some(42));
+        assert_eq!(read_ne_i32(&bytes, 1), None);
+        assert_eq!(read_ne_i32(&bytes, usize::MAX), None);
+    }
+
+    #[test]
+    fn collect_children_from_pairs_handles_empty_and_matching_entries() {
+        assert_eq!(
+            collect_children_from_pairs(100, core::iter::empty()),
+            Err(ChildrenError::Failed)
+        );
+        let pairs = [(100, 1), (101, 100), (102, 100), (200, 101)];
+        assert_eq!(
+            collect_children_from_pairs(100, pairs.into_iter()),
+            Ok(vec![101, 102])
+        );
+        assert_eq!(
+            collect_children_from_pairs(999, pairs.into_iter()),
+            Ok(Vec::new())
+        );
+    }
+
+    #[test]
+    fn plan_tree_kill_covers_unix_and_windows_paths() {
+        assert_eq!(
+            plan_tree_kill(TargetOs::Unix, 1, SIGTERM),
+            TreeKillAction::AbortSilent
+        );
+        assert_eq!(
+            plan_tree_kill(TargetOs::Unix, 0, SIGTERM),
+            TreeKillAction::AbortSilent
+        );
+        assert_eq!(
+            plan_tree_kill(TargetOs::Unix, 42, SIGTERM),
+            TreeKillAction::Kill {
+                target: KillTarget::UnixPgid(-42),
+                log: TreeKillLog::UnixSignal {
+                    signal_name: "SIGTERM",
+                    pgid: -42,
+                },
             }
-            let pid = GetProcessId(proc);
-            if pid != 0
-                && let Some(snapshot) = Snapshot::new()
-            {
-                snapshot.visit(|entry| {
-                    if entry.ppid == pid {
-                        let h = open(entry.pid);
-                        if !h.is_null() {
-                            reovim_os_proc_tree_kill_rec(h, sig);
-                            CloseHandle(h);
-                        }
-                    }
-                    true
-                });
+        );
+        assert_eq!(
+            plan_tree_kill(TargetOs::Unix, 42, 9),
+            TreeKillAction::Kill {
+                target: KillTarget::UnixPgid(-42),
+                log: TreeKillLog::UnixSignal {
+                    signal_name: "SIGKILL",
+                    pgid: -42,
+                },
             }
-            TerminateProcess(proc, sig as u32) != 0
-        }
+        );
+        assert_eq!(
+            plan_tree_kill(TargetOs::Windows, 0, SIGTERM),
+            TreeKillAction::AbortWithLog(TreeKillLog::WindowsInvalidPid { pid: 0 })
+        );
+        assert_eq!(
+            plan_tree_kill(TargetOs::Windows, -5, SIGTERM),
+            TreeKillAction::AbortWithLog(TreeKillLog::WindowsInvalidPid { pid: -5 })
+        );
+        assert_eq!(
+            plan_tree_kill(TargetOs::Windows, 77, SIGTERM),
+            TreeKillAction::Kill {
+                target: KillTarget::WindowsPid(77),
+                log: TreeKillLog::WindowsTerminate { pid: 77 },
+            }
+        );
     }
-    pub unsafe extern "C" fn os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
-        unsafe { reovim_os_proc_info(pid, arena) }
-    }
-    unsafe extern "C" fn reovim_os_proc_info(pid: i32, arena: *mut Arena) -> ApiDict {
-        unsafe {
-            let mut out = vim::empty_dict();
-            let Some(snapshot) = Snapshot::new() else {
-                return out;
-            };
-            snapshot.visit(|entry| {
-                if entry.pid != pid as u32 {
-                    return true;
-                }
-                out = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_arena_dict(arena, 3);
-                vim::put(&mut out, c"pid", vim::integer(i64::from(pid)));
-                vim::put(
-                    &mut out,
-                    c"ppid",
-                    vim::integer(i64::from(entry.ppid as i32)),
-                );
-                let name = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_cstr_as_string(
-                    entry.name.as_ptr(),
-                );
-                vim::put(
-                    &mut out,
-                    c"name",
-                    vim::string(crate::upcalls_l6_api::reovim_upcall_l6a_arena_string(
-                        arena, name,
-                    )),
-                );
-                false
-            });
-            out
-        }
+
+    #[test]
+    fn tree_kill_log_formats_and_levels_match_expected_text() {
+        let unix = TreeKillLog::UnixSignal {
+            signal_name: "SIGTERM",
+            pgid: -12,
+        };
+        assert_eq!(unix.level(), 2);
+        assert_eq!(unix.to_string(), "sending SIGTERM to PID -12");
+
+        let win_ok = TreeKillLog::WindowsTerminate { pid: 88 };
+        assert_eq!(win_ok.level(), 2);
+        assert_eq!(win_ok.to_string(), "terminating process tree: 88");
+
+        let win_err = TreeKillLog::WindowsInvalidPid { pid: -1 };
+        assert_eq!(win_err.level(), 4);
+        assert_eq!(win_err.to_string(), "invalid pid: -1");
     }
 }

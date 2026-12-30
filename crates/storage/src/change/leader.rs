@@ -1,240 +1,364 @@
 //! Comment leaders borrow parsed option parts and preserve middle/end/nesting precedence.
 use super::*;
+
+#[inline]
 fn white(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-unsafe fn part(list: *mut *mut u8, buffer: *mut u8, _h: &ChangeHost) {
-    unsafe {
-        crate::upcalls::reovim_upcall_l2_pat_copy_option_part(
-            list,
-            buffer,
-            50,
-            c",".as_ptr().cast_mut().cast(),
-        );
+
+/// Copies one comma-separated option part from `input[offset..]` into `out`,
+/// matching Neovim's `copy_option_part(..., ",")` + `skip_to_option_part` semantics
+/// (leading `'.'`, `\,` escape, max 49 bytes + NUL, advancing past `,` and spaces).
+/// Returns `(written_len, next_offset)`.
+pub(super) fn copy_comment_part(input: &[u8], offset: usize, out: &mut [u8; 50]) -> (usize, usize) {
+    let slice = &input[offset.min(input.len())..];
+    let max = out.len() - 1;
+    let mut len = 0usize;
+    let mut pos = 0usize;
+    if slice.first() == Some(&b'.') {
+        if len < max {
+            out[len] = b'.';
+            len += 1;
+        }
+        pos += 1;
     }
-}
-unsafe fn split(buffer: *mut u8) -> Option<*mut u8> {
-    unsafe {
-        let bytes = CStr::from_ptr(buffer.cast()).to_bytes();
-        let index = bytes.iter().position(|c| *c == b':')?;
-        *buffer.add(index) = 0;
-        Some(buffer.add(index + 1))
+    while pos < slice.len() && slice[pos] != b',' {
+        if slice[pos] == b'\\' && pos + 1 < slice.len() && slice[pos + 1] == b',' {
+            pos += 1;
+        }
+        if len < max {
+            out[len] = slice[pos];
+            len += 1;
+        }
+        pos += 1;
     }
+    out[len] = 0;
+    if slice.get(pos) == Some(&b',') {
+        pos += 1;
+    }
+    while slice.get(pos) == Some(&b' ') {
+        pos += 1;
+    }
+    (len, offset.min(input.len()) + pos)
 }
-/// # Safety
-/// Line/options are terminated; flags, when non-NULL, receives a borrowed pointer into the live comments option.
-pub unsafe extern "C" fn reovim_change_leader_length(
-    line: *mut u8,
-    flags: *mut *mut u8,
+
+#[inline]
+fn split_option_part(part: &[u8]) -> Option<(&[u8], &[u8])> {
+    let colon = part.iter().position(|&c| c == b':')?;
+    Some((&part[..colon], &part[colon + 1..]))
+}
+
+#[inline]
+fn trim_leading_white(bytes: &[u8]) -> &[u8] {
+    let skip = bytes.iter().position(|&c| !white(c)).unwrap_or(bytes.len());
+    &bytes[skip..]
+}
+
+/// Pure Safe Rust comment-leader length scanner operating on byte slices.
+/// Returns `(leader_len, flag_offset_in_comments)`.
+pub fn leader_length_bytes(
+    line: &[u8],
+    comments: &[u8],
     backward: bool,
     space: bool,
-    host: *const ChangeHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let mut got = false;
-        let mut buffer = [0u8; 50];
-        let mut middle = 0;
-        let mut saved = ptr::null_mut();
-        let mut result = 0;
-        let mut i = 0usize;
-        while white(*line.add(i)) {
+) -> (i32, Option<usize>) {
+    let mut got = false;
+    let mut buffer = [0u8; 50];
+    let mut opt_end = 0usize;
+    let mut middle = 0usize;
+    let mut saved = 0usize;
+    let mut flag_offset: Option<usize> = None;
+    let mut result = 0i32;
+    let mut i = line.iter().position(|&c| !white(c)).unwrap_or(line.len());
+
+    while i < line.len() {
+        let mut found = false;
+        let mut list_off = 0usize;
+        while list_off < comments.len() {
+            if !got {
+                flag_offset = Some(list_off);
+            }
+            let previous = list_off;
+            let (part_len, next_off) = copy_comment_part(comments, list_off, &mut buffer);
+            list_off = next_off;
+            let Some((option, mut string)) = split_option_part(&buffer[..part_len]) else {
+                opt_end = part_len;
+                continue;
+            };
+            opt_end = option.len();
+            if middle != 0 && !option.contains(&b'm') && !option.contains(&b'e') {
+                break;
+            }
+            if got && !option.contains(&b'n') {
+                continue;
+            }
+            if backward && option.contains(&b'O') {
+                continue;
+            }
+            if string.first().copied().is_some_and(white) {
+                if i == 0 || !white(line[i - 1]) {
+                    continue;
+                }
+                string = trim_leading_white(string);
+            }
+            if !line[i..].starts_with(string) {
+                continue;
+            }
+            let j = string.len();
+            if option.contains(&b'b') && line.get(i + j).copied().is_some_and(|c| !white(c)) {
+                continue;
+            }
+            if option.contains(&b'm') {
+                if middle == 0 {
+                    middle = j;
+                    saved = previous;
+                }
+                continue;
+            }
+            if middle != 0 && j > middle {
+                middle = 0;
+            }
+            if middle == 0 {
+                i += j;
+            }
+            found = true;
+            break;
+        }
+        if middle != 0 {
+            if !got {
+                flag_offset = Some(saved);
+            }
+            i += middle;
+            found = true;
+        }
+        if !found {
+            break;
+        }
+        result = i as i32;
+        while i < line.len() && white(line[i]) {
             i += 1;
         }
-        while *line.add(i) != 0 {
-            let mut found = false;
-            let mut list = *field::<*mut u8>(current(h), B_P_COM);
-            while *list != 0 {
-                if !got && !flags.is_null() {
-                    *flags = list;
+        if space {
+            result = i as i32;
+        }
+        got = true;
+        if !buffer[..opt_end].contains(&b'n') {
+            break;
+        }
+    }
+    (result, flag_offset)
+}
+
+/// Pure Safe Rust scanner for the last comment leader offset in `line`.
+/// Returns `(last_leader_offset_or_neg1, flag_offset_in_comments)`.
+fn last_leader_bytes(line: &[u8], comments: &[u8]) -> (i32, Option<usize>) {
+    let mut result = -1i32;
+    let mut lower = 0i32;
+    let mut buffer = [0u8; 50];
+    let mut flag_offset: Option<usize> = None;
+    let mut i = line.len() as i32;
+
+    loop {
+        i -= 1;
+        if i < lower {
+            break;
+        }
+        let ui = i as usize;
+        let mut found = false;
+        let mut opt_end = 0usize;
+        let mut leader_range = 0..0;
+        let mut matched_flags = 0usize;
+        let mut list_off = 0usize;
+
+        while list_off < comments.len() {
+            let previous = list_off;
+            let (part_len, next_off) = copy_comment_part(comments, list_off, &mut buffer);
+            list_off = next_off;
+            let Some((option, mut string)) = split_option_part(&buffer[..part_len]) else {
+                continue;
+            };
+            let raw_leader_start = option.len() + 1;
+            let raw_leader_end = part_len;
+            if string.first().copied().is_some_and(white) {
+                if ui == 0 || !white(line[ui - 1]) {
+                    continue;
                 }
-                let previous = list;
-                part(&mut list, buffer.as_mut_ptr(), h);
-                let Some(mut string) = split(buffer.as_mut_ptr()) else {
+                string = trim_leading_white(string);
+            }
+            if !line[ui..].starts_with(string) {
+                continue;
+            }
+            let j = string.len();
+            if option.contains(&b'b') && line.get(ui + j).copied().is_some_and(|c| !white(c)) {
+                continue;
+            }
+            if option.contains(&b'm') && !line[..ui].iter().all(|&c| white(c)) {
+                continue;
+            }
+            found = true;
+            opt_end = option.len();
+            leader_range = raw_leader_start..raw_leader_end;
+            flag_offset = Some(previous);
+            matched_flags = previous;
+            break;
+        }
+
+        if found {
+            result = i;
+            if buffer[..opt_end].contains(&b'n') {
+                continue;
+            }
+            lower = i;
+            let first = trim_leading_white(&buffer[leader_range]);
+            let len1 = first.len() as i32;
+            let mut other = [0u8; 50];
+            let mut list_off = 0usize;
+            while list_off < comments.len() {
+                let previous = list_off;
+                let (part_len, next_off) = copy_comment_part(comments, list_off, &mut other);
+                list_off = next_off;
+                if previous == matched_flags {
+                    continue;
+                }
+                let Some((_, raw_string)) = split_option_part(&other[..part_len]) else {
                     continue;
                 };
-                let option = CStr::from_ptr(buffer.as_ptr().cast()).to_bytes();
-                if middle != 0 && !option.contains(&b'm') && !option.contains(&b'e') {
-                    break;
-                }
-                if got && !option.contains(&b'n') {
+                let bytes = trim_leading_white(raw_string);
+                let len2 = bytes.len() as i32;
+                if len2 == 0 {
                     continue;
                 }
-                if backward && option.contains(&b'O') {
-                    continue;
-                }
-                if white(*string) {
-                    if i == 0 || !white(*line.add(i - 1)) {
-                        continue;
-                    }
-                    while white(*string) {
-                        string = string.add(1);
+                let mut offset = len2.min(i);
+                while offset > 0 && offset + len1 > len2 {
+                    offset -= 1;
+                    let n = (len2 - offset) as usize;
+                    if first.get(..n) == Some(&bytes[offset as usize..]) {
+                        lower = lower.min(i - offset);
                     }
                 }
-                let mut j = 0;
-                while *string.add(j) != 0 && *string.add(j) == *line.add(i + j) {
-                    j += 1;
-                }
-                if *string.add(j) != 0 {
-                    continue;
-                }
-                if option.contains(&b'b') && !white(*line.add(i + j)) && *line.add(i + j) != 0 {
-                    continue;
-                }
-                if option.contains(&b'm') {
-                    if middle == 0 {
-                        middle = j;
-                        saved = previous;
-                    }
-                    continue;
-                }
-                if middle != 0 && j > middle {
-                    middle = 0;
-                }
-                if middle == 0 {
-                    i += j;
-                }
-                found = true;
-                break;
-            }
-            if middle != 0 {
-                if !got && !flags.is_null() {
-                    *flags = saved;
-                }
-                i += middle;
-                found = true;
-            }
-            if !found {
-                break;
-            }
-            result = i as i32;
-            while white(*line.add(i)) {
-                i += 1;
-            }
-            if space {
-                result = i as i32;
-            }
-            got = true;
-            if !CStr::from_ptr(buffer.as_ptr().cast())
-                .to_bytes()
-                .contains(&b'n')
-            {
-                break;
             }
         }
-        result
+    }
+    (result, flag_offset)
+}
+
+/// The comment leader that a line has under the current buffer's 'comments'.
+pub struct CommentLeader {
+    /// Bytes up to the end of the leader; 0 without one. Of the last leader in a line: its place,
+    /// or -1.
+    pub offset: i32,
+    /// What 'comments' says from the flags of the matching part on.
+    pub flags: Option<Vec<u8>>,
+}
+impl CommentLeader {
+    fn new((offset, flags): (i32, Option<usize>), comments: &[u8]) -> Self {
+        let flags = flags.map(|at| comments[at..].to_vec());
+        Self { offset, flags }
+    }
+    /// The leader at the start of `line`: C `get_leader_len()`.
+    pub fn of(line: &[u8], backward: bool, space: bool) -> Self {
+        let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
+        Self::new(
+            leader_length_bytes(line, &comments, backward, space),
+            &comments,
+        )
+    }
+    /// The last leader in `line`: C `get_last_leader_offset()`.
+    pub fn last_of(line: &[u8]) -> Self {
+        let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
+        Self::new(last_leader_bytes(line, &comments), &comments)
     }
 }
-/// # Safety
-/// Line/comments option obey Native validation. flags receives only an option-owned pointer, never a local part.
-pub unsafe extern "C" fn reovim_change_last_leader(
-    line: *mut u8,
-    flags: *mut *mut u8,
-    host: *const ChangeHost,
+/// Bytes of the comment leader at the start of `line`, with the space after it when `space`.
+pub fn current_leader_length(line: &[u8], backward: bool, space: bool) -> i32 {
+    let comments = super::curbuf().read_cstr_bytes(buf::COMMENTS);
+    leader_length_bytes(line, &comments, backward, space).0
+}
+
+/// C `get_leader_len`: returns the leader length and, when `flags` is non-null, writes a
+/// borrowed pointer into the current buffer's live `'comments'` option text.
+pub extern "C" fn reovim_change_leader_length(
+    line: reovim_base::cstr_arg::CStrArg<'_>,
+    flags: Option<&mut *mut u8>,
+    backward: bool,
+    space: bool,
 ) -> i32 {
-    unsafe {
-        let h = &*host;
-        let mut result = -1;
-        let mut lower = 0;
-        let mut buffer = [0u8; 50];
-        let mut i = string_len(line) as i32;
-        loop {
-            i -= 1;
-            if i < lower {
-                break;
-            }
-            let mut found = false;
-            let mut leader = ptr::null_mut();
-            let mut matched_flags = ptr::null_mut();
-            let mut list = *field::<*mut u8>(current(h), B_P_COM);
-            while *list != 0 {
-                let previous = list;
-                part(&mut list, buffer.as_mut_ptr(), h);
-                let Some(mut string) = split(buffer.as_mut_ptr()) else {
-                    continue;
-                };
-                leader = string;
-                let option = CStr::from_ptr(buffer.as_ptr().cast()).to_bytes();
-                if white(*string) {
-                    if i == 0 || !white(*line.add((i - 1) as usize)) {
-                        continue;
-                    }
-                    while white(*string) {
-                        string = string.add(1);
-                    }
-                }
-                let mut j = 0usize;
-                while *string.add(j) != 0 && *string.add(j) == *line.add(i as usize + j) {
-                    j += 1;
-                }
-                if *string.add(j) != 0 {
-                    continue;
-                }
-                if option.contains(&b'b')
-                    && !white(*line.add(i as usize + j))
-                    && *line.add(i as usize + j) != 0
-                {
-                    continue;
-                }
-                if option.contains(&b'm') {
-                    let mut j = 0;
-                    while j <= i && white(*line.add(j as usize)) {
-                        j += 1;
-                    }
-                    if j < i {
-                        continue;
-                    }
-                }
-                found = true;
-                if !flags.is_null() {
-                    *flags = previous;
-                }
-                matched_flags = previous;
-                break;
-            }
-            if found {
-                result = i;
-                if CStr::from_ptr(buffer.as_ptr().cast())
-                    .to_bytes()
-                    .contains(&b'n')
-                {
-                    continue;
-                }
-                lower = i;
-                while white(*leader) {
-                    leader = leader.add(1);
-                }
-                let first = CStr::from_ptr(leader.cast()).to_bytes();
-                let len1 = first.len() as i32;
-                let mut other = [0u8; 50];
-                let mut list = *field::<*mut u8>(current(h), B_P_COM);
-                while *list != 0 {
-                    let previous = list;
-                    part(&mut list, other.as_mut_ptr(), h);
-                    if previous == matched_flags {
-                        continue;
-                    }
-                    // The Native option validator guarantees ':' in every other part.
-                    let mut string = split(other.as_mut_ptr()).unwrap();
-                    while white(*string) {
-                        string = string.add(1);
-                    }
-                    let bytes = CStr::from_ptr(string.cast()).to_bytes();
-                    let len2 = bytes.len() as i32;
-                    if len2 == 0 {
-                        continue;
-                    }
-                    let mut offset = len2.min(i);
-                    while offset > 0 && offset + len1 > len2 {
-                        offset -= 1;
-                        let n = (len2 - offset) as usize;
-                        if first.get(..n) == Some(&bytes[offset as usize..]) {
-                            lower = lower.min(i - offset);
-                        }
-                    }
-                }
-            }
-        }
-        result
+    let curbuf = super::curbuf();
+    let comments_ptr = curbuf.text_ptr(buf::COMMENTS);
+    let comments = curbuf.read_cstr_bytes(buf::COMMENTS);
+    let (result, flag_off) =
+        leader_length_bytes(line.text().to_bytes(), &comments, backward, space);
+    if let (Some(off), Some(flags)) = (flag_off, flags) {
+        *flags = comments_ptr.wrapping_add(off);
+    }
+    result
+}
+
+/// C `get_last_leader_offset`: returns the offset of the last leader and, when `flags` is
+/// non-null, writes a borrowed pointer into the current buffer's live `'comments'` option text.
+pub extern "C" fn reovim_change_last_leader(
+    line: reovim_base::cstr_arg::CStrArg<'_>,
+    flags: Option<&mut *mut u8>,
+) -> i32 {
+    let curbuf = super::curbuf();
+    let comments_ptr = curbuf.text_ptr(buf::COMMENTS);
+    let comments = curbuf.read_cstr_bytes(buf::COMMENTS);
+    let (result, flag_off) = last_leader_bytes(line.text().to_bytes(), &comments);
+    if let (Some(off), Some(flags)) = (flag_off, flags) {
+        *flags = comments_ptr.wrapping_add(off);
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn copy_comment_part_handles_escapes_and_commas() {
+        let mut buf = [0u8; 50];
+        let (len, next) = copy_comment_part(b"s1:/*,mb:*,ex:*/", 0, &mut buf);
+        assert_eq!(&buf[..len], b"s1:/*");
+        assert_eq!(next, 6);
+
+        let (len2, next2) = copy_comment_part(b"b:a\\,b,://", 0, &mut buf);
+        assert_eq!(&buf[..len2], b"b:a,b");
+        assert_eq!(next2, 7);
+    }
+
+    #[test]
+    fn leader_length_handles_nesting_middle_and_blank_flags() {
+        let comments = b"s1:/*,mb:*,ex:*/,://,n:>";
+        assert_eq!(
+            leader_length_bytes(b"  // hello", comments, false, true),
+            (5, Some(17))
+        );
+        assert_eq!(
+            leader_length_bytes(b"  // hello", comments, false, false),
+            (4, Some(17))
+        );
+        assert_eq!(
+            leader_length_bytes(b"  > > nested", comments, false, true),
+            (6, Some(21))
+        );
+        // `mb:*` requires trailing blank; `*x` does not match, `* x` does.
+        assert_eq!(leader_length_bytes(b" *x", comments, false, true).0, 0);
+        assert_eq!(
+            leader_length_bytes(b" * x", comments, false, true),
+            (3, Some(6))
+        );
+        // `O` flag skips backward leader detection.
+        assert_eq!(leader_length_bytes(b"// skip", b"O://", true, true).0, 0);
+        assert_eq!(leader_length_bytes(b"// keep", b"O://", false, true).0, 3);
+    }
+
+    #[test]
+    fn last_leader_finds_rightmost_and_respects_middle_start_of_line() {
+        let comments = b"s1:/*,mb:*,ex:*/,://,n:>";
+        assert_eq!(last_leader_bytes(b"  // foo", comments), (2, Some(17)));
+        assert_eq!(last_leader_bytes(b"a // b // c", comments), (7, Some(17)));
+        assert_eq!(last_leader_bytes(b"  * mid", comments), (2, Some(6)));
+        // Middle leader only matches when preceded solely by whitespace.
+        assert_eq!(last_leader_bytes(b"x * notmid", comments).0, -1);
     }
 }

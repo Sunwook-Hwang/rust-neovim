@@ -1,24 +1,15 @@
 //! Word/prefix/compound trees share one Rust lookup state and dictionary owner.
 use crate::{
-    regex_types::Prog,
-    spell_characters::{self as characters, OFF_B_LANGP},
-    spell_dictionary::{
-        reovim_spell_dictionary_compound, reovim_spell_dictionary_compound_pattern,
-        reovim_spell_dictionary_compound_rule, reovim_spell_dictionary_count_word,
-        reovim_spell_dictionary_prefix,
-    },
-    spell_models::Language,
-    upcalls::{
-        reovim_upcall_l3_emsg as emsg, reovim_upcall_l3_p_arshape_ptr as p_arshape_ptr,
-        reovim_upcall_l3_p_tbidi_ptr as p_tbidi_ptr,
-        reovim_upcall_l3_regex_exec_cap as regex_exec_cap,
-        reovim_upcall_l3_utf_head_off as utf_head_off,
-    },
+    regex_engine::Program,
+    spell_characters::{self as characters},
+    spell_dictionary::{self as dictionary},
+    spell_files,
+    spell_models::{Language, Slang, byte_at, child_at, index_at},
+    spell_window::SpellBlock,
 };
-use core::{ffi::c_void, mem, ptr};
-use reovim_base::{
-    garray::GArray, grapheme::utf8proc_grapheme_break_stateful, text, text_unicode, utf8,
-};
+use reovim_base::upcalls::emsg_cstr;
+use reovim_base::{mbyte::head_off, typed_refs::LiveWindow};
+use std::rc::Rc;
 
 const OPT_SPO_FLAG_CAMEL: u32 = 1;
 const HLF_SPB: i32 = 37;
@@ -26,31 +17,337 @@ const HLF_SPC: i32 = 38;
 const HLF_SPR: i32 = 39;
 const HLF_SPL: i32 = 40;
 
-pub const OFF_B_P_SPO_FLAGS: usize = 1120;
-pub const OFF_B_CAP_PROG: usize = 1088;
+/// What stands at the start of a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Checked {
+    /// How many bytes it takes: a word, or one character that is not in a word.
+    pub len: usize,
+    /// The highlight group of the mistake; `None` when there is none.
+    pub bad: Option<i32>,
+}
 
-#[repr(C)]
-pub struct MatchInfo {
-    pub mi_lp: *mut Language,
-    pub mi_word: *mut u8,
-    pub mi_end: *mut u8,
-    pub mi_fend: *mut u8,
-    pub mi_cend: *mut u8,
-    pub mi_fword: [u8; 255],
-    pub mi_fwordlen: i32,
-    pub mi_prefarridx: i32,
-    pub mi_prefcnt: i32,
-    pub mi_prefixlen: i32,
-    pub mi_cprefixlen: i32,
-    pub mi_compoff: i32,
-    pub mi_compflags: [u8; 254],
-    pub mi_complen: i32,
-    pub mi_compextra: i32,
-    pub mi_result: i32,
-    pub mi_capflags: i32,
-    pub mi_win: *mut c_void,
-    pub mi_result2: i32,
-    pub mi_end2: *mut u8,
+impl Checked {
+    fn good(len: usize) -> Self {
+        Self { len, bad: None }
+    }
+}
+
+/// One resolved language entry (`Language` metadata + reference-counted `Slang` dictionary).
+struct ResolvedLanguage {
+    lang: Language,
+    slang: Rc<Slang>,
+}
+
+/// Resolved languages for one checked line, stored inline for up to 3 languages so redrawing
+/// a spell-checked line does no heap allocation and no per-word `STORE` / `Rc` lookup.
+enum ResolvedLanguages {
+    Empty,
+    One([ResolvedLanguage; 1]),
+    Two([ResolvedLanguage; 2]),
+    Three([ResolvedLanguage; 3]),
+    Many(Vec<ResolvedLanguage>),
+}
+
+impl ResolvedLanguages {
+    fn resolve(languages: &[Language]) -> Self {
+        if languages.is_empty() {
+            return Self::Empty;
+        }
+        spell_files::with_store(|store| {
+            let mut iter = languages.iter().filter_map(|&lang| {
+                store
+                    .get_rc(lang.lp_slang)
+                    .map(|slang| ResolvedLanguage { lang, slang })
+            });
+            let Some(first) = iter.next() else {
+                return Self::Empty;
+            };
+            let Some(second) = iter.next() else {
+                return Self::One([first]);
+            };
+            let Some(third) = iter.next() else {
+                return Self::Two([first, second]);
+            };
+            let Some(fourth) = iter.next() else {
+                return Self::Three([first, second, third]);
+            };
+            let mut vec = Vec::with_capacity(languages.len());
+            vec.push(first);
+            vec.push(second);
+            vec.push(third);
+            vec.push(fourth);
+            vec.extend(iter);
+            Self::Many(vec)
+        })
+    }
+
+    #[inline]
+    fn as_slice(&self) -> &[ResolvedLanguage] {
+        match self {
+            Self::Empty => &[],
+            Self::One(a) => a,
+            Self::Two(a) => a,
+            Self::Three(a) => a,
+            Self::Many(v) => v,
+        }
+    }
+}
+
+/// Per-line spell checker that resolves a window's spell block, languages, `'spelloptions'`,
+/// and `'spellcapcheck'` program once per line instead of per word.
+///
+/// Holds no `RefCell` borrow of the spell file store; drop before invoking user scripts or
+/// decoration providers.
+pub struct LineChecker<'a> {
+    window: LiveWindow<'a>,
+    block_options: u32,
+    cap_program: Option<Program>,
+    languages: ResolvedLanguages,
+}
+
+impl<'a> LineChecker<'a> {
+    /// Resolves the active languages and options of `window` once for checking words on a line.
+    pub fn new(window: LiveWindow<'a>) -> Self {
+        let block = SpellBlock::of_window(window);
+        let langs = block.languages();
+        let languages = ResolvedLanguages::resolve(&langs);
+        let block_options = block.options();
+        let cap_program = block.cap_program();
+        Self {
+            window,
+            block_options,
+            cap_program,
+            languages,
+        }
+    }
+
+    /// Checks the word that `text` starts with using the languages resolved for this line.
+    pub fn check(&self, text: &[u8], mut cap: Option<&mut i32>, mut count: bool) -> Checked {
+        let arabic = characters::arabic_shaping();
+        let first = text.first().copied().unwrap_or(0);
+        if first <= 32 {
+            return Checked::good(1);
+        }
+        let languages = self.languages.as_slice();
+        let Some(mut state) = MatchInfo::new(self.window, languages, text) else {
+            return Checked::good(1);
+        };
+        let m = &mut state;
+        let mut number = 0usize;
+        let mut wrong_caps = 0usize;
+        let mut is_camel = false;
+        if first.is_ascii_digit() {
+            let digits = |from: usize, is_digit: fn(&u8) -> bool| {
+                from + text[from..]
+                    .iter()
+                    .take_while(|&byte| is_digit(byte))
+                    .count()
+            };
+            number = match text {
+                [b'0', b'b' | b'B', ..] => digits(2, |byte| matches!(byte, b'0' | b'1')),
+                [b'0', b'x' | b'X', ..] => digits(2, u8::is_ascii_hexdigit),
+                _ => digits(0, u8::is_ascii_digit),
+            };
+        }
+        if characters::starts_word(self.window, text) {
+            if self.block_options & OPT_SPO_FLAG_CAMEL != 0 {
+                let block = SpellBlock::of_window(self.window);
+                (m.mi_fend, is_camel) = characters::camel_split(text, &block);
+            } else {
+                loop {
+                    m.mi_fend = advance(text, m.mi_fend, arabic);
+                    if m.byte(m.mi_fend) == 0
+                        || !characters::starts_word(self.window, &text[m.mi_fend..])
+                    {
+                        break;
+                    }
+                }
+            }
+            if cap.as_deref() == Some(&0)
+                && self.cap_program.is_some()
+                && !characters::upper(characters::decode_first_char(text).1)
+            {
+                wrong_caps = m.mi_fend;
+            }
+        }
+        if let Some(cap) = cap.as_deref_mut() {
+            *cap = -1;
+        }
+        m.mi_end = m.mi_fend;
+        if m.byte(m.mi_fend) != 0 {
+            m.mi_fend = advance(text, m.mi_fend, arabic);
+        }
+        characters::casefold_window(self.window, &text[..m.mi_fend], &mut m.mi_fword);
+        m.mi_fwordlen = characters::cstr_slice(&m.mi_fword).len() as i32;
+        if is_camel && m.mi_fwordlen > 0 {
+            m.mi_fword[m.mi_fwordlen as usize - 1] = 32;
+        }
+        m.mi_result = BAD;
+        m.mi_result2 = BAD;
+        for entry in m.languages {
+            m.mi_lp = &entry.lang;
+            let p = entry.slang.as_ref();
+            if p.sl_ftrie.is_empty() {
+                continue;
+            }
+            find(m, p, FOLD);
+            find(m, p, KEEP);
+            prefix(m, p, FOLD);
+            if p.sl_nobreak && m.mi_result == BAD && m.mi_result2 != BAD {
+                m.mi_result = m.mi_result2;
+                m.mi_end = m.mi_end2;
+            }
+            if count && m.mi_result == OK {
+                if m.mi_end < 254 {
+                    p.record_wordcount(&text[..m.mi_end], 1);
+                }
+                count = false;
+            }
+        }
+        let mut bad = None;
+        if m.mi_result != OK {
+            if number > 0 {
+                if m.mi_result == BAD || m.mi_result == BANNED {
+                    return Checked::good(number);
+                }
+            } else if !characters::starts_plain_word(self.window, text) {
+                if let Some(cap) = cap
+                    && let Some(program) = self.cap_program.clone()
+                {
+                    let mut matched = crate::regex_types::Match::new(Some(program), false);
+                    if matched.is_match_start(text)
+                        && let Some((_, end)) = matched.range(0)
+                    {
+                        *cap = end as i32;
+                    }
+                }
+                return Checked::good(advance(text, 0, arabic));
+            } else if m.mi_end == 0 {
+                m.mi_end = advance(text, 0, arabic);
+            } else if m.mi_result == BAD {
+                let first_lang = m.languages[0].slang.as_ref();
+                if first_lang.sl_nobreak && !first_lang.sl_ftrie.is_empty() {
+                    let saved = m.mi_result;
+                    m.mi_lp = &m.languages[0].lang;
+                    let mut at = 0;
+                    let mut folded = 0;
+                    loop {
+                        at = advance(text, at, arabic);
+                        folded = advance(&m.mi_fword, folded, arabic);
+                        if at >= m.mi_end {
+                            break;
+                        }
+                        m.mi_compoff = folded as i32;
+                        find(m, first_lang, COMPOUND);
+                        if m.mi_result != BAD {
+                            m.mi_end = at;
+                            break;
+                        }
+                    }
+                    m.mi_result = saved;
+                }
+            }
+            bad = Some(match m.mi_result {
+                BAD | BANNED => HLF_SPB,
+                RARE => HLF_SPR,
+                _ => HLF_SPL,
+            });
+        }
+        if wrong_caps > 0 && (m.mi_result == OK || m.mi_result == RARE) {
+            return Checked {
+                len: wrong_caps,
+                bad: Some(HLF_SPC),
+            };
+        }
+        Checked { len: m.mi_end, bad }
+    }
+}
+
+/// The word that is looked for. Its places (`mi_end` and the like) are offsets in `text`.
+struct MatchInfo<'a> {
+    /// The languages of `mi_win`, and the one that is tried now.
+    languages: &'a [ResolvedLanguage],
+    mi_lp: &'a Language,
+    /// The text from the word on, which ends at its first NUL or where the slice ends.
+    text: &'a [u8],
+    /// The part of `text` that the trees can match, without a NUL.
+    word: &'a [u8],
+    mi_end: usize,
+    mi_fend: usize,
+    mi_cend: Option<usize>,
+    mi_fword: [u8; 255],
+    mi_fwordlen: i32,
+    mi_prefarridx: i32,
+    mi_prefcnt: i32,
+    mi_prefixlen: i32,
+    mi_cprefixlen: i32,
+    mi_compoff: i32,
+    /// One flag for each part of a compound, with a NUL behind them.
+    mi_compflags: [u8; 256],
+    mi_complen: i32,
+    mi_compextra: i32,
+    mi_result: i32,
+    mi_capflags: i32,
+    mi_win: LiveWindow<'a>,
+    mi_result2: i32,
+    mi_end2: usize,
+}
+
+impl<'a> MatchInfo<'a> {
+    /// `None` when `window` has no languages.
+    fn new(
+        window: LiveWindow<'a>,
+        languages: &'a [ResolvedLanguage],
+        text: &'a [u8],
+    ) -> Option<Self> {
+        Some(Self {
+            languages,
+            mi_lp: &languages.first()?.lang,
+            text,
+            word: characters::cstr_slice(&text[..text.len().min(WORD_TEXT_LEN)]),
+            mi_end: 0,
+            mi_fend: 0,
+            mi_cend: None,
+            mi_fword: [0u8; 255],
+            mi_fwordlen: 0,
+            mi_prefarridx: 0,
+            mi_prefcnt: 0,
+            mi_prefixlen: 0,
+            mi_cprefixlen: 0,
+            mi_compoff: 0,
+            mi_compflags: [0u8; 256],
+            mi_complen: 0,
+            mi_compextra: 0,
+            mi_result: 0,
+            mi_capflags: 0,
+            mi_win: window,
+            mi_result2: 0,
+            mi_end2: 0,
+        })
+    }
+
+    /// The byte at `at` of the text, 0 where it ends.
+    fn byte(&self, at: usize) -> u8 {
+        self.text.get(at).copied().unwrap_or(0)
+    }
+
+    /// The text that the tree of a mode looks at: the text as it is, or the case-folded word.
+    fn input(&self, kept: bool) -> &[u8] {
+        if kept { self.text } else { &self.mi_fword }
+    }
+
+    /// [`Self::input`] without a NUL and what is behind it, as far as a word can reach.
+    fn input_text(&self, kept: bool) -> &[u8] {
+        if kept {
+            self.word
+        } else {
+            characters::cstr_slice(&self.mi_fword)
+        }
+    }
+
+    fn input_byte(&self, kept: bool, at: i32) -> u8 {
+        self.input(kept).get(at as usize).copied().unwrap_or(0)
+    }
 }
 const FOLD: i32 = 0;
 const KEEP: i32 = 1;
@@ -62,656 +359,491 @@ const RARE: i32 = 0;
 const OK: i32 = 1;
 const LOCAL: i32 = 2;
 const BAD: i32 = 3;
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
+/// Pure Safe Rust C `strncmp(a, b, n) == 0` on NUL-trimmed byte slices.
+pub fn cstr_prefix_eq(a: &[u8], b: &[u8], n: usize) -> bool {
+    let a_prefix = &a[..a.len().min(n)];
+    let b_prefix = &b[..b.len().min(n)];
+    a_prefix == b_prefix
 }
-unsafe fn advance(p: *mut u8) -> *mut u8 {
-    unsafe { characters::advance(p).cast_mut() }
-}
-unsafe fn back(base: *mut u8, p: *mut u8) -> *mut u8 {
-    // SAFETY: caller guarantees `base < p` within a live UTF-8 byte buffer.
-    unsafe {
-        let p = p.sub(1);
-        p.sub(utf_head_off(base, p) as usize)
+fn corresponding_offset(folded: &[u8], original: &[u8], len: usize, arabic: bool) -> usize {
+    if cstr_prefix_eq(folded, original, len) {
+        return len;
     }
-}
-unsafe fn languages(w: *mut c_void) -> *mut GArray {
-    // SAFETY: caller guarantees `w` is a live window pointer.
-    unsafe { field(characters::syntax(w), OFF_B_LANGP) }
-}
-unsafe fn word(p: *const u8, w: *mut c_void) -> bool {
-    // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
-    unsafe { characters::reovim_spell_isword(p, w) }
-}
-unsafe fn word_nmw(p: *const u8, w: *mut c_void) -> bool {
-    // SAFETY: caller guarantees `p` is NUL-terminated and `w` is a live window pointer.
-    unsafe { characters::reovim_spell_isword_nmw(p, w) }
-}
-use reovim_base::libc_ext::strncmp;
-unsafe fn equal(a: *const u8, b: *const u8, n: i32) -> bool {
-    unsafe { strncmp(a.cast(), b.cast(), n as usize) == 0 }
-}
-// Preserve the Native ascending-byte tree search, including an empty child range.
-#[inline]
-unsafe fn child(bytes: *const u8, first: i32, len: i32, code: u8) -> Option<i32> {
-    unsafe {
-        let mut lo = first;
-        let mut hi = first + len - 1;
-        while lo < hi {
-            let middle = (lo + hi) / 2;
-            let b = *bytes.add(middle as usize);
-            if b > code {
-                hi = middle - 1;
-            } else if b < code {
-                lo = middle + 1;
-            } else {
-                lo = middle;
-                hi = middle;
-                break;
-            }
+    let mut s_off = 0usize;
+    let mut p_off = 0usize;
+    while s_off < len {
+        let sl = reovim_base::grapheme::cluster_len(&folded[s_off..], arabic);
+        let pl = reovim_base::grapheme::cluster_len(&original[p_off..], arabic);
+        if sl == 0 {
+            break;
         }
-        if hi < lo || *bytes.add(lo as usize) != code {
-            None
-        } else {
-            Some(lo)
+        s_off += sl;
+        p_off += pl;
+    }
+    p_off
+}
+
+/// The text of a word is compared for at most `MAXWLEN` (254) characters of at most six bytes; a
+/// little more shows where the last character ends.
+const WORD_TEXT_LEN: usize = 254 * 6 + 64;
+
+/// Where the character at `at` of `text` ends; `at` itself at the end of the text.
+fn advance(text: &[u8], at: usize, arabic: bool) -> usize {
+    at + text
+        .get(at..)
+        .map_or(0, |rest| reovim_base::grapheme::cluster_len(rest, arabic))
+}
+
+/// Folds the next part of the text behind the folded word. Gives how many bytes were added.
+fn more(m: &mut MatchInfo<'_>) -> i32 {
+    let arabic = characters::arabic_shaping();
+    let start = m.mi_fend;
+    loop {
+        m.mi_fend = advance(m.text, m.mi_fend, arabic);
+        if m.byte(m.mi_fend) == 0 || !characters::starts_word(m.mi_win, &m.text[m.mi_fend..]) {
+            break;
         }
     }
-}
-unsafe fn corresponding(folded: *mut u8, original: *mut u8, len: i32) -> *mut u8 {
-    unsafe {
-        if equal(folded, original, len) {
-            return original.add(len as usize);
-        }
-        let mut s = folded;
-        let mut p = original;
-        while s < folded.add(len as usize) {
-            s = advance(s);
-            p = advance(p);
-        }
-        p
+    if m.byte(m.mi_fend) != 0 {
+        m.mi_fend = advance(m.text, m.mi_fend, arabic);
     }
-}
-unsafe fn more(m: *mut MatchInfo) -> i32 {
-    unsafe {
-        let start = (*m).mi_fend;
-        loop {
-            (*m).mi_fend = advance((*m).mi_fend);
-            if *(*m).mi_fend == 0 || !word((*m).mi_fend, (*m).mi_win) {
-                break;
-            }
-        }
-        if *(*m).mi_fend != 0 {
-            (*m).mi_fend = advance((*m).mi_fend);
-        }
-        let out = (*m).mi_fword.as_mut_ptr().add((*m).mi_fwordlen as usize);
-        characters::reovim_spell_casefold(
-            (*m).mi_win,
-            start,
-            (*m).mi_fend.offset_from(start) as i32,
-            out,
-            254 - (*m).mi_fwordlen,
-        );
-        let len = text::length(out) as i32;
-        (*m).mi_fwordlen += len;
-        len
+    let fword_off = m.mi_fwordlen.max(0) as usize;
+    if let Some(dst) = m.mi_fword.get_mut(fword_off..254) {
+        characters::casefold_window(m.mi_win, &m.text[start..m.mi_fend], dst);
     }
+    let added = m.mi_fword.get(fword_off..).unwrap_or_default();
+    let len = characters::cstr_slice(added).len() as i32;
+    m.mi_fwordlen += len;
+    len
 }
-unsafe fn prefix(m: *mut MatchInfo, mode: i32) {
-    unsafe {
-        let p = (*(*m).mi_lp).lp_slang;
-        let bytes = (*p).sl_pbyts;
-        if bytes.is_null() {
-            return;
-        }
-        let mut input = (*m).mi_fword.as_mut_ptr();
-        let mut remaining = (*m).mi_fwordlen;
-        if mode == COMPOUND {
-            input = input.add((*m).mi_compoff as usize);
-            remaining -= (*m).mi_compoff;
-        }
-        let indices = (*p).sl_pidxs;
-        let mut index = 0i32;
-        let mut length = 0i32;
-        loop {
-            if remaining == 0 && *(*m).mi_fend != 0 {
-                remaining = more(m);
-            }
-            let mut count = i32::from(*bytes.add(index as usize));
-            index += 1;
-            if *bytes.add(index as usize) == 0 {
-                (*m).mi_prefarridx = index;
-                (*m).mi_prefcnt = count;
-                while count > 0 && *bytes.add(index as usize) == 0 {
-                    index += 1;
-                    count -= 1;
-                }
-                (*m).mi_prefcnt -= count;
-                (*m).mi_prefixlen = length;
-                if mode == COMPOUND {
-                    (*m).mi_prefixlen += (*m).mi_compoff;
-                }
-                (*m).mi_cprefixlen = characters::reovim_spell_nofold_length(
-                    (*m).mi_fword.as_mut_ptr(),
-                    (*m).mi_prefixlen,
-                    (*m).mi_word,
-                );
-                find(m, PREFIX);
-                if count == 0 {
-                    break;
-                }
-            }
-            let code = *input.add(length as usize);
-            if code == 0 {
-                break;
-            }
-            let Some(found) = child(bytes, index, count, code) else {
-                break;
-            };
-            index = *indices.add(found as usize);
-            length += 1;
-            remaining -= 1;
-        }
+fn prefix(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
+    let bytes = p.sl_ptrie.byts.as_slice();
+    if bytes.is_empty() {
+        return;
     }
-}
-unsafe fn find(m: *mut MatchInfo, mode: i32) {
-    unsafe {
-        let p = (*(*m).mi_lp).lp_slang;
-        let (input, mut remaining, bytes, indices, mut length) =
-            if mode == KEEP || mode == KEEP_COMPOUND {
-                (
-                    (*m).mi_word,
-                    9999,
-                    (*p).sl_kbyts,
-                    (*p).sl_kidxs,
-                    if mode == KEEP_COMPOUND {
-                        (*m).mi_compoff
-                    } else {
-                        0
-                    },
-                )
-            } else {
-                let offset = if mode == PREFIX {
-                    (*m).mi_prefixlen
-                } else if mode == COMPOUND {
-                    (*m).mi_compoff
-                } else {
-                    0
-                };
-                (
-                    (*m).mi_fword.as_mut_ptr(),
-                    (*m).mi_fwordlen - offset,
-                    (*p).sl_fbyts,
-                    (*p).sl_fidxs,
-                    offset,
-                )
-            };
-        if bytes.is_null() {
-            return;
+    let mut remaining = m.mi_fwordlen;
+    let mut start = 0;
+    if mode == COMPOUND {
+        start = m.mi_compoff;
+        remaining -= m.mi_compoff;
+    }
+    let indices = p.sl_ptrie.idxs.as_slice();
+    let mut index = 0i32;
+    let mut length = 0i32;
+    loop {
+        if remaining == 0 && m.byte(m.mi_fend) != 0 {
+            remaining = more(m);
         }
-        let mut index = 0i32;
-        let mut endings = [0i32; 254];
-        let mut ending_indices = [0i32; 254];
-        let mut ends = 0usize;
-        loop {
-            if remaining <= 0 && *(*m).mi_fend != 0 {
-                remaining = more(m);
-            }
-            let mut count = i32::from(*bytes.add(index as usize));
-            index += 1;
-            if *bytes.add(index as usize) == 0 {
-                if ends == 254 {
-                    emsg(c"E759: Format error in spell file".as_ptr().cast());
-                    return;
-                }
-                endings[ends] = length;
-                ending_indices[ends] = index;
-                ends += 1;
+        let mut count = i32::from(byte_at(bytes, index as usize));
+        index += 1;
+        if byte_at(bytes, index as usize) == 0 {
+            m.mi_prefarridx = index;
+            m.mi_prefcnt = count;
+            while count > 0 && byte_at(bytes, index as usize) == 0 {
                 index += 1;
                 count -= 1;
-                while count > 0 && *bytes.add(index as usize) == 0 {
-                    index += 1;
-                    count -= 1;
-                }
-                if count == 0 {
-                    break;
-                }
             }
-            let mut code = *input.add(length as usize);
-            if code == 0 {
+            m.mi_prefcnt -= count;
+            m.mi_prefixlen = length;
+            if mode == COMPOUND {
+                m.mi_prefixlen += m.mi_compoff;
+            }
+            m.mi_cprefixlen = characters::nofold_length_bytes(
+                &m.mi_fword[..m.mi_prefixlen.max(0) as usize],
+                m.word,
+                characters::arabic_shaping(),
+            ) as i32;
+            find(m, p, PREFIX);
+            if count == 0 {
                 break;
-            }
-            if code == 9 {
-                code = 32;
-            }
-            let Some(found) = child(bytes, index, count, code) else {
-                break;
-            };
-            index = *indices.add(found as usize);
-            length += 1;
-            remaining -= 1;
-            if code == 32 {
-                loop {
-                    if remaining <= 0 && *(*m).mi_fend != 0 {
-                        remaining = more(m);
-                    }
-                    if !matches!(*input.add(length as usize), 9 | 32) {
-                        break;
-                    }
-                    length += 1;
-                    remaining -= 1;
-                }
             }
         }
-        while ends > 0 {
-            ends -= 1;
-            index = ending_indices[ends];
-            length = endings[ends];
-            if utf_head_off(input, input.add(length as usize)) > 0 {
-                continue;
+        let code = m.input_byte(false, start + length);
+        if code == 0 {
+            break;
+        }
+        let Some(found) = child_at(bytes, index, count, code) else {
+            break;
+        };
+        index = index_at(indices, found as usize);
+        length += 1;
+        remaining -= 1;
+    }
+}
+/// How many characters of `text` start in `from..to`. `text` ends where it ends or at a NUL.
+fn clusters_between(text: &[u8], from: i32, to: i32, arabic: bool) -> i32 {
+    let (mut at, to) = (from.max(0) as usize, to.max(0) as usize);
+    let mut count = 0;
+    while at < to {
+        let next = advance(text, at, arabic);
+        if next == at {
+            break;
+        }
+        at = next;
+        count += 1;
+    }
+    count
+}
+
+/// The places in a tree where a word can end: the length of the word and the index behind its end.
+/// Few words have more than a handful, so there is room for these without memory to clear or to get.
+#[derive(Default)]
+struct WordEnds {
+    first: [(i32, i32); 8],
+    more: Vec<(i32, i32)>,
+    count: usize,
+}
+
+impl WordEnds {
+    /// No word is longer.
+    const MAX: usize = 254;
+
+    fn push(&mut self, end: (i32, i32)) {
+        match self.first.get_mut(self.count) {
+            Some(slot) => *slot = end,
+            None => self.more.push(end),
+        }
+        self.count += 1;
+    }
+
+    /// Takes the longest word.
+    fn pop(&mut self) -> Option<(i32, i32)> {
+        self.count = self.count.checked_sub(1)?;
+        self.more
+            .pop()
+            .or_else(|| self.first.get(self.count).copied())
+    }
+}
+
+fn find(m: &mut MatchInfo<'_>, p: &Slang, mode: i32) {
+    let arabic = characters::arabic_shaping();
+    // The trees of words that keep their case see the text itself, the others the folded word.
+    let kept = mode == KEEP || mode == KEEP_COMPOUND;
+    let tree = if kept { &p.sl_ktrie } else { &p.sl_ftrie };
+    let mut length = match mode {
+        PREFIX => m.mi_prefixlen,
+        COMPOUND | KEEP_COMPOUND => m.mi_compoff,
+        _ => 0,
+    };
+    let mut remaining = if kept { 9999 } else { m.mi_fwordlen - length };
+    let (bytes, indices) = (tree.byts.as_slice(), tree.idxs.as_slice());
+    if bytes.is_empty() {
+        return;
+    }
+    let mut index = 0i32;
+    let mut ends = WordEnds::default();
+    loop {
+        if remaining <= 0 && m.byte(m.mi_fend) != 0 {
+            remaining = more(m);
+        }
+        let mut count = i32::from(byte_at(bytes, index as usize));
+        index += 1;
+        if byte_at(bytes, index as usize) == 0 {
+            if ends.count == WordEnds::MAX {
+                emsg_cstr(c"E759: Format error in spell file");
+                return;
             }
-            let ends_word = if word(input.add(length as usize), (*m).mi_win) {
-                if (*p).sl_compprog.is_null() && !(*p).sl_nobreak {
-                    continue;
-                }
-                false
-            } else {
-                true
-            };
-            let mut prefix_found = false;
-            if mode != KEEP {
-                length =
-                    corresponding(input, (*m).mi_word, length).offset_from((*m).mi_word) as i32;
-            }
-            let mut alternatives = i32::from(*bytes.add((index - 1) as usize));
-            while alternatives > 0 && *bytes.add(index as usize) == 0 {
-                let current = index;
+            ends.push((length, index));
+            index += 1;
+            count -= 1;
+            while count > 0 && byte_at(bytes, index as usize) == 0 {
                 index += 1;
-                alternatives -= 1;
-                let mut flags = *indices.add(current as usize) as u32;
-                if mode == FOLD {
-                    if (*m).mi_cend != (*m).mi_word.add(length as usize) {
-                        (*m).mi_cend = (*m).mi_word.add(length as usize);
-                        (*m).mi_capflags =
-                            characters::reovim_spell_caps((*m).mi_word, (*m).mi_cend);
-                    }
-                    if (*m).mi_capflags == 0x80
-                        || !characters::reovim_spell_valid_case((*m).mi_capflags, flags as i32)
-                    {
-                        continue;
-                    }
-                } else if mode == PREFIX && !prefix_found {
-                    let result = reovim_spell_dictionary_prefix(
-                        (*m).mi_prefcnt,
-                        (*m).mi_prefarridx,
-                        flags as i32,
-                        (*m).mi_word.add((*m).mi_cprefixlen as usize),
-                        p,
-                        false,
-                    );
-                    if result == 0 {
-                        continue;
-                    }
-                    if result & 0x0100_0000 != 0 {
-                        flags |= 8;
-                    }
-                    prefix_found = true;
-                }
-                if (*p).sl_nobreak {
-                    if (mode == COMPOUND || mode == KEEP_COMPOUND) && flags & 0x10 == 0 {
-                        (*m).mi_result = OK;
-                        break;
-                    }
-                } else if mode == COMPOUND || mode == KEEP_COMPOUND || !ends_word {
-                    if flags >> 24 == 0 || length - (*m).mi_compoff < (*p).sl_compminlen {
-                        continue;
-                    }
-                    if (*p).sl_compminlen > 0 {
-                        let count = text_unicode::reovim_text_clusters(
-                            (*m).mi_word.add((*m).mi_compoff as usize),
-                            length - (*m).mi_compoff,
-                            true,
-                            utf8proc_grapheme_break_stateful,
-                            *p_arshape_ptr() != 0 && *p_tbidi_ptr() == 0,
-                        );
-                        if count < (*p).sl_compminlen {
-                            continue;
-                        }
-                    }
-                    if !ends_word
-                        && (*m).mi_complen + (*m).mi_compextra + 2 > (*p).sl_compmax
-                        && (*p).sl_compsylmax == 254
-                    {
-                        continue;
-                    }
-                    if (*m).mi_complen > 0 && flags & 0x1000 != 0 {
-                        continue;
-                    }
-                    if !ends_word && flags & 0x2000 != 0 {
-                        continue;
-                    }
-                    if !characters::reovim_spell_byte_in(
-                        if (*m).mi_complen == 0 {
-                            (*p).sl_compstartflags
-                        } else {
-                            (*p).sl_compallflags
-                        },
-                        (flags >> 24) as i32,
-                    ) {
-                        continue;
-                    }
-                    if reovim_spell_dictionary_compound_pattern(input, length, &mut (*p).sl_comppat)
-                    {
-                        continue;
-                    }
-                    if mode == COMPOUND {
-                        let mut original = corresponding(input, (*m).mi_word, (*m).mi_compoff);
-                        let caps = characters::reovim_spell_caps(
-                            original,
-                            (*m).mi_word.add(length as usize),
-                        );
-                        if caps == 0x80 || (caps == 4 && flags & 0x40 != 0) {
-                            continue;
-                        }
-                        if caps != 4 {
-                            original = back((*m).mi_word, original);
-                            if if word_nmw(original, (*m).mi_win) {
-                                caps == 2
-                            } else {
-                                flags & 2 != 0 && caps != 2
-                            } {
-                                continue;
-                            }
-                        }
-                    }
-                    let comp = (*m).mi_compflags.as_mut_ptr().add((*m).mi_complen as usize);
-                    *comp = (flags >> 24) as u8;
-                    *comp.add(1) = 0;
-                    if ends_word {
-                        let mut folded = [0u8; 254];
-                        if (*p).sl_compsylmax < 254 {
-                            if input == (*m).mi_word {
-                                characters::reovim_spell_casefold(
-                                    (*m).mi_win,
-                                    input,
-                                    length,
-                                    folded.as_mut_ptr(),
-                                    254,
-                                );
-                            } else {
-                                let len = endings[ends] as usize;
-                                ptr::copy_nonoverlapping(input, folded.as_mut_ptr(), len);
-                                folded[len] = 0;
-                            }
-                        }
-                        if !reovim_spell_dictionary_compound(
-                            p,
-                            folded.as_ptr(),
-                            (*m).mi_compflags.as_ptr(),
-                        ) {
-                            continue;
-                        }
-                    } else if !(*p).sl_comprules.is_null()
-                        && !reovim_spell_dictionary_compound_rule(p, (*m).mi_compflags.as_ptr())
-                    {
-                        continue;
-                    }
-                } else if flags & 0x200 != 0 {
-                    continue;
-                }
-                let mut following = OK;
-                if !ends_word {
-                    let saved_result = (*m).mi_result;
-                    let saved_end = (*m).mi_end;
-                    let saved_language = (*m).mi_lp;
-                    if (*p).sl_nobreak {
-                        (*m).mi_result = BAD;
-                    }
-                    (*m).mi_compoff = endings[ends];
-                    if mode == KEEP {
-                        (*m).mi_compoff = corresponding(input, (*m).mi_fword.as_mut_ptr(), length)
-                            .offset_from((*m).mi_fword.as_ptr())
-                            as i32;
-                    }
-                    (*m).mi_complen += 1;
-                    if flags & 0x800 != 0 {
-                        (*m).mi_compextra += 1;
-                    }
-                    let mut language_index = 0;
-                    while language_index < (*languages((*m).mi_win)).len {
-                        if (*p).sl_nobreak {
-                            (*m).mi_lp = (*languages((*m).mi_win))
-                                .data
-                                .cast::<Language>()
-                                .add(language_index as usize);
-                            let lang = (*(*m).mi_lp).lp_slang;
-                            if (*lang).sl_fidxs.is_null() || !(*lang).sl_nobreak {
-                                language_index += 1;
-                                continue;
-                            }
-                        }
-                        find(m, COMPOUND);
-                        if !(*p).sl_nobreak || (*m).mi_result == BAD {
-                            (*m).mi_compoff = length;
-                            find(m, KEEP_COMPOUND);
-                        }
-                        if !(*p).sl_nobreak {
-                            break;
-                        }
-                        language_index += 1;
-                    }
-                    (*m).mi_complen -= 1;
-                    if flags & 0x800 != 0 {
-                        (*m).mi_compextra -= 1;
-                    }
-                    (*m).mi_lp = saved_language;
-                    if (*p).sl_nobreak {
-                        following = (*m).mi_result;
-                        (*m).mi_result = saved_result;
-                        (*m).mi_end = saved_end;
-                    } else {
-                        if (*m).mi_result == OK {
-                            break;
-                        }
-                        continue;
-                    }
-                }
-                let result = if flags & 0x10 != 0 {
-                    BANNED
-                } else if flags & 1 != 0 {
-                    if (*(*m).mi_lp).lp_region as u32 & (flags >> 16) != 0 {
-                        OK
-                    } else {
-                        LOCAL
-                    }
-                } else if flags & 8 != 0 {
-                    RARE
-                } else {
-                    OK
-                };
-                let end = (*m).mi_word.add(length as usize);
-                if following == BAD {
-                    if (*m).mi_result2 > result {
-                        (*m).mi_result2 = result;
-                        (*m).mi_end2 = end;
-                    } else if (*m).mi_result2 == result && (*m).mi_end2 < end {
-                        (*m).mi_end2 = end;
-                    }
-                } else if (*m).mi_result > result {
-                    (*m).mi_result = result;
-                    (*m).mi_end = end;
-                } else if (*m).mi_result == result && (*m).mi_end < end {
-                    (*m).mi_end = end;
-                }
-                if (*m).mi_result == OK {
-                    break;
-                }
+                count -= 1;
             }
-            if (*m).mi_result == OK {
+            if count == 0 {
                 break;
             }
         }
-    }
-}
-unsafe fn check(
-    w: *mut c_void,
-    input: *mut u8,
-    attr: *mut i32,
-    cap: *mut i32,
-    count: bool,
-) -> usize {
-    unsafe {
-        if *input <= 32 {
-            return 1;
+        let mut code = m.input_byte(kept, length);
+        if code == 0 {
+            break;
         }
-        if (*languages(w)).len <= 0 {
-            return 1;
+        if code == 9 {
+            code = 32;
         }
-        let syn = characters::syntax(w);
-        let mut number = 0usize;
-        let mut wrong_caps = 0usize;
-        let mut count = count;
-        let camel = *field::<u32>(syn, OFF_B_P_SPO_FLAGS) & OPT_SPO_FLAG_CAMEL != 0;
-        let mut is_camel = false;
-        let mut state: MatchInfo = mem::zeroed();
-        let m = &mut state as *mut MatchInfo;
-        if (*input).is_ascii_digit() {
-            let end = if *input == b'0' && matches!(*input.add(1), b'b' | b'B') {
-                text::reovim_text_skipbin(input.add(2))
-            } else if *input == b'0' && matches!(*input.add(1), b'x' | b'X') {
-                text::reovim_text_skiphex(input.add(2))
-            } else {
-                text::reovim_text_skipdigits(input)
-            };
-            (*m).mi_end = end;
-            number = end.offset_from(input) as usize;
-        }
-        (*m).mi_word = input;
-        (*m).mi_fend = input;
-        if word((*m).mi_fend, w) {
-            if camel {
-                (*m).mi_fend = characters::reovim_spell_camel(input, w, &mut is_camel);
-            } else {
-                loop {
-                    (*m).mi_fend = advance((*m).mi_fend);
-                    if *(*m).mi_fend == 0 || !word((*m).mi_fend, w) {
-                        break;
-                    }
+        let Some(found) = child_at(bytes, index, count, code) else {
+            break;
+        };
+        index = index_at(indices, found as usize);
+        length += 1;
+        remaining -= 1;
+        if code == 32 {
+            loop {
+                if remaining <= 0 && m.byte(m.mi_fend) != 0 {
+                    remaining = more(m);
                 }
-            }
-            if !cap.is_null()
-                && *cap == 0
-                && !(*field::<*mut Prog>(syn, OFF_B_CAP_PROG)).is_null()
-                && !characters::upper(utf8::reovim_utf_ptr2char(input))
-            {
-                wrong_caps = (*m).mi_fend.offset_from(input) as usize;
+                if !matches!(m.input_byte(kept, length), 9 | 32) {
+                    break;
+                }
+                length += 1;
+                remaining -= 1;
             }
         }
-        if !cap.is_null() {
-            *cap = -1;
+    }
+    while let Some(end) = ends.pop() {
+        (length, index) = end;
+        let found_len = length;
+        if head_off(m.input(kept), length as usize) > 0 {
+            continue;
         }
-        (*m).mi_end = (*m).mi_fend;
-        (*m).mi_capflags = 0;
-        (*m).mi_cend = ptr::null_mut();
-        (*m).mi_win = w;
-        if *(*m).mi_fend != 0 {
-            (*m).mi_fend = advance((*m).mi_fend);
-        }
-        characters::reovim_spell_casefold(
-            w,
-            input,
-            (*m).mi_fend.offset_from(input) as i32,
-            (*m).mi_fword.as_mut_ptr(),
-            255,
-        );
-        (*m).mi_fwordlen = text::length((*m).mi_fword.as_ptr()) as i32;
-        if is_camel && (*m).mi_fwordlen > 0 {
-            (*m).mi_fword[(*m).mi_fwordlen as usize - 1] = 32;
-        }
-        (*m).mi_result = BAD;
-        (*m).mi_result2 = BAD;
-        let mut i = 0;
-        while i < (*languages(w)).len {
-            (*m).mi_lp = (*languages(w)).data.cast::<Language>().add(i as usize);
-            let p = (*(*m).mi_lp).lp_slang;
-            i += 1;
-            if (*p).sl_fidxs.is_null() {
+        let rest = m.input(kept).get(length as usize..).unwrap_or_default();
+        let ends_word = if characters::starts_word(m.mi_win, rest) {
+            if p.sl_compprog.is_none() && !p.sl_nobreak {
                 continue;
             }
-            find(m, FOLD);
-            find(m, KEEP);
-            prefix(m, FOLD);
-            if (*p).sl_nobreak && (*m).mi_result == BAD && (*m).mi_result2 != BAD {
-                (*m).mi_result = (*m).mi_result2;
-                (*m).mi_end = (*m).mi_end2;
-            }
-            if count && (*m).mi_result == OK {
-                reovim_spell_dictionary_count_word(
-                    p,
-                    input,
-                    (*m).mi_end.offset_from(input) as i32,
-                    1,
-                );
-                count = false;
-            }
+            false
+        } else {
+            true
+        };
+        let mut prefix_found = false;
+        if mode != KEEP {
+            let input = m.input_text(kept);
+            length = corresponding_offset(input, m.word, length.max(0) as usize, arabic) as i32;
         }
-        if (*m).mi_result != OK {
-            if number > 0 {
-                if (*m).mi_result == BAD || (*m).mi_result == BANNED {
-                    return number;
+        let mut alternatives = i32::from(byte_at(bytes, (index - 1) as usize));
+        while alternatives > 0 && byte_at(bytes, index as usize) == 0 {
+            let current = index;
+            index += 1;
+            alternatives -= 1;
+            let mut flags = index_at(indices, current as usize) as u32;
+            if mode == FOLD {
+                if m.mi_cend != Some(length as usize) {
+                    m.mi_cend = Some(length as usize);
+                    m.mi_capflags = characters::caps_until(m.word, length.max(0) as usize);
                 }
-            } else if !word_nmw(input, w) {
-                let prog = field::<*mut Prog>(characters::syntax(w), OFF_B_CAP_PROG);
-                if !cap.is_null() && !(*prog).is_null() {
-                    regex_exec_cap(prog, input, cap);
+                if m.mi_capflags == 0x80
+                    || !characters::reovim_spell_valid_case(m.mi_capflags, flags as i32)
+                {
+                    continue;
                 }
-                return advance(input).offset_from(input) as usize;
-            } else if (*m).mi_end == input {
-                (*m).mi_end = advance((*m).mi_end);
-            } else if (*m).mi_result == BAD
-                && (*(*(*languages(w)).data.cast::<Language>()).lp_slang).sl_nobreak
-            {
-                let saved = (*m).mi_result;
-                (*m).mi_lp = (*languages(w)).data.cast();
-                if !(*(*(*m).mi_lp).lp_slang).sl_fidxs.is_null() {
-                    let mut p = (*m).mi_word;
-                    let mut folded = (*m).mi_fword.as_mut_ptr();
-                    loop {
-                        p = advance(p);
-                        folded = advance(folded);
-                        if p >= (*m).mi_end {
-                            break;
-                        }
-                        (*m).mi_compoff = folded.offset_from((*m).mi_fword.as_ptr()) as i32;
-                        find(m, COMPOUND);
-                        if (*m).mi_result != BAD {
-                            (*m).mi_end = p;
-                            break;
+            } else if mode == PREFIX && !prefix_found {
+                let result = dictionary::prefix(
+                    m.mi_prefcnt,
+                    m.mi_prefarridx,
+                    flags as i32,
+                    m.text.get(m.mi_cprefixlen as usize..).unwrap_or_default(),
+                    p,
+                    false,
+                );
+                if result == 0 {
+                    continue;
+                }
+                if result & 0x0100_0000 != 0 {
+                    flags |= 8;
+                }
+                prefix_found = true;
+            }
+            if p.sl_nobreak {
+                if (mode == COMPOUND || mode == KEEP_COMPOUND) && flags & 0x10 == 0 {
+                    m.mi_result = OK;
+                    break;
+                }
+            } else if mode == COMPOUND || mode == KEEP_COMPOUND || !ends_word {
+                if flags >> 24 == 0 || length - m.mi_compoff < p.sl_compminlen {
+                    continue;
+                }
+                if p.sl_compminlen > 0 {
+                    let count = clusters_between(m.word, m.mi_compoff, length, arabic);
+                    if count < p.sl_compminlen {
+                        continue;
+                    }
+                }
+                if !ends_word
+                    && m.mi_complen + m.mi_compextra + 2 > p.sl_compmax
+                    && p.sl_compsylmax == 254
+                {
+                    continue;
+                }
+                if m.mi_complen > 0 && flags & 0x1000 != 0 {
+                    continue;
+                }
+                if !ends_word && flags & 0x2000 != 0 {
+                    continue;
+                }
+                let comp_flags = if m.mi_complen == 0 {
+                    &p.sl_compstartflags
+                } else {
+                    &p.sl_compallflags
+                };
+                if !characters::byte_in_cstr_bytes(comp_flags, (flags >> 24) as i32) {
+                    continue;
+                }
+                if dictionary::matches_compound_pattern(
+                    m.input_text(kept),
+                    length.max(0) as usize,
+                    &p.sl_comppat,
+                ) {
+                    continue;
+                }
+                if mode == COMPOUND {
+                    let off = corresponding_offset(
+                        m.input_text(kept),
+                        m.word,
+                        m.mi_compoff.max(0) as usize,
+                        arabic,
+                    );
+                    let caps = characters::caps_until(
+                        m.word.get(off..).unwrap_or_default(),
+                        (length.max(0) as usize).saturating_sub(off),
+                    );
+                    if caps == 0x80 || (caps == 4 && flags & 0x40 != 0) {
+                        continue;
+                    }
+                    if caps != 4 {
+                        let prev = characters::char_before(m.word, off.min(m.word.len()));
+                        if if characters::starts_plain_word(m.mi_win, &m.word[prev..]) {
+                            caps == 2
+                        } else {
+                            flags & 2 != 0 && caps != 2
+                        } {
+                            continue;
                         }
                     }
-                    (*m).mi_result = saved;
+                }
+                let part = m.mi_complen as usize;
+                m.mi_compflags[part] = (flags >> 24) as u8;
+                m.mi_compflags[part + 1] = 0;
+                let compflags = characters::cstr_slice(&m.mi_compflags);
+                if ends_word {
+                    let mut folded = [0u8; 254];
+                    if p.sl_compsylmax < 254 {
+                        if kept {
+                            let text = m.text.get(..length as usize).unwrap_or(m.text);
+                            characters::casefold_window(m.mi_win, text, &mut folded);
+                        } else {
+                            let len = (found_len as usize).min(253);
+                            folded[..len].copy_from_slice(&m.mi_fword[..len]);
+                        }
+                    }
+                    if !dictionary::can_compound(p, characters::cstr_slice(&folded), compflags) {
+                        continue;
+                    }
+                } else if p.sl_comprules.is_some() && !dictionary::compound_rule(p, compflags) {
+                    continue;
+                }
+            } else if flags & 0x200 != 0 {
+                continue;
+            }
+            let mut following = OK;
+            if !ends_word {
+                let saved_result = m.mi_result;
+                let saved_end = m.mi_end;
+                let saved_language = m.mi_lp;
+                if p.sl_nobreak {
+                    m.mi_result = BAD;
+                }
+                m.mi_compoff = found_len;
+                if mode == KEEP {
+                    m.mi_compoff = corresponding_offset(
+                        m.word,
+                        characters::cstr_slice(&m.mi_fword),
+                        length.max(0) as usize,
+                        arabic,
+                    ) as i32;
+                }
+                m.mi_complen += 1;
+                if flags & 0x800 != 0 {
+                    m.mi_compextra += 1;
+                }
+                let languages = m.languages;
+                let mut language_index = 0;
+                while let Some(entry) = languages.get(language_index) {
+                    let next_p = if p.sl_nobreak {
+                        m.mi_lp = &entry.lang;
+                        let lang = entry.slang.as_ref();
+                        if lang.sl_ftrie.is_empty() || !lang.sl_nobreak {
+                            language_index += 1;
+                            continue;
+                        }
+                        lang
+                    } else {
+                        p
+                    };
+                    find(m, next_p, COMPOUND);
+                    if !p.sl_nobreak || m.mi_result == BAD {
+                        m.mi_compoff = length;
+                        find(m, next_p, KEEP_COMPOUND);
+                    }
+                    if !p.sl_nobreak {
+                        break;
+                    }
+                    language_index += 1;
+                }
+                m.mi_complen -= 1;
+                if flags & 0x800 != 0 {
+                    m.mi_compextra -= 1;
+                }
+                m.mi_lp = saved_language;
+                if p.sl_nobreak {
+                    following = m.mi_result;
+                    m.mi_result = saved_result;
+                    m.mi_end = saved_end;
+                } else {
+                    if m.mi_result == OK {
+                        break;
+                    }
+                    continue;
                 }
             }
-            *attr = if (*m).mi_result == BAD || (*m).mi_result == BANNED {
-                HLF_SPB
-            } else if (*m).mi_result == RARE {
-                HLF_SPR
+            let result = if flags & 0x10 != 0 {
+                BANNED
+            } else if flags & 1 != 0 {
+                if m.mi_lp.lp_region as u32 & (flags >> 16) != 0 {
+                    OK
+                } else {
+                    LOCAL
+                }
+            } else if flags & 8 != 0 {
+                RARE
             } else {
-                HLF_SPL
+                OK
             };
+            let end = length as usize;
+            if following == BAD {
+                if m.mi_result2 > result {
+                    m.mi_result2 = result;
+                    m.mi_end2 = end;
+                } else if m.mi_result2 == result && m.mi_end2 < end {
+                    m.mi_end2 = end;
+                }
+            } else if m.mi_result > result {
+                m.mi_result = result;
+                m.mi_end = end;
+            } else if m.mi_result == result && m.mi_end < end {
+                m.mi_end = end;
+            }
+            if m.mi_result == OK {
+                break;
+            }
         }
-        if wrong_caps > 0 && ((*m).mi_result == OK || (*m).mi_result == RARE) {
-            *attr = HLF_SPC;
-            return wrong_caps;
+        if m.mi_result == OK {
+            break;
         }
-        (*m).mi_end.offset_from(input) as usize
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($a:ident:$t:ty),*)->$r:ty)=>{
-/// # Safety
-/// The Native caller supplies valid tree records,live windows and original buffer bounds.
-pub unsafe extern "C-unwind" fn $name($($a:$t),*)->$r{unsafe{$inner($($a),*)}}
-};}
-export!(reovim_spell_lookup_check,check,(w:*mut c_void,p:*mut u8,a:*mut i32,c:*mut i32,n:bool)->usize);
-export!(reovim_spell_lookup_word,find,(m:*mut MatchInfo,n:i32)->());
-export!(reovim_spell_lookup_prefix,prefix,(m:*mut MatchInfo,n:i32)->());
-export!(reovim_spell_lookup_more,more,(m:*mut MatchInfo)->i32);
+/// `spell_check()`: looks at the word that `text` starts with, by the languages of `window`. `text`
+/// ends at its first NUL or where the slice ends; the caller passes what follows the word too, which
+/// can belong to it. `cap` is the column of a word that needs a capital: 0 when it is this one. It is
+/// -1 afterwards, or where 'spellcapcheck' matches behind the end of a sentence. The word is counted
+/// for `count`.
+pub fn check(window: LiveWindow<'_>, text: &[u8], cap: Option<&mut i32>, count: bool) -> Checked {
+    LineChecker::new(window).check(text, cap, count)
+}
+
+#[cfg(test)]
+mod spell_lookup_safe_tests {
+    use super::corresponding_offset;
+
+    #[test]
+    fn corresponding_offset_maps_casefolded_and_multibyte_prefixes() {
+        assert_eq!(corresponding_offset(b"hello", b"hello", 3, false), 3);
+        assert_eq!(
+            corresponding_offset(b"cafe", "café".as_bytes(), 3, false),
+            3
+        );
+        assert_eq!(
+            corresponding_offset(b"cafe", "café".as_bytes(), 4, false),
+            5
+        );
+    }
+}

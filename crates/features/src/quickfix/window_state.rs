@@ -1,178 +1,165 @@
 //! Window/history lookup and entry line adjustment reuse canonical Quickfix owners.
-use super::{Stack, lifecycle, properties, retired};
+use super::stacks;
+use super::{Entry, Stack, lifecycle, open, properties, retired};
+use crate::options::field;
+use crate::value::ValueView;
 use crate::value::window;
 use core::{ffi::c_void, ptr};
-const WINDOW_HISTORY: usize = 1000;
-const BUFFER_ENTRY: usize = 10168;
-unsafe fn field<T>(p: *mut c_void, n: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(n).cast() }
-}
-unsafe fn sync_parent(w: *mut c_void) {
-    unsafe {
-        let p = properties::reovim_qf_find_file_window(*field(w, crate::quickfix::OFF_WIN_LL_REF));
-        if !p.is_null() {
-            *field::<i64>(p, WINDOW_HISTORY) = *field(w, WINDOW_HISTORY)
+use reovim_base::arena::WindowId;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_state::typed_refs::{
+    BufferRef, BufferTypeKind, LiveBuffer, LiveWindow, WindowRef, buf, win,
+};
+
+/// Pure Safe Rust line-number adjustment for a single quickfix entry when lines
+/// `first..=last` change by `amount` (or are deleted when `amount == i32::MAX`)
+/// and subsequent lines shift by `after`.
+#[inline]
+fn adjust_entry_line(entry: &mut Entry, first: i32, last: i32, amount: i32, after: i32) {
+    if entry.line >= first && entry.line <= last {
+        if amount == i32::MAX {
+            entry.cleared = true;
+        } else {
+            entry.line = entry.line.wrapping_add(amount);
         }
+    } else if after != 0 && entry.line > last {
+        entry.line = entry.line.wrapping_add(after);
     }
 }
-unsafe fn sync_reference(p: *mut c_void) {
-    unsafe {
-        let s = *field::<*mut Stack>(p, crate::quickfix::OFF_WIN_LL);
-        if s.is_null() {
-            return;
-        }
-        let windows = retired::window_host();
-        let mut w = *windows.first_win();
-        while !w.is_null() {
-            if *field::<*mut Stack>(w, crate::quickfix::OFF_WIN_LL_REF) == s
-                && crate::storage::buffer::reovim_buffer_type(
-                    *field(w, crate::value::window::WIN_BUFFER),
-                    2,
-                    retired::storage_buffer_host(),
-                )
-            {
-                *field::<i64>(w, WINDOW_HISTORY) = *field(p, WINDOW_HISTORY);
-                return;
-            }
-            w = *field(w, crate::value::window::WIN_NEXT)
-        }
+/// The window with the file takes 'lhistory' from its location list window `w`.
+fn sync_parent(w: LiveWindow<'_>) {
+    let parent = stacks::location(stacks::shown_in(w))
+        .and_then(|stack| properties::find_file_window(&stack))
+        .and_then(LiveWindow::id)
+        .and_then(WindowId::live_mut);
+    if let Some(mut parent) = parent {
+        parent.write(win::LHISTORY, w.read(win::LHISTORY));
     }
 }
-unsafe fn find_buffer(s: *mut Stack) -> *mut c_void {
-    unsafe {
-        let windows = retired::window_host();
-        if (*s).buffer != 0 {
-            let b = window::reovim_buflist_findnr((*s).buffer, windows);
-            if !b.is_null() {
-                return b;
-            }
-            (*s).buffer = 0
-        }
-        let mut tab = *windows.first_tab();
-        while !tab.is_null() {
-            let mut w = if tab == *windows.current_tab() {
-                *windows.first_win()
-            } else {
-                *field(tab, crate::value::window::TAB_FIRST)
-            };
-            while !w.is_null() {
-                if properties::reovim_qf_is_window(w, s) != 0 {
-                    return *field(w, crate::value::window::WIN_BUFFER);
-                }
-                w = *field(w, crate::value::window::WIN_NEXT)
-            }
-            tab = *field(tab, crate::value::window::TAB_NEXT)
-        }
-        ptr::null_mut()
+/// The location list window of `p` takes 'lhistory' from it.
+fn sync_reference(p: LiveWindow<'_>) {
+    let list_window = stacks::location(stacks::of_window(p))
+        .and_then(|stack| properties::find_window(&stack))
+        .and_then(LiveWindow::id)
+        .and_then(WindowId::live_mut);
+    if let Some(mut w) = list_window {
+        w.write(win::LHISTORY, p.read(win::LHISTORY));
     }
 }
-unsafe fn current(w: *mut c_void) -> i32 {
-    unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
-        assert!(!s.is_null());
-        if properties::ll_window(w) {
-            s = *field(w, crate::quickfix::OFF_WIN_LL_REF)
+/// The buffer that shows the current list of `s`.
+pub(super) fn reovim_qf_find_buffer<'a>(s: &Stack) -> Option<LiveBuffer<'a>> {
+    if s.buffer.get() != 0 {
+        if let Some(buffer) = BufferNumber::from(s.buffer.get()).get() {
+            return Some(buffer);
         }
-        (*(*s).lists.add((*s).current as usize)).index
+        s.buffer.set(0);
     }
+    retired::all_tab_windows()
+        .find(|&w| properties::reovim_qf_is_window(w, s))
+        .and_then(LiveWindow::buffer)
 }
-unsafe fn valid(w: *mut c_void, id: u32) -> bool {
-    unsafe {
-        let owner = &retired::reovim_quickfix_host;
-        let mut s = *owner.global();
-        if !w.is_null() {
-            let windows = retired::window_host();
-            if !window::reovim_tabpage_win_valid(*windows.current_tab(), w, windows) {
-                return false;
-            }
-            s = *field(
-                w,
-                if properties::ll_window(w) {
-                    crate::quickfix::OFF_WIN_LL_REF
-                } else {
-                    crate::quickfix::OFF_WIN_LL
-                },
-            );
-        }
-        if s.is_null() {
-            return false;
-        }
-        super::reovim_qf_id_index(s, id) >= 0
-    }
+/// The number of the current entry in the list of a quickfix window.
+pub(crate) fn reovim_qf_current(w: Option<LiveWindow<'_>>) -> i32 {
+    let stack = match w.filter(|&w| properties::ll_window(w)) {
+        Some(w) => stacks::location(stacks::shown_in(w)),
+        None => Some(stacks::global()),
+    };
+    stack
+        .and_then(|stack| stack.with_current(|l| l.index))
+        .unwrap_or(0)
 }
-unsafe fn adjust(
-    b: *mut c_void,
-    w: *mut c_void,
+/// Whether the stack of `window`, or without one the global stack, has the list `id`. The window
+/// must be in the current tab page.
+pub(super) fn reovim_qf_valid_id(window: Option<WindowId>, id: u32) -> bool {
+    let stack = match window {
+        Some(_) => window::host::windows_live_iter()
+            .find(|w| w.id() == window)
+            .and_then(properties::window_stack),
+        None => Some(stacks::global()),
+    };
+    stack.is_some_and(|stack| stack.index_of_id(id).is_some())
+}
+/// Moves the entries for a changed range of lines of `buffer`, in the location list of `window` or
+/// without one in the quickfix lists.
+pub(crate) fn reovim_qf_adjust(
+    buffer: LiveBuffer<'_>,
+    window: Option<LiveWindow<'_>>,
     first: i32,
     last: i32,
     amount: i32,
     after: i32,
 ) -> bool {
-    unsafe {
-        let o = &retired::reovim_quickfix_host;
-        let mut s = *o.global();
-        assert!(!s.is_null());
-        let flag = if w.is_null() { 1 } else { 2 };
-        if *field::<i32>(b, BUFFER_ENTRY) & flag == 0 {
-            return false;
-        }
-        if !w.is_null() {
-            s = *field(w, crate::quickfix::OFF_WIN_LL);
-            if s.is_null() {
-                return false;
+    let flag = if window.is_none() { 1 } else { 2 };
+    if buffer.read(buf::HAS_QF_ENTRY) & flag == 0 {
+        return false;
+    }
+    let stack = match window {
+        Some(window) => stacks::location(stacks::of_window(window)),
+        None => Some(stacks::global()),
+    };
+    let Some(stack) = stack else {
+        return false;
+    };
+    let target_buf = buffer.read(buf::NUMBER);
+    let mut found = false;
+    stack.any_list(stack.count.get(), |l| {
+        for e in &mut l.entries {
+            if reovim_base::editor_globals::got_int() {
+                break;
+            }
+            if e.buffer == target_buf {
+                found = true;
+                adjust_entry_line(e, first, last, amount, after);
             }
         }
-        let mut found = false;
-        let mut index = 0;
-        while index < (*s).count {
-            let l = &*(*s).lists.add(index as usize);
-            if l.count > 0 {
-                let mut e = l.first;
-                let mut n = 1;
-                while !*retired::got_int_ptr() && n <= l.count && !e.is_null() {
-                    if (*e).buffer == *field::<i32>(b, crate::value::window::BUF_NUMBER) {
-                        found = true;
-                        if (*e).line >= first && (*e).line <= last {
-                            if amount == i32::MAX {
-                                (*e).cleared = 1
-                            } else {
-                                (*e).line = (*e).line.wrapping_add(amount)
-                            }
-                        } else if after != 0 && (*e).line > last {
-                            (*e).line = (*e).line.wrapping_add(after)
-                        }
-                    }
-                    n += 1;
-                    e = (*e).next;
-                }
-            }
-            index += 1;
-        }
-        found
+        false
+    });
+    found
+}
+/// 'lhistory' of the window `w` has changed.
+pub(crate) fn reovim_qf_resize_location(w: LiveWindow<'_>, n: i32) {
+    if properties::ll_window(w) {
+        sync_parent(w);
+    } else {
+        sync_reference(w);
+    }
+    if let Some(window) = w.id() {
+        super::reovim_qf_resize(&lifecycle::reovim_qf_location(window), n);
     }
 }
-macro_rules! export{($name:ident,$inner:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-/// # Safety
-/// Live Native window/buffer fields and Quickfix chains satisfy the original contracts.
-pub unsafe extern "C" fn $name($($arg:$ty),*)->$ret{unsafe{$inner($($arg),*)}}
-};}
-export!(reovim_qf_sync_parent,sync_parent,(w:*mut c_void)->());
-export!(reovim_qf_sync_reference,sync_reference,(w:*mut c_void)->());
-export!(reovim_qf_find_buffer,find_buffer,(s:*mut Stack)->*mut c_void);
-export!(reovim_qf_current,current,(w:*mut c_void)->i32);
-export!(reovim_qf_valid_id,valid,(w:*mut c_void,id:u32)->bool);
-export!(reovim_qf_adjust,adjust,(b:*mut c_void,w:*mut c_void,first:i32,last:i32,amount:i32,after:i32)->bool);
-/// # Safety
-/// Window and history stack are live and retain the original allocation/update services.
-pub unsafe extern "C" fn reovim_qf_resize_location(w: *mut c_void, n: i32) {
-    unsafe {
-        if properties::ll_window(w) {
-            sync_parent(w)
-        } else {
-            sync_reference(w)
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry_at(line: i32) -> Entry {
+        Entry {
+            line,
+            buffer: 1,
+            column: 1,
+            valid: true,
+            ..Entry::default()
         }
-        let s = lifecycle::reovim_qf_location(w);
-        super::reovim_qf_resize(s, n, &raw const retired::reovim_quickfix_host);
+    }
+
+    #[test]
+    fn adjust_entry_line_handles_shift_delete_and_after_range() {
+        let mut inside = entry_at(10);
+        adjust_entry_line(&mut inside, 5, 15, 3, 7);
+        assert_eq!(inside.line, 13);
+        assert!(!inside.cleared);
+
+        let mut deleted = entry_at(10);
+        adjust_entry_line(&mut deleted, 5, 15, i32::MAX, -10);
+        assert_eq!(deleted.line, 10);
+        assert!(deleted.cleared);
+
+        let mut below = entry_at(20);
+        adjust_entry_line(&mut below, 5, 15, 3, -4);
+        assert_eq!(below.line, 16);
+
+        let mut above = entry_at(2);
+        adjust_entry_line(&mut above, 5, 15, 3, -4);
+        assert_eq!(above.line, 2);
     }
 }

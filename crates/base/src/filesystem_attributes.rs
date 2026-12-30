@@ -1,32 +1,31 @@
 //! File ACL placeholders and two-pass extended attribute copying.
 use core::{ffi::c_void, ptr};
 
-pub extern "C" fn reovim_os_get_acl(_path: *const u8) -> *mut c_void {
+pub fn reovim_os_get_acl(_path: *const u8) -> *mut c_void {
     ptr::null_mut()
 }
 
-pub extern "C" fn reovim_os_set_acl(_path: *const u8, _acl: *mut c_void) {}
+pub fn reovim_os_set_acl(_path: *const u8, _acl: *mut c_void) {}
 
-pub extern "C" fn reovim_os_free_acl(_acl: *mut c_void) {}
+pub fn reovim_os_free_acl(_acl: *mut c_void) {}
 
 #[cfg(target_os = "linux")]
 use crate::libc_ext::{__errno_location, getxattr, listxattr, setxattr};
 
 #[cfg(target_os = "linux")]
-pub unsafe extern "C" fn os_copy_xattr(from: *const u8, to: *const u8) {
+pub fn os_copy_xattr(from: &core::ffi::CStr, to: &core::ffi::CStr) {
     const E2BIG: i32 = 7;
     const ENOTSUP: i32 = 95;
     const EACCES: i32 = 13;
     const EPERM: i32 = 1;
     const ERANGE: i32 = 34;
-    const E_XATTR_E2BIG: &[u8] = b"E1535: Failed to copy xattrs: list too big\0";
-    const E_XATTR_ERANGE: &[u8] = b"E1536: Failed to copy xattrs: buffer too small\0";
-    const E_XATTR_OTHER: &[u8] = b"E1537: Failed to copy xattrs\0";
+    const E_XATTR_E2BIG: &core::ffi::CStr = c"E1535: Failed to copy xattrs: list too big";
+    const E_XATTR_ERANGE: &core::ffi::CStr = c"E1536: Failed to copy xattrs: buffer too small";
+    const E_XATTR_OTHER: &core::ffi::CStr = c"E1537: Failed to copy xattrs";
 
+    let (from, to) = (from.as_ptr().cast::<u8>(), to.as_ptr().cast::<u8>());
+    // SAFETY: `from` and `to` are NUL-terminated path strings for Linux xattr syscalls.
     unsafe {
-        if from.is_null() {
-            return;
-        }
         let capacity = listxattr(from, ptr::null_mut(), 0);
         if capacity <= 0 {
             return;
@@ -38,7 +37,7 @@ pub unsafe extern "C" fn os_copy_xattr(from: *const u8, to: *const u8) {
         keys.truncate(listed.max(0) as usize);
         let mut max_len = 0;
         let mut values = Vec::new();
-        let mut error: *const u8 = ptr::null();
+        let mut error: Option<&core::ffi::CStr> = None;
         'outer: for copy in [false, true] {
             if copy {
                 values.resize(max_len + 1, 0);
@@ -54,15 +53,15 @@ pub unsafe extern "C" fn os_copy_xattr(from: *const u8, to: *const u8) {
                 if !copied {
                     let err = *errno;
                     if err == E2BIG {
-                        error = E_XATTR_E2BIG.as_ptr();
+                        error = Some(E_XATTR_E2BIG);
                         break 'outer;
                     }
                     if err == ERANGE {
-                        error = E_XATTR_ERANGE.as_ptr();
+                        error = Some(E_XATTR_ERANGE);
                         break 'outer;
                     }
                     if err != 0 && err != ENOTSUP && err != EACCES && err != EPERM {
-                        error = E_XATTR_OTHER.as_ptr();
+                        error = Some(E_XATTR_OTHER);
                         break 'outer;
                     }
                 }
@@ -71,8 +70,8 @@ pub unsafe extern "C" fn os_copy_xattr(from: *const u8, to: *const u8) {
                 }
             }
         }
-        if !error.is_null() {
-            crate::upcalls::emsg(error);
+        if let Some(error) = error {
+            crate::upcalls::emsg(error.into());
         }
     }
 }

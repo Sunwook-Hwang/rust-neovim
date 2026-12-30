@@ -1,137 +1,92 @@
 //! Deprecated builtins retain Native process primitives and Rust value ownership.
 use super::*;
+use crate::allocation::HeapText;
+use crate::value::expression::evaluator::channel_builtins::reovim_f_jobstop;
+use crate::value::expression::evaluator::job_start::reovim_job_start;
+use crate::value::shared::OwnedDict;
 mod retired;
-unsafe fn duplicate(_v: &ValueHost, text: *const u8) -> *mut u8 {
-    unsafe {
-        let len = garray::string_len(text);
-        let out = crate::allocation::xmalloc(len + 1).cast::<u8>();
-        ptr::copy_nonoverlapping(text, out, len + 1);
-        out
+
+/// `rpcstart()`.
+pub fn f_rpcstart(args: &mut [Value], ret: &mut Value) {
+    if retired::check_secure() {
+        return;
+    }
+    if args[0].kind() != STRING || args.get(1).is_some_and(|words| words.kind() != LIST) {
+        crate::message::emsg_cstr(reovim_base::errors::E_INVARG);
+        return;
+    }
+    let words = args
+        .get(1)
+        .map(|words| words.list_values())
+        .unwrap_or_default();
+    if let Some(index) = words.iter().position(|word| word.kind() != STRING) {
+        let text = format!("E5010: List item {index} of the second argument is not a string");
+        crate::message::semsg_bytes(text.as_bytes());
+        return;
+    }
+    let program = args[0].as_text().unwrap_or_default();
+    if program.is_empty() {
+        crate::message::emsg_cstr(reovim_base::errors::E_API_SPAWN_FAILED);
+        return;
+    }
+    let argv = core::iter::once(program)
+        .chain(words.iter().map(|word| word.as_text().unwrap_or_default()))
+        .map(HeapText::from)
+        .collect();
+    ret.set_number(retired::start_rpc_job(argv));
+}
+
+/// `rpcstop()`.
+pub fn f_rpcstop(args: &mut [Value], ret: &mut Value) {
+    if retired::check_secure() {
+        return;
+    }
+    if args[0].kind() != NUMBER {
+        crate::message::emsg_cstr(reovim_base::errors::E_INVARG);
+        return;
+    }
+    let id = args[0].as_number().unwrap_or(0) as u64;
+    if retired::find_job(id, false).is_some() {
+        reovim_f_jobstop(&mut args[..1], ret);
+        return;
+    }
+    let closed = retired::close_rpc(id);
+    ret.set_number(i64::from(closed.is_ok()));
+    if let Err(message) = closed {
+        crate::message::emsg_cstr(message);
     }
 }
-macro_rules! builtin {
-    ($name:ident,($args:ident,$ret:ident,$data:ident),$body:block) => {
-        /// # Safety
-        /// Native argument slots, result and function data remain valid throughout the call.
-        pub(super) unsafe fn $name($args: *mut Value, $ret: *mut Value, $data: *mut c_void) {
-            unsafe { $body }
-        }
-    };
+
+/// `termopen()`: `jobstart()` with `term` in its options.
+pub fn f_termopen(args: &mut [Value], ret: &mut Value) {
+    if retired::check_secure() {
+        return;
+    }
+    if args.len() == 1 {
+        let options = OwnedDict::new();
+        let command = core::mem::replace(&mut args[0], Value::unknown());
+        let mut call = [command, options.into()];
+        f_termopen(&mut call, ret);
+        args[0] = core::mem::take(&mut call[0]);
+        return;
+    }
+    if args[1].kind() != DICT {
+        crate::message::semsg_fmt(
+            reovim_base::errors::E_INVARG2,
+            &[crate::message::FormatArg::Str(c"expected dictionary")],
+        );
+        return;
+    }
+    if let Some(options) = args[1].as_dict() {
+        options.add_bool(b"term", true);
+    }
+    reovim_job_start(args, ret);
 }
-builtin!(rpcstart, (args, ret, _data), {
-    (*ret).kind = NUMBER;
-    (*ret).data.number = 0;
-    if retired::check_secure() {
-        return;
-    }
-    let values = retired::values();
-    let v = &*values;
-    if (*args).kind != STRING || !matches!((*args.add(1)).kind, LIST | UNKNOWN) {
-        (crate::value::typval_retired::reovim_value_message)(retired::invalid_argument());
-        return;
-    }
-    let mut list = ptr::null_mut();
-    let mut count = 0;
-    if (*args.add(1)).kind == LIST {
-        list = (*args.add(1)).data.list;
-        if !list.is_null() {
-            count = (*list).len;
-            let mut item = (*list).first;
-            let mut index = 0;
-            while !item.is_null() {
-                if (*item).value.kind != STRING {
-                    retired::native_item_error(index);
-                    return;
-                }
-                index += 1;
-                item = (*item).next;
-            }
-        }
-    }
-    let program = (*args).data.string;
-    if program.is_null() || *program == 0 {
-        (crate::value::typval_retired::reovim_value_message)(retired::spawn_failed());
-        return;
-    }
-    let argv =
-        crate::allocation::xmalloc((count as usize + 2) * size_of::<*mut u8>()).cast::<*mut u8>();
-    *argv = duplicate(v, program);
-    let mut index = 1;
-    // Empty Native string values use the shared unchecked getter buffer.
-    let mut buffer = [0u8; 65];
-    if count > 0 {
-        let mut item = (*list).first;
-        while !item.is_null() {
-            let text = reovim_tv_get_string_buf_chk(
-                values,
-                ptr::addr_of!((*item).value),
-                buffer.as_mut_ptr(),
-            );
-            *argv.add(index) = duplicate(v, if text.is_null() { v.empty() } else { text });
-            index += 1;
-            item = (*item).next;
-        }
-    }
-    *argv.add(index) = ptr::null_mut();
-    let channel = retired::native_job_start(argv, ptr::addr_of_mut!((*ret).data.number));
-    if !channel.is_null() {
-        retired::native_create_event(channel, ptr::null());
-    }
-});
-builtin!(rpcstop, (args, ret, data), {
-    (*ret).kind = NUMBER;
-    (*ret).data.number = 0;
-    if retired::check_secure() {
-        return;
-    }
-    let _values = retired::values();
-    if (*args).kind != NUMBER {
-        (crate::value::typval_retired::reovim_value_message)(retired::invalid_argument());
-        return;
-    }
-    let id = (*args).data.number as u64;
-    if !retired::native_find_job(id, false).is_null() {
-        retired::native_jobstop(args, ret, data);
-    } else {
-        let mut error = ptr::null();
-        (*ret).data.number = i64::from(retired::native_close_rpc(id, &mut error));
-        if (*ret).data.number == 0 {
-            (crate::value::typval_retired::reovim_value_message)(error);
-        }
-    }
-});
-builtin!(termopen, (args, ret, data), {
-    if retired::check_secure() {
-        return;
-    }
-    let values = retired::values();
-    let must_free = (*args.add(1)).kind == UNKNOWN;
-    if must_free {
-        (*args.add(1)).kind = DICT;
-        (*args.add(1)).data.dict = reovim_tv_dict_alloc(values);
-    }
-    if (*args.add(1)).kind != DICT {
-        retired::native_expected_dict();
-        return;
-    }
-    reovim_tv_dict_add_bool(
-        values,
-        (*args.add(1)).data.dict,
-        c"term".as_ptr().cast(),
-        4,
-        1,
-    );
-    retired::native_jobstart(args, ret, data);
-    if must_free {
-        reovim_tv_dict_free(values, (*args.add(1)).data.dict);
-    }
-});
-builtin!(last_buffer_nr, (_args, ret, _data), {
-    let mut number = 0;
-    let mut buffer = *retired::first_buffer();
-    while !buffer.is_null() {
-        number = number.max(*buffer.byte_add(retired::B_FNUM).cast::<i32>());
-        buffer = *buffer.byte_add(retired::B_NEXT).cast::<*mut c_void>();
-    }
-    (*ret).data.number = number as i64;
-});
+
+/// `last_buffer_nr()`: the highest number of a buffer that exists.
+pub fn f_last_buffer_nr(ret: &mut Value) {
+    let last = reovim_base::live_state::buffers()
+        .map(|buffer| buffer.number())
+        .max();
+    ret.set_number(i64::from(last.unwrap_or(0)));
+}

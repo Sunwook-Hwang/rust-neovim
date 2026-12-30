@@ -4,16 +4,3 @@
 pub(super) use super::*;
 
 pub(super) use crate::value::expression::evaluator::funcs_retired::native::*;
-
-/// `get_highlight_name_ext(NULL, id, false)`.
-pub unsafe extern "C" fn reovim_syntax_builtin_name(id: i32) -> *const u8 {
-    unsafe { get_highlight_name_ext(ptr::null_mut(), id, false) }
-}
-
-funcs_retired::builtin_wrappers!(@nohost;
-    f_synID => super::reovim_f_synID,
-    f_synIDattr => super::reovim_f_synIDattr,
-    f_synIDtrans => super::reovim_f_synIDtrans,
-    f_synconcealed => super::reovim_f_synconcealed,
-    f_synstack => super::reovim_f_synstack,
-);

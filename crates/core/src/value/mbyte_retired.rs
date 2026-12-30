@@ -1,178 +1,41 @@
 //! Retired `mbyte.c` (`REOVIM_RUST_CORE`): all 84 non-static C entry points,
-//! lookup tables (`utf8len_tab`, `utf8len_tab_zero`), `reovim_mb_unescape_buffer`,
+//! lookup tables (`utf8len_tab`, `utf8len_tab_zero`),
 //! `reovim_mbyte_host`, and the file-scope statics previously owned by `mbyte.c`.
 #![allow(non_upper_case_globals, non_snake_case, clippy::missing_safety_doc)]
 
 use super::*;
-use crate::value::abi_types::EvalFuncData as Data;
 use crate::{
     grapheme,
-    render::{
-        StrCharInfo, reovim_utfc_decode_direct, reovim_utfc_next_direct,
-        reovim_utfc_ptr2schar_direct, reovim_utfc_ptrlen2schar_direct,
-    },
     text_unicode::{
-        CharBounds, reovim_text_allow_break, reovim_text_bom_size, reovim_text_break_after,
-        reovim_text_break_before, reovim_text_char_adv, reovim_text_charlen,
-        reovim_text_cluster_adv, reovim_text_clusters, reovim_text_copy_char,
-        reovim_text_cp_bounds, reovim_text_encoding_skip, reovim_text_mb_unescape,
-        reovim_text_remove_bom, reovim_text_utf_compare, reovim_text_utf_index, reovim_text_utflen,
-        reovim_text_valid,
+        bom_size_bytes, reovim_text_allow_break, reovim_text_break_after, reovim_text_break_before,
+        reovim_text_charlen,
     },
-    unicode::{
-        CellInterval, WidthOptions, reovim_mb_class, reovim_string_cells, reovim_unicode_ptr2cells,
-        reovim_unicode_ptr2cells_len, reovim_utf_ambiguous, reovim_utf_char2bytes,
-        reovim_utf_char2cells, reovim_utf_class, reovim_utf_printable,
-    },
-    upcalls_l4_eval::{
-        reovim_upcall_l4e_t_chartab as reovim_chartab, reovim_upcall_l4e_t_f_charclass,
-    },
-    utf8::{
-        reovim_utf_ptr2char, reovim_utf_ptr2char_info, reovim_utf_ptr2len, reovim_utf_ptr2len_len,
-    },
+    unicode::{CellInterval, reovim_utf_printable},
+    utf8::{byte_length_slice, lead_length},
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
+use reovim_base::typed_refs::{buf, win};
 
-#[cfg(target_os = "linux")]
-use crate::ffi::libc_ext::__errno_location;
-#[cfg(target_os = "macos")]
-use crate::ffi::libc_ext::__error;
-#[cfg(windows)]
-use crate::ffi::libc_ext::_errno;
-#[cfg(unix)]
-use crate::ffi::libc_ext::nl_langinfo;
-use crate::ffi::libc_ext::{
-    iconv, iconv_close, iconv_open, isalnum, setlocale, strcmp, tolower, toupper, towlower,
-    towupper,
-};
-use crate::grapheme::{utf8proc_grapheme_break, utf8proc_grapheme_break_stateful};
-use crate::message::retired::msg::emsg;
-use crate::message::retired::msg::msg;
-use crate::storage::memline::native::ml_get_buf;
-use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep_flush;
-use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
-use crate::value::typval_retired::reovim_value_host;
-/// `check_chars_options()` against the option host.
-unsafe fn check_chars_options() -> *const u8 {
-    unsafe {
-        crate::options::reovim_check_chars_options(
-            &raw const crate::options::retired::REOVIM_OPTION_HOST.0,
-        )
-    }
-}
-use crate::environment::access::reovim_os_getenv_noalloc as os_getenv_noalloc;
-pub use crate::options::option_retired::c_get_ve_flags as get_ve_flags;
-pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
-unsafe extern "C" fn schar_from_buf(buf: *const u8, len: usize) -> u32 {
-    unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf(buf, len) }
-}
-use crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells as ptr2cells;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_isprintc as vim_isprintc;
-use crate::upcalls_l4_eval::reovim_upcall_l4e_t_vim_iswordc_tab as vim_iswordc_tab;
+use crate::ffi::libc_ext::{towlower, towupper};
+use crate::message::emsg_cstr;
 pub use crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos as mark_mb_adjustpos;
+pub use crate::upcalls_l5_input::reovim_upcall_l5i_st_virtual_active as virtual_active;
+use crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later as redraw_all_later;
 
-const WIN_W_BUFFER: usize = 8;
-const WIN_W_CURSOR: usize = 136;
-const BUF_B_ML_LINE_COUNT: usize = 8;
-const BUF_B_CHARTAB: usize = 5592;
-const BUF_B_P_BIN: usize = 10136;
-const BUF_B_P_BOMB: usize = 10140;
-const BUF_B_P_FENC: usize = 10400;
+/// The glyph of the first grapheme cluster of `text`, the number of bytes of the cluster and its
+/// first character. The glyph is 0 for a byte that is not valid UTF-8.
+pub fn first_cluster(text: &CStr) -> (u32, usize, i32) {
+    let (glyph, length, first) = reovim_base::render::decode_cluster_slice(
+        text.to_bytes(),
+        arabic_shape(),
+        crate::upcalls_l6_grid::reovim_upcall_l6g_schar_from_buf,
+    );
+    (glyph, length as usize, first)
+}
 
-const K_SPECIAL: i32 = 128;
-const KS_SPECIAL: i32 = 254;
-const KE_FILLER: i32 = 88;
-const UTF8PROC_CASEFOLD: i32 = 1024;
-const MAXCOL: i32 = i32::MAX;
 pub const IOSIZE: usize = 1025;
 const UPD_NOT_VALID: i32 = 40;
 
-#[cfg(target_os = "macos")]
-const CODESET: i32 = 0;
-#[cfg(target_os = "linux")]
-const CODESET: i32 = 14;
-
-#[cfg(target_os = "macos")]
-const LC_CTYPE: i32 = 2;
-#[cfg(target_os = "linux")]
-const LC_CTYPE: i32 = 0;
-#[cfg(windows)]
-const LC_CTYPE: i32 = 2;
-
-const ICONV_E2BIG: i32 = 7;
-const ICONV_EINVAL: i32 = 22;
-#[cfg(target_os = "macos")]
-const ICONV_EILSEQ: i32 = 92;
-#[cfg(target_os = "linux")]
-const ICONV_EILSEQ: i32 = 84;
-#[cfg(windows)]
-const ICONV_EILSEQ: i32 = 42;
-
-const ENC_8BIT: i32 = 1;
-const ENC_DBCS: i32 = 2;
-const ENC_UNICODE: i32 = 4;
-const ENC_ENDIAN_B: i32 = 16;
-const ENC_ENDIAN_L: i32 = 32;
-const ENC_2BYTE: i32 = 64;
-const ENC_4BYTE: i32 = 128;
-const ENC_2WORD: i32 = 256;
-const ENC_LATIN1: i32 = 512;
-const ENC_LATIN9: i32 = 1024;
-const ENC_MACROMAN: i32 = 2048;
-
-const DBCS_DEBUG: i32 = -1;
-const DBCS_JPN: i32 = 932;
-const DBCS_JPNU: i32 = 9932;
-const DBCS_KOR: i32 = 949;
-const DBCS_KORU: i32 = 9949;
-const DBCS_CHS: i32 = 936;
-const DBCS_CHSU: i32 = 9936;
-const DBCS_CHT: i32 = 950;
-const DBCS_CHTU: i32 = 9950;
-
-const IDX_LATIN_1: i32 = 0;
-const IDX_ISO_2: i32 = 1;
-const IDX_ISO_3: i32 = 2;
-const IDX_ISO_4: i32 = 3;
-const IDX_ISO_5: i32 = 4;
-const IDX_ISO_6: i32 = 5;
-const IDX_ISO_7: i32 = 6;
-const IDX_ISO_8: i32 = 7;
-const IDX_ISO_9: i32 = 8;
-const IDX_ISO_10: i32 = 9;
-const IDX_ISO_11: i32 = 10;
-const IDX_ISO_13: i32 = 11;
-const IDX_ISO_14: i32 = 12;
-const IDX_ISO_15: i32 = 13;
-const IDX_UTF8: i32 = 16;
-const IDX_UCS2: i32 = 17;
-const IDX_UCS2LE: i32 = 18;
-const IDX_UTF16: i32 = 19;
-const IDX_UTF16LE: i32 = 20;
-const IDX_UCS4: i32 = 21;
-const IDX_UCS4LE: i32 = 22;
-const IDX_EUC_JP: i32 = 24;
-const IDX_SJIS: i32 = 25;
-const IDX_EUC_KR: i32 = 26;
-const IDX_EUC_CN: i32 = 27;
-const IDX_EUC_TW: i32 = 28;
-const IDX_BIG5: i32 = 29;
-const IDX_CP932: i32 = 45;
-const IDX_CP936: i32 = 46;
-const IDX_CP949: i32 = 47;
-const IDX_CP950: i32 = 48;
-const IDX_MACROMAN: i32 = 57;
-
-// SAFETY: Encoding, Alias, and MbyteHost contain pointers to immutable static tables,
-// C globals, and function pointers that are accessed on the Neovim main thread.
-unsafe impl Sync for Encoding {}
-unsafe impl Sync for Alias {}
-unsafe impl Sync for MbyteHost {}
-
-#[unsafe(no_mangle)]
 pub static utf8len_tab: [u8; 256] = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0?
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 1?
@@ -192,7 +55,6 @@ pub static utf8len_tab: [u8; 256] = [
     4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 1, 1, // F?
 ];
 
-#[unsafe(no_mangle)]
 pub static utf8len_tab_zero: [u8; 256] = [
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 0?
     1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, // 1?
@@ -212,810 +74,163 @@ pub static utf8len_tab_zero: [u8; 256] = [
     4, 4, 4, 4, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 0, 0, // F?
 ];
 
-const fn enc(name: &'static CStr, props: i32, codepage: i32) -> Encoding {
-    Encoding {
-        name: name.as_ptr().cast(),
-        props,
-        codepage,
-    }
+enum WidthError {
+    Static(&'static CStr),
+    Formatted(usize),
 }
 
-const fn alias(name: &'static CStr, canonical: i32) -> Alias {
-    Alias {
-        name: name.as_ptr().cast(),
-        canonical,
+fn format_width_error(kind: i32, value: i64, buf: &mut [u8; 96]) -> Option<WidthError> {
+    match kind {
+        0 => Some(WidthError::Static(c"E714: List required")),
+        1 => Some(WidthError::Formatted(
+            crate::message::format_into_stack_buf(
+                buf,
+                format_args!("E1109: List item {} is not a List", value as i32),
+            ),
+        )),
+        2 => Some(WidthError::Formatted(
+            crate::message::format_into_stack_buf(
+                buf,
+                format_args!(
+                    "E1110: List item {} does not contain 3 numbers",
+                    value as i32
+                ),
+            ),
+        )),
+        3 => Some(WidthError::Formatted(
+            crate::message::format_into_stack_buf(
+                buf,
+                format_args!("E1111: List item {} range invalid", value as i32),
+            ),
+        )),
+        4 => Some(WidthError::Formatted(
+            crate::message::format_into_stack_buf(
+                buf,
+                format_args!("E1112: List item {} cell width invalid", value as i32),
+            ),
+        )),
+        5 => Some(WidthError::Static(
+            c"E1114: Only values of 0x80 and higher supported",
+        )),
+        6 => Some(WidthError::Formatted(
+            crate::message::format_into_stack_buf(
+                buf,
+                format_args!("E1113: Overlapping ranges for 0x{:x}", value as usize),
+            ),
+        )),
+        _ => None,
     }
 }
-
-static ENC_CANON_TABLE: [Encoding; 59] = [
-    enc(c"latin1", ENC_8BIT + ENC_LATIN1, 1252),
-    enc(c"iso-8859-2", ENC_8BIT, 0),
-    enc(c"iso-8859-3", ENC_8BIT, 0),
-    enc(c"iso-8859-4", ENC_8BIT, 0),
-    enc(c"iso-8859-5", ENC_8BIT, 0),
-    enc(c"iso-8859-6", ENC_8BIT, 0),
-    enc(c"iso-8859-7", ENC_8BIT, 0),
-    enc(c"iso-8859-8", ENC_8BIT, 0),
-    enc(c"iso-8859-9", ENC_8BIT, 0),
-    enc(c"iso-8859-10", ENC_8BIT, 0),
-    enc(c"iso-8859-11", ENC_8BIT, 0),
-    enc(c"iso-8859-13", ENC_8BIT, 0),
-    enc(c"iso-8859-14", ENC_8BIT, 0),
-    enc(c"iso-8859-15", ENC_8BIT + ENC_LATIN9, 0),
-    enc(c"koi8-r", ENC_8BIT, 0),
-    enc(c"koi8-u", ENC_8BIT, 0),
-    enc(c"utf-8", ENC_UNICODE, 0),
-    enc(c"ucs-2", ENC_UNICODE + ENC_ENDIAN_B + ENC_2BYTE, 0),
-    enc(c"ucs-2le", ENC_UNICODE + ENC_ENDIAN_L + ENC_2BYTE, 0),
-    enc(c"utf-16", ENC_UNICODE + ENC_ENDIAN_B + ENC_2WORD, 0),
-    enc(c"utf-16le", ENC_UNICODE + ENC_ENDIAN_L + ENC_2WORD, 0),
-    enc(c"ucs-4", ENC_UNICODE + ENC_ENDIAN_B + ENC_4BYTE, 0),
-    enc(c"ucs-4le", ENC_UNICODE + ENC_ENDIAN_L + ENC_4BYTE, 0),
-    enc(c"debug", ENC_DBCS, DBCS_DEBUG),
-    enc(c"euc-jp", ENC_DBCS, DBCS_JPNU),
-    enc(c"sjis", ENC_DBCS, DBCS_JPN),
-    enc(c"euc-kr", ENC_DBCS, DBCS_KORU),
-    enc(c"euc-cn", ENC_DBCS, DBCS_CHSU),
-    enc(c"euc-tw", ENC_DBCS, DBCS_CHTU),
-    enc(c"big5", ENC_DBCS, DBCS_CHT),
-    enc(c"cp437", ENC_8BIT, 437),
-    enc(c"cp737", ENC_8BIT, 737),
-    enc(c"cp775", ENC_8BIT, 775),
-    enc(c"cp850", ENC_8BIT, 850),
-    enc(c"cp852", ENC_8BIT, 852),
-    enc(c"cp855", ENC_8BIT, 855),
-    enc(c"cp857", ENC_8BIT, 857),
-    enc(c"cp860", ENC_8BIT, 860),
-    enc(c"cp861", ENC_8BIT, 861),
-    enc(c"cp862", ENC_8BIT, 862),
-    enc(c"cp863", ENC_8BIT, 863),
-    enc(c"cp865", ENC_8BIT, 865),
-    enc(c"cp866", ENC_8BIT, 866),
-    enc(c"cp869", ENC_8BIT, 869),
-    enc(c"cp874", ENC_8BIT, 874),
-    enc(c"cp932", ENC_DBCS, DBCS_JPN),
-    enc(c"cp936", ENC_DBCS, DBCS_CHS),
-    enc(c"cp949", ENC_DBCS, DBCS_KOR),
-    enc(c"cp950", ENC_DBCS, DBCS_CHT),
-    enc(c"cp1250", ENC_8BIT, 1250),
-    enc(c"cp1251", ENC_8BIT, 1251),
-    enc(c"cp1253", ENC_8BIT, 1253),
-    enc(c"cp1254", ENC_8BIT, 1254),
-    enc(c"cp1255", ENC_8BIT, 1255),
-    enc(c"cp1256", ENC_8BIT, 1256),
-    enc(c"cp1257", ENC_8BIT, 1257),
-    enc(c"cp1258", ENC_8BIT, 1258),
-    enc(c"macroman", ENC_8BIT + ENC_MACROMAN, 0),
-    enc(c"hp-roman8", ENC_8BIT, 0),
-];
-
-static ENC_ALIAS_TABLE: [Alias; 64] = [
-    alias(c"ansi", IDX_LATIN_1),
-    alias(c"iso-8859-1", IDX_LATIN_1),
-    alias(c"latin2", IDX_ISO_2),
-    alias(c"latin3", IDX_ISO_3),
-    alias(c"latin4", IDX_ISO_4),
-    alias(c"cyrillic", IDX_ISO_5),
-    alias(c"arabic", IDX_ISO_6),
-    alias(c"greek", IDX_ISO_7),
-    alias(c"hebrew", IDX_ISO_8),
-    alias(c"latin5", IDX_ISO_9),
-    alias(c"turkish", IDX_ISO_9),
-    alias(c"latin6", IDX_ISO_10),
-    alias(c"nordic", IDX_ISO_10),
-    alias(c"thai", IDX_ISO_11),
-    alias(c"latin7", IDX_ISO_13),
-    alias(c"latin8", IDX_ISO_14),
-    alias(c"latin9", IDX_ISO_15),
-    alias(c"utf8", IDX_UTF8),
-    alias(c"unicode", IDX_UCS2),
-    alias(c"ucs2", IDX_UCS2),
-    alias(c"ucs2be", IDX_UCS2),
-    alias(c"ucs-2be", IDX_UCS2),
-    alias(c"ucs2le", IDX_UCS2LE),
-    alias(c"utf16", IDX_UTF16),
-    alias(c"utf16be", IDX_UTF16),
-    alias(c"utf-16be", IDX_UTF16),
-    alias(c"utf16le", IDX_UTF16LE),
-    alias(c"ucs4", IDX_UCS4),
-    alias(c"ucs4be", IDX_UCS4),
-    alias(c"ucs-4be", IDX_UCS4),
-    alias(c"ucs4le", IDX_UCS4LE),
-    alias(c"utf32", IDX_UCS4),
-    alias(c"utf-32", IDX_UCS4),
-    alias(c"utf32be", IDX_UCS4),
-    alias(c"utf-32be", IDX_UCS4),
-    alias(c"utf32le", IDX_UCS4LE),
-    alias(c"utf-32le", IDX_UCS4LE),
-    alias(c"932", IDX_CP932),
-    alias(c"949", IDX_CP949),
-    alias(c"936", IDX_CP936),
-    alias(c"gbk", IDX_CP936),
-    alias(c"950", IDX_CP950),
-    alias(c"eucjp", IDX_EUC_JP),
-    alias(c"unix-jis", IDX_EUC_JP),
-    alias(c"ujis", IDX_EUC_JP),
-    alias(c"shift-jis", IDX_SJIS),
-    alias(c"pck", IDX_SJIS),
-    alias(c"euckr", IDX_EUC_KR),
-    alias(c"5601", IDX_EUC_KR),
-    alias(c"euccn", IDX_EUC_CN),
-    alias(c"gb2312", IDX_EUC_CN),
-    alias(c"euctw", IDX_EUC_TW),
-    alias(c"japan", IDX_EUC_JP),
-    alias(c"korea", IDX_EUC_KR),
-    alias(c"prc", IDX_EUC_CN),
-    alias(c"zh-cn", IDX_EUC_CN),
-    alias(c"chinese", IDX_EUC_CN),
-    alias(c"zh-tw", IDX_EUC_TW),
-    alias(c"taiwan", IDX_EUC_TW),
-    alias(c"cp950", IDX_BIG5),
-    alias(c"950", IDX_BIG5),
-    alias(c"mac", IDX_MACROMAN),
-    alias(c"mac-roman", IDX_MACROMAN),
-    Alias {
-        name: ptr::null(),
-        canonical: 0,
-    },
-];
-
-#[unsafe(no_mangle)]
-pub static mut reovim_mb_unescape_buffer: [u8; 6] = [0; 6];
-
-static mut CW_TABLE: *mut CellInterval = ptr::null_mut();
-static mut CW_TABLE_SIZE: usize = 0;
-static mut REOVIM_ICONV_STATUS: i32 = 0;
-static REOVIM_ICONV_ERRNOS: [i32; 3] = [ICONV_E2BIG, ICONV_EINVAL, ICONV_EILSEQ];
 
 #[inline]
-unsafe fn arabic_shape() -> bool {
-    unsafe {
-        *(&raw const crate::startup::globals_retired::p_arshape).cast::<i32>() != 0
-            && *(&raw const crate::startup::globals_retired::p_tbidi).cast::<i32>() == 0
-    }
+fn arabic_shape() -> bool {
+    super::arabic_shaping()
 }
 
-unsafe extern "C" fn reovim_mbyte_ascii_upper(c: i32) -> i32 {
-    unsafe { toupper(c) }
+pub extern "C" fn reovim_mbyte_wide_upper(c: i32) -> i32 {
+    towupper(c as u32) as i32
 }
 
-unsafe extern "C" fn reovim_mbyte_ascii_lower(c: i32) -> i32 {
-    unsafe { tolower(c) }
+pub extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
+    towlower(c as u32) as i32
 }
 
-unsafe extern "C" fn reovim_mbyte_wide_upper(c: i32) -> i32 {
-    unsafe { towupper(c as u32) as i32 }
+pub extern "C" fn reovim_mbyte_redraw() {
+    redraw_all_later(UPD_NOT_VALID);
 }
 
-unsafe extern "C" fn reovim_mbyte_wide_lower(c: i32) -> i32 {
-    unsafe { towlower(c as u32) as i32 }
-}
-
-pub(crate) unsafe extern "C" fn reovim_mbyte_boundclass(c: i32) -> i32 {
-    crate::utf8proc::boundclass(c)
-}
-
-unsafe extern "C" fn reovim_mbyte_codeset() -> *const u8 {
-    #[cfg(unix)]
-    {
-        unsafe { nl_langinfo(CODESET) }
-    }
-    #[cfg(not(unix))]
-    {
-        ptr::null()
-    }
-}
-
-unsafe extern "C" fn reovim_mbyte_getenv(name: *const u8) -> *const u8 {
-    unsafe { os_getenv_noalloc(name) }
-}
-
-unsafe extern "C" fn reovim_mbyte_locale() -> *const u8 {
-    unsafe { setlocale(LC_CTYPE, ptr::null()) }
-}
-
-unsafe extern "C" fn reovim_mbyte_line(buf: *mut c_void, line: i32) -> *mut u8 {
-    unsafe { ml_get_buf(buf, line) }
-}
-
-unsafe extern "C" fn reovim_mbyte_show(text: *const u8) {
-    unsafe {
-        msg(text, 0);
-    }
-}
-
-unsafe extern "C" fn reovim_mbyte_print(c: i32) -> bool {
-    unsafe { vim_isprintc(c) }
-}
-
-unsafe extern "C" fn reovim_mbyte_iconv_open(to: *const u8, from: *const u8) -> *mut c_void {
-    unsafe { iconv_open(to, from) }
-}
-
-unsafe extern "C" fn reovim_mbyte_iconv_close(fd: *mut c_void) -> i32 {
-    unsafe { iconv_close(fd) }
-}
-
-unsafe extern "C" fn reovim_mbyte_iconv(
-    fd: *mut c_void,
-    from: *mut *const u8,
-    left: *mut usize,
-    to: *mut *mut u8,
-    room: *mut usize,
-) -> usize {
-    unsafe { iconv(fd, from, left, to, room) }
-}
-
-unsafe extern "C" fn reovim_mbyte_errno() -> i32 {
-    #[cfg(target_os = "macos")]
-    {
-        unsafe { *__error() }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        unsafe { *__errno_location() }
-    }
-    #[cfg(windows)]
-    {
-        unsafe { *_errno() }
-    }
-}
-
-unsafe extern "C" fn reovim_mbyte_alnum(c: i32) -> bool {
-    unsafe { isalnum(c) != 0 }
-}
-
-unsafe extern "C" fn reovim_mbyte_redraw() {
-    unsafe {
-        redraw_all_later(UPD_NOT_VALID);
-    }
-}
-
-unsafe extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
-    unsafe {
-        let gt = |s: &'static CStr| crate::os_shell::reovim_text_gettext(s.as_ptr().cast());
-        let mut buf = [0u8; 96];
-        match kind {
-            0 => {
-                emsg(gt(c"E714: List required"));
-            }
-            1 => {
-                let n = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!("E1109: List item {} is not a List", value as i32),
-                );
-                crate::message::semsg_bytes(&buf[..n]);
-            }
-            2 => {
-                let n = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!(
-                        "E1110: List item {} does not contain 3 numbers",
-                        value as i32
-                    ),
-                );
-                crate::message::semsg_bytes(&buf[..n]);
-            }
-            3 => {
-                let n = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!("E1111: List item {} range invalid", value as i32),
-                );
-                crate::message::semsg_bytes(&buf[..n]);
-            }
-            4 => {
-                let n = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!("E1112: List item {} cell width invalid", value as i32),
-                );
-                crate::message::semsg_bytes(&buf[..n]);
-            }
-            5 => {
-                emsg(gt(c"E1114: Only values of 0x80 and higher supported"));
-            }
-            6 => {
-                let n = crate::message::format_into_stack_buf(
-                    &mut buf,
-                    format_args!("E1113: Overlapping ranges for 0x{:x}", value as usize),
-                );
-                crate::message::semsg_bytes(&buf[..n]);
-            }
-            _ => {}
+pub extern "C" fn reovim_mbyte_width_error(kind: i32, value: i64) {
+    let mut buf = [0u8; 96];
+    let Some(err) = format_width_error(kind, value, &mut buf) else {
+        return;
+    };
+    match err {
+        WidthError::Static(msg_cstr) => {
+            emsg_cstr(msg_cstr);
+        }
+        WidthError::Formatted(n) => {
+            crate::message::semsg_bytes(&buf[..n]);
         }
     }
 }
 
-#[unsafe(no_mangle)]
-pub static reovim_mbyte_host: MbyteHost = MbyteHost(0);
-
-impl MbyteHost {
+pub mod mbyte_hf {
+    pub use super::{
+        reovim_mbyte_redraw as redraw, reovim_mbyte_wide_lower as wide_lower,
+        reovim_mbyte_wide_upper as wide_upper, reovim_mbyte_width_error as width_error,
+        utf_char2cells as char_cells,
+    };
     #[inline(always)]
-    pub(crate) fn values(&self) -> *const ValueHost {
-        &raw const reovim_value_host
+    pub fn ascii_lower(byte: u8) -> i32 {
+        crate::ffi::libc_ext::tolower(reovim_base::libc_ext::UnsignedChar::from_u8(byte))
     }
     #[inline(always)]
-    pub(crate) fn encodings(&self) -> *const Encoding {
-        ENC_CANON_TABLE.as_ptr()
+    pub fn ascii_upper(byte: u8) -> i32 {
+        crate::ffi::libc_ext::toupper(reovim_base::libc_ext::UnsignedChar::from_u8(byte))
     }
+    pub use crate::options::reovim_check_chars_options as check_options;
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush as beep;
     #[inline(always)]
-    pub(crate) fn encodings_len(&self) -> usize {
-        ENC_CANON_TABLE.len()
-    }
-    #[inline(always)]
-    pub(crate) fn aliases(&self) -> *const Alias {
-        ENC_ALIAS_TABLE.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn default_encoding(&self) -> *const *const u8 {
-        (&raw const crate::startup::globals_retired::fenc_default).cast::<*const u8>()
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn ascii_upper(&self, a0: i32) -> i32 {
-        unsafe { reovim_mbyte_ascii_upper(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn ascii_lower(&self, a0: i32) -> i32 {
-        unsafe { reovim_mbyte_ascii_lower(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn wide_upper(&self, a0: i32) -> i32 {
-        unsafe { reovim_mbyte_wide_upper(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn wide_lower(&self, a0: i32) -> i32 {
-        unsafe { reovim_mbyte_wide_lower(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn unicode_upper(&self, a0: i32) -> i32 {
+    pub fn unicode_upper(a0: i32) -> i32 {
         crate::utf8proc::toupper(a0)
     }
     #[inline(always)]
-    pub(crate) unsafe fn unicode_lower(&self, a0: i32) -> i32 {
+    pub fn unicode_lower(a0: i32) -> i32 {
         crate::utf8proc::tolower(a0)
     }
-    #[inline(always)]
-    pub(crate) unsafe fn store(&self, a0: *const u8, a1: usize) -> u32 {
-        unsafe { schar_from_buf(a0, a1) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn locale_codeset(&self) -> *const u8 {
-        unsafe { reovim_mbyte_codeset() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn locale_setting(&self) -> *const u8 {
-        unsafe { reovim_mbyte_locale() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn getenv(&self, a0: *const u8) -> *const u8 {
-        unsafe { reovim_mbyte_getenv(a0) }
-    }
-    #[inline(always)]
-    pub(crate) fn current_win(&self) -> *const *mut c_void {
-        ((&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>()).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn window_cursor(&self) -> usize {
-        WIN_W_CURSOR
-    }
-    #[inline(always)]
-    pub(crate) fn window_buffer(&self) -> usize {
-        WIN_W_BUFFER
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn get_line(&self, a0: *mut c_void, a1: i32) -> *mut u8 {
-        unsafe { reovim_mbyte_line(a0, a1) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn show(&self, a0: *const u8) {
-        unsafe { reovim_mbyte_show(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn print(&self, a0: i32) -> bool {
-        unsafe { reovim_mbyte_print(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn cells(&self, a0: *const u8) -> i32 {
-        unsafe { ptr2cells(a0) }
-    }
-    #[inline(always)]
-    pub(crate) fn iconv_status(&self) -> *mut i32 {
-        &raw mut REOVIM_ICONV_STATUS
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn iconv_open(&self, a0: *const u8, a1: *const u8) -> *mut c_void {
-        unsafe { reovim_mbyte_iconv_open(a0, a1) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn iconv_close(&self, a0: *mut c_void) -> i32 {
-        unsafe { reovim_mbyte_iconv_close(a0) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn iconv(
-        &self,
-        a0: *mut c_void,
-        a1: *mut *const u8,
-        a2: *mut usize,
-        a3: *mut *mut u8,
-        a4: *mut usize,
-    ) -> usize {
-        unsafe { reovim_mbyte_iconv(a0, a1, a2, a3, a4) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn get_errno(&self) -> i32 {
-        unsafe { reovim_mbyte_errno() }
-    }
-    #[inline(always)]
-    pub(crate) fn errnos(&self) -> *const i32 {
-        REOVIM_ICONV_ERRNOS.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn char_cells(&self, a0: i32) -> i32 {
-        unsafe { utf_char2cells(a0) }
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_encoding(&self) -> usize {
-        BUF_B_P_FENC
-    }
-    #[inline(always)]
-    pub(crate) fn buffer_lines(&self) -> usize {
-        BUF_B_ML_LINE_COUNT
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn beep(&self) {
-        unsafe { beep_flush() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn locale_alnum(&self, a0: i32) -> bool {
-        unsafe { reovim_mbyte_alnum(a0) }
-    }
-    #[inline(always)]
-    pub(crate) fn widths(&self) -> *mut *mut unicode::CellInterval {
-        &raw mut CW_TABLE
-    }
-    #[inline(always)]
-    pub(crate) fn widths_len(&self) -> *mut usize {
-        &raw mut CW_TABLE_SIZE
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn width_error(&self, a0: i32, a1: i64) {
-        unsafe { reovim_mbyte_width_error(a0, a1) }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn check_options(&self) -> *const u8 {
-        unsafe { check_chars_options() }
-    }
-    #[inline(always)]
-    pub(crate) unsafe fn redraw(&self) {
-        unsafe { reovim_mbyte_redraw() }
-    }
 }
 
-pub unsafe extern "C" fn enc_canon_props(name: *const u8) -> i32 {
-    unsafe { reovim_enc_canon_props(name, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn bomb_size() -> i32 {
-    unsafe {
-        let buf = *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>();
-        let fenc = *buf.add(BUF_B_P_FENC).cast::<*const u8>();
-        let bomb = *buf.add(BUF_B_P_BOMB).cast::<i32>() != 0;
-        let bin = *buf.add(BUF_B_P_BIN).cast::<i32>() != 0;
-        reovim_text_bom_size(fenc, bomb, bin)
+pub extern "C" fn bomb_size() -> i32 {
+    let Some(live_buf) = crate::value::window::host::curbuf_live() else {
+        return 0;
+    };
+    let bomb = live_buf.read(buf::BOMB) != 0;
+    let bin = live_buf.read(buf::BINARY) != 0;
+    if !bomb || bin {
+        return 0;
     }
-}
-
-pub unsafe extern "C" fn remove_bom(s: *mut u8) {
-    unsafe {
-        reovim_text_remove_bom(s);
-    }
-}
-
-pub unsafe extern "C" fn mb_get_class(p: *const u8) -> i32 {
-    unsafe {
-        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
-            .add(BUF_B_CHARTAB)
-            .cast::<u64>();
-        reovim_mb_class(p, chartab, reovim_unicode_property)
-    }
-}
-
-pub unsafe extern "C" fn mb_get_class_tab(p: *const u8, chartab: *const u64) -> i32 {
-    unsafe {
-        let b = *p;
-        if utf8len_tab[b as usize] == 1 {
-            if b == 0 || b == b' ' || b == b'\t' {
-                return 0;
-            }
-            return if vim_iswordc_tab(b as i32, chartab) {
-                2
-            } else {
-                1
-            };
-        }
-        reovim_mb_class(p, chartab, reovim_unicode_property)
-    }
-}
-
-pub unsafe extern "C" fn reovim_input_unicode_raw_property(c: i32) -> u32 {
-    crate::utf8proc::raw_property_bits(c)
+    bom_size_bytes(&live_buf.read_cstr_bytes(buf::FILEENCODING), bomb, bin)
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn reovim_unicode_property(c: i32) -> u32 {
+pub extern "C" fn reovim_unicode_property(c: i32) -> u32 {
     crate::utf8proc::unicode_property_bits(c)
 }
 
-pub unsafe extern "C" fn utf_char2cells(c: i32) -> i32 {
-    if c < 0x80 {
-        return 1;
-    }
-    unsafe {
-        let options = reovim_width_options();
-        reovim_utf_char2cells(c, &raw const options, reovim_unicode_property)
-    }
-}
+pub use reovim_base::cells::char_cells as utf_char2cells;
 
-pub unsafe extern "C" fn reovim_emoji_like(c: i32) -> bool {
-    grapheme::reovim_prop_is_emojilike(crate::utf8proc::boundclass(c))
-}
-
-pub unsafe extern "C" fn utf_ptr2cells(p_in: *const u8) -> i32 {
-    unsafe {
-        if *p_in < 0x80 {
-            return 1;
-        }
-        let options = reovim_width_options();
-        reovim_unicode_ptr2cells(p_in, &raw const options, reovim_unicode_property)
-    }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn utf_ptr2CharInfo_impl(p: *const u8, len: usize) -> i32 {
-    unsafe { reovim_utf_ptr2char_info(p, len) }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn utf_ptr2cells_len(p: *const u8, size: i32) -> i32 {
-    unsafe {
-        if size <= 0 || *p < 0x80 {
-            return 1;
-        }
-        let options = reovim_width_options();
-        reovim_unicode_ptr2cells_len(p, size, &raw const options, reovim_unicode_property)
-    }
-}
-
-pub unsafe extern "C" fn mb_string2cells(str_: *const u8) -> usize {
-    unsafe {
-        let options = reovim_width_options();
-        reovim_string_cells(
-            str_,
-            0,
-            false,
-            &raw const options,
-            reovim_unicode_property,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn mb_string2cells_len(str_: *const u8, size: usize) -> usize {
-    unsafe {
-        let options = reovim_width_options();
-        reovim_string_cells(
-            str_,
-            size,
-            true,
-            &raw const options,
-            reovim_unicode_property,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn utf_ptr2char(p_in: *const u8) -> i32 {
-    unsafe {
-        let v0 = *p_in;
-        if v0 < 0x80 {
-            return v0 as i32;
-        }
-        reovim_utf_ptr2char(p_in)
-    }
-}
-
-pub unsafe extern "C" fn mb_ptr2char_adv(pp: *mut *const u8) -> i32 {
-    unsafe { reovim_text_cluster_adv(pp, utf8proc_grapheme_break_stateful, arabic_shape()) }
-}
-
-pub unsafe extern "C" fn mb_cptr2char_adv(pp: *mut *const u8) -> i32 {
-    unsafe { reovim_text_char_adv(pp) }
-}
-
-pub unsafe extern "C" fn utf_iscomposing_first(c: i32) -> bool {
-    unsafe { grapheme::reovim_utf_iscomposing_first(c, utf8proc_grapheme_break) }
-}
-
-#[cfg(not(test))]
-pub unsafe extern "C" fn utf_composinglike(p1: *const u8, p2: *const u8, state: *mut i32) -> bool {
-    unsafe {
-        if *p2 < 128 {
-            return false;
-        }
-        grapheme::reovim_composinglike(
-            p1,
-            p2,
-            state,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-#[cfg(test)]
-pub unsafe extern "C" fn utf_composinglike(
-    _p1: *const u8,
-    p2: *const u8,
-    _state: *mut i32,
-) -> bool {
-    unsafe { *p2 == 0xcc && *p2.add(1) == 0x81 }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn utf_iscomposing(c1: i32, c2: i32, state: *mut i32) -> bool {
-    unsafe {
-        grapheme::reovim_iscomposing(
-            c1,
-            c2,
-            state,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn utfc_ptr2schar(p: *const u8, firstc: *mut i32) -> u32 {
-    unsafe {
-        let b0 = *p;
-        if b0 < 0x80 && (b0 == 0 || *p.add(1) < 0x80) {
-            *firstc = b0 as i32;
-            let mut cell = 0u32;
-            ptr::copy_nonoverlapping(p, (&raw mut cell).cast::<u8>(), 1);
-            return cell;
-        }
-        reovim_utfc_ptr2schar_direct(
-            p,
-            firstc,
-            utf_iscomposing_first,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-            schar_from_buf,
-        )
-    }
-}
-
-pub unsafe extern "C" fn utfc_decode(p: *const u8, len: *mut i32, firstc: *mut i32) -> u32 {
-    unsafe {
-        let b0 = *p;
-        if b0 < 0x80 && (b0 == 0 || *p.add(1) < 0x80) {
-            *len = i32::from(b0 != 0);
-            *firstc = b0 as i32;
-            let mut cell = 0u32;
-            ptr::copy_nonoverlapping(p, (&raw mut cell).cast::<u8>(), 1);
-            return cell;
-        }
-        reovim_utfc_decode_direct(
-            p,
-            len,
-            firstc,
-            utf_iscomposing_first,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-            schar_from_buf,
-        )
-    }
-}
-
-pub unsafe extern "C" fn utfc_ptrlen2schar(p: *const u8, len: i32, firstc: *mut i32) -> u32 {
-    unsafe {
-        if len == 1 && *p < 0x80 {
-            *firstc = *p as i32;
-            let mut cell = 0u32;
-            ptr::copy_nonoverlapping(p, (&raw mut cell).cast::<u8>(), 1);
-            return cell;
-        }
-        reovim_utfc_ptrlen2schar_direct(
-            p,
-            len,
-            firstc,
-            utf_iscomposing_first,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-            schar_from_buf,
-        )
-    }
+pub extern "C" fn utf_iscomposing_first(c: i32) -> bool {
+    grapheme::utf_iscomposing_first(c)
 }
 
 // Exported for plugin `ffi.cdef` callers (plenary.nvim).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn utf_ptr2len(p_in: *const u8) -> i32 {
+    // SAFETY: Caller passes a pointer readable through the first character or its first invalid
+    // continuation byte (including NUL).
     unsafe {
-        let b0 = *p_in;
-        if b0 < 0x80 {
-            return i32::from(b0 != 0);
+        let first = *p_in;
+        if first < 0x80 {
+            return i32::from(first != 0);
         }
-        reovim_utf_ptr2len(p_in)
+        let lead = lead_length(first);
+        let mut buf = [first, 0, 0, 0, 0, 0];
+        for (i, slot) in buf.iter_mut().enumerate().take(lead).skip(1) {
+            let b = *p_in.add(i);
+            if b & 0xc0 != 0x80 {
+                return 1;
+            }
+            *slot = b;
+        }
+        byte_length_slice(&buf[..lead]) as i32
     }
 }
 
-pub extern "C" fn utf_byte2len(b: i32) -> i32 {
-    grapheme::reovim_utf_byte2len(b)
-}
-
-pub unsafe extern "C" fn utf_ptr2len_len(p: *const u8, size: i32) -> i32 {
-    unsafe {
-        if *p < 0x80 {
-            return 1;
-        }
-        reovim_utf_ptr2len_len(p, size)
-    }
-}
-
-pub unsafe extern "C" fn utfc_ptr2len(p: *const u8) -> i32 {
-    unsafe {
-        let b0 = *p;
-        if b0 == 0 {
-            return 0;
-        }
-        if b0 < 0x80 && *p.add(1) < 0x80 {
-            return 1;
-        }
-        grapheme::reovim_cluster_len(
-            p,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn utfc_ptr2len_len(p: *const u8, size: i32) -> i32 {
-    unsafe {
-        if size < 1 || *p == 0 {
-            return 0;
-        }
-        if *p < 0x80 && (size == 1 || *p.add(1) < 0x80) {
-            return 1;
-        }
-        grapheme::reovim_cluster_len(
-            p,
-            size,
-            true,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn utf_char2len(c: i32) -> i32 {
     reovim_text_charlen(c)
 }
 
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn utf_char2bytes(c: i32, buf: *mut u8) -> i32 {
-    unsafe {
-        if c < 0x80 {
-            *buf = c as u8;
-            return 1;
-        }
-        reovim_utf_char2bytes(c, buf)
-    }
-}
-
-pub unsafe extern "C" fn utf_iscomposing_legacy(c: i32) -> bool {
+pub extern "C" fn utf_iscomposing_legacy(c: i32) -> bool {
     grapheme::reovim_utf_iscomposing_legacy(crate::utf8proc::category(c))
 }
 
@@ -1023,119 +238,27 @@ pub extern "C" fn utf_printable(c: i32) -> bool {
     reovim_utf_printable(c)
 }
 
-pub unsafe extern "C" fn utf_class(c: i32) -> i32 {
-    unsafe {
-        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
-            .add(BUF_B_CHARTAB)
-            .cast::<u64>();
-        reovim_utf_class(c, chartab, reovim_unicode_property)
-    }
+pub extern "C" fn utf_class(c: i32) -> i32 {
+    crate::value::window::host::curbuf_live().map_or(0, |buffer| utf_class_in(buffer, c))
 }
 
-pub unsafe extern "C" fn utf_class_tab(c: i32, chartab: *const u64) -> i32 {
-    unsafe { reovim_utf_class(c, chartab, reovim_unicode_property) }
+/// [`utf_class`] with the word characters of `buffer`.
+pub fn utf_class_in(buffer: reovim_base::typed_refs::LiveBuffer<'_>, c: i32) -> i32 {
+    let chartab = buffer.read(buf::CHARTAB);
+    crate::unicode::utf_class_with(c, &chartab, crate::utf8proc::unicode_property_bits)
 }
 
-pub unsafe extern "C" fn utf_ambiguous_width(p: *const u8) -> bool {
-    unsafe { reovim_utf_ambiguous(p, reovim_unicode_property) }
-}
-
-pub unsafe extern "C" fn utf_fold(a: i32) -> i32 {
+pub extern "C" fn utf_fold(a: i32) -> i32 {
     crate::utf8proc::fold_single(a)
 }
 
-pub unsafe extern "C" fn mb_toupper(a: i32) -> i32 {
-    unsafe { reovim_mb_toupper(a, &raw const reovim_mbyte_host) }
-}
+pub use super::{
+    reovim_mb_isalpha as mb_isalpha, reovim_mb_islower as mb_islower,
+    reovim_mb_isupper as mb_isupper, reovim_mb_tolower as mb_tolower,
+    reovim_mb_toupper as mb_toupper,
+};
 
-pub unsafe extern "C" fn mb_islower(a: i32) -> bool {
-    unsafe { reovim_mb_islower(a, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn mb_tolower(a: i32) -> i32 {
-    unsafe { reovim_mb_tolower(a, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn mb_isupper(a: i32) -> bool {
-    unsafe { reovim_mb_isupper(a, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn mb_isalpha(a: i32) -> bool {
-    unsafe { reovim_mb_isalpha(a, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn utf_strnicmp(s1: *const u8, s2: *const u8, n1: usize, n2: usize) -> i32 {
-    unsafe {
-        reovim_text_utf_compare(
-            s1,
-            s2,
-            n1,
-            n2,
-            UTF8PROC_CASEFOLD,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-        )
-    }
-}
-
-pub unsafe extern "C" fn mb_utflen(
-    s: *const u8,
-    len: usize,
-    codepoints: *mut usize,
-    codeunits: *mut usize,
-) {
-    unsafe {
-        reovim_text_utflen(s, len, codepoints, codeunits);
-    }
-}
-
-pub unsafe extern "C" fn mb_utf_index_to_bytes(
-    s: *const u8,
-    len: usize,
-    index: usize,
-    use_utf16_units: bool,
-) -> isize {
-    unsafe { reovim_text_utf_index(s, len, index, use_utf16_units) }
-}
-
-pub unsafe extern "C" fn mb_strnicmp(s1: *const u8, s2: *const u8, nn: usize) -> i32 {
-    unsafe {
-        reovim_text_utf_compare(
-            s1,
-            s2,
-            nn,
-            nn,
-            UTF8PROC_CASEFOLD,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-        )
-    }
-}
-
-pub unsafe extern "C" fn mb_stricmp(s1: *const u8, s2: *const u8) -> i32 {
-    unsafe {
-        reovim_text_utf_compare(
-            s1,
-            s2,
-            MAXCOL as usize,
-            MAXCOL as usize,
-            UTF8PROC_CASEFOLD,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-        )
-    }
-}
-
-pub unsafe extern "C" fn show_utf8() {
-    unsafe {
-        reovim_show_utf8(&raw const reovim_mbyte_host);
-    }
-}
-
-pub unsafe extern "C" fn utf_head_off(base_in: *const u8, p_in: *const u8) -> i32 {
-    unsafe { reovim_utf_head_off(base_in, p_in, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn utfc_next_impl(cur: StrCharInfo) -> StrCharInfo {
-    unsafe { reovim_utfc_next_direct(cur, utf8proc_grapheme_break_stateful, arabic_shape()) }
-}
+pub use super::reovim_show_utf8 as show_utf8;
 
 pub extern "C" fn utf_eat_space(cc: i32) -> bool {
     grapheme::reovim_utf_eat_space(cc)
@@ -1153,242 +276,149 @@ pub extern "C" fn utf_allow_break(cc: i32, ncc: i32) -> bool {
     reovim_text_allow_break(cc, ncc)
 }
 
-pub unsafe extern "C" fn mb_copy_char(fp: *mut *const u8, tp: *mut *mut u8) {
-    unsafe {
-        reovim_text_copy_char(fp, tp, utf8proc_grapheme_break_stateful, arabic_shape());
+pub use super::reovim_utf_find_illegal as utf_find_illegal;
+
+pub extern "C" fn mb_adjust_cursor() {
+    let (Some(win_ref), Some(buf_ref)) = (
+        crate::value::window::host::curwin_live(),
+        crate::value::window::host::curbuf_live(),
+    ) else {
+        return;
+    };
+    let mut place = win_ref.read(win::CURSOR);
+    mark_mb_adjustpos(buf_ref, &mut place);
+    win_ref.to_mut().write(win::CURSOR, place);
+}
+
+pub use super::reovim_enc_locale as enc_locale;
+
+fn parse_cellwidth_row_numbers(
+    nums: impl IntoIterator<Item = i64>,
+    index: i64,
+) -> Result<CellInterval, (i32, i64)> {
+    let mut vals = [0i64; 3];
+    let mut count = 0usize;
+    for n in nums {
+        if count == 0 && n < 128 {
+            return Err((5, 0));
+        } else if count == 1 && n < vals[0] {
+            return Err((3, index));
+        } else if count == 2 && !(1..=2).contains(&n) {
+            return Err((4, index));
+        }
+        if count < 3 {
+            vals[count] = n;
+        }
+        count += 1;
     }
-}
-
-pub unsafe extern "C" fn mb_off_next(base: *const u8, p: *const u8) -> i32 {
-    unsafe { reovim_mb_off_next(base, p, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn utf_cp_bounds_len(
-    base: *const u8,
-    p_in: *const u8,
-    p_len: i32,
-) -> CharBounds {
-    unsafe { reovim_text_cp_bounds(base, p_in, p_len) }
-}
-
-pub unsafe extern "C" fn utf_cp_bounds(base: *const u8, p_in: *const u8) -> CharBounds {
-    unsafe { reovim_text_cp_bounds(base, p_in, i32::MAX) }
-}
-
-pub unsafe extern "C" fn utf_find_illegal() {
-    unsafe {
-        reovim_utf_find_illegal(&raw const reovim_mbyte_host);
+    if count != 3 {
+        return Err((2, index));
     }
+    super::validate_cellwidth_row(vals[0], vals[1], vals[2], index)
+        .map_err(|err| err.to_code_and_arg())
 }
 
-pub unsafe extern "C" fn utf_valid_string(s: *const u8, end: *const u8) -> bool {
-    unsafe { reovim_text_valid(s, end) }
-}
-
-pub unsafe extern "C" fn mb_adjust_cursor() {
-    unsafe {
-        let cursor = (*(&raw const crate::startup::globals_retired::curwin).cast::<*mut u8>())
-            .add(WIN_W_CURSOR)
-            .cast::<Position>();
-        crate::upcalls_l5_edit::reovim_upcall_l5e_m_mb_adjustpos(
-            (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>()).cast(),
-            cursor,
-        );
-    }
-}
-
-pub unsafe extern "C" fn mb_check_adjust_col(win_: *mut c_void) {
-    unsafe {
-        reovim_mb_check_adjust_col(win_, &raw const reovim_mbyte_host);
-    }
-}
-
-pub unsafe extern "C" fn mb_prevptr(line: *mut u8, p: *mut u8) -> *mut u8 {
-    unsafe { reovim_mb_prevptr(line, p, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn mb_charlen(str_: *const u8) -> i32 {
-    unsafe {
-        reovim_text_clusters(
-            str_,
-            0,
-            false,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn mb_charlen_len(str_: *const u8, len: i32) -> i32 {
-    unsafe {
-        reovim_text_clusters(
-            str_,
-            len,
-            true,
-            utf8proc_grapheme_break_stateful,
-            arabic_shape(),
-        )
-    }
-}
-
-pub unsafe extern "C" fn mb_unescape(pp: *mut *const u8) -> *const u8 {
-    unsafe {
-        reovim_text_mb_unescape(
-            pp,
-            (&raw mut reovim_mb_unescape_buffer).cast(),
-            K_SPECIAL,
-            KS_SPECIAL,
-            KE_FILLER,
-        )
-    }
-}
-
-pub unsafe extern "C" fn enc_skip(p: *mut u8) -> *mut u8 {
-    unsafe { reovim_text_encoding_skip(p) }
-}
-
-pub unsafe extern "C" fn enc_canonize(enc: *mut u8) -> *mut u8 {
-    unsafe { reovim_enc_canonize(enc, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn enc_locale() -> *mut u8 {
-    unsafe { reovim_enc_locale(&raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn my_iconv_open(to: *mut u8, from: *mut u8) -> *mut c_void {
-    unsafe { reovim_my_iconv_open(to, from, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn f_iconv(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    unsafe {
-        reovim_f_iconv(
-            argvars,
-            rettv,
-            fptr.null.cast_mut(),
-            &raw const reovim_mbyte_host,
-        );
-    }
-}
-
-pub unsafe extern "C" fn convert_setup(vcp: *mut Conversion, from: *mut u8, to: *mut u8) -> i32 {
-    unsafe { reovim_convert_setup_ext(vcp, from, true, to, true, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn convert_setup_ext(
-    vcp: *mut Conversion,
-    from: *mut u8,
-    from_unicode_is_utf8: bool,
-    to: *mut u8,
-    to_unicode_is_utf8: bool,
-) -> i32 {
-    unsafe {
-        reovim_convert_setup_ext(
-            vcp,
-            from,
-            from_unicode_is_utf8,
-            to,
-            to_unicode_is_utf8,
-            &raw const reovim_mbyte_host,
-        )
-    }
-}
-
-pub unsafe extern "C" fn string_convert(
-    vcp: *const Conversion,
-    ptr: *mut u8,
-    lenp: *mut usize,
-) -> *mut u8 {
-    unsafe {
-        reovim_string_convert_ext(
-            vcp,
-            ptr,
-            lenp,
-            ptr::null_mut(),
-            &raw const reovim_mbyte_host,
-        )
-    }
-}
-
-pub unsafe extern "C" fn string_convert_ext(
-    vcp: *const Conversion,
-    ptr: *mut u8,
-    lenp: *mut usize,
-    unconvlenp: *mut usize,
-) -> *mut u8 {
-    unsafe { reovim_string_convert_ext(vcp, ptr, lenp, unconvlenp, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn reovim_width_options() -> WidthOptions {
-    unsafe {
-        WidthOptions {
-            chartab: reovim_chartab(),
-            intervals: CW_TABLE,
-            count: CW_TABLE_SIZE,
-            ambiguous: **(&raw const crate::startup::globals_retired::p_ambw).cast::<*const u8>()
-                == b'd',
-            emoji: *(&raw const crate::startup::globals_retired::p_emoji).cast::<i32>() != 0,
+pub fn f_setcellwidths(eval_args: EvalArgs<'_>, _ret: &mut ValueMut<'_>) {
+    let Some(list) = eval_args.get(0).and_then(ValueRef::as_list) else {
+        mbyte_hf::width_error(0, 0);
+        return;
+    };
+    let mut rows = Vec::<CellInterval>::with_capacity(list.items.len());
+    for (index, item_val) in list.read().iter().enumerate() {
+        let index = index as i64;
+        let Some(row) = item_val.as_list() else {
+            mbyte_hf::width_error(1, index);
+            return;
+        };
+        let row = row.read();
+        let nums = row.iter().map_while(|v| match v.scalar_snapshot() {
+            Some(crate::value::ScalarSnapshot::Number(n)) => Some(n),
+            _ => None,
+        });
+        match parse_cellwidth_row_numbers(nums, index) {
+            Ok(interval) => rows.push(interval),
+            Err((code, arg)) => {
+                mbyte_hf::width_error(code, arg);
+                return;
+            }
         }
     }
+    if let Err(err) = super::sort_and_verify_cellwidths(&mut rows) {
+        let (code, arg) = err.to_code_and_arg();
+        mbyte_hf::width_error(code, arg);
+        return;
+    }
+    let old = reovim_base::cells::replace_cellwidths(rows);
+    if let Some(error) = mbyte_hf::check_options() {
+        emsg_cstr(error);
+        let _ = reovim_base::cells::replace_cellwidths(old);
+        return;
+    }
+    crate::unicode::bump_cellwidths_generation();
+    super::changed_windows();
+    mbyte_hf::redraw();
 }
 
-pub unsafe extern "C" fn f_setcellwidths(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    unsafe {
-        reovim_f_setcellwidths(
-            argvars,
-            rettv,
-            fptr.null.cast_mut(),
-            &raw const reovim_mbyte_host,
+pub fn get_encoding_name(
+    _xp: &reovim_base::expand::Expand,
+    idx: i32,
+    take: &mut reovim_base::expand::TakeName<'_>,
+) -> bool {
+    let name = usize::try_from(idx)
+        .ok()
+        .and_then(reovim_base::encoding::name_at);
+    reovim_base::expand::give(name, take)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_width_error_covers_all_kinds() {
+        let mut buf = [0u8; 96];
+        assert!(matches!(
+            format_width_error(0, 0, &mut buf),
+            Some(WidthError::Static(s)) if s == c"E714: List required"
+        ));
+        assert!(matches!(
+            format_width_error(5, 0, &mut buf),
+            Some(WidthError::Static(s)) if s == c"E1114: Only values of 0x80 and higher supported"
+        ));
+        if let Some(WidthError::Formatted(n)) = format_width_error(1, 3, &mut buf) {
+            assert_eq!(&buf[..n], b"E1109: List item 3 is not a List");
+        } else {
+            panic!("expected Formatted for kind 1");
+        }
+        if let Some(WidthError::Formatted(n)) = format_width_error(6, 0x2600, &mut buf) {
+            assert_eq!(&buf[..n], b"E1113: Overlapping ranges for 0x2600");
+        } else {
+            panic!("expected Formatted for kind 6");
+        }
+        assert!(format_width_error(99, 0, &mut buf).is_none());
+    }
+
+    #[test]
+    fn parse_cellwidth_row_numbers_validates_bounds_and_counts() {
+        assert_eq!(
+            parse_cellwidth_row_numbers([0x100, 0x200, 2], 0),
+            Ok(CellInterval {
+                first: 0x100,
+                last: 0x200,
+                width: 2,
+            })
+        );
+        // Below ASCII triggers error 5 immediately even before count check
+        assert_eq!(parse_cellwidth_row_numbers([10], 3), Err((5, 0)));
+        assert_eq!(parse_cellwidth_row_numbers([0x200, 0x100], 4), Err((3, 4)));
+        assert_eq!(
+            parse_cellwidth_row_numbers([0x100, 0x200, 3], 2),
+            Err((4, 2))
+        );
+        assert_eq!(parse_cellwidth_row_numbers([0x100, 0x200], 1), Err((2, 1)));
+        assert_eq!(
+            parse_cellwidth_row_numbers([0x100, 0x200, 1, 99], 5),
+            Err((2, 5))
         );
     }
-}
-
-pub unsafe extern "C" fn f_getcellwidths(argvars: *mut Value, rettv: *mut Value, fptr: Data) {
-    unsafe {
-        reovim_f_getcellwidths(
-            argvars,
-            rettv,
-            fptr.null.cast_mut(),
-            &raw const reovim_mbyte_host,
-        );
-    }
-}
-
-pub unsafe extern "C" fn f_charclass(argvars: *mut Value, rettv: *mut Value, _fptr: Data) {
-    unsafe {
-        let chartab = (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut u8>())
-            .add(BUF_B_CHARTAB)
-            .cast::<u64>();
-        reovim_upcall_l4e_t_f_charclass(
-            argvars.cast(),
-            rettv.cast(),
-            chartab,
-            reovim_unicode_property,
-        );
-    }
-}
-
-pub unsafe extern "C" fn get_encoding_name(_xp: *mut c_void, idx: i32) -> *mut u8 {
-    unsafe { reovim_get_encoding_name(idx, &raw const reovim_mbyte_host) }
-}
-
-pub unsafe extern "C" fn mb_strcmp_ic(ic: bool, s1: *const u8, s2: *const u8) -> i32 {
-    unsafe {
-        reovim_mb_strcmp_ic(
-            ic,
-            s1,
-            s2,
-            UTF8PROC_CASEFOLD,
-            crate::text_unicode::reovim_utf8proc_decompose_casefold,
-            strcmp,
-        )
-    }
-}
-
-pub fn pack_unicode_property(raw: u32) -> u32 {
-    (raw & 7) | (u32::from(crate::grapheme::reovim_prop_is_emojilike((raw >> 8) as i32)) << 3)
-}
-
-pub unsafe extern "C" fn reovim_input_unicode_property(character: i32) -> u32 {
-    // SAFETY: delegates to L1 raw unicode property lookup with pure bit packing.
-    unsafe { pack_unicode_property(reovim_input_unicode_raw_property(character)) }
 }

@@ -1,459 +1,452 @@
 //! One-command execution composes Rust parsing, range, argument and dispatch controllers.
 use super::{
-    arguments::*,
-    dispatch::*,
-    filename::*,
-    lines::{Getter, reovim_cmd_getline_equal},
-    lookup::*,
-    normal::reovim_ex_profile_command,
-    operations::cursor,
-    parser::*,
-    ranges::*,
+    arguments::*, commandline::WorkingLine, dispatch::*, filename::*, lookup::*,
+    normal::reovim_ex_profile_command, parser::*, ranges::*,
 };
 use crate::command::ex_docmd_retired::dispatch_native;
-use crate::command::ex_docmd_retired::normal_native;
-use crate::{
-    allocation::{reovim_xfree, reovim_xmemdupz},
-    ex_eval::{
-        cleanup::ConditionalStack,
-        lifecycle::{reovim_do_errthrow, reovim_do_intthrow},
-        reovim_aborting,
-    },
-    garray::string_len,
-    text::reovim_text_skipwhite,
+use crate::ex_eval::{
+    cleanup::reovim_do_throw,
+    conditionals::{ConditionalStack, flag},
+    lifecycle::{errors_wait, reovim_do_errthrow, reovim_do_intthrow},
+    pending::Return,
+    reovim_aborting,
 };
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
-fn error_text(kind: i32) -> *const u8 {
-    match kind {
-        0 => c"E464: Ambiguous use of user-defined command"
-            .as_ptr()
-            .cast(),
-        1 => c"E492: Not an editor command".as_ptr().cast(),
-        2 => c"E48: Not allowed in sandbox".as_ptr().cast(),
-        3 => c"E21: Cannot make changes, 'modifiable' is off"
-            .as_ptr()
-            .cast(),
-        4 => c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
-            .as_ptr()
-            .cast(),
-        5 => c"E481: No range allowed".as_ptr().cast(),
-        6 => c"E477: No ! allowed".as_ptr().cast(),
-        7 => c"E493: Backwards range given".as_ptr().cast(),
-        8 => c"E474: Invalid argument".as_ptr().cast(),
-        9 => c"E494: Use w or w>>".as_ptr().cast(),
-        _ => c"E471: Argument required".as_ptr().cast(),
-    }
-}
+use crate::value::ex_command::Exarg;
+use core::{ffi::CStr, ptr};
+use reovim_base::{
+    line_source::{LineSource, SourceKind},
+    window_cursor,
+};
+use reovim_features::ex_command::ExCommand;
+use std::{borrow::Cow, ffi::CString};
+
 fn id(i: usize) -> i32 {
     super::ex_docmd_retired::reovim_command_execution_ids[i]
 }
-// Native globals formerly reached through ExecutionHost; casts match the retired initializer.
-pub(super) fn nesting() -> *mut i32 {
-    (&raw mut crate::startup::globals_retired::ex_nesting_level).cast::<i32>()
+/// The frame every Ex command runs in, whether `do_one_cmd` dispatches it or it is one
+/// statement of a compiled function body: one more `ex_nesting_level`, and the `@` register
+/// execution state put back when it ends, so a `getchar()`/`input()` inside the command
+/// cannot end the register that is running it.
+#[must_use = "a CommandFrame must be left with `leave`"]
+pub(crate) struct CommandFrame {
+    reg_exec: reovim_base::editor_globals::RegExecState,
 }
-pub(super) fn syntax_error() -> *mut bool {
-    (&raw mut crate::startup::globals_retired::did_emsg_syntax).cast::<bool>()
-}
-fn exiting() -> *const bool {
-    (&raw const crate::startup::globals_retired::exiting).cast::<bool>()
-}
-const TERMINAL_OFFSET: usize = 12480;
-unsafe fn copy_error(source: *const u8, io: *mut u8, size: usize) {
-    unsafe {
-        let count = string_len(source).min(size - 1);
-        ptr::copy_nonoverlapping(source, io, count);
-        *io.add(count) = 0;
+
+impl CommandFrame {
+    pub(crate) fn enter() -> Self {
+        reovim_base::editor_globals::add_ex_nesting_level(1);
+        Self {
+            reg_exec: reovim_base::editor_globals::reg_exec_state(),
+        }
+    }
+
+    pub(crate) fn leave(self) {
+        reovim_base::editor_globals::restore_reg_exec_state(self.reg_exec);
+        reovim_base::editor_globals::add_ex_nesting_level(-1);
     }
 }
-/// # Safety
-/// Command bytes and Native globals remain live throughout synchronous callbacks; modifiers are copied as raw bytes to preserve inactive capture storage.
-pub unsafe extern "C-unwind" fn reovim_do_one_cmd(
-    cmdline: *mut *mut u8,
+
+/// The command does not run, for this reason; `None` when there is nothing to tell the user.
+type Refused = Option<CommandError>;
+
+fn refused(text: &'static CStr) -> Refused {
+    Some(Cow::Borrowed(text))
+}
+
+/// Runs the next command of `line` and leaves there where the one after it starts. `stack` is the one of
+/// the command loop.
+pub(super) fn reovim_do_one_cmd(
+    line: &mut WorkingLine,
     flags: i32,
-    stack: *mut ConditionalStack,
-    getter: Option<Getter>,
-    cookie: *mut c_void,
-) -> *mut u8 {
-    unsafe {
-        let r = &*dispatch_native::range();
-        let l = &*r.lookup();
-        let a = &*l.arguments();
-        let life = &*normal_native::exceptions();
-        let ex = &*life.primitive();
-        let saved_register = *normal_native::register();
-        let saved_pending = *normal_native::pending_register();
-        let mut e: Exarg = core::mem::zeroed();
-        e.line1 = 1;
-        e.line2 = 1;
-        *nesting() += 1;
-        let raw_getter = getter.map_or(ptr::null(), |g| g as *const c_void);
-        if *(*normal_native::lifecycle()).quit_more() != 0
-            && !reovim_cmd_getline_equal(raw_getter, cookie, normal_native::function_getter())
-            && !reovim_cmd_getline_equal(
-                raw_getter,
-                cookie,
-                crate::autocmd::retired::getnextac as *const c_void,
-            )
+    stack: &mut ConditionalStack,
+    source: Option<&dyn LineSource>,
+) {
+    let frame = CommandFrame::enter();
+    let mut record = Exarg::new();
+    record.set_line(
+        core::mem::take(&mut line.text),
+        line.next.unwrap_or_default(),
+        line.end,
+    );
+    record.line1 = 1;
+    record.line2 = 1;
+    let inactive = stack.top().is_some_and(|level| !level.is(flag::ACTIVE));
+    let mut e = ExCommand::new(&mut record, source, Some(stack));
+    let saved_mods = replace_modifiers(NativeModifiers::default());
+    count_down_quit_more(source);
+    let error = match run_command(&mut e, flags, source, inactive) {
+        Ok(error) | Err(error) => error,
+    };
+    let mut position = window_cursor::cursor();
+    if position.line == 0 {
+        position.line = 1;
+        position.col = 0;
+        window_cursor::set_cursor(position);
+    }
+    if let Some(mut error) = error
+        && !error.is_empty()
+        && reovim_base::editor_globals::did_emsg() == 0
+    {
+        if flags & id(0) != 0 {
+            error = error_with_command(&error, e.line());
+        }
+        crate::message::emsg_cstr(&error);
+    }
+    if errors_wait() {
+        let known = usize::try_from(e.cmdidx)
+            .ok()
+            .filter(|_| e.cmdidx != super::lookup::count());
+        let name = known.map(|at| super::lookup::commands()[at].name);
+        reovim_do_errthrow(Some(e.conditionals()), name);
+    }
+    reovim_undo_cmdmod(&mut replace_modifiers(saved_mods));
+    if e.at_end_of_line() {
+        e.set_next_in_cmd(None);
+    }
+    frame.leave();
+    (line.text, line.next, line.end) = record.take_line();
+}
+
+/// One command less until `:quit` asks again about the files that were not edited yet.
+fn count_down_quit_more(source: Option<&dyn LineSource>) {
+    let left = super::ex_docmd_retired::quitmore();
+    let kind = source.map(LineSource::kind);
+    if left != 0 && !matches!(kind, Some(SourceKind::Function | SourceKind::Autocommand)) {
+        super::ex_docmd_retired::set_quitmore(left - 1);
+    }
+}
+
+/// The steps of one command: modifiers, name, range, checks, argument, run. `Ok` has the error that
+/// the handler left. An `inactive` command stands in a part of a conditional that does not run.
+fn run_command(
+    e: &mut ExCommand<'_>,
+    flags: i32,
+    source: Option<&dyn LineSource>,
+    inactive: bool,
+) -> Result<Refused, Refused> {
+    if e.first_of_cmd() == b'#' && e.cmd().starts_with(b"#!") {
+        return Err(None);
+    }
+    let mut mods = None;
+    let parsed = reovim_parse_modifiers(e, &mut mods, false);
+    if let Some(mods) = mods {
+        let mut running = NativeModifiers::default();
+        mods.store(&mut running);
+        if parsed == Ok(true) {
+            reovim_apply_cmdmod(&mut running);
+        }
+        replace_modifiers(running);
+    }
+    if !parsed.map_err(|text| text.map(Cow::Borrowed))? {
+        return Err(None);
+    }
+    find_command(e, flags, source, inactive)?;
+    let runs = e.skip == 0;
+    let ni = reovim_cmd_is_ni(e.cmdidx);
+    take_bang(e);
+    if runs {
+        check_allowed(e, ni)?;
+    }
+    if !ni && e.argt & 2 == 0 && e.forceit != 0 {
+        return Err(refused(c"E477: No ! allowed"));
+    }
+    if runs && !ni && e.argt & 1 != 0 {
+        check_range(e, flags)?;
+    }
+    complete_range(e);
+    if super::filename::may_run_program(e.cmdidx) {
+        reovim_replace_makeprg(e);
+    }
+    take_argument(e, ni)?;
+    if reovim_skip_command(e) {
+        return Err(None);
+    }
+    let (_, error) = reovim_execute_cmd_body(e, false)?;
+    if reovim_base::editor_globals::need_rethrow() {
+        reovim_do_throw(e.conditionals());
+    } else if reovim_base::editor_globals::check_cstack() {
+        let body = source.and_then(LineSource::body);
+        if body.is_some_and(|body| body.is_script() && body.state.finished.get()) {
+            super::ex_docmd_retired::do_finish(e, true);
+        } else if body.is_some_and(|body| body.is_function())
+            && super::ex_docmd_retired::current_func_returned()
         {
-            *(*normal_native::lifecycle()).quit_more() -= 1;
+            super::ex_docmd_retired::do_return(e.conditionals(), Return::Again);
         }
-        let mut saved_mods = MaybeUninit::<NativeModifiers>::uninit();
-        ptr::copy_nonoverlapping(dispatch_native::modifiers(), saved_mods.as_mut_ptr(), 1);
-        let mut error: *const u8 = ptr::null();
-        'command: {
-            if **cmdline == b'#' && *(*cmdline).add(1) == b'!' {
-                break 'command;
-            }
-            e.cmd = *cmdline;
-            e.cmdlinep = cmdline;
-            e.ea_getline = raw_getter;
-            e.cookie = cookie;
-            e.cstack = stack.cast();
-            if reovim_parse_modifiers(&mut e, &mut error, dispatch_native::modifiers(), false) == 0
-            {
-                break 'command;
-            }
-            reovim_apply_cmdmod(dispatch_native::modifiers());
-            let after_modifier = e.cmd;
-            e.skip = (*ex.errors() != 0
-                || *ex.interrupted()
-                || *ex.thrown()
-                || ((*stack).index >= 0 && (*stack).flags[(*stack).index as usize] & 2 == 0))
-                as i32;
-            let mut tail = reovim_cmd_after_range((&mut e as *mut Exarg).cast(), r.lookup());
-            reovim_ex_profile_command(&e, stack.cast(), getter, cookie);
-            if !*exiting() {
-                super::ex_docmd_retired::dbg_check_breakpoint(&mut e);
-            }
-            if e.skip == 0 && *ex.interrupted() {
-                e.skip = 1;
-                reovim_do_intthrow(stack.cast(), normal_native::exceptions());
-            }
-            reovim_cmd_set_address(&mut e, tail, dispatch_native::range());
-            if reovim_parse_address(&mut e, &mut error, false) == 0 {
-                break 'command;
-            }
-            e.cmd = super::colon_white(e.cmd, true);
-            if *e.cmd == 0 || *e.cmd == b'"' {
-                if e.skip == 0 {
-                    error = reovim_range_without_command(&mut e);
-                }
-                break 'command;
-            }
-            e.nextcmd = reovim_cmd_check_nextcmd(e.cmd);
-            if !e.nextcmd.is_null() {
-                if e.skip == 0 {
-                    error = reovim_range_without_command(&mut e);
-                }
-                break 'command;
-            }
-            if !tail.is_null()
-                && e.cmdidx == l.count()
-                && e.skip == 0
-                && (*e.cmd).is_ascii_uppercase()
-                && crate::autocmd::dispatch::direct::has_event(id(15))
-            {
-                let mut end = e.cmd;
-                while (*end).is_ascii_alphanumeric() {
-                    end = end.add(1);
-                }
-                let name = reovim_xmemdupz(
-                    e.cmd.cast(),
-                    end.offset_from(e.cmd) as usize,
-                    a.allocation(),
-                )
-                .cast::<u8>();
-                let result = i32::from(crate::autocmd::apply_autocmds(
-                    id(15),
-                    name,
-                    name,
-                    true,
-                    ptr::null_mut(),
-                ));
-                reovim_xfree(name.cast(), a.allocation());
-                tail = if result != 0 && !reovim_aborting(life.primitive()) {
-                    reovim_cmd_find_ex_command(
-                        (&mut e as *mut Exarg).cast(),
-                        ptr::null_mut(),
-                        r.lookup(),
-                    )
-                } else {
-                    e.cmd
-                };
-            }
-            if tail.is_null() {
-                if e.skip == 0 {
-                    error = error_text(0);
-                }
-                break 'command;
-            }
-            if e.cmdidx == l.count() {
-                if e.skip == 0 {
-                    copy_error(
-                        error_text(1),
-                        crate::command::ex_docmd_retired::filename_native::io(),
-                        crate::command::ex_docmd_retired::filename_native::IO_SIZE,
-                    );
-                    let name = if after_modifier.is_null() {
-                        *cmdline
-                    } else {
-                        after_modifier
-                    };
-                    if flags & id(0) == 0 {
-                        reovim_append_command(name);
-                    }
-                    error = crate::command::ex_docmd_retired::filename_native::io();
-                    *syntax_error() = true;
-                    reovim_verify_command(name);
-                }
-                break 'command;
-            }
-            let ni = reovim_cmd_is_ni(e.cmdidx, r.lookup());
-            e.forceit =
-                reovim_cmd_parse_bang((&e as *const Exarg).cast(), &mut tail, l.arguments()) as i32;
-            if e.cmdidx >= 0 {
-                e.argt = (*l.commands().add(e.cmdidx as usize)).flags;
-            }
-            if e.skip == 0 {
-                if *dispatch_native::sandbox() != 0 && e.argt & 0x40000 == 0 {
-                    error = error_text(2);
-                    break 'command;
-                }
-                let terminal = *(*r.buffer())
-                    .cast::<u8>()
-                    .add(TERMINAL_OFFSET)
-                    .cast::<*mut c_void>();
-                if !crate::command::ex_docmd_retired::reovim_dispatch_modifiable(*r.buffer())
-                    && e.argt & 0x100000 != 0
-                    && !(!terminal.is_null() && (e.cmdidx == id(1) || e.cmdidx == id(2)))
-                {
-                    error = error_text(3);
-                    break 'command;
-                }
-                if e.cmdidx >= 0 {
-                    if *dispatch_native::command_window() != 0 && e.argt & 0x80000 == 0 {
-                        error = error_text(4);
-                        break 'command;
-                    }
-                    if dispatch_native::text_locked() && e.argt & 0x1000000 == 0 {
-                        error = crate::command::ex_docmd_retired::reovim_dispatch_locked_message();
-                        break 'command;
-                    }
-                }
-                if e.argt & 0x80000 == 0
-                    && e.cmdidx != id(3)
-                    && e.cmdidx != id(4)
-                    && e.cmdidx != id(5)
-                    && e.cmdidx >= 0
-                    && dispatch_native::buffer_locked()
-                {
-                    break 'command;
-                }
-                if !ni && e.argt & 1 == 0 && e.addr_count > 0 {
-                    error = error_text(5);
-                    break 'command;
-                }
-            }
-            if !ni && e.argt & 2 == 0 && e.forceit != 0 {
-                error = error_text(6);
-                break 'command;
-            }
-            if e.skip == 0 && !ni && e.argt & 1 != 0 {
-                if *dispatch_native::global_busy() == 0 && e.line1 > e.line2 {
-                    if *dispatch_native::silent() == 0 {
-                        if flags & id(0) != 0 || *dispatch_native::exmode() {
-                            error = error_text(7);
-                            break 'command;
-                        }
-                        if super::ex_docmd_retired::reovim_command_execution_ask() != b'y' as i32 {
-                            break 'command;
-                        }
-                    }
-                    core::mem::swap(&mut e.line1, &mut e.line2);
-                }
-                error = reovim_cmd_invalid_range(&mut e, dispatch_native::range());
-                if !error.is_null() {
-                    break 'command;
-                }
-            }
-            if e.addr_type == 10 && e.addr_count == 0 {
-                e.line2 = 1;
-            }
-            reovim_cmd_correct_range(&mut e);
-            if (e.argt & 0x40 != 0 || e.addr_count >= 2)
-                && *dispatch_native::global_busy() == 0
-                && e.addr_type == 0
-            {
-                crate::command::ex_docmd_retired::hasFolding(
-                    *r.window(),
-                    e.line1,
-                    &mut e.line1,
-                    ptr::null_mut(),
-                );
-                crate::command::ex_docmd_retired::hasFolding(
-                    *r.window(),
-                    e.line2,
-                    ptr::null_mut(),
-                    &mut e.line2,
-                );
-            }
-            tail = reovim_replace_makeprg(&mut e, tail, cmdline);
-            if tail.is_null() {
-                break 'command;
-            }
-            e.arg = if e.cmdidx == id(6) {
-                tail
-            } else {
-                reovim_text_skipwhite(tail)
-            };
-            if e.cmdidx == id(5) && *e.arg != 0 && dispatch_native::buffer_locked() {
-                break 'command;
-            }
-            if e.argt & 0x20000 != 0 {
-                while *e.arg == b'+' && *e.arg.add(1) == b'+' {
-                    if reovim_cmd_getargopt((&mut e as *mut Exarg).cast(), l.arguments()) == 0
-                        && !ni
-                    {
-                        error = error_text(8);
-                        break 'command;
-                    }
-                }
-            }
-            if e.cmdidx == id(7) || e.cmdidx == id(8) {
-                if *e.arg == b'>' {
-                    e.arg = e.arg.add(1);
-                    if *e.arg != b'>' {
-                        error = error_text(9);
-                        break 'command;
-                    }
-                    e.arg = reovim_text_skipwhite(e.arg.add(1));
-                    e.append = 1;
-                } else if *e.arg == b'!' && e.cmdidx == id(7) {
-                    e.arg = e.arg.add(1);
-                    e.usefilter = 1;
-                }
-            } else if e.cmdidx == id(9) {
-                if e.forceit != 0 {
-                    e.usefilter = 1;
-                    e.forceit = 0;
-                } else if *e.arg == b'!' {
-                    e.arg = e.arg.add(1);
-                    e.usefilter = 1;
-                }
-            } else if e.cmdidx == id(10) || e.cmdidx == id(11) {
-                e.amount = 1;
-                while *e.arg == *e.cmd {
-                    e.arg = e.arg.add(1);
-                    e.amount += 1;
-                }
-                e.arg = reovim_text_skipwhite(e.arg);
-            }
-            if e.argt & 0x4000 != 0 && e.usefilter == 0 {
-                e.do_ecmd_cmd = reovim_cmd_getargcmd(&mut e.arg, l.arguments());
-            }
-            if e.argt & 0x100 != 0 && e.usefilter == 0 {
-                reovim_separate_nextcmd(&mut e);
-            } else if e.cmdidx == id(6) || (12..15).any(|i| e.cmdidx == id(i)) || e.usefilter != 0 {
-                let mut s = e.arg;
-                while *s != 0 {
-                    if *s == b'\\' && *s.add(1) == b'\n' {
-                        ptr::copy(s.add(1), s, string_len(s.add(1)) + 1);
-                    } else if *s == b'\n' {
-                        e.nextcmd = s.add(1);
-                        *s = 0;
-                        break;
-                    }
-                    s = s.add(1);
-                }
-            }
-            if e.argt & 0x20 != 0 && e.addr_count == 0 {
-                reovim_cmd_all_range(&mut e, dispatch_native::range());
-            }
-            reovim_cmd_parse_register((&mut e as *mut Exarg).cast(), l.arguments());
-            if reovim_cmd_parse_count(&mut e, &mut error, true, dispatch_native::range()) == 0 {
-                break 'command;
-            }
-            if e.argt & 0x200000 != 0 {
-                reovim_cmd_get_flags((&mut e as *mut Exarg).cast(), l.arguments());
-            }
-            if !ni
-                && e.argt & 4 == 0
-                && *e.arg != 0
-                && *e.arg != b'"'
-                && (*e.arg != b'|' || e.argt & 0x100 == 0)
-            {
-                error = super::services::reovim_ex_errmsg(
-                    c"E488: Trailing characters: %s".as_ptr().cast(),
-                    e.arg,
-                    dispatch_native::services(),
-                );
-                break 'command;
-            }
-            if !ni && e.argt & 0x80 != 0 && *e.arg == 0 {
-                error = error_text(10);
-                break 'command;
-            }
-            if reovim_skip_command(&e) {
-                break 'command;
-            }
-            let mut result = 0;
-            if reovim_execute_cmd_body(&mut result, &mut e, &mut error, false) == 0 {
-                break 'command;
-            }
-            if *ex.rethrow() {
-                (life.do_throw())(stack.cast());
-            } else if *normal_native::check_stack() {
-                if crate::runtime::lines::reovim_source_finished(getter, cookie) {
-                    super::ex_docmd_retired::do_finish(&mut e, true);
-                } else if reovim_cmd_getline_equal(
-                    raw_getter,
-                    cookie,
-                    normal_native::function_getter(),
-                ) && super::ex_docmd_retired::current_func_returned() != 0
-                {
-                    super::ex_docmd_retired::do_return(&mut e, true, false, ptr::null_mut());
-                }
-            }
-            *ex.rethrow() = false;
-            *normal_native::check_stack() = false;
+    }
+    reovim_base::editor_globals::set_need_rethrow(false);
+    reovim_base::editor_globals::set_check_cstack(false);
+    Ok(error)
+}
+
+/// Finds which command it is and reads its range. The argument starts behind the name then.
+fn find_command(
+    e: &mut ExCommand<'_>,
+    flags: i32,
+    source: Option<&dyn LineSource>,
+    inactive: bool,
+) -> Result<(), Refused> {
+    let skip = reovim_base::editor_globals::did_emsg() != 0
+        || reovim_base::editor_globals::got_int()
+        || reovim_base::editor_globals::did_throw()
+        || inactive;
+    e.set_skip(i32::from(skip));
+    let mut name_end = reovim_cmd_after_range(e);
+    if let Some(end) = name_end {
+        e.set_arg_in_cmd(end);
+    }
+    // A range moves the start of the command, and the message for an unknown one shows it all.
+    let unknown = (e.cmdidx == super::lookup::count() && e.skip == 0).then(|| e.cmd().to_vec());
+    reovim_ex_profile_command(e, source);
+    if !reovim_base::editor_globals::exiting() {
+        super::ex_docmd_retired::dbg_check_breakpoint(e);
+    }
+    if e.skip == 0 && reovim_base::editor_globals::got_int() {
+        e.set_skip(1);
+        reovim_do_intthrow(e.conditionals());
+    }
+    if let Some(domain) = reovim_cmd_address_domain(e.cmdidx, || name_end.map(|_| e.arg())) {
+        e.set_addr_type(domain);
+    }
+    reovim_parse_address(e, false).map_err(|text| text.map(Cow::Borrowed))?;
+    // A name starts with a letter, behind all of these: nothing else is asked for most commands.
+    if e.first_of_cmd() <= b':' {
+        e.skip_in_cmd(|byte| matches!(byte, b' ' | b'\t' | b':'));
+    }
+    let first = e.first_of_cmd();
+    if matches!(first, 0 | b'"' | b'|' | b'\n') {
+        if matches!(first, b'|' | b'\n') {
+            e.set_next_in_cmd(Some(1));
         }
-        let position = cursor(&*dispatch_native::operations());
-        if (*position).line == 0 {
-            (*position).line = 1;
-            (*position).col = 0;
+        let error = (e.skip == 0)
+            .then(|| reovim_range_without_command(e))
+            .flatten();
+        return Err(error.map(Cow::Borrowed));
+    }
+    if name_end.is_some()
+        && e.cmdidx == super::lookup::count()
+        && e.skip == 0
+        && first.is_ascii_uppercase()
+        && crate::autocmd::dispatch::direct::has_event(id(15))
+    {
+        name_end = define_command(e);
+        if let Some(end) = name_end {
+            e.set_arg_in_cmd(end);
         }
-        if !error.is_null() && *error != 0 && *ex.errors() == 0 {
-            if flags & id(0) != 0 {
-                if error != crate::command::ex_docmd_retired::filename_native::io() {
-                    copy_error(
-                        error,
-                        crate::command::ex_docmd_retired::filename_native::io(),
-                        crate::command::ex_docmd_retired::filename_native::IO_SIZE,
-                    );
-                    error = crate::command::ex_docmd_retired::filename_native::io();
-                }
-                reovim_append_command(*e.cmdlinep);
+    }
+    if name_end.is_none() {
+        return Err((e.skip == 0).then_some(E_AMBIGUOUS.into()));
+    }
+    if e.cmdidx == super::lookup::count() {
+        let command = unknown.filter(|_| e.skip == 0).ok_or(None)?;
+        reovim_base::editor_globals::set_did_emsg_syntax(true);
+        reovim_verify_command(&command);
+        return Err(Some(if flags & id(0) == 0 {
+            error_with_command(E_NOT_A_COMMAND, &command)
+        } else {
+            E_NOT_A_COMMAND.into()
+        }));
+    }
+    Ok(())
+}
+
+/// Lets the `CmdUndefined` autocommands define the command and looks again. Gives the end of its
+/// name, or `None` when it is ambiguous.
+fn define_command(e: &mut ExCommand<'_>) -> Option<usize> {
+    let text = e.cmd();
+    let length = text
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphanumeric())
+        .count();
+    let name = CString::new(&text[..length]).unwrap_or_default();
+    let undefined =
+        crate::autocmd::AutoEvent::new(id(15), reovim_base::buffer_store::BufferNumber::NONE)
+            .named(Some(name.as_c_str()))
+            .file(Some(name.as_c_str()))
+            .forced();
+    if !crate::autocmd::fire(undefined) || reovim_aborting() {
+        return Some(0);
+    }
+    reovim_cmd_find_ex_command(e.cmd()).store(e)
+}
+
+/// Whether the command may run now: in the sandbox, this buffer, this window and with a range.
+fn check_allowed(e: &ExCommand<'_>, ni: bool) -> Result<(), Refused> {
+    if reovim_base::editor_globals::sandbox() != 0 && e.argt & 0x40000 == 0 {
+        return Err(refused(c"E48: Not allowed in sandbox"));
+    }
+    if e.argt & 0x100000 != 0 {
+        let buffer = super::ranges::live_buffer();
+        if buffer.modifiable() == 0
+            && !(buffer
+                .read(reovim_state::typed_refs::buf::TERMINAL)
+                .is_some()
+                && (e.cmdidx == id(1) || e.cmdidx == id(2)))
+        {
+            return Err(refused(c"E21: Cannot make changes, 'modifiable' is off"));
+        }
+    }
+    if e.cmdidx >= 0 {
+        if reovim_base::editor_globals::cmdwin_type() != 0 && e.argt & 0x80000 == 0 {
+            return Err(refused(
+                c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits",
+            ));
+        }
+        if e.argt & 0x1000000 == 0 && dispatch_native::text_locked() {
+            return Err(refused(
+                crate::command::ex_docmd_retired::reovim_dispatch_locked_message(),
+            ));
+        }
+    }
+    if e.argt & 0x80000 == 0
+        && !(3..6).any(|i| e.cmdidx == id(i))
+        && e.cmdidx >= 0
+        && dispatch_native::buffer_locked()
+    {
+        return Err(None);
+    }
+    if !ni && e.argt & 1 == 0 && e.addr_count > 0 {
+        return Err(refused(c"E481: No range allowed"));
+    }
+    Ok(())
+}
+
+/// Swaps a backwards range when the user agrees, and refuses a range that is not there.
+fn check_range(e: &mut ExCommand<'_>, flags: i32) -> Result<(), Refused> {
+    if reovim_base::editor_globals::global_busy() == 0 && e.line1 > e.line2 {
+        if reovim_base::editor_globals::msg_silent() == 0 {
+            if flags & id(0) != 0 || reovim_base::editor_globals::exmode_active() {
+                return Err(refused(c"E493: Backwards range given"));
             }
-            crate::message::emsg(error);
+            if super::ex_docmd_retired::reovim_command_execution_ask() != i32::from(b'y') {
+                return Err(None);
+            }
         }
-        reovim_do_errthrow(
-            stack.cast(),
-            if e.cmdidx != l.count() && e.cmdidx >= 0 {
-                (*l.commands().add(e.cmdidx as usize)).name
-            } else {
-                ptr::null()
-            },
-            normal_native::exceptions(),
-        );
-        reovim_undo_cmdmod(dispatch_native::modifiers());
-        ptr::copy_nonoverlapping(saved_mods.as_ptr(), dispatch_native::modifiers(), 1);
-        *normal_native::register() = saved_register;
-        *normal_native::pending_register() = saved_pending;
-        if !e.nextcmd.is_null() && *e.nextcmd == 0 {
-            e.nextcmd = ptr::null_mut();
+        e.set_lines((e.line2, e.line1));
+    }
+    reovim_cmd_invalid_range(e).map_or(Ok(()), |text| Err(refused(text)))
+}
+
+/// Fills in what the range leaves open, and moves it over closed folds.
+fn complete_range(e: &mut ExCommand<'_>) {
+    let domain = AddrDomain::from_raw(e.addr_type);
+    if domain == Some(AddrDomain::Other) && e.addr_count == 0 {
+        e.set_line2(1);
+    }
+    reovim_cmd_correct_range(e);
+    if (e.argt & 0x40 != 0 || e.addr_count >= 2)
+        && reovim_base::editor_globals::global_busy() == 0
+        && domain == Some(AddrDomain::Lines)
+    {
+        range_over_folds(e);
+    }
+}
+
+/// Makes the range start and end at the ends of the closed folds it touches.
+pub(super) fn range_over_folds(e: &mut ExCommand<'_>) {
+    let window = super::ranges::live_window();
+    let (mut first, mut last) = (e.line1, e.line2);
+    crate::fold::has_folding(window, e.line1, Some(&mut first), None);
+    crate::fold::has_folding(window, e.line2, None, Some(&mut last));
+    e.set_lines((first, last));
+}
+
+/// Reads what the command takes in front of its argument and ends the argument before the next
+/// command.
+fn take_argument(e: &mut ExCommand<'_>, ni: bool) -> Result<(), Refused> {
+    if e.cmdidx == id(5) && e.first_of_arg() != 0 && dispatch_native::buffer_locked() {
+        return Err(None);
+    }
+    if e.argt & 0x20000 != 0 {
+        while e.first_of_arg() == b'+' && e.arg().starts_with(b"++") {
+            if reovim_cmd_getargopt(e).is_err() && !ni {
+                return Err(refused(c"E474: Invalid argument"));
+            }
         }
-        *nesting() -= 1;
-        reovim_xfree(e.cmdline_tofree.cast(), a.allocation());
-        e.nextcmd
+    }
+    take_filter_or_amount(e)?;
+    if e.argt & 0x4000 != 0 && e.usefilter == 0 {
+        reovim_cmd_getargcmd(e);
+    }
+    if e.argt & 0x100 != 0 && e.usefilter == 0 {
+        reovim_separate_nextcmd(e);
+    } else if e.cmdidx == id(6) || (12..15).any(|i| e.cmdidx == id(i)) || e.usefilter != 0 {
+        end_at_newline(e);
+    }
+    if e.argt & 0x20 != 0 && e.addr_count == 0 {
+        e.set_lines(reovim_cmd_all_range(e));
+    }
+    reovim_cmd_parse_register(e);
+    reovim_cmd_parse_count(e, true).map_err(refused)?;
+    if e.argt & 0x200000 != 0 {
+        reovim_cmd_get_flags(e);
+    }
+    let first = e.first_of_arg();
+    let has_text = match first {
+        0 | b'"' => false,
+        b'|' => e.argt & 0x100 == 0,
+        _ => true,
+    };
+    if !ni && e.argt & 4 == 0 && has_text {
+        return Err(Some(super::services::error_with_arg(
+            b"E488: Trailing characters: %s",
+            e.arg(),
+        )));
+    }
+    if !ni && e.argt & 0x80 != 0 && first == 0 {
+        return Err(refused(c"E471: Argument required"));
+    }
+    Ok(())
+}
+
+/// Reads the `>>` of `:write`, the `!` of `:write` and `:read`, and how many `>` or `<` there are.
+fn take_filter_or_amount(e: &mut ExCommand<'_>) -> Result<(), Refused> {
+    if e.cmdidx == id(7) || e.cmdidx == id(8) {
+        let first = e.first_of_arg();
+        if first == b'>' {
+            if !e.arg().starts_with(b">>") {
+                return Err(refused(c"E494: Use w or w>>"));
+            }
+            e.advance_arg(2);
+            e.advance_arg(skipwhite_offset(e.arg()));
+            e.set_append();
+        } else if first == b'!' && e.cmdidx == id(7) {
+            e.advance_arg(1);
+            e.set_usefilter();
+        }
+    } else if e.cmdidx == id(9) {
+        if e.forceit != 0 {
+            e.set_usefilter();
+            e.set_forceit(0);
+        } else if e.first_of_arg() == b'!' {
+            e.advance_arg(1);
+            e.set_usefilter();
+        }
+    } else if e.cmdidx == id(10) || e.cmdidx == id(11) {
+        let shift = e.cmd().first().copied();
+        let more = e
+            .arg()
+            .iter()
+            .take_while(|&&byte| Some(byte) == shift)
+            .count();
+        e.set_amount(1 + more as i32);
+        e.advance_arg(more);
+        e.advance_arg(skipwhite_offset(e.arg()));
+    }
+    Ok(())
+}
+
+/// Ends the argument of a command that takes a `|` as text at the first newline without a
+/// backslash; the backslash of any other one is dropped.
+fn end_at_newline(e: &mut ExCommand<'_>) {
+    let mut from = 0;
+    while let Some(found) = e.arg()[from..].iter().position(|&byte| byte == b'\n') {
+        let at = from + found;
+        if at == 0 || e.arg()[at - 1] != b'\\' {
+            e.end_arg_before_next(at);
+            return;
+        }
+        e.drop_arg_byte(at - 1);
+        from = at;
     }
 }

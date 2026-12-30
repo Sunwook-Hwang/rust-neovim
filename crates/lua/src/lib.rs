@@ -7,12 +7,11 @@ pub(crate) use reovim_edit::{cursor, foundations, input, value};
 pub(crate) use reovim_features::fold;
 pub(crate) use reovim_features::profile_retired;
 pub(crate) use reovim_state::{
-    allocation, autocmd, codec, completion, decoration, decoration_provider, environment, event,
-    ffi, filesystem, format, garray, hashtab, keycodes, linematch, logging, maps, message,
-    os_shell, os_time, paths, regex, runtime, runtime_rs, script, spell, startup, storage, text,
-    text_unicode,
+    allocation, autocmd, builtin_definitions, codec, completion, decoration, environment, event,
+    ffi, filesystem, garray, linematch, message, os_time, paths, regex, runtime, runtime_rs,
+    script, spell, startup, storage, text_unicode,
 };
-pub(crate) use reovim_ui::{api, host_tables, screen, ui};
+pub(crate) use reovim_ui::{api, screen, ui};
 
 pub mod mpack {
     pub(crate) use reovim_state::mpack::*;
@@ -23,10 +22,7 @@ pub mod lua;
 
 #[doc(hidden)]
 pub mod upcall_targets {
-    pub use crate::lua::converter::executor::retired::{
-        api_free_luaref, ex_lua, nlua_exec, nlua_funcref_str, nlua_is_deferred_safe, nlua_set_sctx,
-    };
-    pub use crate::lua::converter::secure::reovim_lua_ex_trust;
+    pub use crate::lua::converter::executor::retired::{api_free_luaref, nlua_is_deferred_safe};
 }
 
 pub(crate) use reovim_features::ex_eval;

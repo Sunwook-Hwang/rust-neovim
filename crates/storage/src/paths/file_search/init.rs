@@ -1,291 +1,368 @@
 //! Initialize or reuse a downward/upward search and encode recursive depth limits.
 use super::{
-    ApiString, Context, FullName_save, PATHSEPSTR, cstr_as_api_string, fs_full_name, fs_init_error,
-    isalpha, state::*, state_host, strtol,
+    CBytes, Context, MAX_PATH, PATHSEPSTR, StackFrame, fs_full_name, resolve_full_name_cbytes,
+    state::*,
 };
-use crate::paths::{
-    BACKSLASH, reovim_path_abs_name, reovim_path_after_separator, reovim_path_tail, separator,
-};
-use core::{mem::size_of, ptr};
-use reovim_base::allocation::{reovim_xcalloc, reovim_xfree, reovim_xmalloc, reovim_xrealloc};
-use reovim_base::text::length;
-use reovim_base::text_unicode::{reovim_text_strchr, starts};
+use crate::paths::{BACKSLASH, is_abs_name_bytes, separator, tail_bytes};
+use core::ffi::CStr;
 
-unsafe fn reset_scratch(s: *mut ApiString, p: *const u8, size: usize) {
-    unsafe {
-        ptr::copy(p, (*s).data, size);
-        *(*s).data.add(size) = 0;
-        (*s).size = size;
-    }
-}
-pub unsafe fn append(s: *mut ApiString, p: *const u8, size: usize) {
-    unsafe {
-        let end = (*s).data.add((*s).size);
-        ptr::copy(p, end, size);
-        *end.add(size) = 0;
-        (*s).size += size;
-    }
-}
-pub unsafe fn needs_separator(s: ApiString, flags: u32) -> bool {
-    unsafe { reovim_path_after_separator(s.data, s.data.add(s.size), flags) == 0 }
+pub fn needs_separator(bytes: &[u8], flags: u32) -> bool {
+    bytes
+        .last()
+        .is_none_or(|&b| !separator(i32::from(b as i8), flags, false))
 }
 
-unsafe fn set_stops(ctx: *mut Context, mut walker: *mut u8, flags: u32) {
-    unsafe {
-        let state = state_host();
-        let scratch = state.scratch;
-        while *walker == b';' {
-            walker = walker.add(1);
-        }
-        let mut n = 0;
-        (*ctx).stops = reovim_xmalloc(size_of::<ApiString>(), state.alloc).cast();
-        loop {
-            (*ctx).stops = reovim_xrealloc(
-                (*ctx).stops.cast(),
-                (n + 2) * size_of::<ApiString>(),
-                state.alloc,
-            )
-            .cast();
-            let end = reovim_text_strchr(walker, i32::from(b';'));
-            let len = if end.is_null() {
-                length(walker)
-            } else {
-                end.offset_from(walker) as usize
-            };
-            let stop = if *walker != 0
-                && !reovim_path_abs_name(walker, flags)
-                && len + 1 < state.maxpath
-            {
-                reset_scratch(scratch, walker, len);
-                // The native filename resolver receives the remaining stop list.
-                cstr_as_api_string(FullName_save(walker, len != 0))
-            } else {
-                copy_string(walker, len, state)
-            };
-            (*ctx).stops.add(n).write(stop);
-            n += 1;
-            if end.is_null() {
-                break;
+fn set_stops(ctx: &mut Context, walker: &CStr, flags: u32) {
+    let bytes_with_nul = walker.to_bytes_with_nul();
+    let mut pos = 0;
+    while bytes_with_nul[pos] == b';' {
+        pos += 1;
+    }
+    let mut stops = Vec::new();
+    loop {
+        let tail_cstr = CStr::from_bytes_with_nul(&bytes_with_nul[pos..])
+            .expect("stopdir tail is NUL-terminated");
+        let tail_bytes = tail_cstr.to_bytes();
+        let semi = memchr::memchr(b';', tail_bytes);
+        let len = semi.unwrap_or(tail_bytes.len());
+        let is_abs = is_abs_name_bytes(tail_bytes, flags);
+        let stop = if !tail_bytes.is_empty() && !is_abs && len + 1 < MAX_PATH {
+            // The native filename resolver receives the remaining stop list.
+            resolve_full_name_cbytes(tail_cstr, len != 0).unwrap_or_default()
+        } else {
+            CBytes::from_bytes(&tail_bytes[..len])
+        };
+        stops.push(stop);
+        let Some(off) = semi else {
+            break;
+        };
+        pos += off + 1;
+    }
+    ctx.stops = Some(stops);
+}
+
+/// Parses a base-10 integer prefix with C `strtol(..., 10)` whitespace/sign/saturation semantics.
+/// Returns `(Some(value), consumed_bytes)` when at least one digit was parsed, or `(None, 0)`.
+fn parse_c_decimal_i64(bytes: &[u8]) -> (Option<i64>, usize) {
+    let mut i = 0;
+    while i < bytes.len() && matches!(bytes[i], b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c) {
+        i += 1;
+    }
+    let mut neg = false;
+    if i < bytes.len() {
+        match bytes[i] {
+            b'-' => {
+                neg = true;
+                i += 1;
             }
-            walker = end.add(1);
+            b'+' => {
+                i += 1;
+            }
+            _ => {}
         }
-        (*ctx).stops.add(n).write(ApiString {
-            data: ptr::null_mut(),
-            size: 0,
-        });
+    }
+    let digit_start = i;
+    let mut acc: i64 = 0;
+    while i < bytes.len() && bytes[i].is_ascii_digit() {
+        let digit = i64::from(bytes[i] - b'0');
+        acc = if neg {
+            acc.saturating_mul(10).saturating_sub(digit)
+        } else {
+            acc.saturating_mul(10).saturating_add(digit)
+        };
+        i += 1;
+    }
+    if i == digit_start {
+        (None, 0)
+    } else {
+        (Some(acc), i)
     }
 }
 
-unsafe fn parts(ctx: *mut Context, path: *mut u8, flags: u32) -> bool {
-    unsafe {
-        let state = state_host();
-        let scratch = state.scratch;
-        let mut star = reovim_text_strchr(path, i32::from(b'*'));
-        if star.is_null() {
-            (*ctx).fixed = copy_string(path, length(path), state);
-            return true;
+#[derive(Debug, PartialEq, Eq)]
+enum WildEncodeResult {
+    Complete(Vec<u8>),
+    Truncated(Vec<u8>),
+    InvalidDepth,
+}
+
+/// Encodes `**[<depth>]` recursive wildcard tokens from the `*`-prefixed suffix of a search path.
+fn encode_wild_parts(wild: &[u8], flags: u32, maxpath: usize) -> WildEncodeResult {
+    let mut out = Vec::with_capacity(wild.len());
+    let mut i = 0;
+    while i < wild.len() {
+        if out.len() + 5 >= maxpath {
+            return WildEncodeResult::Truncated(out);
         }
-        (*ctx).fixed = copy_string(path, star.offset_from(path) as usize, state);
-        (*scratch).size = 0;
-        while *star != 0 {
-            if (*scratch).size + 5 >= state.maxpath {
-                fs_init_error(false);
-                break;
-            }
-            if starts(star, b"**") {
-                append(scratch, star, 2);
-                star = star.add(2);
-                let mut end = ptr::null_mut();
-                let depth = strtol(star, &mut end, 10);
-                let digits = end != star;
-                if digits && depth == 0 {
-                    (*scratch).size -= 2;
-                } else {
-                    let limit = if digits && (1..255).contains(&depth) {
-                        depth as u8
-                    } else {
-                        30
-                    };
-                    *(*scratch).data.add((*scratch).size) = limit;
-                    (*scratch).size += 1;
+        if wild[i..].starts_with(b"**") {
+            i += 2;
+            let (depth, consumed) = parse_c_decimal_i64(&wild[i..]);
+            i += consumed;
+            match depth {
+                Some(0) => {}
+                Some(d) if (1..255).contains(&d) => {
+                    out.extend_from_slice(&[b'*', b'*', d as u8]);
                 }
-                star = end;
-                if *star != 0 && !separator((*star).into(), flags, false) {
-                    fs_init_error(true);
-                    return false;
+                _ => {
+                    out.extend_from_slice(&[b'*', b'*', 30]);
                 }
-            } else {
-                *(*scratch).data.add((*scratch).size) = *star;
-                (*scratch).size += 1;
-                star = star.add(1);
             }
+            if i < wild.len() && !separator(i32::from(wild[i]), flags, false) {
+                return WildEncodeResult::InvalidDepth;
+            }
+        } else {
+            out.push(wild[i]);
+            i += 1;
         }
-        *(*scratch).data.add((*scratch).size) = 0;
-        (*ctx).wild = copy_string((*scratch).data, (*scratch).size, state);
-        true
+    }
+    WildEncodeResult::Complete(out)
+}
+
+fn parts(ctx: &mut Context, path_bytes: &[u8], flags: u32) -> (bool, Option<&'static [u8]>) {
+    let Some(star_pos) = memchr::memchr(b'*', path_bytes) else {
+        ctx.fixed = CBytes::from_bytes(path_bytes);
+        return (true, None);
+    };
+    ctx.fixed = CBytes::from_bytes(&path_bytes[..star_pos]);
+    match encode_wild_parts(&path_bytes[star_pos..], flags, MAX_PATH) {
+        WildEncodeResult::InvalidDepth => {
+            const MSG: &[u8] = if cfg!(windows) {
+                b"E343: Invalid path: '**[number]' must be at the end of the path or be followed by '\\'."
+            } else {
+                b"E343: Invalid path: '**[number]' must be at the end of the path or be followed by '/'."
+            };
+            (false, Some(MSG))
+        }
+        WildEncodeResult::Truncated(encoded) => {
+            const MSG: &[u8] = b"E854: Path too long for completion";
+            ctx.wild = Some(CBytes::from_bytes(&encoded));
+            (true, Some(MSG))
+        }
+        WildEncodeResult::Complete(encoded) => {
+            ctx.wild = Some(CBytes::from_bytes(&encoded));
+            (true, None)
+        }
     }
 }
 
-unsafe fn prepare(
-    ctx: *mut Context,
-    mut path: *mut u8,
-    stops: *mut u8,
-    related: *mut u8,
+fn prepare(
+    ctx: &mut Context,
+    path: &CStr,
+    stops: Option<&CStr>,
+    related: Option<&CStr>,
     level: i32,
     flags: u32,
 ) -> bool {
-    unsafe {
-        let state = state_host();
-        let scratch = state.scratch;
-        let cap = state.maxpath;
-        let sep = PATHSEPSTR.as_ptr();
-        if (*scratch).data.is_null() {
-            (*scratch).size = 0;
-            (*scratch).data = reovim_xmalloc(cap, state.alloc).cast();
+    let cap = MAX_PATH;
+    let sep = PATHSEPSTR[0];
+    let mut path_bytes = path.to_bytes_with_nul();
+    if path_bytes[0] == b'.'
+        && (path_bytes[1] == 0 || separator(path_bytes[1].into(), flags, false))
+        && (!ctx.tag || !reovim_base::option_values::CPOPTIONS.has_flag(b'd'))
+        && let Some(related_cstr) = related
+    {
+        let related_bytes = related_cstr.to_bytes();
+        let tail_len = tail_bytes(related_bytes, flags, |b| b.is_ascii_alphabetic()).len();
+        let n = related_bytes.len() - tail_len;
+        let related_prefix = CBytes::from_bytes(&related_bytes[..n]);
+        ctx.start = if !is_abs_name_bytes(related_bytes, flags) && n + 1 < cap {
+            resolve_full_name_cbytes(related_prefix.as_c_str(), false)
+        } else {
+            Some(related_prefix)
+        };
+        path_bytes = &path_bytes[1..];
+        if path_bytes[0] != 0 {
+            path_bytes = &path_bytes[1..];
         }
-        if *path == b'.'
-            && (*path.add(1) == 0 || separator((*path.add(1)).into(), flags, false))
-            && ((*ctx).tag == 0
-                || reovim_text_strchr(crate::upcalls::reovim_upcall_l2_fs_p_cpo(), i32::from(b'd'))
-                    .is_null())
-            && !related.is_null()
-        {
-            let n = reovim_path_tail(related, flags, isalpha).offset_from(related) as usize;
-            (*ctx).start = if !reovim_path_abs_name(related, flags) && n + 1 < cap {
-                reset_scratch(scratch, related, n);
-                cstr_as_api_string(FullName_save((*scratch).data, false))
-            } else {
-                copy_string(related, n, state)
-            };
-            path = path.add(1);
-            if *path != 0 {
-                path = path.add(1);
-            }
-        } else if *path == 0 || !reovim_path_abs_name(path, flags) {
-            if flags & BACKSLASH != 0 && *path != 0 && *path.add(1) == b':' {
-                let drive = [*path, b':', 0];
-                if fs_full_name(drive.as_ptr(), (*scratch).data, cap, true) == 0 {
-                    return false;
-                }
-                path = path.add(2);
-            } else if crate::upcalls::reovim_upcall_l2_path_os_dirname((*scratch).data, cap) == 0 {
+    } else if path_bytes[0] == 0 || !is_abs_name_bytes(&path_bytes[..path_bytes.len() - 1], flags) {
+        let mut dir_buf = vec![0u8; cap];
+        if flags & BACKSLASH != 0 && path_bytes[0] != 0 && path_bytes[1] == b':' {
+            let drive_arr = [path_bytes[0], b':', 0];
+            let drive =
+                CStr::from_bytes_with_nul(&drive_arr).expect("drive prefix is NUL-terminated");
+            if fs_full_name(drive, &mut dir_buf, true) == 0 {
                 return false;
             }
-            (*scratch).size = length((*scratch).data);
-            (*ctx).start = copy_string((*scratch).data, (*scratch).size, state);
-        }
-        if !stops.is_null() {
-            set_stops(ctx, stops, flags);
-        }
-        (*ctx).level = level;
-        if !parts(ctx, path, flags) {
+            path_bytes = &path_bytes[2..];
+        } else if crate::upcalls::reovim_upcall_l2_path_os_dirname(&mut dir_buf).is_err() {
             return false;
         }
-        if (*ctx).start.data.is_null() {
-            (*ctx).start = copy_string((*ctx).fixed.data, (*ctx).fixed.size, state);
-            *(*ctx).fixed.data = 0;
-            (*ctx).fixed.size = 0;
-        }
-        let fixed = (*ctx).fixed;
-        let start = (*ctx).start;
-        if start.size + fixed.size + 3 >= cap {
-            fs_init_error(false);
-            return false;
-        }
-        reset_scratch(scratch, start.data, start.size);
-        if needs_separator(start, flags) {
-            append(scratch, sep, 1);
-        }
-        let mut candidate = Vec::with_capacity((*scratch).size + fixed.size + 1);
-        candidate.extend_from_slice(core::slice::from_raw_parts(
-            (*scratch).data,
-            (*scratch).size,
-        ));
-        candidate.extend_from_slice(core::slice::from_raw_parts(fixed.data, fixed.size + 1));
-        if crate::upcalls::reovim_upcall_l2_path_os_isdir(candidate.as_ptr()) {
-            if fixed.size != 0 {
-                append(scratch, fixed.data, fixed.size);
-                if needs_separator(fixed, flags) {
-                    append(scratch, sep, 1);
-                }
-            }
-        } else {
-            let tail = reovim_path_tail(fixed.data, flags, isalpha);
-            let mut n = fixed.size;
-            if tail > fixed.data {
-                n = tail.offset_from(fixed.data) as usize - 1;
-                if n >= 2 && starts(fixed.data, b"..") && (n == 2 || *fixed.data.add(2) == *sep) {
-                    return false;
-                }
-                append(scratch, fixed.data, n);
-                if needs_separator(fixed, flags) {
-                    append(scratch, sep, 1);
-                }
-            }
-            let wild = (*ctx).wild;
-            if !wild.data.is_null() {
-                let prefix = fixed.size - n;
-                let out = reovim_xmalloc(prefix + wild.size + 1, state.alloc).cast::<u8>();
-                ptr::copy_nonoverlapping(fixed.data.add(n), out, prefix);
-                ptr::copy_nonoverlapping(wild.data, out.add(prefix), wild.size + 1);
-                reovim_xfree(wild.data.cast(), state.alloc);
-                (*ctx).wild = ApiString {
-                    data: out,
-                    size: prefix + wild.size,
-                };
+        let dir_len = CStr::from_bytes_until_nul(&dir_buf).map_or(0, |s| s.to_bytes().len());
+        ctx.start = Some(CBytes::from_bytes(&dir_buf[..dir_len]));
+    }
+    if let Some(stops_cstr) = stops {
+        set_stops(ctx, stops_cstr, flags);
+    }
+    ctx.level = level;
+    let (ok, err_msg) = parts(ctx, &path_bytes[..path_bytes.len() - 1], flags);
+    if let Some(msg) = err_msg {
+        reovim_base::upcalls::semsg(msg);
+    }
+    if !ok {
+        return false;
+    }
+    if ctx.start.is_none() {
+        ctx.start = Some(ctx.fixed.clone());
+        ctx.fixed.clear();
+    }
+    let start = ctx.start.as_ref().expect("start initialized above");
+    if start.len() + ctx.fixed.len() + 3 >= cap {
+        const MSG: &[u8] = b"E854: Path too long for completion";
+        reovim_base::upcalls::semsg(MSG);
+        return false;
+    }
+    let mut fixed_buf = Vec::with_capacity(start.len() + ctx.fixed.len() + 2);
+    fixed_buf.extend_from_slice(start.as_bytes());
+    if needs_separator(start.as_bytes(), flags) {
+        fixed_buf.push(sep);
+    }
+    let mut candidate = Vec::with_capacity(fixed_buf.len() + ctx.fixed.len() + 1);
+    candidate.extend_from_slice(&fixed_buf);
+    candidate.extend_from_slice(ctx.fixed.as_bytes());
+    candidate.push(0);
+    if CStr::from_bytes_until_nul(&candidate).is_ok_and(crate::upcalls::reovim_upcall_l3_os_isdir) {
+        if !ctx.fixed.is_empty() {
+            fixed_buf.extend_from_slice(ctx.fixed.as_bytes());
+            if needs_separator(ctx.fixed.as_bytes(), flags) {
+                fixed_buf.push(sep);
             }
         }
-        let stack = reovim_file_search_stack_new(
-            (*scratch).data,
-            (*scratch).size,
-            (*ctx).wild.data,
-            (*ctx).wild.size,
-            level,
-            0,
-            state,
+    } else {
+        let fixed_bytes = ctx.fixed.as_bytes();
+        let tail_len = tail_bytes(fixed_bytes, flags, |b| b.is_ascii_alphabetic()).len();
+        let tail_off = fixed_bytes.len() - tail_len;
+        let mut n = fixed_bytes.len();
+        if tail_off > 0 {
+            n = tail_off - 1;
+            if n >= 2 && fixed_bytes.starts_with(b"..") && (n == 2 || fixed_bytes[2] == sep) {
+                return false;
+            }
+            fixed_buf.extend_from_slice(&fixed_bytes[..n]);
+            if needs_separator(fixed_bytes, flags) {
+                fixed_buf.push(sep);
+            }
+        }
+        if let Some(wild) = ctx.wild.as_mut() {
+            wild.prepend_bytes(&ctx.fixed.as_bytes()[n..]);
+        }
+    }
+    let wild_slice = ctx.wild.as_ref().map_or(&[][..], CBytes::as_bytes);
+    ctx.stack
+        .push(StackFrame::new(&fixed_buf, wild_slice, level, 0));
+    true
+}
+
+/// What a search is started with.
+#[derive(Clone, Copy)]
+pub struct Start<'a> {
+    /// The directory, with its wildcards.
+    pub path: &'a CStr,
+    pub name: &'a CStr,
+    /// The directories, separated by `;`, where an upward search stops; `None` for no such search.
+    pub stops: Option<&'a CStr>,
+    pub level: i32,
+    /// 0 for files, 1 for directories, 2 for both.
+    pub what: i32,
+    /// Whether the search is for a tags file.
+    pub tag: bool,
+    /// The file that a path which starts with `.` is relative to.
+    pub related: Option<&'a CStr>,
+}
+
+impl Context {
+    /// Starts a search. The names seen by earlier ones for the same name stay known. When `false` is
+    /// returned there is nothing to walk and the context must not be used again.
+    pub fn start(&mut self, start: Start<'_>, flags: u32) -> bool {
+        self.what = start.what;
+        self.tag = start.tag;
+        self.clear();
+        self.files = Some(get_or_insert_list(start.name, &mut self.file_lists));
+        self.dirs = Some(get_or_insert_list(start.name, &mut self.dir_lists));
+        let ready = prepare(
+            self,
+            start.path,
+            start.stops,
+            start.related,
+            start.level,
+            flags,
         );
-        reovim_file_search_push(ctx, stack);
-        true
+        if ready {
+            self.file = CBytes::from_bytes(start.name.to_bytes());
+        }
+        ready
+    }
+
+    /// [`Context::start`] in `previous`, or in a new context; `None` when there is nothing to walk.
+    pub fn restarted(previous: Option<Self>, start: Start<'_>, flags: u32) -> Option<Self> {
+        let mut context = previous.unwrap_or_default();
+        context.start(start, flags).then_some(context)
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub unsafe fn reovim_file_search_init(
-    path: *mut u8,
-    name: *mut u8,
-    name_len: usize,
-    stops: *mut u8,
-    level: i32,
-    free_visited: i32,
-    what: i32,
-    mut ctx: *mut Context,
-    tag: i32,
-    related: *mut u8,
-    flags: u32,
-) -> *mut Context {
-    unsafe {
-        let state = state_host();
-        if ctx.is_null() {
-            ctx = reovim_xcalloc(1, size_of::<Context>(), state.alloc).cast();
-        }
-        (*ctx).what = what;
-        (*ctx).tag = tag;
-        reovim_file_search_clear(ctx, state);
-        if free_visited == 1 {
-            reovim_file_search_free_visited(ctx, state);
-            (*ctx).files = ptr::null_mut();
-            (*ctx).dirs = ptr::null_mut();
-        } else {
-            (*ctx).files =
-                reovim_file_search_get_list(name, name_len, &raw mut (*ctx).file_lists, state);
-            (*ctx).dirs =
-                reovim_file_search_get_list(name, name_len, &raw mut (*ctx).dir_lists, state);
-        }
-        if prepare(ctx, path, stops, related, level, flags) {
-            (*ctx).file = copy_string(name, name_len, state);
-            return ctx;
-        }
-        reovim_file_search_cleanup(ctx, state);
-        ptr::null_mut()
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::paths::UNIX;
+
+    #[test]
+    fn parse_c_decimal_i64_handles_signs_spaces_and_non_digits() {
+        assert_eq!(parse_c_decimal_i64(b"42/foo"), (Some(42), 2));
+        assert_eq!(parse_c_decimal_i64(b"  -7x"), (Some(-7), 4));
+        assert_eq!(parse_c_decimal_i64(b"+0"), (Some(0), 2));
+        assert_eq!(parse_c_decimal_i64(b"/foo"), (None, 0));
+        assert_eq!(parse_c_decimal_i64(b"  +abc"), (None, 0));
+        assert_eq!(
+            parse_c_decimal_i64(b"99999999999999999999999"),
+            (Some(i64::MAX), 23)
+        );
+    }
+
+    #[test]
+    fn encode_wild_parts_encodes_starstar_depths_and_errors() {
+        assert_eq!(
+            encode_wild_parts(b"**", UNIX, 4096),
+            WildEncodeResult::Complete(vec![b'*', b'*', 30])
+        );
+        assert_eq!(
+            encode_wild_parts(b"**5/src/*.rs", UNIX, 4096),
+            WildEncodeResult::Complete(b"**\x05/src/*.rs".to_vec())
+        );
+        assert_eq!(
+            encode_wild_parts(b"**0/foo", UNIX, 4096),
+            WildEncodeResult::Complete(b"/foo".to_vec())
+        );
+        assert_eq!(
+            encode_wild_parts(b"**255/foo", UNIX, 4096),
+            WildEncodeResult::Complete(vec![b'*', b'*', 30, b'/', b'f', b'o', b'o'])
+        );
+        assert_eq!(
+            encode_wild_parts(b"**5foo", UNIX, 4096),
+            WildEncodeResult::InvalidDepth
+        );
+        assert_eq!(
+            encode_wild_parts(b"abcdef", UNIX, 8),
+            WildEncodeResult::Truncated(b"abc".to_vec())
+        );
+    }
+
+    #[test]
+    fn encode_wild_parts_handles_backslash_and_multiple_starstars() {
+        assert_eq!(
+            encode_wild_parts(b"**2\\**3\\*.c", BACKSLASH, 4096),
+            WildEncodeResult::Complete(b"**\x02\\**\x03\\*.c".to_vec())
+        );
+        assert_eq!(
+            encode_wild_parts(b"*.rs", UNIX, 4096),
+            WildEncodeResult::Complete(b"*.rs".to_vec())
+        );
+    }
+
+    #[test]
+    fn needs_separator_checks_trailing_path_sep() {
+        assert!(needs_separator(b"", UNIX));
+        assert!(needs_separator(b"foo", UNIX));
+        assert!(!needs_separator(b"foo/", UNIX));
+        assert!(needs_separator(b"foo\\", UNIX));
+        assert!(!needs_separator(b"foo\\", BACKSLASH));
     }
 }

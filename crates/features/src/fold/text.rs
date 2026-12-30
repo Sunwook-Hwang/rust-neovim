@@ -1,9 +1,13 @@
 //! Foldtext control keeps evaluator reentry, API values and Native allocator ownership.
-use super::{retired, *};
-use crate::{
-    decoration::{ApiData, ApiError, ApiObject, NativeVec, VirtChunk},
-    value::Value,
+use super::{info as fold_info, retired, *};
+use crate::script::{
+    api_own::OwnedError,
+    api_value::{ApiValue, text_or_null},
 };
+use crate::value::ValueView;
+use crate::{decoration::VirtChunk, value::Value};
+use reovim_base::typed_refs::{LiveWindow, win};
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
 pub struct TextState {
     pub error: bool,
@@ -11,367 +15,471 @@ pub struct TextState {
     pub line: i32,
     pub entered: bool,
 }
-use crate::ffi::libc_ext::snprintf;
-unsafe fn white(p: *mut u8) -> *mut u8 {
-    unsafe { crate::text::reovim_text_skipwhite(p) }
+impl Default for TextState {
+    fn default() -> Self {
+        Self {
+            error: false,
+            window: ptr::null_mut(),
+            line: 0,
+            entered: false,
+        }
+    }
 }
+use std::io::Write as _;
 fn iswhite(c: u8) -> bool {
     c == b' ' || c == b'\t'
 }
-unsafe fn query() -> &'static QueryHost {
-    &retired::reovim_fold_query_host
-}
-unsafe fn tree() -> &'static Host {
-    unsafe { &*(*query().control()).tree() }
-}
-unsafe fn window() -> *mut c_void {
-    unsafe { *(*query().control()).current() }
-}
-unsafe fn line(lnum: i32) -> *mut u8 {
-    unsafe {
-        retired::ml_get_buf(
-            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-            lnum,
-        )
-    }
-}
-unsafe fn free(p: *mut u8) {
-    unsafe {
-        (*tree().arrays()).free(p.cast());
-    }
-}
-unsafe fn cleanup(base: *mut u8) {
-    unsafe {
-        let w = window();
-        let cms = white(*field::<*mut u8>(
-            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-            retired::B_P_CMS,
-        ));
-        let mut start_len = garray::string_len(cms);
-        while start_len > 0 && iswhite(*cms.add(start_len - 1)) {
-            start_len -= 1;
+
+fn trim_ascii_white_start(mut s: &[u8]) -> &[u8] {
+    while let Some(&b) = s.first() {
+        if iswhite(b) {
+            s = &s[1..];
+        } else {
+            break;
         }
-        let mut end = marker_strstr(cms, c"%s".as_ptr().cast());
-        let mut end_len = 0;
-        if !end.is_null() {
-            end_len = start_len.wrapping_sub(end.offset_from(cms) as usize);
-            start_len = end.offset_from(cms) as usize;
-            while start_len > 0 && iswhite(*cms.add(start_len - 1)) {
-                start_len -= 1;
+    }
+    s
+}
+
+fn trim_ascii_white_end(mut s: &[u8]) -> &[u8] {
+    while let Some(&b) = s.last() {
+        if iswhite(b) {
+            s = &s[..s.len() - 1];
+        } else {
+            break;
+        }
+    }
+    s
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct CommentStringParts<'a> {
+    start: &'a [u8],
+    end: Option<&'a [u8]>,
+}
+
+fn parse_commentstring(cms: &[u8]) -> CommentStringParts<'_> {
+    let trimmed = trim_ascii_white_end(trim_ascii_white_start(cms));
+    if let Some(pos) = trimmed.windows(2).position(|w| w == b"%s") {
+        let start = trim_ascii_white_end(&trimmed[..pos]);
+        let end = trim_ascii_white_start(&trimmed[pos + 2..]);
+        CommentStringParts {
+            start,
+            end: Some(end),
+        }
+    } else {
+        CommentStringParts {
+            start: trimmed,
+            end: None,
+        }
+    }
+}
+
+fn cleanup_fold_text_buf(
+    buf: &mut [u8],
+    cms: &[u8],
+    start_marker: &[u8],
+    end_marker: &[u8],
+    char_len: impl Fn(&[u8]) -> usize,
+) -> usize {
+    let parts = parse_commentstring(cms);
+    let mut cur_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let (mut did_start, mut did_end) = (false, false);
+    let mut i = 0;
+    while i < cur_len {
+        let tail = &buf[i..cur_len];
+        let mut len = if tail.starts_with(start_marker) {
+            start_marker.len()
+        } else if tail.starts_with(end_marker) {
+            end_marker.len()
+        } else {
+            0
+        };
+        if len > 0 {
+            if i + len < cur_len && buf[i + len].is_ascii_digit() {
+                len += 1;
             }
-            let after = white(end.add(2));
-            end_len = end_len.wrapping_sub(after.offset_from(end) as usize);
-            end = after;
+            let mut p = i;
+            while p > 0 && iswhite(buf[p - 1]) {
+                p -= 1;
+            }
+            if p >= parts.start.len() && &buf[p - parts.start.len()..p] == parts.start {
+                len += (i - p) + parts.start.len();
+                i = p - parts.start.len();
+            }
+        } else if let Some(end) = parts.end {
+            if !did_start && !parts.start.is_empty() && tail.starts_with(parts.start) {
+                len = parts.start.len();
+                did_start = true;
+            } else if !did_end && !end.is_empty() && tail.starts_with(end) {
+                len = end.len();
+                did_end = true;
+            }
         }
-        parse_markers(w);
-        let (mut did_start, mut did_end) = (false, false);
-        let mut s = base;
-        while *s != 0 {
-            let mut len = if (retired::foldstartmarkerlen == 0
-                || *s == **field::<*mut u8>(window(), retired::W_P_FMR))
-                && marker_compare(
-                    s,
-                    *field::<*mut u8>(window(), retired::W_P_FMR),
-                    retired::foldstartmarkerlen,
-                ) == 0
-            {
-                retired::foldstartmarkerlen
-            } else if (retired::foldendmarkerlen == 0 || *s == *retired::foldendmarker)
-                && marker_compare(s, retired::foldendmarker, retired::foldendmarkerlen) == 0
-            {
-                retired::foldendmarkerlen
+        if len != 0 {
+            while i + len < cur_len && iswhite(buf[i + len]) {
+                len += 1;
+            }
+            buf.copy_within(i + len..cur_len, i);
+            cur_len -= len;
+            if cur_len < buf.len() {
+                buf[cur_len] = 0;
+            }
+        } else {
+            let next_byte = if i + 1 < cur_len { buf[i + 1] } else { 0 };
+            let step = if buf[i] < 0x80 && next_byte < 0x80 {
+                1
             } else {
-                0
+                char_len(&buf[i..]).max(1)
             };
-            if len > 0 {
-                if (*s.add(len)).is_ascii_digit() {
-                    len += 1;
-                }
-                let mut p = s;
-                while p > base && iswhite(*p.sub(1)) {
-                    p = p.sub(1);
-                }
-                if p.offset_from(base) as usize >= start_len
-                    && marker_compare(p.sub(start_len), cms, start_len) == 0
-                {
-                    len += s.offset_from(p) as usize + start_len;
-                    s = p.sub(start_len);
-                }
-            } else if !end.is_null() {
-                if !did_start
-                    && start_len > 0
-                    && *s == *cms
-                    && marker_compare(s, cms, start_len) == 0
-                {
-                    len = start_len;
-                    did_start = true;
-                } else if !did_end
-                    && end_len > 0
-                    && *s == *end
-                    && marker_compare(s, end, end_len) == 0
-                {
-                    len = end_len;
-                    did_end = true;
-                }
-            }
-            if len != 0 {
-                while iswhite(*s.add(len)) {
-                    len += 1;
-                }
-                ptr::copy(s.add(len), s, garray::string_len(s.add(len)) + 1);
-            } else {
-                s = s.add(if *s < 0x80 && *s.add(1) < 0x80 {
-                    1
-                } else {
-                    retired::utfc_ptr2len(s) as usize
-                });
-            }
+            i = (i + step).min(cur_len);
         }
     }
+    cur_len
 }
-pub(super) unsafe fn get_text(
-    w: *mut c_void,
+
+fn fold_dashes(level: i32) -> ([u8; 22], usize) {
+    let mut dashes = [b'-'; 22];
+    let len = level.clamp(0, 21) as usize;
+    dashes[len] = 0;
+    (dashes, len)
+}
+
+fn strip_c_comment_opener(line: &[u8]) -> (&[u8], bool) {
+    let s = trim_ascii_white_start(line);
+    if s.starts_with(b"/*") || s.starts_with(b"//") {
+        (trim_ascii_white_start(&s[2..]), true)
+    } else {
+        (s, false)
+    }
+}
+
+fn strip_c_comment_continuation(line: &[u8]) -> &[u8] {
+    let s = trim_ascii_white_start(line);
+    if let Some(rest) = s.strip_prefix(b"*") {
+        trim_ascii_white_start(rest)
+    } else {
+        s
+    }
+}
+
+fn sanitize_fold_text_in_place(
+    buf: &mut [u8],
+    cluster_len: impl Fn(&[u8]) -> usize,
+    is_printable_multibyte: impl Fn(&[u8]) -> bool,
+    is_multicell_byte: impl Fn(&[u8]) -> bool,
+) -> bool {
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    let mut i = 0;
+    while i < end {
+        let next = if i + 1 < end { buf[i + 1] } else { 0 };
+        let len = if buf[i] < 0x80 && next < 0x80 {
+            1
+        } else {
+            cluster_len(&buf[i..]).max(1)
+        };
+        if len > 1 {
+            if !is_printable_multibyte(&buf[i..]) {
+                return true;
+            }
+            i = (i + len).min(end);
+        } else if buf[i] == b'\t' {
+            buf[i] = b' ';
+            i += 1;
+        } else if is_multicell_byte(&buf[i..]) {
+            return true;
+        } else {
+            i += 1;
+        }
+    }
+    false
+}
+
+fn format_default_fold_text(out: &mut [u8], count: i32) {
+    let Some(body_len) = out.len().checked_sub(1) else {
+        return;
+    };
+    let mut cursor = &mut out[..body_len];
+    let tail = if count == 1 { "" } else { "s" };
+    let sp = if count == 1 { "" } else { " " };
+    let _ = write!(cursor, "+--{count:3} line{tail} folded{sp}");
+    let written = body_len - cursor.len();
+    out[written] = 0;
+}
+
+fn build_builtin_fold_text(dashes: &[u8], count: i32, text: &[u8]) -> (Vec<u8>, usize) {
+    let mut out = Vec::with_capacity(dashes.len() + text.len() + 24);
+    out.extend_from_slice(b"+-");
+    out.extend_from_slice(dashes);
+    let suffix = if count == 1 { "line" } else { "lines" };
+    let _ = write!(out, "{count:3} {suffix}: ");
+    let prefix = out.len();
+    out.extend_from_slice(text);
+    out.push(0);
+    (out, prefix)
+}
+
+fn cleanup(buf: &mut [u8]) {
+    let Some(live_buf) = reovim_base::live_state::current_buffer() else {
+        return;
+    };
+    let Some(live_win) = reovim_base::live_state::current_window() else {
+        return;
+    };
+    let cms = live_buf.read_cstr_bytes(reovim_state::typed_refs::buf::COMMENTSTRING);
+    let markers = FoldMarkers::of(live_win);
+    let (start_marker, end_marker) = (markers.start(), markers.end());
+    let arabic = reovim_base::live_state::arabic_shaping();
+    cleanup_fold_text_buf(buf, &cms, start_marker, end_marker, |slice| {
+        reovim_base::grapheme::cluster_len(slice, arabic)
+    });
+}
+/// The text of the closed fold `first..=last` of `window`.
+/// The text is empty when 'foldtext' gave the chunks `vt`.
+pub fn get_text(
+    window: LiveWindow<'_>,
     first: i32,
     last: i32,
     info: FoldInfo,
-    buf: *mut u8,
-    vt: *mut NativeVec<VirtChunk>,
-) -> *mut u8 {
-    unsafe {
-        let mut result = ptr::null_mut();
-        let state = &raw mut retired::reovim_fold_text_state;
-        let saved_error = *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>();
-        if (*state).window.is_null()
-            || (*state).window != w
-            || (*state).line > first
-            || (*state).line == 0
-        {
-            (*state).error = false;
-        }
-        if !(*state).error {
-            *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = 0;
-        }
-        if **field::<*const u8>(w, retired::W_P_FDT) != 0 {
-            let mut dashes = [b'-'; 22];
-            let level = info.level.min(21);
-            dashes[level as usize] = 0;
-            retired::reovim_fold_native_set_number(retired::VV_FOLDSTART, first as i64);
-            retired::reovim_fold_native_set_number(retired::VV_FOLDEND, last as i64);
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-                retired::VV_FOLDDASHES,
-                dashes.as_ptr(),
-                level as isize,
-            );
-            retired::reovim_fold_native_set_number(retired::VV_FOLDLEVEL, level as i64);
-            if !(*state).error {
-                let current = (*query().control()).current().cast_mut();
-                let saved_window = *current;
-                let saved_context = *(&raw const crate::startup::globals_retired::current_sctx)
-                    .cast::<crate::value::abi_types::ScriptContext>();
-                *current = w;
-                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
-                    *field(w, W_BUFFER);
-                *(&raw mut crate::startup::globals_retired::current_sctx)
-                    .cast::<crate::value::abi_types::ScriptContext>() =
-                    *field(w, retired::W_P_SCRIPT_CTX_FOLDTEXT);
-                *(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>() += 1;
-                let mut object = ApiObject {
-                    kind: 0,
-                    data: ApiData { integer: 0 },
-                };
-                crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_foldtext(
-                    w,
-                    ptr::addr_of_mut!(object).cast(),
-                );
-                if object.kind == 5 {
-                    let mut error = ApiError {
-                        kind: -1,
-                        message: ptr::null_mut(),
-                    };
-                    *vt = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_parse_virt_text(
-                        object.data.array,
-                        &mut error,
-                        ptr::null_mut(),
-                    );
-                    if error.kind == -1 {
-                        *buf = 0;
-                        result = buf;
-                    }
-                    crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_clear_error_native(
-                        &mut error,
-                    );
-                } else if object.kind == 4 {
-                    result = object.data.string.data;
-                    object = ApiObject {
-                        kind: 0,
-                        data: ApiData { integer: 0 },
-                    };
-                }
-                crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_api_free_object_native(object);
-                *(&raw mut crate::startup::globals_retired::emsg_off).cast::<i32>() -= 1;
-                if result.is_null()
-                    || *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>() != 0
-                {
-                    (*state).error = true;
-                }
-                *current = saved_window;
-                *(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>() =
-                    *field(*current, W_BUFFER);
-                *(&raw mut crate::startup::globals_retired::current_sctx)
-                    .cast::<crate::value::abi_types::ScriptContext>() = saved_context;
-            }
-            (*state).line = first;
-            (*state).window = w;
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_str(
-                retired::VV_FOLDDASHES,
-                ptr::null(),
-                -1,
-            );
-            if *(&raw const crate::startup::globals_retired::did_emsg).cast::<i32>() == 0
-                && saved_error != 0
+    vt: &mut Vec<VirtChunk>,
+) -> Vec<u8> {
+    let w = window.as_ptr();
+    // With a NUL behind it.
+    let mut result: Option<Vec<u8>> = None;
+    let mut state = retired::text_state();
+    let saved_error = reovim_base::editor_globals::did_emsg();
+    if state.window.is_null() || state.window != w || state.line > first || state.line == 0 {
+        state.error = false;
+        retired::set_text_state(state);
+    }
+    if !state.error {
+        reovim_base::editor_globals::set_did_emsg(0);
+    }
+    if window.first_byte(win::FOLDTEXT) != 0 {
+        let (dashes, level) = fold_dashes(info.level);
+        retired::reovim_fold_native_set_number(retired::VV_FOLDSTART, first as i64);
+        retired::reovim_fold_native_set_number(retired::VV_FOLDEND, last as i64);
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
+            retired::VV_FOLDDASHES,
+            Some(&dashes[..level]),
+        );
+        retired::reovim_fold_native_set_number(retired::VV_FOLDLEVEL, level as i64);
+        if !state.error {
+            let saved_window = reovim_base::live_state::current_window_ptr();
+            let saved_context = reovim_base::editor_globals::CURRENT_SCRIPT.get();
+            reovim_base::live_state::set_current_window(Some(window));
+            reovim_base::live_state::set_current_buffer(window.buffer());
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(window.read(win::FOLDTEXT_CONTEXT));
+            reovim_base::editor_globals::add_emsg_off(1);
+            let object = crate::upcalls_l4_eval::reovim_upcall_l4e_e_eval_foldtext(window);
+            match object
+                .as_ref()
+                .and_then(|object| ApiValue::decode(object.get()))
             {
-                *(&raw mut crate::startup::globals_retired::did_emsg).cast::<i32>() = saved_error;
-            }
-            if !result.is_null() {
-                let mut p = result;
-                while *p != 0 {
-                    let len = if *p < 0x80 && *p.add(1) < 0x80 {
-                        1
-                    } else {
-                        retired::utfc_ptr2len(p)
-                    };
-                    if len > 1 {
-                        if !retired::vim_isprintc(crate::utf8::reovim_utf_ptr2char(p)) {
-                            break;
-                        }
-                        p = p.add(len as usize);
-                    } else if *p == b'\t' {
-                        *p = b' ';
-                        p = p.add(1);
-                    } else if crate::upcalls_l4_eval::reovim_upcall_l4e_t_ptr2cells(p) > 1 {
-                        break;
-                    } else {
-                        p = p.add(1);
+                Some(ApiValue::Array(chunks)) => {
+                    let mut error = OwnedError::default();
+                    *vt = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_parse_virt_text(
+                        *chunks,
+                        error.slot(),
+                    );
+                    if !error.has_error() {
+                        result = Some(vec![0]);
                     }
                 }
-                if *p != 0 {
-                    let translated =
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_transstr(result, true);
-                    free(result);
-                    result = translated;
+                Some(ApiValue::String(text)) => {
+                    result = text_or_null(text).map(|text| [text, b"\0"].concat());
                 }
+                _ => {}
             }
+            drop(object);
+            reovim_base::editor_globals::add_emsg_off(-(1));
+            if result.is_none() || reovim_base::editor_globals::did_emsg() != 0 {
+                retired::update_text_state(|s| s.error = true);
+            }
+            let saved_window = LiveWindow::find(saved_window);
+            reovim_base::live_state::set_current_window(saved_window);
+            reovim_base::live_state::set_current_buffer(saved_window.and_then(LiveWindow::buffer));
+            reovim_base::editor_globals::CURRENT_SCRIPT.set(saved_context);
         }
-        if result.is_null() {
-            let count = last - first + 1;
-            snprintf(
-                buf,
-                51,
-                retired::reovim_fold_native_text_plural(false, count),
-                count,
+        retired::update_text_state(|s| {
+            s.line = first;
+            s.window = w;
+        });
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(retired::VV_FOLDDASHES, None);
+        if reovim_base::editor_globals::did_emsg() == 0 && saved_error != 0 {
+            reovim_base::editor_globals::set_did_emsg(saved_error);
+        }
+        if let Some(text) = &mut result {
+            let arabic = reovim_base::live_state::arabic_shaping();
+            let needs_translate = sanitize_fold_text_in_place(
+                text,
+                |slice| reovim_base::grapheme::cluster_len(slice, arabic),
+                |slice| retired::vim_isprintc(reovim_base::utf8::decode_with_length_slice(slice).1),
+                |slice| crate::value::mbyte::first_cells(slice) > 1,
             );
-            result = buf;
-        }
-        result
-    }
-}
-pub(super) unsafe fn builtin(result: *mut Value) {
-    unsafe {
-        (*result).kind = 2;
-        (*result).data.string = ptr::null_mut();
-        let first = retired::reovim_fold_native_text_number(retired::VV_FOLDSTART) as i32;
-        let last = retired::reovim_fold_native_text_number(retired::VV_FOLDEND) as i32;
-        let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
-        if first > 0
-            && last
-                <= *field::<i32>(
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-                    B_ML_LINE_COUNT,
-                )
-        {
-            let mut n = first;
-            while n < last {
-                if *white(line(n)) != 0 {
-                    break;
-                }
-                n += 1;
+            if needs_translate {
+                let shown = reovim_base::hashtab::cstr_prefix(text).0;
+                *text = crate::upcalls_l4_eval::reovim_upcall_l4e_t_transstr(shown, true);
             }
-            let mut s = white(line(n));
-            if *s == b'/' && (*s.add(1) == b'*' || *s.add(1) == b'/') {
-                s = white(s.add(2));
-                if *white(s) == 0 && n + 1 < last {
-                    s = white(line(n + 1));
-                    if *s == b'*' {
-                        s = white(s.add(1));
-                    }
-                }
-            }
-            let count = last - first + 1;
-            let fmt = retired::reovim_fold_native_text_plural(true, count);
-            let text_length = garray::string_len(s);
-            let size = garray::string_len(fmt) + garray::string_len(dashes) + 20 + text_length;
-            let r = (*tree().arrays()).alloc(size).cast::<u8>();
-            snprintf(r, size, fmt, dashes, count);
-            let prefix = garray::string_len(r);
-            ptr::copy_nonoverlapping(s, r.add(prefix), text_length + 1);
-            cleanup(r.add(prefix));
-            (*result).data.string = r;
         }
     }
+    let mut text = result.unwrap_or_else(|| {
+        let mut buf = [b' '; 51];
+        format_default_fold_text(&mut buf, last - first + 1);
+        buf.to_vec()
+    });
+    text.truncate(reovim_base::hashtab::cstr_prefix(&text).0.len());
+    text
 }
-pub(super) unsafe fn builtin_result(args: *mut Value, result: *mut Value) {
-    unsafe {
-        (*result).kind = 2;
-        (*result).data.string = ptr::null_mut();
-        let state = &raw mut retired::reovim_fold_text_state;
-        if (*state).entered {
-            return;
+/// `foldtext()`
+pub fn f_foldtext(result: &mut Value) {
+    result.set_empty_string();
+    let first = retired::reovim_fold_native_text_number(retired::VV_FOLDSTART) as i32;
+    let last = retired::reovim_fold_native_text_number(retired::VV_FOLDEND) as i32;
+    let dashes = retired::reovim_fold_native_text_string(retired::VV_FOLDDASHES);
+    if first > 0
+        && let Some(buffer) = reovim_base::live_state::current_buffer()
+        && last <= buffer.line_count()
+    {
+        let blank = |line| {
+            crate::storage::memline::with_buf_line(buffer, line, |text| {
+                crate::storage::memline::line_text(text)
+                    .iter()
+                    .all(|byte| matches!(byte, b' ' | b'\t'))
+            })
+        };
+        let mut n = first;
+        while n < last && blank(n) {
+            n += 1;
         }
-        (*state).entered = true;
-        let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(args).max(0);
-        let info = reovim_fold_info(window(), n, query());
-        if info.lines > 0 {
-            let mut buf = [0u8; 51];
-            let mut vt = NativeVec {
-                size: 0,
-                capacity: 0,
-                items: ptr::null_mut(),
-            };
-            let mut text = get_text(
-                window(),
-                n,
-                n + info.lines - 1,
-                info,
-                buf.as_mut_ptr(),
-                &mut vt,
-            );
-            if text == buf.as_mut_ptr() {
-                let size = garray::string_len(text) + 1;
-                let allocated = (*tree().arrays()).alloc(size).cast::<u8>();
-                ptr::copy_nonoverlapping(text, allocated, size);
-                text = allocated;
-            }
-            if vt.size > 0 {
-                debug_assert_eq!(*text, 0);
-                let mut i = 0;
-                while i < vt.size {
-                    let mut attr = 0;
-                    let chunk =
-                        crate::upcalls_l4_display::reovim_upcall_l4d_decor_next_virt_text_chunk(
-                            vt, &mut i, &mut attr,
-                        );
-                    if chunk.is_null() {
-                        break;
-                    }
-                    let concatenated =
-                        crate::upcalls_l4_eval::reovim_upcall_l4e_t_concat_str(text, chunk);
-                    free(text);
-                    text = concatenated;
-                }
-            }
-            crate::upcalls_l4_display::reovim_upcall_l4d_decor_clear_virttext(&mut vt);
-            (*result).data.string = text;
+        let shown = retired::line_copy(buffer, n);
+        let (mut text_slice, was_comment) = strip_c_comment_opener(shown.to_bytes());
+        let next;
+        if was_comment && text_slice.is_empty() && n + 1 < last {
+            next = retired::line_copy(buffer, n + 1);
+            text_slice = strip_c_comment_continuation(next.to_bytes());
         }
-        (*state).entered = false;
+        let count = last - first + 1;
+        let (mut built, prefix) = build_builtin_fold_text(dashes.to_bytes(), count, text_slice);
+        cleanup(&mut built[prefix..]);
+        let len = built.iter().position(|&b| b == 0).unwrap_or(built.len());
+        result.set_bytes(&built[..len]);
+    }
+}
+/// `foldtextresult({lnum})`
+pub fn f_foldtextresult(args: &[Value], result: &mut Value) {
+    result.set_empty_string();
+    let Some(_entered_guard) = retired::FoldTextEnteredGuard::try_enter() else {
+        return;
+    };
+    let n = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(&args[0]).max(0);
+    let info = reovim_base::live_state::current_window()
+        .map_or_else(FoldInfo::default, |w| fold_info(w, n));
+    if info.lines > 0 {
+        let mut vt = Vec::new();
+        let mut text = get_text(
+            reovim_base::live_state::current_window().expect("a current window"),
+            n,
+            n + info.lines - 1,
+            info,
+            &mut vt,
+        );
+        for chunk in vt.iter().filter_map(|chunk| chunk.text.as_ref()) {
+            text.extend_from_slice(chunk.to_bytes());
+        }
+        result.set_bytes(&text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_commentstring_splits_delimiters_and_trims_whitespace() {
+        assert_eq!(
+            parse_commentstring(b"  /* %s */  "),
+            CommentStringParts {
+                start: b"/*",
+                end: Some(b"*/"),
+            }
+        );
+        assert_eq!(
+            parse_commentstring(b" // %s "),
+            CommentStringParts {
+                start: b"//",
+                end: Some(b""),
+            }
+        );
+        assert_eq!(
+            parse_commentstring(b"  #  "),
+            CommentStringParts {
+                start: b"#",
+                end: None,
+            }
+        );
+    }
+
+    #[test]
+    fn cleanup_fold_text_strips_markers_digits_and_comment_delimiters() {
+        let mut buf = b"/* hello {{{1 world */ \0".to_vec();
+        let len = cleanup_fold_text_buf(&mut buf, b"/* %s */", b"{{{", b"}}}", |_| 1);
+        assert_eq!(&buf[..len], b"hello world ");
+    }
+
+    #[test]
+    fn cleanup_fold_text_removes_preceding_comment_start_before_marker() {
+        let mut buf = b"fn foo() // {{{2\0".to_vec();
+        let len = cleanup_fold_text_buf(&mut buf, b"// %s", b"{{{", b"}}}", |_| 1);
+        assert_eq!(&buf[..len], b"fn foo() ");
+    }
+
+    #[test]
+    fn fold_dashes_clamps_level_and_nul_terminates() {
+        let (buf, len) = fold_dashes(3);
+        assert_eq!(len, 3);
+        assert_eq!(&buf[..4], b"---\0");
+
+        let (buf_max, len_max) = fold_dashes(99);
+        assert_eq!(len_max, 21);
+        assert_eq!(buf_max[21], 0);
+    }
+
+    #[test]
+    fn strip_c_comment_helpers_handle_openers_and_continuations() {
+        assert_eq!(
+            strip_c_comment_opener(b"  /*  hello"),
+            (b"hello".as_slice(), true)
+        );
+        assert_eq!(strip_c_comment_opener(b"\t//  "), (b"".as_slice(), true));
+        assert_eq!(
+            strip_c_comment_opener(b"  plain"),
+            (b"plain".as_slice(), false)
+        );
+        assert_eq!(strip_c_comment_continuation(b"  *  body"), b"body");
+        assert_eq!(strip_c_comment_continuation(b"  body"), b"body");
+    }
+
+    #[test]
+    fn sanitize_and_format_fold_text_helpers() {
+        let mut s = b"a\tb\tc\0".to_vec();
+        let hit = sanitize_fold_text_in_place(&mut s, |_| 1, |_| true, |b| b[0] < b' ');
+        assert!(!hit && s == b"a b c\0");
+        let mut c = b"a\t\x01b\0".to_vec();
+        let hit = sanitize_fold_text_in_place(&mut c, |_| 1, |_| true, |b| b[0] < b' ');
+        assert!(hit && c == b"a \x01b\0");
+
+        let mut buf = [0u8; 51];
+        format_default_fold_text(&mut buf, 1);
+        assert_eq!(&buf[..19], b"+--  1 line folded\0");
+        format_default_fold_text(&mut buf, 42);
+        assert_eq!(&buf[..21], b"+-- 42 lines folded \0");
+
+        let (one, p1) = build_builtin_fold_text(b"--", 1, b"fn()");
+        assert_eq!(one, b"+---  1 line: fn()\0");
+        assert_eq!(p1, 14);
+        let (many, p2) = build_builtin_fold_text(b"-", 12, b"x");
+        assert_eq!(many, b"+-- 12 lines: x\0");
+        assert_eq!(p2, 14);
     }
 }

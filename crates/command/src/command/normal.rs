@@ -1,24 +1,209 @@
 //! Ex Normal execution, saved typeahead and debugger state on Native-owned storage.
 use super::{
-    arguments::reovim_cmd_check_nextcmd,
-    ex_docmd_retired::normal_native as native,
-    filename::filename_error_text,
-    lifecycle::reovim_cmd_expression_locked,
-    lines::{Getter, reovim_cmd_getline_cookie, reovim_cmd_getline_equal},
-    operations::{Operator, cursor},
-    ranges::{Exarg, read},
-    services::format_single_string,
+    arguments::check_nextcmd_offset, ex_docmd_retired::normal_native as native,
+    filename::filename_error_cstr, lifecycle::reovim_cmd_expression_locked, ranges::Exarg,
 };
+use crate::ex_eval::lifecycle::{CaughtExceptions, Exception, ExceptionKind};
+use crate::value::abi_types::OperatorArguments;
+use crate::value::execution_stack::{self, Kind, Name};
 use crate::{
-    allocation::{reovim_xfree, reovim_xmalloc},
-    garray::string_len,
-    message::{FormatArg, emsg, smsg_fmt},
-    os_shell::utfc_ptr2len,
+    message::{FormatArg, emsg_cstr, smsg_fmt},
     upcalls_l6_screen::reovim_upcall_l6s_redraw_later as redraw_later,
-    value::abi_types::SavedTypeahead,
 };
-use core::{ffi::c_void, mem, ptr};
-#[repr(C)]
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
+use native::id;
+use reovim_base::line_source::{LineSource, SourceKind};
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{buf, win};
+use std::{ffi::CString, rc::Rc};
+
+/// Pure Safe Rust escaper for `:normal` arguments: when a multibyte sequence contains a
+/// continuation byte equal to `special` (`K_SPECIAL`), inserts `[esc1, esc2]` after it.
+/// Returns `None` when no escaping is needed (zero-allocation fast path), or `Some(buf)`
+/// containing a NUL-terminated escaped copy.
+pub(crate) fn escape_normal_arg(
+    bytes: &[u8],
+    special: u8,
+    esc1: u8,
+    esc2: u8,
+    char_len: impl Fn(&[u8]) -> usize,
+) -> Option<Vec<u8>> {
+    let mut extra = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let step = char_len(&bytes[i..]).clamp(1, bytes.len() - i);
+        for &b in &bytes[i + 1..i + step] {
+            if b == special {
+                extra += 2;
+            }
+        }
+        i += step;
+    }
+    if extra == 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() + extra + 1);
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let step = char_len(&bytes[i..]).clamp(1, bytes.len() - i);
+        out.push(bytes[i]);
+        for &b in &bytes[i + 1..i + step] {
+            out.push(b);
+            if b == special {
+                out.push(esc1);
+                out.push(esc2);
+            }
+        }
+        i += step;
+    }
+    out.push(0);
+    Some(out)
+}
+
+/// Pure Safe Rust formatter for `"E605: Exception not caught: <val>\0"`, bounded to `max_bytes`
+/// (excluding trailing NUL) to match `IObuff` truncation.
+pub(crate) fn format_uncaught_exception(val: &[u8], max_bytes: usize) -> Vec<u8> {
+    const PREFIX: &[u8] = b"E605: Exception not caught: ";
+    let mut out = Vec::with_capacity((PREFIX.len() + val.len()).min(max_bytes) + 1);
+    let prefix_take = PREFIX.len().min(max_bytes);
+    out.extend_from_slice(&PREFIX[..prefix_take]);
+    let val_take = val.len().min(max_bytes - out.len());
+    out.extend_from_slice(&val[..val_take]);
+    out.push(0);
+    out
+}
+
+/// Resolves the register byte for `:@` (defaults to `b'@'` when empty).
+pub(crate) fn resolve_at_register(arg: &[u8]) -> i32 {
+    i32::from(arg.first().copied().filter(|&b| b != 0).unwrap_or(b'@'))
+}
+
+/// Returns whether a `cpoptions` byte slice contains `flag`.
+pub(crate) fn cpoptions_has_flag(cpo: &[u8], flag: u8) -> bool {
+    cpo.contains(&flag)
+}
+
+/// Parsed `:wincmd` argument in Safe Rust.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum WincmdParse {
+    /// `g` or `<C-G>` without a following command byte.
+    MissingSubcommand,
+    Parsed {
+        cmd: i32,
+        extra: i32,
+        nextcmd_offset: Option<usize>,
+        trailing_invalid: bool,
+    },
+}
+
+/// Parses a `:wincmd` argument slice without raw pointer arithmetic.
+pub(crate) fn parse_wincmd_arg(arg: &[u8]) -> WincmdParse {
+    let first = arg.first().copied().unwrap_or(0);
+    let (extra, rest_offset) = if matches!(first, b'g' | 7) {
+        let Some(&second) = arg.get(1).filter(|&&b| b != 0) else {
+            return WincmdParse::MissingSubcommand;
+        };
+        (i32::from(second), 2)
+    } else {
+        (0, 1.min(arg.len()))
+    };
+    let rest = &arg[rest_offset..];
+    let nextcmd_offset = check_nextcmd_offset(rest).map(|off| rest_offset + off);
+    let trimmed_start = rest
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(rest.len());
+    let trailing_invalid =
+        !matches!(rest.get(trimmed_start), None | Some(b'"')) && nextcmd_offset.is_none();
+    WincmdParse::Parsed {
+        cmd: i32::from(first as i8),
+        extra,
+        nextcmd_offset,
+        trailing_invalid,
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProfileCmdKind {
+    Else,
+    TryOrCatch,
+    Finally,
+    EndBlock,
+    Other,
+}
+
+impl ProfileCmdKind {
+    fn from_cmdidx(cmdidx: i32) -> Self {
+        if cmdidx == id(11) {
+            Self::Else
+        } else if cmdidx == id(14) || cmdidx == id(15) {
+            Self::TryOrCatch
+        } else if cmdidx == id(17) {
+            Self::Finally
+        } else if (18..22).any(|i| cmdidx == id(i)) {
+            Self::EndBlock
+        } else {
+            Self::Other
+        }
+    }
+}
+
+/// Pure Safe Rust predicate deciding whether an Ex command line should be profiled given
+/// the current `ConditionalStack` and exception-aborting state.
+pub(crate) fn should_profile_command(
+    cmdidx: i32,
+    ex_skip: bool,
+    cstack: &crate::ex_eval::conditionals::ConditionalStack,
+    exc_aborting: bool,
+) -> bool {
+    let index = cstack.len() as i32 - 1;
+    let flag_at = |i: i32| {
+        usize::try_from(i)
+            .ok()
+            .and_then(|at| cstack.level(at))
+            .map_or(0, |level| level.flags)
+    };
+    let outer_active = !ex_skip || index == 0 || (index > 0 && (flag_at(index - 1) & id(10)) != 0);
+    if !outer_active {
+        return false;
+    }
+    let skip = match ProfileCmdKind::from_cmdidx(cmdidx) {
+        ProfileCmdKind::Else => {
+            !exc_aborting
+                && !(index >= 0 && (flag_at(index) & id(12)) != 0 && (flag_at(index) & id(13)) == 0)
+        }
+        ProfileCmdKind::TryOrCatch => {
+            exc_aborting || !(index >= 0 && (flag_at(index) & (id(10) | id(16))) == 0)
+        }
+        ProfileCmdKind::Finally => false,
+        ProfileCmdKind::EndBlock => exc_aborting,
+        ProfileCmdKind::Other => ex_skip,
+    };
+    !skip
+}
+
+#[inline]
+fn current_cursor_line() -> i32 {
+    crate::value::window::host::curwin_live()
+        .expect("curwin is non-null")
+        .read(win::CURSOR)
+        .line
+}
+
+#[inline]
+fn set_cursor_position(line: i32, reset_col: bool) {
+    let mut cw = crate::value::window::host::curwin_live_mut().expect("curwin is non-null");
+    let mut pos = cw.read(win::CURSOR);
+    pos.line = line;
+    if reset_col {
+        pos.col = 0;
+    }
+    cw.write(win::CURSOR, pos);
+}
+/// What `:normal` and a menu command put back when their keys are done.
 pub struct SavedState {
     pub scroll: i32,
     pub restart: i32,
@@ -26,514 +211,480 @@ pub struct SavedState {
     pub state: i32,
     pub finish: bool,
     pub count: i32,
-    pub register: i32,
-    pub pending_register: bool,
-    pub typeahead: SavedTypeahead,
+    pub reg_exec: reovim_base::editor_globals::RegExecState,
+    pub typeahead: reovim_base::key_input::SavedTypeahead,
 }
-#[repr(C)]
+
+/// The error and exception state that is set aside while commands of the debugger run.
 pub struct DebugState {
-    pub try_level: i32,
-    pub force_abort: i32,
-    pub caught: *mut c_void,
-    pub exception: *mut u8,
-    pub throwpoint: *mut u8,
-    pub errors: i32,
-    pub interrupted: i32,
-    pub thrown: bool,
-    pub rethrow: i32,
-    pub check_stack: i32,
-    pub current: *mut c_void,
+    try_level: i32,
+    force_abort: bool,
+    caught: CaughtExceptions,
+    /// `v:exception` and `v:throwpoint`, which keep their values meanwhile.
+    exception: CString,
+    throwpoint: CString,
+    errors: i32,
+    interrupted: bool,
+    thrown: bool,
+    rethrow: bool,
+    check_stack: bool,
+    current: Option<Rc<Exception>>,
 }
-unsafe fn id(i: usize) -> i32 {
-    unsafe { *native::ids().add(i) }
+pub fn save_current_state() -> SavedState {
+    let saved = SavedState {
+        scroll: reovim_base::editor_globals::msg_scroll(),
+        restart: reovim_base::editor_globals::restart_edit(),
+        did_out: reovim_base::editor_globals::msg_didout(),
+        state: native::state(),
+        finish: reovim_base::editor_globals::finish_op(),
+        count: reovim_base::editor_globals::opcount(),
+        reg_exec: reovim_base::editor_globals::reg_exec_state(),
+        typeahead: reovim_base::key_input::save_typeahead(),
+    };
+    reovim_base::editor_globals::set_msg_scroll(0);
+    reovim_base::editor_globals::set_restart_edit(0);
+    saved
 }
-unsafe fn slot<T>(p: *mut c_void, i: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(*native::offsets().add(i)).cast() }
-}
-unsafe fn win() -> *mut c_void {
-    unsafe { *(*native::range()).window() }
-}
-/// # Safety
-/// Saved storage is uninitialized but aligned; active fields are filled before typeahead service reads them.
-pub unsafe extern "C" fn reovim_save_current_state(saved: *mut SavedState) -> bool {
-    unsafe {
-        ptr::addr_of_mut!((*saved).scroll).write(*native::scroll());
-        ptr::addr_of_mut!((*saved).restart).write(*native::restart());
-        ptr::addr_of_mut!((*saved).did_out).write(*native::did_out());
-        ptr::addr_of_mut!((*saved).state).write(*native::state());
-        ptr::addr_of_mut!((*saved).finish).write(*native::finish());
-        ptr::addr_of_mut!((*saved).count).write(*native::count());
-        ptr::addr_of_mut!((*saved).register).write(*native::register());
-        ptr::addr_of_mut!((*saved).pending_register).write(*native::pending_register());
-        *native::scroll() = 0;
-        *native::restart() = 0;
-        native::save_typeahead(ptr::addr_of_mut!((*saved).typeahead));
-        (*saved).typeahead.valid
+pub fn restore_current_state(saved: SavedState) {
+    reovim_base::key_input::restore_typeahead(saved.typeahead);
+    reovim_base::editor_globals::set_msg_scroll(saved.scroll);
+    if reovim_base::editor_globals::force_restart_edit() != 0 {
+        reovim_base::editor_globals::set_force_restart_edit(0);
+    } else {
+        reovim_base::editor_globals::set_restart_edit(saved.restart);
     }
+    reovim_base::editor_globals::set_finish_op(saved.finish);
+    reovim_base::editor_globals::set_opcount(saved.count);
+    reovim_base::editor_globals::restore_reg_exec_state(saved.reg_exec);
+    reovim_base::editor_globals::set_msg_didout(
+        reovim_base::editor_globals::msg_didout() | saved.did_out,
+    );
+    native::set_state(saved.state);
+    super::ex_docmd_retired::ui_cursor_shape();
 }
-/// # Safety
-/// Saved storage came from the matching Native/Rust save and retains owned typeahead buffers.
-pub unsafe extern "C" fn reovim_restore_current_state(saved: *mut SavedState) {
-    unsafe {
-        native::restore_typeahead(ptr::addr_of_mut!((*saved).typeahead));
-        *native::scroll() = (*saved).scroll;
-        if *native::force_restart() {
-            *native::force_restart() = false;
-        } else {
-            *native::restart() = (*saved).restart;
-        }
-        *native::finish() = (*saved).finish;
-        *native::count() = (*saved).count;
-        *native::register() = (*saved).register;
-        *native::pending_register() = (*saved).pending_register;
-        *native::did_out() |= (*saved).did_out;
-        *native::state() = (*saved).state;
-        super::ex_docmd_retired::ui_cursor_shape();
-    }
+/// `VV_EXCEPTION` and `VV_THROWPOINT`
+const V_EXCEPTION: i32 = 30;
+const V_THROWPOINT: i32 = 31;
+pub fn reovim_save_debug() -> DebugState {
+    use crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text as v_text;
+    use reovim_base::editor_globals as globals;
+    let saved = DebugState {
+        try_level: globals::trylevel(),
+        force_abort: globals::force_abort(),
+        caught: CaughtExceptions::set_aside(),
+        exception: v_text(V_EXCEPTION),
+        throwpoint: v_text(V_THROWPOINT),
+        errors: globals::take_did_emsg(),
+        interrupted: globals::take_got_int(),
+        thrown: globals::did_throw(),
+        rethrow: globals::need_rethrow(),
+        check_stack: globals::check_cstack(),
+        current: crate::ex_eval::replace_current_exception(None),
+    };
+    globals::set_trylevel(0);
+    globals::set_force_abort(false);
+    globals::set_did_throw(false);
+    globals::set_need_rethrow(false);
+    globals::set_check_cstack(false);
+    saved
 }
-/// # Safety
-/// Debugger state stores each active global; Native variable setters transfer borrowed values as before.
-pub unsafe extern "C" fn reovim_save_debug(saved: *mut DebugState) {
-    unsafe {
-        let life = &*native::exceptions();
-        let e = &*life.primitive();
-        ptr::addr_of_mut!((*saved).try_level).write(*e.try_level());
-        *e.try_level() = 0;
-        ptr::addr_of_mut!((*saved).force_abort).write(i32::from(*e.force_abort()));
-        *e.force_abort() = false;
-        ptr::addr_of_mut!((*saved).caught).write((*life.caught()).cast());
-        *life.caught() = ptr::null_mut();
-        ptr::addr_of_mut!((*saved).exception)
-            .write(super::ex_docmd_retired::v_exception(ptr::null_mut()));
-        ptr::addr_of_mut!((*saved).throwpoint)
-            .write(super::ex_docmd_retired::v_throwpoint(ptr::null_mut()));
-        ptr::addr_of_mut!((*saved).errors).write(*e.errors());
-        *e.errors() = 0;
-        ptr::addr_of_mut!((*saved).interrupted).write(i32::from(*e.interrupted()));
-        *e.interrupted().cast_mut() = false;
-        ptr::addr_of_mut!((*saved).thrown).write(*e.thrown());
-        *e.thrown() = false;
-        ptr::addr_of_mut!((*saved).rethrow).write(i32::from(*e.rethrow()));
-        *e.rethrow() = false;
-        ptr::addr_of_mut!((*saved).check_stack).write(i32::from(*native::check_stack()));
-        *native::check_stack() = false;
-        ptr::addr_of_mut!((*saved).current).write(*e.current());
-        *e.current() = ptr::null_mut();
-    }
+pub fn reovim_restore_debug(saved: DebugState) {
+    use crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text as set_v_text;
+    use reovim_base::editor_globals as globals;
+    globals::set_suppress_errthrow(false);
+    globals::set_trylevel(saved.try_level);
+    globals::set_force_abort(saved.force_abort);
+    saved.caught.restore();
+    set_v_text(V_EXCEPTION, Some(saved.exception.to_bytes()));
+    set_v_text(V_THROWPOINT, Some(saved.throwpoint.to_bytes()));
+    globals::set_did_emsg(saved.errors);
+    globals::set_got_int(saved.interrupted);
+    globals::set_did_throw(saved.thrown);
+    globals::set_need_rethrow(saved.rethrow);
+    globals::set_check_cstack(saved.check_stack);
+    crate::ex_eval::set_current_exception(saved.current);
 }
-/// # Safety
-/// Debugger storage follows the original struct dbg_stuff layout and matching save lifetime.
-pub unsafe extern "C" fn reovim_restore_debug(saved: *mut DebugState) {
-    unsafe {
-        let life = &*native::exceptions();
-        let e = &*life.primitive();
-        *life.suppress() = false;
-        *e.try_level() = (*saved).try_level;
-        *e.force_abort() = (*saved).force_abort != 0;
-        *life.caught() = (*saved).caught.cast();
-        super::ex_docmd_retired::v_exception((*saved).exception);
-        super::ex_docmd_retired::v_throwpoint((*saved).throwpoint);
-        *e.errors() = (*saved).errors;
-        *e.interrupted().cast_mut() = (*saved).interrupted != 0;
-        *e.thrown() = (*saved).thrown;
-        *e.rethrow() = (*saved).rethrow != 0;
-        *native::check_stack() = (*saved).check_stack != 0;
-        *e.current() = (*saved).current;
-    }
-}
-/// # Safety
-/// Register/typeahead callbacks may execute nested commands; globals are refreshed on every loop iteration.
-pub unsafe extern "C-unwind" fn reovim_ex_at(e: *mut Exarg) {
-    unsafe {
-        let old_len = (*native::type_buffer()).length;
-        (*cursor(&*native::operations())).line = (*e).line2;
-        (*crate::host_tables::window()).check_cursor_col(win());
-        let register = if *(*e).arg == 0 {
-            i32::from(b'@')
-        } else {
-            i32::from(*(*e).arg)
-        };
-        let mut p = *crate::command::ex_docmd_retired::filename_native::cpoptions();
-        let mut option = false;
-        while *p != 0 {
-            if *p == id(0) as u8 {
-                option = true;
-                break;
-            }
-            p = p.add(1);
-        }
-        if super::ex_docmd_retired::do_execreg(register, 1, i32::from(option), 1) == 0 {
+pub(crate) fn reovim_ex_at(e: &mut ExCommand<'_>) {
+    let old_len = typeahead_len();
+    set_cursor_position(e.line2, false);
+    let register = resolve_at_register(e.arg());
+    crate::value::window::host::check_cursor_col(super::ranges::live_window());
+    let executed = {
+        let option = cpoptions_has_flag(
+            reovim_base::option_values::CPOPTIONS.read().to_bytes(),
+            id(0) as u8,
+        );
+        let executed = super::ex_docmd_retired::do_execreg(register, 1, i32::from(option), 1) != 0;
+        if !executed {
             super::ex_docmd_retired::beep_flush();
-            return;
         }
-        let old = *native::from_register();
-        *native::from_register() = true;
-        loop {
-            if super::ex_docmd_retired::stuff_empty() && (*native::type_buffer()).length <= old_len
-            {
-                break;
-            }
-            (*native::services()).command(
-                ptr::null_mut(),
-                native::ex_getter(),
-                ptr::null_mut(),
-                id(1),
-            );
-        }
-        *native::from_register() = old;
+        executed
+    };
+    if !executed {
+        return;
     }
-}
-/// # Safety
-/// Operator storage is initialized including Native padding; every Normal service may update typeahead/interrupt.
-pub unsafe extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
-    unsafe {
-        let mut op = mem::MaybeUninit::<Operator>::zeroed();
-        *native::finish() = false;
-        loop {
-            let available = !super::ex_docmd_retired::stuff_empty()
-                || ((typed || super::ex_docmd_retired::typebuf_typed() == 0)
-                    && (*native::type_buffer()).length > 0)
-                || (peek && {
-                    let c = super::ex_docmd_retired::vpeekc();
-                    c != 0 && c != 3
-                });
-            if !available || *(*(*native::exceptions()).primitive()).interrupted() {
-                break;
-            }
-            super::ex_docmd_retired::update_topline_cursor();
-            super::ex_docmd_retired::normal_cmd(op.as_mut_ptr(), true);
-        }
+    let old = reovim_base::editor_globals::exec_from_reg();
+    reovim_base::editor_globals::set_exec_from_reg(true);
+    while !super::ex_docmd_retired::stuff_empty() || typeahead_len() > old_len {
+        super::commandline::run_lines(None, Some(&reovim_state::key_lines::ExPrompt), id(1));
     }
+    reovim_base::editor_globals::set_exec_from_reg(old);
 }
-/// # Safety
-/// Command is terminated and Native typeahead owns its inserted copy.
-pub unsafe extern "C-unwind" fn reovim_execute_normal_command(
-    cmd: *mut u8,
-    remap: i32,
-    silent: bool,
-) {
-    unsafe {
-        super::ex_docmd_retired::ins_typebuf(cmd, remap, 0, true, silent);
-        reovim_execute_normal(false, false);
-    }
+fn typeahead_len() -> i32 {
+    reovim_base::key_input::with(|keys| keys.typeahead.len())
 }
-/// # Safety
-/// Range and character callbacks retain Native cursor, trailing special-byte and recursive Normal semantics.
-pub unsafe extern "C-unwind" fn reovim_ex_normal(e: *mut Exarg) {
-    unsafe {
-        if !(*slot::<*mut c_void>(*(*native::range()).buffer(), 0)).is_null()
-            && *native::state() & id(2) != 0
-        {
-            emsg(
-                c"Can't re-enter normal mode from terminal mode"
-                    .as_ptr()
-                    .cast(),
-            );
-            return;
-        }
-        if reovim_cmd_expression_locked(native::lifecycle()) {
-            emsg(filename_error_text(14));
-            return;
-        }
-        if i64::from(*native::normal_busy()) >= *native::maximum_depth() {
-            emsg(filename_error_text(15));
-            return;
-        }
-        let mut extra = 0;
-        let mut p = (*e).arg;
-        while *p != 0 {
-            let mut n = utfc_ptr2len(p) - 1;
-            while n > 0 {
-                p = p.add(1);
-                if *p == id(3) as u8 {
-                    extra += 2;
-                }
-                n -= 1;
-            }
-            p = p.add(1);
-        }
-        let mut arg = ptr::null_mut();
-        if extra > 0 {
-            arg = reovim_xmalloc(
-                string_len((*e).arg) + extra as usize + 1,
-                (*(*(*native::range()).lookup()).arguments()).allocation(),
-            )
-            .cast::<u8>();
-            let mut len = 0;
-            p = (*e).arg;
-            while *p != 0 {
-                *arg.add(len) = *p;
-                len += 1;
-                let mut n = utfc_ptr2len(p) - 1;
-                while n > 0 {
-                    p = p.add(1);
-                    *arg.add(len) = *p;
-                    len += 1;
-                    if *p == id(3) as u8 {
-                        *arg.add(len) = id(4) as u8;
-                        *arg.add(len + 1) = id(5) as u8;
-                        len += 2;
-                    }
-                    n -= 1;
-                }
-                *arg.add(len) = 0;
-                p = p.add(1);
-            }
-        }
-        *native::normal_busy() += 1;
-        let mut saved = mem::MaybeUninit::<SavedState>::uninit();
-        if reovim_save_current_state(saved.as_mut_ptr()) {
-            loop {
-                if (*e).addr_count != 0 {
-                    (*cursor(&*native::operations())).line = (*e).line1;
-                    (*e).line1 += 1;
-                    (*cursor(&*native::operations())).col = 0;
-                    super::ex_docmd_retired::check_cursor_moved(win());
-                }
-                reovim_execute_normal_command(
-                    if arg.is_null() { (*e).arg } else { arg },
-                    if (*e).forceit != 0 { id(6) } else { id(7) },
-                    false,
-                );
-                if (*e).addr_count <= 0
-                    || (*e).line1 > (*e).line2
-                    || *(*(*native::exceptions()).primitive()).interrupted()
-                {
-                    break;
-                }
-            }
+pub extern "C-unwind" fn reovim_execute_normal(typed: bool, peek: bool) {
+    let mut op = OperatorArguments::empty();
+    let _keys = reovim_base::own_work::Keys::are_read();
+    reovim_base::editor_globals::set_finish_op(false);
+    loop {
+        let available = !super::ex_docmd_retired::stuff_empty()
+            || ((typed || super::ex_docmd_retired::typebuf_typed() == 0) && typeahead_len() > 0)
+            || (peek && {
+                let c = super::ex_docmd_retired::vpeekc();
+                c != 0 && c != 3
+            });
+        if !available || reovim_base::editor_globals::got_int() {
+            break;
         }
         super::ex_docmd_retired::update_topline_cursor();
-        reovim_restore_current_state(saved.as_mut_ptr());
-        *native::normal_busy() -= 1;
-        super::ex_docmd_retired::setmouse();
-        super::ex_docmd_retired::ui_cursor_shape();
-        reovim_xfree(
-            arg.cast(),
-            (*(*(*native::range()).lookup()).arguments()).allocation(),
-        );
+        super::ex_docmd_retired::normal_cmd(&mut op, true);
     }
 }
-/// # Safety
-/// Parser has ensured a command character; postponed modifiers remain shared globals across window dispatch.
-pub unsafe extern "C-unwind" fn reovim_ex_wincmd(e: *mut Exarg) {
-    unsafe {
-        let mut extra = 0;
-        let p = if matches!(*(*e).arg, b'g' | 7) {
-            if *(*e).arg.add(1) == 0 {
-                emsg(filename_error_text(13));
-                return;
+/// Puts a copy of `keys` before the typeahead. The borrow ends here, before the keys run.
+fn insert_normal_keys(keys: &[u8], remap: i32, silent: bool) {
+    crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(keys, remap, 0, true, silent);
+}
+/// Types `keys`, as `:normal` does (`exec_normal_cmd()`).
+pub fn reovim_execute_normal_command(keys: &[u8], remap: i32, silent: bool) {
+    insert_normal_keys(keys, remap, silent);
+    reovim_execute_normal(false, false);
+}
+pub(crate) fn reovim_ex_normal(e: &mut ExCommand<'_>) {
+    if native::state() & id(2) != 0
+        && crate::value::window::host::curbuf_live()
+            .is_some_and(|b| b.read(buf::TERMINAL).is_some())
+    {
+        emsg_cstr(c"Can't re-enter normal mode from terminal mode");
+        return;
+    }
+    if reovim_cmd_expression_locked() {
+        emsg_cstr(filename_error_cstr(14));
+        return;
+    }
+    if i64::from(reovim_base::editor_globals::ex_normal_busy())
+        >= reovim_base::option_values::MAXMAPDEPTH.get()
+    {
+        emsg_cstr(filename_error_cstr(15));
+        return;
+    }
+    let escaped_arg = escape_normal_arg(
+        e.arg(),
+        id(3) as u8,
+        id(4) as u8,
+        id(5) as u8,
+        super::substitute_matches::cluster_len,
+    );
+    let escaped_bytes = escaped_arg
+        .as_deref()
+        .map(|buf| buf.strip_suffix(&[0]).unwrap_or(buf));
+    reovim_base::editor_globals::add_ex_normal_busy(1);
+    let saved = save_current_state();
+    {
+        let remap = if e.forceit != 0 { id(6) } else { id(7) };
+        loop {
+            if e.addr_count != 0 {
+                set_cursor_position(e.line1, true);
+                e.set_line1(e.line1 + 1);
+                super::ex_docmd_retired::check_cursor_moved(super::ranges::live_window());
             }
-            extra = i32::from(*(*e).arg.add(1));
-            (*e).arg.add(2)
-        } else {
-            (*e).arg.add(1)
-        };
-        (*e).nextcmd = reovim_cmd_check_nextcmd(p);
-        let p = crate::text::reovim_text_skipwhite(p);
-        if *p != 0 && *p != b'"' && (*e).nextcmd.is_null() {
-            emsg(filename_error_text(13));
-        } else if (*e).skip == 0 {
-            *native::postponed_flags() = *native::modifier_split();
-            *native::postponed_tab() = *native::modifier_tab();
-            super::ex_docmd_retired::do_window(
-                i32::from(*(*e).arg as i8),
-                if (*e).addr_count > 0 { (*e).line2 } else { 0 },
-                extra,
-            );
-            *native::postponed_flags() = 0;
-            *native::postponed_tab() = 0;
+            let cmd_bytes = escaped_bytes.unwrap_or_else(|| e.arg());
+            insert_normal_keys(cmd_bytes, remap, false);
+            reovim_execute_normal(false, false);
+            if e.addr_count <= 0 || e.line1 > e.line2 || reovim_base::editor_globals::got_int() {
+                break;
+            }
+        }
+    }
+    super::ex_docmd_retired::update_topline_cursor();
+    restore_current_state(saved);
+    reovim_base::editor_globals::add_ex_normal_busy(-1);
+    super::ex_docmd_retired::setmouse();
+    crate::upcalls_ui::reovim_upcall_l6u_cursor_shape();
+}
+pub(crate) fn reovim_ex_wincmd(e: &mut ExCommand<'_>) {
+    match parse_wincmd_arg(e.arg()) {
+        WincmdParse::MissingSubcommand => {
+            emsg_cstr(filename_error_cstr(13));
+        }
+        WincmdParse::Parsed {
+            cmd,
+            extra,
+            nextcmd_offset,
+            trailing_invalid,
+        } => {
+            e.set_next_in_arg(nextcmd_offset);
+            if trailing_invalid {
+                emsg_cstr(filename_error_cstr(13));
+            } else if e.skip == 0 {
+                reovim_base::editor_globals::set_postponed_split_flags(native::modifier_split());
+                reovim_base::editor_globals::set_postponed_split_tab(native::modifier_tab());
+                let count = if e.addr_count > 0 { e.line2 } else { 0 };
+                crate::value::window::frame::do_window(cmd, count, extra);
+                reovim_base::editor_globals::set_postponed_split_flags(0);
+                reovim_base::editor_globals::set_postponed_split_tab(0);
+            }
         }
     }
 }
 /// # Safety
 /// Scrollbind iteration follows live Native window lists and refreshes current-window options across callbacks.
-pub unsafe extern "C" fn reovim_ex_syncbind() {
-    unsafe {
-        let old = (*cursor(&*native::operations())).line;
-        crate::command::ex_docmd_retired::setpcmark();
-        let mut top = 1;
-        if *slot::<i32>(win(), 1) != 0 {
-            top = super::ex_docmd_retired::get_vtopline(win());
-            let mut w = *(*native::range()).first_window();
-            while !w.is_null() {
-                let b = *slot::<*mut c_void>(w, 3);
-                if *slot::<i32>(w, 1) != 0 && !b.is_null() {
-                    let y = super::ex_docmd_retired::plines_m_win_fill(
-                        w,
-                        1,
-                        read(b, 4, &*native::range()),
-                    ) - super::ex_docmd_retired::get_scrolloff_value(win()) as i32;
-                    top = top.min(y);
-                }
-                w = read(w, 5, &*native::range());
-            }
-            top = top.max(1);
-        }
-        let mut w = *(*native::range()).first_window();
-        while !w.is_null() {
-            if *slot::<i32>(w, 1) != 0 {
-                let y = top - super::ex_docmd_retired::get_vtopline(w);
-                if y > 0 {
-                    super::ex_docmd_retired::scrollup(w, y, true);
-                } else {
-                    super::ex_docmd_retired::scrolldown(w, -y, 1);
-                }
-                *slot::<i32>(w, 4) = top;
-                redraw_later(w, id(8));
-                super::ex_docmd_retired::cursor_correct(w);
-                *slot::<bool>(w, 5) = true;
-            }
-            w = read(w, 5, &*native::range());
-        }
-        if *slot::<i32>(win(), 1) != 0 {
-            *native::synced() = true;
-            super::ex_docmd_retired::checkpcmark();
-            if old != (*cursor(&*native::operations())).line {
-                super::ex_docmd_retired::ins_typebuf(
-                    c"\x0f".as_ptr().cast_mut().cast(),
-                    id(6),
-                    0,
-                    true,
-                    false,
-                );
+pub extern "C" fn reovim_ex_syncbind() {
+    let old_line = current_cursor_line();
+    crate::command::ex_docmd_retired::setpcmark();
+    let mut top = 1;
+    if let Some(cw) = crate::value::window::host::curwin_live()
+        && cw.read(win::SCROLLBIND) != 0
+    {
+        top = super::ex_docmd_retired::get_vtopline(cw);
+        for w in crate::value::window::host::windows_live_iter() {
+            if w.read(win::SCROLLBIND) != 0
+                && let Some(b) = w.buffer()
+            {
+                let y = super::ex_docmd_retired::plines_m_win_fill(w, 1, b.line_count())
+                    - cw.scrolloff() as i32;
+                top = top.min(y);
             }
         }
+        top = top.max(1);
     }
-}
-/// # Safety
-/// Verbose callbacks borrow the original command and preserve scroll/no-wait accounting.
-pub unsafe extern "C-unwind" fn reovim_verbose_command(line: i32, cmd: *mut u8) {
-    unsafe {
-        let life = &*native::exceptions();
-        *life.no_wait() += 1;
-        super::ex_docmd_retired::verbose_enter_scroll();
-        if line == 0 {
-            smsg_fmt(0, c"Executing: %s".as_ptr().cast(), &[FormatArg::Str(cmd)]);
-        } else {
-            smsg_fmt(
+    let mut next_win = crate::value::window::host::firstwin_live_mut();
+    while let Some(mut w) = next_win {
+        if w.read(win::SCROLLBIND) != 0 {
+            let y = top - super::ex_docmd_retired::get_vtopline(w.as_ref());
+            if y > 0 {
+                super::ex_docmd_retired::scrollup(w.as_ref(), y, true);
+            } else {
+                super::ex_docmd_retired::scrolldown(w.as_ref(), -y, true);
+            }
+            w.write(win::SCROLLBIND_POS, top);
+            redraw_later(w.as_ref(), id(8));
+            super::ex_docmd_retired::cursor_correct(w.as_ref());
+            w.set_redr_status(true);
+        }
+        next_win = w.into_next();
+    }
+    if crate::value::window::host::curwin_live().is_some_and(|w| w.read(win::SCROLLBIND) != 0) {
+        reovim_base::editor_globals::set_did_syncbind(true);
+        super::ex_docmd_retired::checkpcmark();
+        if old_line != current_cursor_line() {
+            crate::upcalls_l5_input::reovim_upcall_l5i_buf_insert_typeahead(
+                b"\x0f",
+                id(6),
                 0,
-                c"line %llu: %s".as_ptr().cast(),
-                &[FormatArg::Unsigned(line as u64), FormatArg::Str(cmd)],
+                true,
+                false,
             );
         }
-        if *life.silent() == 0 {
-            super::ex_docmd_retired::msg_puts(c"\n".as_ptr().cast());
-        }
-        super::ex_docmd_retired::verbose_leave_scroll();
-        *life.no_wait() -= 1;
     }
 }
-/// # Safety
-/// Conditional-stack offsets and getter identities follow Native profiling lifecycle.
-pub unsafe extern "C" fn reovim_ex_profile_command(
-    e: *const Exarg,
-    stack: *mut c_void,
-    getter: Option<Getter>,
-    cookie: *mut c_void,
-) {
-    unsafe {
-        let index = *slot::<i32>(stack, 6);
-        let flags = slot::<i32>(stack, 7);
-        let active = |i: i32| *flags.offset(i as isize);
-        if *native::profiling() == id(9)
-            && ((*e).skip == 0 || index == 0 || (index > 0 && active(index - 1) & id(10) != 0))
-        {
-            let ex = &*(*native::exceptions()).primitive();
-            let mut skip = *ex.errors() != 0 || *ex.interrupted() || *ex.thrown();
-            if (*e).cmdidx == id(11) {
-                skip = !skip
-                    && !(index >= 0 && active(index) & id(12) != 0 && active(index) & id(13) == 0);
-            } else if (*e).cmdidx == id(14) || (*e).cmdidx == id(15) {
-                skip = skip || !(index >= 0 && active(index) & (id(10) | id(16)) == 0);
-            } else if (*e).cmdidx == id(17) {
-                skip = false;
-            } else if !(18..22).any(|i| (*e).cmdidx == id(i)) {
-                skip = (*e).skip != 0;
-            }
-            if !skip {
-                let getter = getter.map_or(ptr::null(), |f| f as *const c_void);
-                if reovim_cmd_getline_equal(getter, cookie, native::function_getter()) {
-                    super::ex_docmd_retired::func_line_exec(reovim_cmd_getline_cookie(
-                        getter, cookie,
-                    ));
-                } else if reovim_cmd_getline_equal(getter, cookie, native::source_getter()) {
-                    super::ex_docmd_retired::script_line_exec();
+/// Shows the command `text` of line `line` of a script, for 'verbose'.
+pub fn reovim_verbose_command(line: i32, text: &CStr) {
+    reovim_base::editor_globals::adjust_no_wait_return(1);
+    super::ex_docmd_retired::verbose_enter_scroll();
+    let text = FormatArg::Str(text);
+    if line == 0 {
+        smsg_fmt(0, c"Executing: %s", &[text]);
+    } else {
+        let line = FormatArg::Unsigned(line as u64);
+        smsg_fmt(0, c"line %llu: %s", &[line, text]);
+    }
+    if reovim_base::editor_globals::msg_silent() == 0 {
+        crate::message::msg_puts_bytes(b"\n");
+    }
+    super::ex_docmd_retired::verbose_leave_scroll();
+    reovim_base::editor_globals::adjust_no_wait_return(-1);
+}
+/// Counts the command `ex` in the profile of the script or function that runs.
+pub(super) fn reovim_ex_profile_command(e: &mut ExCommand<'_>, source: Option<&dyn LineSource>) {
+    if reovim_base::editor_globals::do_profiling() != id(9) {
+        return;
+    }
+    let exc_aborting = reovim_base::editor_globals::did_emsg() != 0
+        || reovim_base::editor_globals::got_int()
+        || reovim_base::editor_globals::did_throw();
+    if should_profile_command(e.cmdidx, e.skip != 0, e.conditionals(), exc_aborting) {
+        match source.map(LineSource::kind) {
+            Some(SourceKind::Function) => {
+                if let Some(function) = super::commandline::running_function(source) {
+                    crate::profile::reovim_profile_function_line_exec(function);
                 }
             }
+            Some(SourceKind::Script) => super::ex_docmd_retired::script_line_exec(),
+            _ => {}
         }
     }
 }
 
-/// # Safety
-/// Exception/message ownership transfers exactly once; diagnostics can reenter and change the live exception stack.
-pub unsafe extern "C-unwind" fn reovim_handle_did_throw() {
-    unsafe {
-        let life = &*native::exceptions();
-        let primitive = &*life.primitive();
-        assert!(!(*primitive.current()).is_null());
-        let mut text = ptr::null_mut();
-        let mut messages = ptr::null_mut();
-        let exception = (*primitive.current()).cast::<crate::ex_eval::lifecycle::Exception>();
-        let allocation = (*(*(*native::range()).lookup()).arguments()).allocation();
-        match (*exception).kind {
-            0 => {
-                format_single_string(
-                    crate::command::ex_docmd_retired::filename_native::io(),
-                    crate::command::ex_docmd_retired::filename_native::IO_SIZE,
-                    c"E605: Exception not caught: %s".as_ptr().cast(),
-                    (*exception).value,
-                );
-                text = crate::allocation::reovim_xstrdup(
-                    crate::command::ex_docmd_retired::filename_native::io(),
-                    allocation,
-                );
+/// Reports the exception that no `:catch` took, and ends it.
+pub extern "C-unwind" fn reovim_handle_did_throw() {
+    let Some(exception) = crate::ex_eval::current_exception() else {
+        panic!("nothing is thrown");
+    };
+    let (name, line) = exception.place();
+    execution_stack::push(Kind::Exception, Some(Name::Shared(name.into())), line);
+    crate::ex_eval::lifecycle::reovim_discard_current_exception();
+    if reovim_base::editor_globals::emsg_silent() == 0 {
+        reovim_base::editor_globals::set_suppress_errthrow(true);
+        reovim_base::editor_globals::set_force_abort(true);
+    }
+    match exception.kind() {
+        ExceptionKind::User => {
+            let room = crate::command::ex_docmd_retired::filename_native::IO_SIZE - 1;
+            let text = format_uncaught_exception(exception.text().to_bytes(), room);
+            if let Ok(text) = CStr::from_bytes_with_nul(&text) {
+                emsg_cstr(text);
             }
-            1 => {
-                messages = (*exception).messages;
-                (*exception).messages = ptr::null_mut();
-            }
-            _ => {}
         }
-        crate::runtime::reovim_estack_push(
-            id(22),
-            (*exception).throw_name,
-            (*exception).throw_line,
+        ExceptionKind::Error => {
+            for (text, multiline) in exception.take_messages().into_texts() {
+                crate::message::reovim_emsg_multiline(
+                    &text,
+                    Some(reovim_base::message_kind::MessageKind::Emsg.into()),
+                    super::ex_docmd_retired::HLF_E,
+                    multiline,
+                );
+            }
+        }
+        ExceptionKind::Interrupt => {}
+    }
+    execution_stack::pop();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        WincmdParse, cpoptions_has_flag, escape_normal_arg, format_uncaught_exception, id,
+        parse_wincmd_arg, resolve_at_register, should_profile_command,
+    };
+    use crate::ex_eval::conditionals::{Conditional, ConditionalStack};
+
+    #[test]
+    fn escape_normal_arg_zero_allocs_plain_and_escapes_continuation_special() {
+        assert_eq!(escape_normal_arg(b"ddj", 0x80, 0xfc, 0x02, |_| 1), None);
+        // Leading 0x80 as 1-byte char is not a continuation byte.
+        assert_eq!(
+            escape_normal_arg(&[0x80, b'a'], 0x80, 0xfc, 0x02, |_| 1),
+            None
         );
-        let stack_len = (*super::ex_docmd_retired::line_native::stack()).len;
-        (*(*primitive.current()).cast::<crate::ex_eval::lifecycle::Exception>()).throw_name =
-            ptr::null_mut();
-        crate::ex_eval::lifecycle::reovim_discard_current_exception(native::exceptions());
-        if *primitive.silent() == 0 {
-            *life.suppress() = true;
-            *primitive.force_abort() = true;
-        }
-        if !messages.is_null() {
-            loop {
-                let next = (*messages).next;
-                super::ex_docmd_retired::reovim_normal_command_multiline(
-                    (*messages).message,
-                    (*messages).multiline,
-                );
-                reovim_xfree((*messages).message.cast(), allocation);
-                reovim_xfree((*messages).source.cast(), allocation);
-                reovim_xfree(messages.cast(), allocation);
-                messages = next;
-                if messages.is_null() {
-                    break;
-                }
-            }
-        } else if !text.is_null() {
-            emsg(text);
-            reovim_xfree(text.cast(), allocation);
-        }
-        reovim_xfree(
-            crate::command::ex_docmd_retired::filename_native::sourcing_name()
-                .cast_mut()
-                .cast(),
-            allocation,
+        // 3-byte UTF-8 sequence containing 0x80 continuation byte gets [esc1, esc2] inserted.
+        let input = [0xe2, 0x80, 0x94, b'x'];
+        let escaped = escape_normal_arg(
+            &input,
+            0x80,
+            0xfc,
+            0x02,
+            |s| {
+                if s[0] == 0xe2 { 3 } else { 1 }
+            },
         );
-        super::ex_docmd_retired::reovim_normal_command_stack_check(stack_len);
-        crate::runtime::reovim_estack_pop();
+        assert_eq!(escaped, Some(vec![0xe2, 0x80, 0xfc, 0x02, 0x94, b'x', 0]));
+    }
+
+    #[test]
+    fn format_uncaught_exception_formats_and_truncates() {
+        assert_eq!(
+            format_uncaught_exception(b"boom", 1024),
+            b"E605: Exception not caught: boom\0"
+        );
+        assert_eq!(
+            format_uncaught_exception(b"abcdef", 30),
+            b"E605: Exception not caught: ab\0"
+        );
+    }
+
+    #[test]
+    fn resolve_at_register_and_cpoptions_flag() {
+        assert_eq!(resolve_at_register(b""), i32::from(b'@'));
+        assert_eq!(resolve_at_register(b"\0x"), i32::from(b'@'));
+        assert_eq!(resolve_at_register(b"a"), i32::from(b'a'));
+        assert!(cpoptions_has_flag(b"aABceFs", b'e'));
+        assert!(!cpoptions_has_flag(b"aABcFs", b'e'));
+    }
+
+    #[test]
+    fn parse_wincmd_arg_handles_subcommands_comments_and_nextcmd() {
+        assert_eq!(parse_wincmd_arg(b"g"), WincmdParse::MissingSubcommand);
+        assert_eq!(parse_wincmd_arg(b"\x07"), WincmdParse::MissingSubcommand);
+        assert_eq!(
+            parse_wincmd_arg(b"gv"),
+            WincmdParse::Parsed {
+                cmd: i32::from(b'g'),
+                extra: i32::from(b'v'),
+                nextcmd_offset: None,
+                trailing_invalid: false,
+            }
+        );
+        assert_eq!(
+            parse_wincmd_arg(b"\x07f  | echo"),
+            WincmdParse::Parsed {
+                cmd: 7,
+                extra: i32::from(b'f'),
+                nextcmd_offset: Some(5),
+                trailing_invalid: false,
+            }
+        );
+        assert_eq!(
+            parse_wincmd_arg(b"j  \" comment"),
+            WincmdParse::Parsed {
+                cmd: i32::from(b'j'),
+                extra: 0,
+                nextcmd_offset: None,
+                trailing_invalid: false,
+            }
+        );
+        assert_eq!(
+            parse_wincmd_arg(b"j  extra"),
+            WincmdParse::Parsed {
+                cmd: i32::from(b'j'),
+                extra: 0,
+                nextcmd_offset: None,
+                trailing_invalid: true,
+            }
+        );
+        assert_eq!(
+            parse_wincmd_arg(b""),
+            WincmdParse::Parsed {
+                cmd: 0,
+                extra: 0,
+                nextcmd_offset: None,
+                trailing_invalid: false,
+            }
+        );
+    }
+
+    #[test]
+    fn should_profile_command_evaluates_cstack_and_exceptions() {
+        let mut cstack = ConditionalStack::default();
+        // Empty cstack (index = -1): outer gate blocks skipped commands, allows unskipped `Other`.
+        assert!(!should_profile_command(999, true, &cstack, false));
+        assert!(should_profile_command(999, false, &cstack, false));
+
+        // `finally` always profiles when outer gate passes.
+        assert!(should_profile_command(id(17), false, &cstack, true));
+
+        // `else` (`id(11)`) at index 0 with CSF_TRUE (`id(12)`) and without CSF_ELSE (`id(13)`).
+        cstack.push(Conditional::new(id(12)));
+        assert!(should_profile_command(id(11), true, &cstack, false));
+
+        // `try` (`id(14)`) requires no CSF_ACTIVE|CSF_TRY (`id(10)|id(16)`) and no aborting exc.
+        cstack.pop();
+        cstack.push(Conditional::new(0));
+        assert!(should_profile_command(id(14), false, &cstack, false));
+        assert!(!should_profile_command(id(14), false, &cstack, true));
+
+        // `endtry` (`id(18)`) skips only when an exception/error/interrupt is aborting.
+        assert!(should_profile_command(id(18), false, &cstack, false));
+        assert!(!should_profile_command(id(18), false, &cstack, true));
     }
 }

@@ -6,49 +6,37 @@ use crate::command::{
     parser::{self, ParseInfo},
     ranges::Exarg,
 };
+use crate::event_args::{ApiValue, Arg, take_lua_ref};
+use crate::value::ex_command::ExCommand;
 use crate::{
-    allocation::{self, Arena},
-    completion::{
-        attributes, metadata,
-        registry::{self, Command},
-        user,
-    },
+    allocation::Arena,
     decoration::{
-        ApiArray as Array, ApiData, ApiDict as Dict, ApiError as Error, ApiObject as Object,
+        ApiArray as Array, ApiDict as Dict, ApiError as Error, ApiObject as Object,
         ApiString as String,
     },
-    garray::GArray,
+    message::capture::Capture,
+    regex::{Match, Program},
     script::{
-        self, ScriptEngine,
+        self, LuaCallback, ScriptEngine,
         api_object::{SCRIPT_REF, script_ref_parts},
     },
     upcalls as executor,
 };
 use core::{
     ffi::{CStr, c_void},
-    mem, ptr,
+    ptr,
 };
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct UserOptions {
-    pub present: u64,
-    pub addr: Object,
-    pub bang: bool,
-    pub bar: bool,
-    pub complete: Object,
-    pub count: Object,
-    pub desc: Object,
-    pub force: bool,
-    pub keepscript: bool,
-    pub nargs: Object,
-    pub preview: Object,
-    pub range: Object,
-    pub register_: bool,
-}
-#[repr(C)]
-pub struct GetOptions {
-    pub builtin: bool,
-}
+use reovim_base::buffer_store::BufferNumber;
+use reovim_base::cmdmod;
+use reovim_features::completion::{
+    attributes, metadata,
+    registry::{Callback, Command, Definition, NativeCallback, Table, add_command, user_command},
+};
+use reovim_state::script::keyset::KeyDict_empty as EmptyOptions;
+pub use reovim_state::script::keyset::KeyDict_get_commands as GetOptions;
+pub use reovim_state::script::keyset::KeyDict_user_command as UserOptions;
+use std::ffi::CString;
+use std::rc::Rc;
 const ADDR: usize = 0;
 const COMPLETE: usize = 3;
 const COUNT: usize = 4;
@@ -56,786 +44,735 @@ const FORCE: usize = 6;
 const NARGS: usize = 8;
 const PREVIEW: usize = 9;
 const RANGE: usize = 10;
-unsafe fn has(o: &UserOptions, k: usize) -> bool {
+fn has(o: &UserOptions, k: usize) -> bool {
     o.present & USER_BITS[k] != 0
 }
-unsafe fn bytes<'a>(p: *const u8) -> &'a [u8] {
-    unsafe { CStr::from_ptr(p.cast()).to_bytes() }
-}
-unsafe fn helper() -> &'static helpers::Host {
-    unsafe { &*crate::api::vim::vim_hf::helpers() }
-}
-unsafe fn fail(e: *mut Error, kind: i32, text: &[u8]) {
-    unsafe { helpers::set_error(helper(), e, kind, text) }
-}
-unsafe fn invalid(e: *mut Error, key: &CStr, text: *const u8, n: i64) {
-    unsafe {
-        helpers::reovim_api_api_err_invalid(
-            crate::api::vim::vim_hf::helpers(),
-            e,
-            key.as_ptr().cast(),
-            text,
-            n,
-            true,
-        )
-    }
-}
-unsafe fn expect(e: *mut Error, key: &CStr, want: &CStr, actual: *const u8) {
-    unsafe {
-        helpers::expected(
-            helper(),
-            e,
-            key.as_ptr().cast(),
-            want.as_ptr().cast(),
-            actual,
-        )
-    }
-}
-unsafe fn parse_map(arg: *const u8, arena: *mut Arena) -> Array {
-    unsafe {
-        let all = bytes(arg);
-        let short = all.len().min(8);
-        let mut lhs = all[..short]
-            .iter()
-            .position(|b| matches!(b, b' ' | b'\t'))
-            .unwrap_or(short);
-        if lhs == 8 {
-            let start = arg.add(lhs);
-            let space = crate::text::reovim_text_memscan(start, b' ' as _, all.len() - lhs);
-            let end = crate::text::reovim_text_memscan(
-                start,
-                b'\t' as _,
-                space.offset_from(start) as usize,
-            );
-            lhs = end.offset_from(arg) as usize;
-        }
-        let mut out = helpers::arena_array(helper(), arena, 2);
-        out.items.write(Object {
-            kind: 4,
-            data: ApiData {
-                string: String {
-                    data: arg.cast_mut(),
-                    size: lhs,
-                },
-            },
-        });
-        out.size = 1;
-        let mut rhs = lhs;
-        while rhs < all.len() && matches!(all[rhs], b' ' | b'\t') {
-            rhs += 1;
-        }
-        if rhs < all.len() {
-            out.items.add(1).write(Object {
-                kind: 4,
-                data: ApiData {
-                    string: String {
-                        data: arg.add(rhs).cast_mut(),
-                        size: all.len() - rhs,
-                    },
-                },
-            });
-            out.size = 2;
-        }
-        out
-    }
-}
-unsafe fn iswhite(s: String) -> bool {
-    unsafe {
-        if s.size == 0 {
-            return true;
-        }
-        core::slice::from_raw_parts(s.data, s.size)
-            .iter()
-            .all(|b| matches!(b, b' ' | b'\t'))
-    }
-}
-unsafe fn delete_buffer(id: i32, name: String, e: *mut Error) {
-    unsafe {
-        let array = if id == -1 {
-            usercmd_retired::ucmds_ptr()
-        } else {
-            let b = helpers::reovim_api_find_buffer_by_handle(
-                crate::api::vim::vim_hf::helpers(),
-                id,
-                e,
-            );
-            if (*e).kind != -1 {
-                return;
-            }
-            b.byte_add(usercmd_retired::BUF_UCMDS).cast::<GArray>()
-        };
-        use crate::ffi::libc_ext::strcmp;
-        if (*array).len > 0 {
-            let commands =
-                core::slice::from_raw_parts((*array).data.cast::<Command>(), (*array).len as usize);
-            let i = commands.partition_point(|cmd| strcmp(cmd.name, name.data) < 0);
-            if i < commands.len() && strcmp(commands[i].name, name.data) == 0 {
-                let cmd = (*array).data.cast::<Command>().add(i);
-                registry::reovim_free_ucmd(cmd);
-                (*array).len -= 1;
-                if i < (*array).len as usize {
-                    ptr::copy(cmd.add(1), cmd, (*array).len as usize - i);
-                }
-                return;
-            }
-        }
-        let target = bytes(name.data);
-        let mut message = Vec::with_capacity(29 + target.len());
-        message.extend_from_slice(b"Invalid command (not found): ");
-        message.extend_from_slice(target);
-        fail(e, 0, &message);
-    }
-}
-unsafe fn delete_global(name: String, e: *mut Error) {
-    unsafe { delete_buffer(-1, name, e) }
-}
-unsafe fn get_buffer(id: i32, o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Dict {
-    unsafe {
-        if (*e).kind != -1 {
-            return helpers::empty_dict();
-        }
-        if id == -1 {
-            if (*o).builtin {
-                fail(e, 1, b"builtin=true not implemented");
-                return helpers::empty_dict();
-            }
-            return metadata::reovim_commands_array(ptr::null_mut(), a.cast());
-        }
-        let b =
-            helpers::reovim_api_find_buffer_by_handle(crate::api::vim::vim_hf::helpers(), id, e);
-        if (*o).builtin || b.is_null() {
-            helpers::empty_dict()
-        } else {
-            metadata::reovim_commands_array(b, a.cast())
-        }
-    }
-}
-unsafe fn get_global(o: *const GetOptions, a: *mut Arena, e: *mut Error) -> Dict {
-    unsafe { get_buffer(-1, o, a, e) }
-}
-unsafe fn create_global(id: u64, name: String, cmd: Object, o: *mut UserOptions, e: *mut Error) {
-    unsafe { create(id, name, cmd, o, 0, e) }
-}
-unsafe fn create_buffer(
-    id: u64,
-    bid: i32,
-    name: String,
-    cmd: Object,
-    o: *mut UserOptions,
-    e: *mut Error,
-) {
-    unsafe {
-        let b =
-            helpers::reovim_api_find_buffer_by_handle(crate::api::vim::vim_hf::helpers(), bid, e);
-        if (*e).kind != -1 {
-            return;
-        }
-        let curbuf: *mut *mut c_void = (&raw mut crate::startup::globals_retired::curbuf).cast();
-        let old = *curbuf;
-        *curbuf = b;
-        create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
-        *curbuf = old;
-    }
-}
-#[allow(clippy::too_many_arguments)] // Preserve Native create_user_command ownership boundary.
-unsafe fn create(
-    id: u64,
-    name: String,
-    cmd: Object,
-    o: *mut UserOptions,
-    local: i32,
-    e: *mut Error,
-) {
-    unsafe {
-        let o = &mut *o;
-        let (mut argt, mut default, mut address, mut context) = (
-            0u32,
-            -1i64,
-            usercmd_retired::ATTRIBUTE_CONTEXTS[0],
-            usercmd_retired::EXPAND_NOTHING,
-        );
-        let (
-            mut completion_argument,
-            mut reference,
-            mut completion_reference,
-            mut preview_reference,
-        ) = (
-            ptr::null_mut(),
-            usercmd_retired::LUA_NOREF,
-            usercmd_retired::LUA_NOREF,
-            usercmd_retired::LUA_NOREF,
-        );
-        let masks = &usercmd_retired::ATTRIBUTE_MASKS;
-        let mut native_reference = 0;
-        'validate: {
-            if user::reovim_uc_validate_name(name.data).is_null() {
-                invalid(e, c"command name", name.data, 0);
-                break 'validate;
-            }
-            if (*name.data).is_ascii_lowercase() {
-                invalid(e, c"command name (must start with uppercase)", name.data, 0);
-                break 'validate;
-            }
-            if has(o, RANGE) && has(o, COUNT) {
-                fail(e, 1, b"Cannot use both 'range' and 'count'");
-                break 'validate;
-            }
-            match o.nargs.kind {
-                2 => match o.nargs.data.integer {
-                    0 => (),
-                    1 => argt |= masks[4] | masks[5] | masks[6],
-                    n => {
-                        invalid(e, c"nargs", ptr::null(), n);
-                        break 'validate;
-                    }
-                },
-                4 => {
-                    let s = o.nargs.data.string;
-                    if s.size > 1 {
-                        invalid(e, c"nargs", s.data, 0);
-                        break 'validate;
-                    }
-                    match *s.data {
-                        b'*' => argt |= masks[4],
-                        b'?' => argt |= masks[4] | masks[5],
-                        b'+' => argt |= masks[4] | masks[6],
-                        _ => {
-                            invalid(e, c"nargs", s.data, 0);
-                            break 'validate;
-                        }
-                    }
-                }
-                _ => {
-                    if has(o, NARGS) {
-                        invalid(e, c"nargs", c"".as_ptr().cast(), 0);
-                        break 'validate;
-                    }
-                }
-            }
-            if has(o, COMPLETE) && argt == 0 {
-                fail(e, 1, b"'complete' used without 'nargs'");
-                break 'validate;
-            }
-            match o.range.kind {
-                1 => {
-                    if o.range.data.boolean {
-                        argt |= masks[7];
-                        address = usercmd_retired::ATTRIBUTE_CONTEXTS[1];
-                    }
-                }
-                4 => {
-                    let s = o.range.data.string;
-                    if *s.data != b'%' || s.size != 1 {
-                        invalid(e, c"range", c"".as_ptr().cast(), 0);
-                        break 'validate;
-                    }
-                    argt |= masks[7] | masks[8];
-                    address = usercmd_retired::ATTRIBUTE_CONTEXTS[1];
-                }
-                2 => {
-                    argt |= masks[7] | masks[9];
-                    default = o.range.data.integer;
-                    address = usercmd_retired::ATTRIBUTE_CONTEXTS[1];
-                }
-                _ => {
-                    if has(o, RANGE) {
-                        invalid(e, c"range", c"".as_ptr().cast(), 0);
-                        break 'validate;
-                    }
-                }
-            }
-            match o.count.kind {
-                1 => {
-                    if o.count.data.boolean {
-                        argt |= masks[10] | masks[9] | masks[7];
-                        address = usercmd_retired::ATTRIBUTE_CONTEXTS[2];
-                        default = 0;
-                    }
-                }
-                2 => {
-                    argt |= masks[10] | masks[9] | masks[7];
-                    address = usercmd_retired::ATTRIBUTE_CONTEXTS[2];
-                    default = o.count.data.integer;
-                }
-                _ => {
-                    if has(o, COUNT) {
-                        invalid(e, c"count", c"".as_ptr().cast(), 0);
-                        break 'validate;
-                    }
-                }
-            }
-            if has(o, ADDR) {
-                if o.addr.kind != 4 {
-                    expect(
-                        e,
-                        c"addr",
-                        c"String",
-                        helpers::reovim_api_api_typename(o.addr.kind),
-                    );
-                    break 'validate;
-                }
-                let s = o.addr.data.string;
-                if attributes::reovim_parse_addr_type_arg(s.data, s.size as i32, &mut address) == 0
-                {
-                    invalid(e, c"addr", s.data, 0);
-                    break 'validate;
-                }
-                argt |= masks[7];
-                if address != usercmd_retired::ATTRIBUTE_CONTEXTS[1] {
-                    argt |= masks[9];
-                }
-            }
-            if o.bang {
-                argt |= masks[0];
-            }
-            if o.bar {
-                argt |= masks[3];
-            }
-            if o.register_ {
-                argt |= masks[1];
-            }
-            if o.keepscript {
-                argt |= masks[2];
-            }
-            let force = if has(o, FORCE) { o.force } else { true };
-            if (*e).kind != -1 {
-                break 'validate;
-            }
-            match o.complete.kind {
-                7 => {
-                    context = usercmd_retired::EXPAND_USER_LUA;
-                    completion_reference = o.complete.data.lua_ref;
-                    o.complete.data.lua_ref = usercmd_retired::LUA_NOREF;
-                }
-                4 => {
-                    let s = o.complete.data.string;
-                    if attributes::reovim_parse_compl_arg(
-                        s.data,
-                        s.size as i32,
-                        &mut context,
-                        &mut argt,
-                        &mut completion_argument,
-                    ) == 0
-                    {
-                        invalid(e, c"complete", s.data, 0);
-                        break 'validate;
-                    }
-                }
-                _ => {
-                    if has(o, COMPLETE) {
-                        expect(e, c"complete", c"Function or String", ptr::null());
-                        break 'validate;
-                    }
-                }
-            }
-            if has(o, PREVIEW) {
-                if o.preview.kind == 7 {
-                    preview_reference = o.preview.data.lua_ref;
-                    o.preview.data.lua_ref = usercmd_retired::LUA_NOREF;
-                } else {
-                    expect(
-                        e,
-                        c"preview",
-                        c"Function",
-                        helpers::reovim_api_api_typename(o.preview.kind),
-                    );
-                    break 'validate;
-                }
-                argt |= 0x0800_0000u32;
-            }
-            let replacement = match cmd.kind {
-                7 | SCRIPT_REF => {
-                    if cmd.kind == 7 {
-                        reference = executor::reovim_lua_copy_ref(
-                            cmd.data.lua_ref,
-                            crate::api::vim::vim_hf::lua(),
-                        );
-                    } else if let Some((ScriptEngine::Native, reference)) = script_ref_parts(&cmd) {
-                        native_reference = script::copy_ref(ScriptEngine::Native, reference);
-                        if native_reference <= 0 {
-                            fail(e, 1, b"Invalid Native command callback");
-                            break 'validate;
-                        }
-                    } else {
-                        expect(e, c"command", c"Function or String", ptr::null());
-                        break 'validate;
-                    }
-                    if o.desc.kind == 4 {
-                        o.desc.data.string.data
-                    } else {
-                        c"".as_ptr().cast_mut().cast()
-                    }
-                }
-                4 => cmd.data.string.data,
-                _ => {
-                    expect(e, c"command", c"Function or String", ptr::null());
-                    break 'validate;
-                }
-            };
-            let saved = helpers::reovim_api_api_set_sctx(crate::api::vim::vim_hf::helpers(), id);
-            let status = registry::reovim_uc_add_command(
-                name.data,
-                name.size,
-                replacement,
-                argt,
-                default,
-                local,
-                context,
-                completion_argument,
-                completion_reference,
-                preview_reference,
-                address,
-                reference,
-                native_reference,
-                force,
-            );
-            *crate::api::helpers::helpers_hf::script() = saved;
-            if status != 1 {
-                fail(e, 0, b"Failed to create user command");
-            }
-            return;
-        }
-        if native_reference != 0 {
-            script::free_ref(ScriptEngine::Native, native_reference);
-        }
-        for ref_ in [reference, completion_reference, preview_reference] {
-            if ref_ != usercmd_retired::LUA_NOREF {
-                executor::reovim_lua_free_ref(ref_, crate::api::vim::vim_hf::lua());
-            }
-        }
-        allocation::reovim_xfree(
-            completion_argument.cast(),
-            &raw const crate::foundations::memory_retired::reovim_allocation_host,
-        );
+use super::helpers::set_error as fail;
+
+const fn bytes_to_api_string(bytes: &[u8]) -> String {
+    String {
+        data: bytes.as_ptr().cast_mut(),
+        size: bytes.len(),
     }
 }
 
-#[repr(C)]
-pub struct CommandOptions {
-    pub present: u64,
-    pub cmd: String,
-    pub range: Array,
-    pub count: i64,
-    pub reg: String,
-    pub bang: bool,
-    pub args: Array,
-    pub magic: Dict,
-    pub mods: Dict,
-    pub nargs: Object,
-    pub addr: String,
-    pub nextcmd: String,
+const fn cstr_api_string(s: &'static CStr) -> String {
+    bytes_to_api_string(s.to_bytes())
 }
-unsafe fn borrowed(p: *const u8) -> String {
-    unsafe {
-        if p.is_null() {
-            helpers::empty_string()
-        } else {
-            String {
-                data: p.cast_mut(),
-                size: bytes(p).len(),
-            }
+
+fn builtin_commands() -> &'static [lookup::Definition] {
+    lookup::commands()
+}
+
+/// The user command that was parsed, among the commands of the current buffer or the global ones.
+fn lookup_user_command(cmdidx: i32, useridx: i32) -> Option<Rc<Command>> {
+    let table = match cmdidx {
+        usercmd_retired::CMD_USER => Table::Global,
+        usercmd_retired::CMD_USER_BUF => Table::current(),
+        _ => return None,
+    };
+    table.get(usize::try_from(useridx).ok()?)
+}
+
+/// The commands of `buffer`, or the global ones.
+fn command_table(buffer: Option<reovim_state::typed_refs::LiveBuffer<'_>>) -> Table {
+    buffer.map_or(Table::Global, |buffer| {
+        Table::Buffer(BufferNumber::of(buffer))
+    })
+}
+
+fn format_cmd_error(prefix: &[u8], name: &[u8], suffix: &[u8]) -> Vec<u8> {
+    let mut message = Vec::with_capacity(prefix.len() + name.len() + suffix.len());
+    message.extend_from_slice(prefix);
+    message.extend_from_slice(name);
+    message.extend_from_slice(suffix);
+    message
+}
+
+fn split_map_lhs_rhs(all: &[u8]) -> (usize, Option<usize>) {
+    let lhs = all
+        .iter()
+        .position(|&b| matches!(b, b' ' | b'\t'))
+        .unwrap_or(all.len());
+    let rhs = all[lhs..]
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .map(|off| lhs + off);
+    (lhs, rhs)
+}
+
+fn split_user_cmd_args_into(arg: &[u8], scratch: &mut [u8], mut push_str: impl FnMut(&[u8])) {
+    let mut end = 0;
+    loop {
+        let (next_end, len, done) = reovim_base::text::split_user_cmd_arg(arg, end, scratch);
+        if !done {
+            end = next_end;
+        }
+        if len > 0 {
+            push_str(&scratch[..len]);
+        }
+        if done {
+            break;
         }
     }
 }
-fn string_object(s: String) -> Object {
-    Object {
-        kind: 4,
-        data: ApiData { string: s },
-    }
+
+fn is_ascii_blank(bytes: &[u8]) -> bool {
+    bytes.iter().all(|b| matches!(b, b' ' | b'\t'))
 }
-fn integer(n: i64) -> Object {
-    Object {
-        kind: 2,
-        data: ApiData { integer: n },
-    }
-}
-fn boolean(b: bool) -> Object {
-    Object {
-        kind: 1,
-        data: ApiData { boolean: b },
-    }
-}
-unsafe fn push(a: &mut Array, v: Object) {
-    unsafe {
-        a.items.add(a.size).write(v);
-        a.size += 1;
-    }
-}
-unsafe fn put(d: &mut Dict, key: &CStr, v: Object) {
-    unsafe {
-        d.items.add(d.size).write(crate::decoration::ApiPair {
-            key: String {
-                data: key.as_ptr().cast_mut().cast(),
-                size: key.to_bytes().len(),
-            },
-            value: v,
-        });
-        d.size += 1;
-    }
-}
-unsafe fn parse(
-    input: String,
-    _opts: *const c_void,
-    a: *mut Arena,
-    e: *mut Error,
-) -> CommandOptions {
-    unsafe {
-        let mut out = mem::zeroed::<CommandOptions>();
-        let mut ea = mem::zeroed::<Exarg>();
-        let mut info = mem::zeroed::<ParseInfo>();
-        let mut cmdline = allocation::reovim_arena_memdupz(
-            a,
-            input.data.cast(),
-            input.size,
-            crate::api::helpers::helpers_hf::allocation(),
-        )
-        .cast::<u8>();
-        let mut error = ptr::null();
-        if !parser::reovim_parse_cmdline(&mut cmdline, &mut ea, &mut info, &mut error) {
-            let mut text = b"Parsing command-line".to_vec();
-            if !error.is_null() {
-                text.extend_from_slice(b": ");
-                text.extend_from_slice(bytes(error));
-            }
-            fail(e, 0, &text);
-            return out;
+
+fn delete_buffer(id: i32, name: &[u8], e: &mut Error) {
+    let buf = if id == -1 {
+        None
+    } else {
+        let Some(buf) = helpers::find_buffer_live(id, e) else {
+            return;
+        };
+        if e.kind != -1 {
+            return;
         }
-        let lookup = &*(*dispatch_native::range()).lookup();
-        let masks = &usercmd_retired::ATTRIBUTE_MASKS;
-        let length = bytes(ea.arg).len();
-        let mut args = helpers::empty_array();
-        if ea.cmdidx != usercmd_retired::CMD_SIZE
-            && lookup::reovim_cmd_is_map(ea.cmdidx, (*dispatch_native::range()).lookup())
-            && *ea.arg != 0
-        {
-            args = parse_map(ea.arg, a);
-        } else if ea.argt & masks[5] != 0 {
-            if *ea.arg != 0 {
-                args = helpers::arena_array(helper(), a, 1);
-                push(
-                    &mut args,
-                    string_object(String {
-                        data: ea.arg,
-                        size: length,
-                    }),
-                );
+        Some(buf)
+    };
+    let target = helpers::truncate_at_nul(name);
+    if command_table(buf).remove(target) {
+        return;
+    }
+    fail(
+        e,
+        0,
+        &format_cmd_error(b"Invalid command (not found): ", target, b""),
+    );
+}
+fn delete_global(name: &[u8], e: &mut Error) {
+    delete_buffer(-1, name, e)
+}
+fn get_buffer(id: i32, o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Dict {
+    if e.kind != -1 {
+        return helpers::empty_dict();
+    }
+    let buffer = if id == -1 {
+        if o.builtin {
+            fail(e, 1, b"builtin=true not implemented");
+            return helpers::empty_dict();
+        }
+        None
+    } else {
+        let Some(b) = helpers::find_buffer_live(id, e) else {
+            return helpers::empty_dict();
+        };
+        if o.builtin {
+            return helpers::empty_dict();
+        }
+        Some(b)
+    };
+    metadata::commands_array(command_table(buffer), a)
+}
+fn get_global(o: &GetOptions, a: Option<&mut Arena>, e: &mut Error) -> Dict {
+    get_buffer(-1, o, a, e)
+}
+fn create_global(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, e: &mut Error) {
+    create(id, name, cmd, o, 0, e)
+}
+
+/// RAII guard that temporarily switches `curbuf` and restores it on drop/unwind.
+struct CurbufGuard {
+    saved: reovim_base::buffer_store::BufferNumber,
+}
+
+impl CurbufGuard {
+    fn switch(buf: reovim_state::typed_refs::LiveBuffer<'_>) -> Self {
+        let saved = reovim_base::buffer_store::BufferNumber::of_opt(
+            crate::value::window::host::curbuf_live(),
+        );
+        crate::value::window::host::set_current_buffer(Some(buf));
+        Self { saved }
+    }
+}
+
+impl Drop for CurbufGuard {
+    fn drop(&mut self) {
+        crate::value::window::host::set_current_buffer(self.saved.get());
+    }
+}
+
+fn create_buffer(id: u64, bid: i32, name: &[u8], cmd: Object, o: &mut UserOptions, e: &mut Error) {
+    let Some(b) = helpers::find_buffer_live(bid, e) else {
+        return;
+    };
+    if e.kind != -1 {
+        return;
+    }
+    let _guard = CurbufGuard::switch(b);
+    create(id, name, cmd, o, usercmd_retired::UC_BUFFER, e);
+}
+
+fn validate_new_user_command_name(name: &[u8]) -> Result<(), &'static CStr> {
+    if reovim_base::text::validate_user_cmd_name(name).is_none() {
+        return Err(c"command name");
+    }
+    if name.first().is_some_and(u8::is_ascii_lowercase) {
+        return Err(c"command name (must start with uppercase)");
+    }
+    Ok(())
+}
+
+fn parse_nargs_argt(
+    present: bool,
+    val: Arg<'_>,
+    masks: &[u32],
+) -> Result<u32, (Option<Vec<u8>>, i64)> {
+    match val {
+        Arg::Int(0) => Ok(0),
+        Arg::Int(1) => Ok(masks[4] | masks[5] | masks[6]),
+        Arg::Int(n) => Err((None, n)),
+        Arg::Str(b"*") => Ok(masks[4]),
+        Arg::Str(b"?") => Ok(masks[4] | masks[5]),
+        Arg::Str(b"+") => Ok(masks[4] | masks[6]),
+        Arg::Str(s) => Err((Some(helpers::truncate_at_nul(s).to_vec()), 0)),
+        _ if present => Err((Some(Vec::new()), 0)),
+        _ => Ok(0),
+    }
+}
+
+fn parse_range_spec(
+    present: bool,
+    val: Arg<'_>,
+    masks: &[u32],
+    contexts: &[i32],
+) -> Result<(u32, Option<i32>, Option<i64>), ()> {
+    match val {
+        Arg::Bool(true) => Ok((masks[7], Some(contexts[1]), None)),
+        Arg::Bool(false) => Ok((0, None, None)),
+        Arg::Str(b"%") => Ok((masks[7] | masks[8], Some(contexts[1]), None)),
+        Arg::Int(n) => Ok((masks[7] | masks[9], Some(contexts[1]), Some(n))),
+        _ if present => Err(()),
+        _ => Ok((0, None, None)),
+    }
+}
+
+fn parse_count_spec(
+    present: bool,
+    val: Arg<'_>,
+    masks: &[u32],
+    contexts: &[i32],
+) -> Result<(u32, Option<i32>, Option<i64>), ()> {
+    match val {
+        Arg::Bool(true) => Ok((masks[10] | masks[9] | masks[7], Some(contexts[2]), Some(0))),
+        Arg::Bool(false) => Ok((0, None, None)),
+        Arg::Int(n) => Ok((masks[10] | masks[9] | masks[7], Some(contexts[2]), Some(n))),
+        _ if present => Err(()),
+        _ => Ok((0, None, None)),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct UserCommandAttrs {
+    argt: u32,
+    default: i64,
+    address: i32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum UserCmdAttrError {
+    RangeAndCountConflict,
+    InvalidNargs { text: Option<Vec<u8>>, num: i64 },
+    CompleteWithoutNargs,
+    InvalidRange,
+    InvalidCount,
+}
+
+fn resolve_user_command_attrs(
+    o: &UserOptions,
+    nargs_scalar: Arg<'_>,
+    range_scalar: Arg<'_>,
+    count_scalar: Arg<'_>,
+) -> Result<UserCommandAttrs, UserCmdAttrError> {
+    if has(o, RANGE) && has(o, COUNT) {
+        return Err(UserCmdAttrError::RangeAndCountConflict);
+    }
+    let masks = &usercmd_retired::ATTRIBUTE_MASKS;
+    let contexts = &usercmd_retired::ATTRIBUTE_CONTEXTS;
+    let mut argt = 0u32;
+    let mut default = -1i64;
+    let mut address = contexts[0];
+
+    match parse_nargs_argt(has(o, NARGS), nargs_scalar, masks) {
+        Ok(bits) => argt |= bits,
+        Err((text, num)) => return Err(UserCmdAttrError::InvalidNargs { text, num }),
+    }
+    if has(o, COMPLETE) && argt == 0 {
+        return Err(UserCmdAttrError::CompleteWithoutNargs);
+    }
+    match parse_range_spec(has(o, RANGE), range_scalar, masks, contexts) {
+        Ok((bits, addr, def)) => {
+            argt |= bits;
+            if let Some(a) = addr {
+                address = a;
             }
-        } else {
-            let (mut end, mut len, mut done) = (0, 0, false);
-            let mut buf = allocation::reovim_arena_alloc(
-                a,
-                length + 1,
-                false,
-                crate::api::helpers::helpers_hf::allocation(),
-            )
-            .cast::<u8>();
-            args = helpers::arena_array(
-                helper(),
-                a,
-                user::reovim_uc_nargs_upper_bound(ea.arg, length),
-            );
-            while !done {
-                done = user::reovim_uc_split_args_iter(ea.arg, length, &mut end, buf, &mut len);
-                if len > 0 {
-                    push(
-                        &mut args,
-                        string_object(String {
-                            data: buf,
-                            size: len,
-                        }),
-                    );
-                    buf = buf.add(len + 1);
+            if let Some(d) = def {
+                default = d;
+            }
+        }
+        Err(()) => return Err(UserCmdAttrError::InvalidRange),
+    }
+    match parse_count_spec(has(o, COUNT), count_scalar, masks, contexts) {
+        Ok((bits, addr, def)) => {
+            argt |= bits;
+            if let Some(a) = addr {
+                address = a;
+            }
+            if let Some(d) = def {
+                default = d;
+            }
+        }
+        Err(()) => return Err(UserCmdAttrError::InvalidCount),
+    }
+    for (enabled, mask) in [
+        (o.bang, masks[0]),
+        (o.bar, masks[3]),
+        (o.register_, masks[1]),
+        (o.keepscript, masks[2]),
+    ] {
+        if enabled {
+            argt |= mask;
+        }
+    }
+    Ok(UserCommandAttrs {
+        argt,
+        default,
+        address,
+    })
+}
+
+fn create(id: u64, name: &[u8], cmd: Object, o: &mut UserOptions, local: i32, e: &mut Error) {
+    let name_bytes = helpers::truncate_at_nul(name);
+    if let Err(err_label) = validate_new_user_command_name(name_bytes) {
+        helpers::invalid_cstr(e, err_label, Some(name_bytes), 0, true);
+        return;
+    }
+    if has(o, RANGE) && has(o, COUNT) {
+        fail(e, 1, b"Cannot use both 'range' and 'count'");
+        return;
+    }
+    let masks = &usercmd_retired::ATTRIBUTE_MASKS;
+    let contexts = &usercmd_retired::ATTRIBUTE_CONTEXTS;
+    let [nargs_scalar, range_scalar, count_scalar] = [&o.nargs, &o.range, &o.count].map(Arg::from);
+    let attrs = match resolve_user_command_attrs(o, nargs_scalar, range_scalar, count_scalar) {
+        Ok(attrs) => attrs,
+        Err(err) => {
+            match err {
+                UserCmdAttrError::RangeAndCountConflict => {
+                    fail(e, 1, b"Cannot use both 'range' and 'count'");
+                }
+                UserCmdAttrError::InvalidNargs { text, num } => {
+                    helpers::invalid_cstr(e, c"nargs", text.as_deref(), num, true);
+                }
+                UserCmdAttrError::CompleteWithoutNargs => {
+                    fail(e, 1, b"'complete' used without 'nargs'");
+                }
+                UserCmdAttrError::InvalidRange => {
+                    helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
+                }
+                UserCmdAttrError::InvalidCount => {
+                    helpers::invalid_cstr(e, c"count", Some(b""), 0, true);
                 }
             }
+            return;
         }
-        let command = if ea.cmdidx == usercmd_retired::CMD_USER {
-            (*usercmd_retired::ucmds_ptr())
-                .data
-                .cast::<Command>()
-                .add(ea.useridx as usize)
-        } else if ea.cmdidx == usercmd_retired::CMD_USER_BUF {
-            (*(*(&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>())
-                .byte_add(usercmd_retired::BUF_UCMDS)
-                .cast::<GArray>())
-            .data
-            .cast::<Command>()
-            .add(ea.useridx as usize)
-        } else {
-            ptr::null_mut()
-        };
-        let name = if ea.cmdidx == usercmd_retired::CMD_SIZE {
-            c"".as_ptr().cast_mut().cast()
-        } else if !command.is_null() {
-            (*command).name
-        } else {
-            (*lookup.commands().add(ea.cmdidx as usize)).name
-        };
-        out.cmd = borrowed(name);
-        out.present |= CMD_BITS[0];
-        if ea.argt & masks[7] != 0 && ea.addr_count > 0 {
-            let mut range = helpers::arena_array(helper(), a, 2);
-            if ea.addr_count > 1 {
-                push(&mut range, integer(ea.line1 as i64));
-            }
-            push(&mut range, integer(ea.line2 as i64));
-            out.range = range;
-            out.present |= CMD_BITS[1];
-        }
-        if ea.argt & masks[10] != 0 {
-            let count = if ea.addr_count > 0 {
-                ea.line2 as i64
-            } else if !command.is_null() {
-                (*command).default
-            } else {
-                0
+    };
+    let (mut argt, default, mut address, mut context) = (
+        attrs.argt,
+        attrs.default,
+        attrs.address,
+        usercmd_retired::EXPAND_NOTHING,
+    );
+    let mut completion_argument = None;
+    let mut completion_callback = None;
+    let mut preview = None;
+    'validate: {
+        if has(o, ADDR) {
+            let Some(s) = helpers::expect_string(&o.addr, c"addr", e) else {
+                break 'validate;
             };
-            if ea.addr_count > 0 || (!command.is_null() && (*command).default != 0) || count != 0 {
-                out.count = count;
-                out.present |= CMD_BITS[2];
+            let text = helpers::string_bytes(s);
+            let Some(kind) = attributes::parse_addr_type(text) else {
+                // The parser of C cuts the value at its first blank before this message names it.
+                let end = memchr::memchr3(b' ', b'\t', 0, text).unwrap_or(text.len());
+                helpers::invalid_cstr(e, c"addr", Some(&text[..end]), 0, true);
+                break 'validate;
+            };
+            address = kind;
+            argt |= masks[7];
+            if address != contexts[1] {
+                argt |= masks[9];
             }
         }
-        if ea.argt & masks[1] != 0 {
-            let reg = [ea.regname as u8, 0];
-            out.reg = helpers::arena_string(
-                helper(),
-                a,
-                String {
-                    data: reg.as_ptr().cast_mut(),
-                    size: usize::from(reg[0] != 0),
-                },
-            );
-            out.present |= CMD_BITS[3];
+        let force = if has(o, FORCE) { o.force } else { true };
+        if e.kind != -1 {
+            break 'validate;
         }
-        out.bang = ea.forceit != 0;
-        out.args = args;
-        out.present |= CMD_BITS[4] | CMD_BITS[5];
-        let nargs = if ea.argt & masks[4] != 0 {
-            if ea.argt & masks[5] != 0 {
-                if ea.argt & masks[6] != 0 { b'1' } else { b'?' }
-            } else if ea.argt & masks[6] != 0 {
-                b'+'
-            } else {
-                b'*'
+        if let Some(callback) = take_lua_ref(&mut o.complete) {
+            context = usercmd_retired::EXPAND_USER_LUA;
+            completion_callback = LuaCallback::owned(callback);
+        } else if let Some(ApiValue::String(s)) = ApiValue::decode(&o.complete) {
+            let text = helpers::string_bytes(s);
+            let Some(parsed) = attributes::parse_completion(text, text.len()) else {
+                helpers::invalid_cstr(
+                    e,
+                    c"complete",
+                    Some(helpers::truncate_at_nul(text)),
+                    0,
+                    true,
+                );
+                break 'validate;
+            };
+            context = parsed.kind;
+            argt |= parsed.flags;
+            completion_argument = parsed.argument;
+        } else if has(o, COMPLETE) {
+            helpers::expect_cstr_bytes(e, c"complete", b"Function or String", None);
+            break 'validate;
+        }
+        if has(o, PREVIEW) {
+            let Some(callback) = take_lua_ref(&mut o.preview) else {
+                helpers::expect_cstr_kind(
+                    e,
+                    c"preview",
+                    helpers::ApiObjectKind::LuaRef,
+                    o.preview.kind,
+                );
+                break 'validate;
+            };
+            preview = LuaCallback::owned(callback);
+            argt |= 0x0800_0000u32;
+        }
+        let description = match ApiValue::decode(&o.desc) {
+            Some(ApiValue::String(s)) => helpers::text_bytes(s),
+            _ => &[],
+        };
+        let (replacement, callback) = match ApiValue::decode(&cmd) {
+            Some(ApiValue::LuaRef(callback)) => {
+                let callback = LuaCallback::copy_of(callback);
+                (description, Some(Callback::Lua(callback)))
             }
-        } else {
-            b'0'
+            Some(ApiValue::ScriptRef(Some((ScriptEngine::Native, callback)))) => {
+                let reference = script::copy_ref(ScriptEngine::Native, callback);
+                if reference <= 0 {
+                    fail(e, 1, b"Invalid Native command callback");
+                    break 'validate;
+                }
+                let callback = NativeCallback::owned(reference);
+                (description, Some(Callback::Native(callback)))
+            }
+            Some(ApiValue::String(s)) => (helpers::text_bytes(s), None),
+            _ => {
+                helpers::expect_cstr_bytes(e, c"command", b"Function or String", None);
+                break 'validate;
+            }
         };
-        let chars = [nargs, 0];
-        out.nargs = string_object(helpers::arena_string(
-            helper(),
-            a,
-            String {
-                data: chars.as_ptr().cast_mut(),
-                size: 1,
-            },
-        ));
-        out.present |= CMD_BITS[8];
-        let addresses = [
-            c"line", c"arg", c"buf", c"load", c"win", c"tab", c"qf", c"none",
-        ];
-        let addr = ADDRESS_KINDS
-            .iter()
-            .position(|kind| *kind == ea.addr_type)
-            .map_or(c"?", |i| addresses[i]);
-        out.addr = borrowed(addr.as_ptr().cast());
-        out.nextcmd = borrowed(ea.nextcmd);
-        out.present |= CMD_BITS[9] | CMD_BITS[10];
-        let mut mods = helpers::arena_dict(helper(), a, 20);
-        let mut filter = helpers::arena_dict(helper(), a, 2);
-        put(
-            &mut filter,
-            c"pattern",
-            string_object(helpers::arena_string(
-                helper(),
-                a,
-                borrowed(info.modifiers.filter_pattern),
-            )),
-        );
-        put(&mut filter, c"force", boolean(info.modifiers.filter_force));
-        put(
-            &mut mods,
-            c"filter",
-            Object {
-                kind: 6,
-                data: ApiData { dict: filter },
-            },
-        );
-        let m_flags = &usercmd_retired::MODIFIER_FLAGS;
-        let m_splits = &usercmd_retired::MODIFIER_SPLITS;
-        let names = [
-            c"browse",
-            c"confirm",
-            c"hide",
-            c"keepalt",
-            c"keepjumps",
-            c"keepmarks",
-            c"keeppatterns",
-            c"lockmarks",
-            c"noswapfile",
-            c"unsilent",
-            c"noautocmd",
-            c"sandbox",
-            c"silent",
-            c"emsg_silent",
-        ];
-        // Keys are inserted in the order nvim_parse_cmd() uses in C. A Vimscript
-        // caller observes that order through `echo`, `keys()` and `items()`.
-        for i in [12, 13, 9, 11, 10] {
-            put(
-                &mut mods,
-                names[i],
-                boolean(info.modifiers.flags & m_flags[i] != 0),
-            );
-        }
-        put(&mut mods, c"tab", integer(info.modifiers.tab as i64 - 1));
-        put(
-            &mut mods,
-            c"verbose",
-            integer(info.modifiers.verbose as i64 - 1),
-        );
-        for (i, name) in names.iter().enumerate().take(9) {
-            put(
-                &mut mods,
-                name,
-                boolean(info.modifiers.flags & m_flags[i] != 0),
-            );
-        }
-        put(
-            &mut mods,
-            c"vertical",
-            boolean(info.modifiers.split & m_splits[4] != 0),
-        );
-        put(
-            &mut mods,
-            c"horizontal",
-            boolean(info.modifiers.split & m_splits[5] != 0),
-        );
-        let split = if info.modifiers.split & m_splits[2] != 0 {
-            c"botright"
-        } else if info.modifiers.split & m_splits[3] != 0 {
-            c"topleft"
-        } else if info.modifiers.split & m_splits[1] != 0 {
-            c"belowright"
-        } else if info.modifiers.split & m_splits[0] != 0 {
-            c"aboveleft"
+        let table = if local & usercmd_retired::UC_BUFFER != 0 {
+            Table::current()
         } else {
-            c""
+            Table::Global
         };
-        put(
-            &mut mods,
-            c"split",
-            string_object(borrowed(split.as_ptr().cast())),
+        let definition = Definition {
+            flags: argt,
+            default,
+            completion: context,
+            address,
+            completion_argument,
+            completion_callback,
+            preview,
+            callback,
+        };
+        let saved = helpers::sctx(id);
+        let added = add_command(
+            table,
+            name,
+            name,
+            helpers::truncate_at_nul(replacement),
+            definition,
+            force,
         );
-        out.mods = mods;
-        out.present |= CMD_BITS[7];
-        let mut magic = helpers::arena_dict(helper(), a, 2);
-        put(&mut magic, c"file", boolean(info.file));
-        put(&mut magic, c"bar", boolean(info.bar));
-        out.magic = magic;
-        out.present |= CMD_BITS[6];
-        dispatch::reovim_undo_cmdmod(&mut info.modifiers);
-        out
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(saved);
+        if !added {
+            fail(e, 0, b"Failed to create user command");
+        }
     }
+}
+
+pub use reovim_state::script::keyset::KeyDict_cmd as CommandOptions;
+
+const fn empty_parse_info() -> ParseInfo {
+    ParseInfo {
+        modifiers: dispatch::NativeModifiers {
+            shown: cmdmod::Modifiers {
+                flags: 0,
+                split: 0,
+                tab: 0,
+                verbose: 0,
+                filter_force: false,
+            },
+            extra: None,
+        },
+        file: false,
+        bar: false,
+    }
+}
+
+fn validate_cmd_arg_count(argt: u32, argc: usize, masks: &[u32]) -> bool {
+    let bits = argt & (masks[4] | masks[5] | masks[6]);
+    if bits == masks[4] | masks[5] | masks[6] {
+        argc == 1
+    } else if bits == masks[4] | masks[5] {
+        argc <= 1
+    } else if bits == masks[4] | masks[6] {
+        argc >= 1
+    } else if bits == masks[4] {
+        true
+    } else {
+        argc == 0
+    }
+}
+
+fn parse_mod_split(value: &[u8], m_splits: &[i32]) -> Option<i32> {
+    match value {
+        b"" => Some(0),
+        b"aboveleft" | b"leftabove" => Some(m_splits[0]),
+        b"belowright" | b"rightbelow" => Some(m_splits[1]),
+        b"topleft" => Some(m_splits[3]),
+        b"botright" => Some(m_splits[2]),
+        _ => None,
+    }
+}
+
+fn nargs_indicator(argt: u32, masks: &[u32]) -> u8 {
+    if argt & masks[4] != 0 {
+        if argt & masks[5] != 0 {
+            if argt & masks[6] != 0 { b'1' } else { b'?' }
+        } else if argt & masks[6] != 0 {
+            b'+'
+        } else {
+            b'*'
+        }
+    } else {
+        b'0'
+    }
+}
+
+fn addr_type_name(addr_type: i32) -> &'static CStr {
+    const ADDRESSES: [&CStr; 8] = [
+        c"line", c"arg", c"buf", c"load", c"win", c"tab", c"qf", c"none",
+    ];
+    ADDRESS_KINDS
+        .iter()
+        .position(|&kind| kind == addr_type)
+        .map_or(c"?", |i| ADDRESSES[i])
+}
+
+fn split_mod_name(split: i32, m_splits: &[i32]) -> &'static CStr {
+    if split & m_splits[2] != 0 {
+        c"botright"
+    } else if split & m_splits[3] != 0 {
+        c"topleft"
+    } else if split & m_splits[1] != 0 {
+        c"belowright"
+    } else if split & m_splits[0] != 0 {
+        c"aboveleft"
+    } else {
+        c""
+    }
+}
+
+fn build_parse_mods_pairs(
+    modifiers: &cmdmod::Modifiers,
+    filter: Dict,
+) -> Vec<(&'static CStr, Object)> {
+    const NAMES: [&CStr; 14] = [
+        c"browse",
+        c"confirm",
+        c"hide",
+        c"keepalt",
+        c"keepjumps",
+        c"keepmarks",
+        c"keeppatterns",
+        c"lockmarks",
+        c"noswapfile",
+        c"unsilent",
+        c"noautocmd",
+        c"sandbox",
+        c"silent",
+        c"emsg_silent",
+    ];
+    let m_flags = &usercmd_retired::MODIFIER_FLAGS;
+    let m_splits = &usercmd_retired::MODIFIER_SPLITS;
+    let mut pairs = Vec::with_capacity(20);
+    pairs.push((c"filter", helpers::dictionary(filter)));
+    // Keys are inserted in the order nvim_parse_cmd() uses in C. A Vimscript
+    // caller observes that order through `echo`, `keys()` and `items()`.
+    for i in [12, 13, 9, 11, 10] {
+        pairs.push((
+            NAMES[i],
+            helpers::boolean(modifiers.flags & m_flags[i] != 0),
+        ));
+    }
+    pairs.push((c"tab", helpers::integer(modifiers.tab as i64 - 1)));
+    pairs.push((c"verbose", helpers::integer(modifiers.verbose as i64 - 1)));
+    for (i, name) in NAMES.iter().enumerate().take(9) {
+        pairs.push((*name, helpers::boolean(modifiers.flags & m_flags[i] != 0)));
+    }
+    pairs.push((
+        c"vertical",
+        helpers::boolean(modifiers.split & m_splits[4] != 0),
+    ));
+    pairs.push((
+        c"horizontal",
+        helpers::boolean(modifiers.split & m_splits[5] != 0),
+    ));
+    let split = split_mod_name(modifiers.split, m_splits);
+    pairs.push((c"split", helpers::string(cstr_api_string(split))));
+    pairs
+}
+
+fn build_parse_magic_pairs(file: bool, bar: bool) -> [(&'static CStr, Object); 2] {
+    [
+        (c"file", helpers::boolean(file)),
+        (c"bar", helpers::boolean(bar)),
+    ]
+}
+
+fn parse(input: &[u8], mut a: Option<&mut Arena>, e: &mut Error) -> CommandOptions {
+    let mut out = CommandOptions::default();
+    let mut ea = Exarg::new();
+    let mut info = empty_parse_info();
+    let line = [input, b"\0"].concat();
+    let mut command =
+        ExCommand::with_line(&mut ea, line, 0).expect("the copy of the line ends in a NUL");
+    if let Err(error) = parser::reovim_parse_cmdline(&mut command, &mut info) {
+        let mut text = b"Parsing command-line".to_vec();
+        if let Some(error) = error {
+            text.extend_from_slice(b": ");
+            text.extend_from_slice(error.to_bytes());
+        }
+        fail(e, 0, &text);
+        return out;
+    }
+    let masks = &usercmd_retired::ATTRIBUTE_MASKS;
+    let argument = ea.argument().to_bytes();
+    let mut args = helpers::empty_array();
+    if ea.cmdidx != usercmd_retired::CMD_SIZE
+        && lookup::reovim_cmd_is_map(ea.cmdidx)
+        && !argument.is_empty()
+    {
+        let (lhs, rhs) = split_map_lhs_rhs(argument);
+        let first = helpers::string(helpers::arena_bytes(a.as_deref_mut(), &argument[..lhs]));
+        let (items, count) = if let Some(rhs_off) = rhs {
+            let second =
+                helpers::string(helpers::arena_bytes(a.as_deref_mut(), &argument[rhs_off..]));
+            ([first, second], 2)
+        } else {
+            ([first, helpers::nil()], 1)
+        };
+        args = helpers::arena_array_of(a.as_deref_mut(), &items[..count]);
+    } else if ea.argt & masks[5] != 0 {
+        if !argument.is_empty() {
+            let single = helpers::string(helpers::arena_bytes(a.as_deref_mut(), argument));
+            args = helpers::arena_array_of(a.as_deref_mut(), &[single]);
+        }
+    } else if !argument.is_empty() {
+        let mut scratch = vec![0u8; argument.len()];
+        let upper = reovim_base::text::uc_nargs_upper_bound_bytes(argument);
+        let mut items = Vec::with_capacity(upper);
+        split_user_cmd_args_into(argument, &mut scratch, |token| {
+            items.push(helpers::string(helpers::arena_bytes(
+                a.as_deref_mut(),
+                token,
+            )));
+        });
+        args = helpers::arena_array_of(a.as_deref_mut(), &items);
+    }
+    let command = lookup_user_command(ea.cmdidx, ea.useridx);
+    out.cmd = if ea.cmdidx == usercmd_retired::CMD_SIZE {
+        cstr_api_string(c"")
+    } else if let Some(command) = &command {
+        bytes_to_api_string(command.name.to_bytes())
+    } else {
+        usize::try_from(ea.cmdidx)
+            .ok()
+            .and_then(|idx| builtin_commands().get(idx))
+            .map_or_else(helpers::empty_string, |def| cstr_api_string(def.name))
+    };
+    out.present |= CMD_BITS[0];
+    if ea.argt & masks[7] != 0 && ea.addr_count > 0 {
+        out.range = if ea.addr_count > 1 {
+            helpers::arena_array_of(
+                a.as_deref_mut(),
+                &[
+                    helpers::integer(ea.line1 as i64),
+                    helpers::integer(ea.line2 as i64),
+                ],
+            )
+        } else {
+            helpers::arena_array_of(a.as_deref_mut(), &[helpers::integer(ea.line2 as i64)])
+        };
+        out.present |= CMD_BITS[1];
+    }
+    if ea.argt & masks[10] != 0 {
+        let cmd_default = command.map_or(0, |command| command.definition.default);
+        let count = if ea.addr_count > 0 {
+            ea.line2 as i64
+        } else {
+            cmd_default
+        };
+        if ea.addr_count > 0 || cmd_default != 0 || count != 0 {
+            out.count = count;
+            out.present |= CMD_BITS[2];
+        }
+    }
+    if ea.argt & masks[1] != 0 {
+        let reg = [ea.regname as u8];
+        out.reg = helpers::arena_bytes(a.as_deref_mut(), &reg[..usize::from(reg[0] != 0)]);
+        out.present |= CMD_BITS[3];
+    }
+    out.bang = ea.forceit != 0;
+    out.args = args;
+    out.present |= CMD_BITS[4] | CMD_BITS[5];
+    let chars = [nargs_indicator(ea.argt, masks)];
+    out.nargs = helpers::string(helpers::arena_bytes(a.as_deref_mut(), &chars));
+    out.present |= CMD_BITS[8];
+    out.addr = cstr_api_string(addr_type_name(ea.addr_type));
+    let next = ExCommand::new(&mut ea, None, None);
+    if let Some(text) = next.next_text() {
+        out.nextcmd = helpers::arena_bytes(a.as_deref_mut(), text.to_bytes());
+    }
+    out.present |= CMD_BITS[9] | CMD_BITS[10];
+    let filter_pattern = helpers::arena_bytes(
+        a.as_deref_mut(),
+        info.modifiers
+            .extra
+            .as_ref()
+            .and_then(|extra| extra.filter_pattern.as_deref())
+            .map_or(b"", CStr::to_bytes),
+    );
+    let filter = [
+        helpers::pair(c"pattern", helpers::string(filter_pattern)),
+        helpers::pair(
+            c"force",
+            helpers::boolean(info.modifiers.shown.filter_force),
+        ),
+    ];
+    let filter = helpers::arena_dict_of(a.as_deref_mut(), 2, &filter);
+    let mods: Vec<_> = build_parse_mods_pairs(&info.modifiers.shown, filter)
+        .into_iter()
+        .map(|(k, v)| helpers::pair(k, v))
+        .collect();
+    out.mods = helpers::arena_dict_of(a.as_deref_mut(), 20, &mods);
+    out.present |= CMD_BITS[7];
+    let magic = build_parse_magic_pairs(info.file, info.bar).map(|(k, v)| helpers::pair(k, v));
+    out.magic = helpers::arena_dict_of(a, 2, &magic);
+    out.present |= CMD_BITS[6];
+    dispatch::reovim_undo_cmdmod(&mut info.modifiers);
+    out
 }
 // Decimal arguments are copied into their final arena/buffer before this scratch expires.
 fn decimal(value: i64, scratch: &mut [u8; 20]) -> &[u8] {
@@ -855,725 +792,667 @@ fn decimal(value: i64, scratch: &mut [u8; 20]) -> &[u8] {
     }
     &scratch[start..]
 }
-unsafe fn build(line: *mut *mut u8, ea: *mut Exarg, info: *const ParseInfo, args: Array) {
-    unsafe {
-        let e = &mut *ea;
-        let cm = &(*info).modifiers;
-        let m_flags = &usercmd_retired::MODIFIER_FLAGS;
-        let m_splits = &usercmd_retired::MODIFIER_SPLITS;
-        let mask = &usercmd_retired::ATTRIBUTE_MASKS;
-        let mut text = Vec::<u8>::with_capacity(32);
-        let mut number = [0; 20];
-        if cm.tab != 0 {
-            text.extend_from_slice(decimal(cm.tab.wrapping_sub(1) as i64, &mut number));
-            text.extend_from_slice(b"tab ");
-        }
-        if cm.verbose > 0 {
-            text.extend_from_slice(decimal((cm.verbose - 1) as i64, &mut number));
-            text.extend_from_slice(b"verbose ");
-        }
-        if cm.flags & m_flags[13] != 0 {
-            text.extend_from_slice(b"silent! ");
-        } else if cm.flags & m_flags[12] != 0 {
-            text.extend_from_slice(b"silent ");
-        }
-        if cm.flags & m_flags[9] != 0 {
-            text.extend_from_slice(b"unsilent ");
-        }
-        let split = cm.split & (m_splits[0] | m_splits[1] | m_splits[2] | m_splits[3]);
-        for (kind, word) in [
-            (m_splits[0], b"aboveleft ".as_slice()),
-            (m_splits[1], b"belowright ".as_slice()),
-            (m_splits[3], b"topleft ".as_slice()),
-            (m_splits[2], b"botright ".as_slice()),
-        ] {
-            if split == kind {
-                text.extend_from_slice(word);
-                break;
-            }
-        }
-        for (kind, word) in [
-            (m_splits[4], b"vertical ".as_slice()),
-            (m_splits[5], b"horizontal ".as_slice()),
-        ] {
-            if cm.split & kind != 0 {
-                text.extend_from_slice(word);
-            }
-        }
-        for (i, word) in [
-            (11, b"sandbox ".as_slice()),
-            (10, b"noautocmd ".as_slice()),
-            (0, b"browse ".as_slice()),
-            (1, b"confirm ".as_slice()),
-            (2, b"hide ".as_slice()),
-            (3, b"keepalt ".as_slice()),
-            (4, b"keepjumps ".as_slice()),
-            (5, b"keepmarks ".as_slice()),
-            (6, b"keeppatterns ".as_slice()),
-            (7, b"lockmarks ".as_slice()),
-            (8, b"noswapfile ".as_slice()),
-        ] {
-            if cm.flags & m_flags[i] != 0 {
-                text.extend_from_slice(word);
-            }
-        }
-        if e.argt & mask[7] != 0 {
-            if e.addr_count == 1 {
-                text.extend_from_slice(decimal(e.line2 as i64, &mut number));
-            } else if e.addr_count > 1 {
-                text.extend_from_slice(decimal(e.line1 as i64, &mut number));
-                text.push(b',');
-                text.extend_from_slice(decimal(e.line2 as i64, &mut number));
-                e.addr_count = 2;
-            }
-        }
-        let name_index = text.len();
-        text.extend_from_slice(bytes(e.cmd));
-        if e.argt & mask[0] != 0 && e.forceit != 0 {
-            text.push(b'!');
-        }
-        if e.argt & mask[1] != 0 && e.regname != 0 {
-            text.push(b' ');
-            text.push(e.regname as u8);
-        }
-        let alloc = crate::api::helpers::helpers_hf::allocation();
-        e.argc = args.size;
-        e.arglens = if args.size > 0 {
-            allocation::reovim_xcalloc(args.size, mem::size_of::<usize>(), alloc).cast()
-        } else {
-            ptr::null_mut()
-        };
-        let arg_index = text.len();
-        let mut extra = args.size + 1;
-        for i in 0..args.size {
-            extra += (*args.items.add(i)).data.string.size;
-        }
-        text.reserve(extra);
-        for i in 0..args.size {
-            let s = (*args.items.add(i)).data.string;
-            *e.arglens.add(i) = s.size;
-            text.push(b' ');
-            if s.size > 0 {
-                text.extend_from_slice(core::slice::from_raw_parts(s.data, s.size));
-            }
-        }
-        text.push(0);
-        let len = text.len();
-        let storage = allocation::reovim_xmemdup(text.as_ptr().cast(), len, alloc).cast::<u8>();
-        drop(text);
-        e.cmd = storage.add(name_index);
-        e.args = if args.size > 0 {
-            allocation::reovim_xcalloc(args.size, mem::size_of::<*mut u8>(), alloc).cast()
-        } else {
-            ptr::null_mut()
-        };
-        let mut offset = arg_index;
-        for i in 0..args.size {
-            offset += 1;
-            *e.args.add(i) = storage.add(offset);
-            offset += *e.arglens.add(i);
-        }
-        e.arg = if args.size > 0 {
-            *e.args
-        } else {
-            storage.add(len - 1)
-        };
-        *line = storage;
-        let p = crate::command::filename::reovim_replace_makeprg(ea, e.arg, line);
-        if p != e.arg {
-            e.arg = p;
-            allocation::reovim_xfree(e.args.cast(), alloc);
-            allocation::reovim_xfree(e.arglens.cast(), alloc);
-            e.args = ptr::null_mut();
-            e.arglens = ptr::null_mut();
-            e.argc = 0;
+struct BuiltCommandLine {
+    bytes: Vec<u8>,
+    name_index: usize,
+    words: Vec<core::ops::Range<usize>>,
+}
+
+struct CommandLineSpec<'a> {
+    cmd_name: &'a [u8],
+    argt: u32,
+    line1: i32,
+    line2: i32,
+    forceit: i32,
+    regname: i32,
+    cm: &'a cmdmod::Modifiers,
+    arg_slices: &'a [&'a [u8]],
+}
+
+fn format_command_line(spec: CommandLineSpec<'_>, addr_count: &mut i32) -> BuiltCommandLine {
+    let CommandLineSpec {
+        cmd_name,
+        argt,
+        line1,
+        line2,
+        forceit,
+        regname,
+        cm,
+        arg_slices,
+    } = spec;
+    let m_flags = &usercmd_retired::MODIFIER_FLAGS;
+    let m_splits = &usercmd_retired::MODIFIER_SPLITS;
+    let mask = &usercmd_retired::ATTRIBUTE_MASKS;
+    let mut text = Vec::<u8>::with_capacity(32);
+    let mut number = [0; 20];
+    if cm.tab != 0 {
+        text.extend_from_slice(decimal(cm.tab.wrapping_sub(1) as i64, &mut number));
+        text.extend_from_slice(b"tab ");
+    }
+    if cm.verbose > 0 {
+        text.extend_from_slice(decimal((cm.verbose - 1) as i64, &mut number));
+        text.extend_from_slice(b"verbose ");
+    }
+    if cm.flags & m_flags[13] != 0 {
+        text.extend_from_slice(b"silent! ");
+    } else if cm.flags & m_flags[12] != 0 {
+        text.extend_from_slice(b"silent ");
+    }
+    if cm.flags & m_flags[9] != 0 {
+        text.extend_from_slice(b"unsilent ");
+    }
+    let split = cm.split & (m_splits[0] | m_splits[1] | m_splits[2] | m_splits[3]);
+    for (kind, word) in [
+        (m_splits[0], b"aboveleft ".as_slice()),
+        (m_splits[1], b"belowright ".as_slice()),
+        (m_splits[3], b"topleft ".as_slice()),
+        (m_splits[2], b"botright ".as_slice()),
+    ] {
+        if split == kind {
+            text.extend_from_slice(word);
+            break;
         }
     }
-}
-#[repr(C)]
-pub struct ExecuteOptions {
-    pub output: bool,
-}
-#[repr(C)]
-pub struct MagicOptions {
-    pub present: u64,
-    pub file: bool,
-    pub bar: bool,
-}
-#[repr(C)]
-pub struct ModOptions {
-    pub present: u64,
-    pub silent: bool,
-    pub emsg_silent: bool,
-    pub unsilent: bool,
-    pub filter: Dict,
-    pub sandbox: bool,
-    pub noautocmd: bool,
-    pub browse: bool,
-    pub confirm: bool,
-    pub hide: bool,
-    pub horizontal: bool,
-    pub keepalt: bool,
-    pub keepjumps: bool,
-    pub keepmarks: bool,
-    pub keeppatterns: bool,
-    pub lockmarks: bool,
-    pub noswapfile: bool,
-    pub tab: i64,
-    pub verbose: i64,
-    pub vertical: bool,
-    pub split: String,
-}
-#[repr(C)]
-pub struct FilterOptions {
-    pub present: u64,
-    pub pattern: String,
-    pub force: bool,
-}
-use crate::ffi::libc_ext::strtol;
-unsafe fn reject_modifier(e: *mut Error, valid: bool, kind: &[u8], name: *const u8) -> bool {
-    unsafe {
-        if valid {
-            return false;
+    for (kind, word) in [
+        (m_splits[4], b"vertical ".as_slice()),
+        (m_splits[5], b"horizontal ".as_slice()),
+    ] {
+        if cm.split & kind != 0 {
+            text.extend_from_slice(word);
         }
-        let mut text = b"Command cannot accept ".to_vec();
-        text.extend_from_slice(kind);
-        text.extend_from_slice(b": ");
-        text.extend_from_slice(bytes(name));
-        fail(e, 1, &text);
-        true
+    }
+    for (i, word) in [
+        (11, b"sandbox ".as_slice()),
+        (10, b"noautocmd ".as_slice()),
+        (0, b"browse ".as_slice()),
+        (1, b"confirm ".as_slice()),
+        (2, b"hide ".as_slice()),
+        (3, b"keepalt ".as_slice()),
+        (4, b"keepjumps ".as_slice()),
+        (5, b"keepmarks ".as_slice()),
+        (6, b"keeppatterns ".as_slice()),
+        (7, b"lockmarks ".as_slice()),
+        (8, b"noswapfile ".as_slice()),
+    ] {
+        if cm.flags & m_flags[i] != 0 {
+            text.extend_from_slice(word);
+        }
+    }
+    if argt & mask[7] != 0 {
+        if *addr_count == 1 {
+            text.extend_from_slice(decimal(line2 as i64, &mut number));
+        } else if *addr_count > 1 {
+            text.extend_from_slice(decimal(line1 as i64, &mut number));
+            text.push(b',');
+            text.extend_from_slice(decimal(line2 as i64, &mut number));
+            *addr_count = 2;
+        }
+    }
+    let name_index = text.len();
+    text.extend_from_slice(cmd_name);
+    if argt & mask[0] != 0 && forceit != 0 {
+        text.push(b'!');
+    }
+    if argt & mask[1] != 0 && regname != 0 {
+        text.push(b' ');
+        text.push(regname as u8);
+    }
+    let extra: usize = arg_slices.len() + 1 + arg_slices.iter().map(|s| s.len()).sum::<usize>();
+    text.reserve(extra);
+    let mut words = Vec::with_capacity(arg_slices.len());
+    for &arg in arg_slices {
+        text.push(b' ');
+        words.push(text.len()..text.len() + arg.len());
+        text.extend_from_slice(arg);
+    }
+    text.push(0);
+    BuiltCommandLine {
+        bytes: text,
+        name_index,
+        words,
     }
 }
-unsafe fn execute(
+
+fn build(e: &mut Exarg, info: &ParseInfo, args: Array) {
+    let arg_items = helpers::array_items(&args);
+    let name = e.command_text().to_bytes().to_vec();
+    let arg_slices: Vec<&[u8]> = helpers::string_contents(arg_items).collect();
+    let built = format_command_line(
+        CommandLineSpec {
+            cmd_name: &name,
+            argt: e.argt,
+            line1: e.line1,
+            line2: e.line2,
+            forceit: e.forceit,
+            regname: e.regname,
+            cm: &info.modifiers.shown,
+            arg_slices: &arg_slices,
+        },
+        &mut e.addr_count,
+    );
+    let last = built.bytes.len() - 1;
+    let first = built.words.first().map_or(last, |word| word.start);
+    let words = (!built.words.is_empty()).then_some(built.words);
+    e.set_line_of_words(built.bytes, built.name_index, first, words);
+    crate::command::filename::reovim_replace_makeprg(&mut ExCommand::new(e, None, None));
+}
+pub use reovim_state::script::keyset::KeyDict_cmd_opts as ExecuteOptions;
+
+pub(crate) fn parse_c_decimal_opt(bytes: &[u8]) -> Option<i32> {
+    let (value, consumed, _) = reovim_base::text::try_getdigits_bytes(bytes);
+    (consumed != 0).then_some(value as i32)
+}
+fn parse_nonneg_count_str(raw: &[u8]) -> Option<i64> {
+    if raw.is_empty() {
+        return None;
+    }
+    let cstr_len = helpers::truncate_at_nul(raw).len();
+    let (n, consumed, _) = reovim_base::text::try_getdigits_bytes(&raw[..cstr_len]);
+    (consumed == cstr_len && n >= 0).then_some(n)
+}
+
+fn reject_modifier(e: &mut Error, valid: bool, kind: &[u8], name: &[u8]) -> bool {
+    if valid {
+        return false;
+    }
+    let mut text = format_cmd_error(b"Command cannot accept ", kind, b": ");
+    text.extend_from_slice(name);
+    fail(e, 1, &text);
+    true
+}
+const MAGIC_BIT_FILE: u64 = 1 << 2;
+const MAGIC_BIT_BAR: u64 = 1 << 1;
+
+fn apply_magic_options(
+    magic: Option<&MagicOptions>,
+    ea: &mut Exarg,
+    info: &mut ParseInfo,
+    masks: &[u32],
+) {
+    if let Some(magic) = magic {
+        info.file = if magic.present & MAGIC_BIT_FILE != 0 {
+            magic.file
+        } else {
+            ea.argt & masks[12] != 0
+        };
+        info.bar = if magic.present & MAGIC_BIT_BAR != 0 {
+            magic.bar
+        } else {
+            ea.argt & masks[3] != 0
+        };
+        if info.file {
+            ea.argt |= masks[12];
+        } else {
+            ea.argt &= !masks[12];
+        }
+    } else {
+        info.file = ea.argt & masks[12] != 0;
+        info.bar = ea.argt & masks[3] != 0;
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ModOptionError {
+    InvalidSplit,
+    SandboxNotAllowed,
+}
+
+fn apply_mod_options(
+    mods: &ModOptions,
+    split_bytes: Option<&[u8]>,
+    argt: u32,
+    modifiers: &mut cmdmod::Modifiers,
+) -> Result<(), ModOptionError> {
+    if mods.present & MOD_BITS[16] != 0 && (mods.tab as i32) >= 0 {
+        modifiers.tab = (mods.tab as i32).wrapping_add(1);
+    }
+    if mods.present & MOD_BITS[17] != 0 && (mods.verbose as i32) >= 0 {
+        modifiers.verbose = (mods.verbose as i32).wrapping_add(1);
+    }
+    let m_flags = &usercmd_retired::MODIFIER_FLAGS;
+    let m_splits = &usercmd_retired::MODIFIER_SPLITS;
+    if mods.vertical {
+        modifiers.split |= m_splits[4];
+    }
+    if mods.horizontal {
+        modifiers.split |= m_splits[5];
+    }
+    if let Some(split_bytes) = split_bytes {
+        let Some(split) = parse_mod_split(split_bytes, m_splits) else {
+            return Err(ModOptionError::InvalidSplit);
+        };
+        modifiers.split |= split;
+    }
+    let values = [
+        mods.browse,
+        mods.confirm,
+        mods.hide,
+        mods.keepalt,
+        mods.keepjumps,
+        mods.keepmarks,
+        mods.keeppatterns,
+        mods.lockmarks,
+        mods.noswapfile,
+        mods.unsilent,
+        mods.noautocmd,
+        mods.sandbox,
+        mods.silent,
+        mods.emsg_silent,
+    ];
+    for (i, value) in values.iter().enumerate() {
+        if *value {
+            modifiers.flags |= m_flags[i];
+        }
+    }
+    if modifiers.flags & m_flags[13] != 0 {
+        modifiers.flags |= m_flags[12];
+    }
+    if modifiers.flags & m_flags[11] != 0 && argt & EXTRA_FLAGS[0] == 0 {
+        return Err(ModOptionError::SandboxNotAllowed);
+    }
+    Ok(())
+}
+
+fn execute(
     id: u64,
-    cmd: *const CommandOptions,
-    opts: *const ExecuteOptions,
-    a: *mut Arena,
-    e: *mut Error,
+    cmd: &CommandOptions,
+    opts: &ExecuteOptions,
+    mut a: Option<&mut Arena>,
+    e: &mut Error,
 ) -> String {
-    unsafe {
-        use crate::command::{arguments, ranges};
-        let cmd = &*cmd;
-        let opts = &*opts;
-        let mut ea = mem::zeroed::<Exarg>();
-        let mut info = mem::zeroed::<ParseInfo>();
-        let mut line = ptr::null_mut();
-        let mut args = helpers::empty_array();
-        let mut ret = helpers::empty_string();
-        let range = &*dispatch_native::range();
-        let lookup = &*range.lookup();
-        let masks = &usercmd_retired::ATTRIBUTE_MASKS;
-        let alloc = crate::api::helpers::helpers_hf::allocation();
-        let present = |i: usize| cmd.present & CMD_BITS[i] != 0;
-        'command: {
-            if !present(0) {
-                helpers::reovim_api_api_err_required(
-                    crate::api::vim::vim_hf::helpers(),
+    let present = |i: usize| cmd.present & CMD_BITS[i] != 0;
+    if !present(0) {
+        helpers::set_required(e, c"cmd");
+        return helpers::empty_string();
+    }
+    use crate::command::{arguments, ranges};
+    let mut ea = Exarg::new();
+    let mut info = empty_parse_info();
+    let mut args = helpers::empty_array();
+    let mut ret = helpers::empty_string();
+    let masks = &usercmd_retired::ATTRIBUTE_MASKS;
+    'command: {
+        let cmd_bytes = helpers::truncate_at_nul(helpers::string_bytes(&cmd.cmd));
+        if cmd_bytes.is_empty() && !((present(1) && cmd.range.size > 0) || present(7)) {
+            helpers::expect_cstr_bytes(e, c"cmd", b"non-empty String", None);
+            break 'command;
+        }
+        ea.set_line(cmd_bytes.to_vec(), 0, None);
+        let mut found = lookup::reovim_cmd_find_ex_command(cmd_bytes)
+            .store(&mut ExCommand::new(&mut ea, None, None));
+        if found.is_some()
+            && ea.cmdidx == usercmd_retired::CMD_SIZE
+            && cmd_bytes.first().is_some_and(u8::is_ascii_uppercase)
+            && crate::value::window::eval_retired::reovim_window_has_event(29i32)
+        {
+            let cmd_cstr = CString::new(cmd_bytes).expect("truncated at NUL");
+            let text = Some(cmd_cstr.as_c_str());
+            let did = crate::autocmd::fire(
+                crate::autocmd::AutoEvent::new(29, reovim_base::buffer_store::BufferNumber::NONE)
+                    .named(text)
+                    .file(text)
+                    .forced(),
+            );
+            found = if did && !crate::ex_eval::reovim_aborting() {
+                lookup::reovim_cmd_find_ex_command(cmd_bytes)
+                    .store(&mut ExCommand::new(&mut ea, None, None))
+            } else {
+                Some(0)
+            };
+        }
+        let range_only = ea.cmdidx == usercmd_retired::CMD_SIZE
+            && cmd_bytes.is_empty()
+            && present(1)
+            && cmd.range.size > 0;
+        if ea.cmdidx == usercmd_retired::CMD_SIZE
+            && cmd_bytes.is_empty()
+            && (!present(1) || cmd.range.size == 0)
+            && present(7)
+        {
+            break 'command;
+        }
+        if !((found.is_some() && ea.cmdidx != usercmd_retired::CMD_SIZE) || range_only) {
+            fail(
+                e,
+                1,
+                &format_cmd_error(b"Command not found: ", cmd_bytes, b""),
+            );
+            break 'command;
+        }
+        if !range_only && lookup::reovim_cmd_is_ni(ea.cmdidx) {
+            fail(
+                e,
+                1,
+                &format_cmd_error(b"Command not implemented: ", cmd_bytes, b""),
+            );
+            break 'command;
+        }
+        if !range_only {
+            let user = user_command(ea.useridx, ea.cmdidx);
+            let full: Option<&[u8]> = if let Some(command) = &user {
+                Some(command.name.to_bytes())
+            } else {
+                usize::try_from(ea.cmdidx)
+                    .ok()
+                    .and_then(|idx| builtin_commands().get(idx))
+                    .map(|def| def.name.to_bytes())
+            };
+            if full.is_none_or(|name| !name.starts_with(cmd_bytes)) {
+                fail(
                     e,
-                    c"cmd".as_ptr().cast(),
+                    1,
+                    &format_cmd_error(b"Invalid command: \"", cmd_bytes, b"\""),
                 );
                 break 'command;
             }
-            if *cmd.cmd.data == 0 && !((present(1) && cmd.range.size > 0) || present(7)) {
-                expect(e, c"cmd", c"non-empty String", ptr::null());
-                break 'command;
-            }
-            let name = helpers::arena_string(helper(), a, cmd.cmd).data;
-            ea.cmd = name;
-            let mut found = lookup::reovim_cmd_find_ex_command(
-                (&mut ea as *mut Exarg).cast(),
-                ptr::null_mut(),
-                range.lookup(),
-            );
-            if !found.is_null()
-                && ea.cmdidx == usercmd_retired::CMD_SIZE
-                && (*ea.cmd).is_ascii_uppercase()
-                && crate::value::window::eval_retired::reovim_window_has_event(29i32)
-            {
-                let text = helpers::arena_string(helper(), a, cmd.cmd).data;
-                let did = apply_autocmds_cast(29i32, text, text, true, ptr::null_mut());
-                found = if did
-                    && !crate::ex_eval::reovim_aborting(&raw const reovim_ex_exception_host)
-                {
-                    lookup::reovim_cmd_find_ex_command(
-                        (&mut ea as *mut Exarg).cast(),
-                        ptr::null_mut(),
-                        range.lookup(),
-                    )
-                } else {
-                    ea.cmd
+        }
+        if range_only {
+            ea.argt = masks[7] | EXTRA_FLAGS[0];
+        } else if ea.cmdidx != usercmd_retired::CMD_USER
+            && ea.cmdidx != usercmd_retired::CMD_USER_BUF
+            && let Some(def) = usize::try_from(ea.cmdidx)
+                .ok()
+                .and_then(|idx| builtin_commands().get(idx))
+        {
+            ea.argt = def.flags;
+        }
+        let mut count_arg = false;
+        if present(5) {
+            let cmd_args = helpers::array_items(&cmd.args);
+            if cmd_args.len() == 1 && ea.argt & masks[10] != 0 && ea.argt & masks[4] == 0 {
+                let maybe_count = match Arg::from(&cmd_args[0]) {
+                    Arg::Int(count @ 0..) => Some(count),
+                    Arg::Str(text) => parse_nonneg_count_str(text),
+                    _ => None,
                 };
-            }
-            let range_only = ea.cmdidx == usercmd_retired::CMD_SIZE
-                && *cmd.cmd.data == 0
-                && present(1)
-                && cmd.range.size > 0;
-            if ea.cmdidx == usercmd_retired::CMD_SIZE
-                && *cmd.cmd.data == 0
-                && (!present(1) || cmd.range.size == 0)
-                && present(7)
-            {
-                break 'command;
-            }
-            if !((!found.is_null() && ea.cmdidx != usercmd_retired::CMD_SIZE) || range_only) {
-                let mut text = b"Command not found: ".to_vec();
-                text.extend_from_slice(bytes(name));
-                fail(e, 1, &text);
-                break 'command;
-            }
-            if !range_only && lookup::reovim_cmd_is_ni(ea.cmdidx, range.lookup()) {
-                let mut text = b"Command not implemented: ".to_vec();
-                text.extend_from_slice(bytes(name));
-                fail(e, 1, &text);
-                break 'command;
-            }
-            if !range_only {
-                let full = if ea.cmdidx == usercmd_retired::CMD_USER
-                    || ea.cmdidx == usercmd_retired::CMD_USER_BUF
-                {
-                    registry::reovim_get_user_command_name(ea.useridx, ea.cmdidx)
-                } else {
-                    (*lookup.commands().add(ea.cmdidx as usize)).name
-                };
-                if !bytes(full).starts_with(bytes(name)) {
-                    let mut text = b"Invalid command: \"".to_vec();
-                    text.extend_from_slice(bytes(name));
-                    text.push(b'"');
-                    fail(e, 1, &text);
-                    break 'command;
+                if let Some(count) = maybe_count {
+                    count_arg = true;
+                    ea.addr_count = 1;
+                    ea.line1 = count as i32;
+                    ea.line2 = count as i32;
+                    args = helpers::arena_array_of(a.as_deref_mut(), &[]);
                 }
             }
-            if range_only {
-                ea.argt = masks[7] | EXTRA_FLAGS[0];
-            } else if ea.cmdidx != usercmd_retired::CMD_USER
-                && ea.cmdidx != usercmd_retired::CMD_USER_BUF
-            {
-                ea.argt = (*lookup.commands().add(ea.cmdidx as usize)).flags;
-            }
-            let mut count_arg = false;
-            if present(5) {
-                if cmd.args.size == 1 && ea.argt & masks[10] != 0 && ea.argt & masks[4] == 0 {
-                    let first = *cmd.args.items;
-                    let mut numeric = false;
-                    let mut count = 0;
-                    if first.kind == 2 {
-                        numeric = true;
-                        count = first.data.integer;
-                    } else if first.kind == 4 {
-                        let s = first.data.string;
-                        let mut end = ptr::null_mut();
-                        let n = strtol(s.data, &mut end, 10);
-                        if *end == 0 && s.size > 0 {
-                            numeric = true;
-                            count = n;
+            if !count_arg {
+                let mut arg_objects = Vec::with_capacity(cmd_args.len());
+                for elem in cmd_args {
+                    let string = match ApiValue::decode(elem) {
+                        Some(ApiValue::Boolean(on)) => {
+                            let text = if on { c"1" } else { c"0" };
+                            helpers::string(helpers::arena_bytes(a.as_deref_mut(), text.to_bytes()))
                         }
-                    }
-                    if numeric && count >= 0 {
-                        count_arg = true;
-                        ea.addr_count = 1;
-                        ea.line1 = count as i32;
-                        ea.line2 = count as i32;
-                        args = helpers::arena_array(helper(), a, 0);
-                    }
-                }
-                if !count_arg {
-                    args = helpers::arena_array(helper(), a, cmd.args.size);
-                    for i in 0..cmd.args.size {
-                        let elem = *cmd.args.items.add(i);
-                        let string = match elem.kind {
-                            1 => {
-                                let text = if elem.data.boolean { c"1" } else { c"0" };
-                                string_object(helpers::arena_string(
-                                    helper(),
-                                    a,
-                                    borrowed(text.as_ptr().cast()),
-                                ))
-                            }
-                            2 | 8 | 9 | 10 => {
-                                let mut number = [0; 20];
-                                let text = decimal(elem.data.integer, &mut number);
-                                let s = helpers::arena_string(
-                                    helper(),
-                                    a,
-                                    String {
-                                        data: text.as_ptr().cast_mut(),
-                                        size: text.len(),
-                                    },
-                                );
-                                string_object(s)
-                            }
-                            4 => {
-                                if iswhite(elem.data.string) {
-                                    expect(e, c"command arg", c"non-whitespace", ptr::null());
-                                    break 'command;
-                                }
-                                elem
-                            }
-                            _ => {
-                                expect(
+                        Some(
+                            ApiValue::Integer(n)
+                            | ApiValue::Buffer(n)
+                            | ApiValue::Window(n)
+                            | ApiValue::Tabpage(n),
+                        ) => {
+                            let mut number = [0; 20];
+                            let text = decimal(n, &mut number);
+                            helpers::string(helpers::arena_bytes(a.as_deref_mut(), text))
+                        }
+                        Some(ApiValue::String(text)) => {
+                            if is_ascii_blank(helpers::string_bytes(text)) {
+                                helpers::expect_cstr_bytes(
                                     e,
                                     c"command arg",
-                                    c"valid type",
-                                    helpers::reovim_api_api_typename(elem.kind),
+                                    b"non-whitespace",
+                                    None,
                                 );
                                 break 'command;
                             }
-                        };
-                        push(&mut args, string);
-                    }
-                    let bits = ea.argt & (masks[4] | masks[5] | masks[6]);
-                    let valid = if bits == masks[4] | masks[5] | masks[6] {
-                        args.size == 1
-                    } else if bits == masks[4] | masks[5] {
-                        args.size <= 1
-                    } else if bits == masks[4] | masks[6] {
-                        args.size >= 1
-                    } else if bits == masks[4] {
-                        true
-                    } else {
-                        args.size == 0
-                    };
-                    if !valid {
-                        fail(e, 1, b"Wrong number of arguments");
-                        break 'command;
-                    }
-                }
-            }
-            if !range_only {
-                ranges::reovim_cmd_set_address(
-                    &mut ea,
-                    if args.size > 0 {
-                        (*args.items).data.string.data
-                    } else {
-                        ptr::null_mut()
-                    },
-                    dispatch_native::range(),
-                );
-            }
-            if present(1) {
-                if reject_modifier(e, ea.argt & masks[7] != 0, b"range", cmd.cmd.data) {
-                    break 'command;
-                }
-                if cmd.range.size > 2 {
-                    expect(e, c"range", c"<=2 elements", ptr::null());
-                    break 'command;
-                }
-                ea.addr_count = cmd.range.size as i32;
-                for i in 0..cmd.range.size {
-                    let item = *cmd.range.items.add(i);
-                    if item.kind != 2 || item.data.integer < 0 {
-                        expect(e, c"range element", c"non-negative Integer", ptr::null());
-                        break 'command;
-                    }
-                }
-                if cmd.range.size > 0 {
-                    ea.line1 = (*cmd.range.items).data.integer as i32;
-                    ea.line2 = (*cmd.range.items.add(cmd.range.size - 1)).data.integer as i32;
-                }
-                if !ranges::reovim_cmd_invalid_range(&mut ea, dispatch_native::range()).is_null() {
-                    invalid(e, c"range", c"".as_ptr().cast(), 0);
-                    break 'command;
-                }
-            }
-            if ea.addr_count == 0 {
-                if ea.argt & masks[8] != 0 {
-                    ranges::reovim_cmd_all_range(&mut ea, dispatch_native::range());
-                } else {
-                    let n = ranges::reovim_cmd_default_range(&mut ea, dispatch_native::range());
-                    ea.line1 = n;
-                    ea.line2 = if ea.addr_type == usercmd_retired::ATTRIBUTE_CONTEXTS[2] {
-                        1
-                    } else {
-                        n
-                    };
-                }
-            }
-            if present(2) {
-                if count_arg {
-                    fail(e, 1, b"Cannot specify both 'count' and numeric argument");
-                    break 'command;
-                }
-                if reject_modifier(e, ea.argt & masks[10] != 0, b"count", cmd.cmd.data) {
-                    break 'command;
-                }
-                if cmd.count < 0 {
-                    expect(e, c"count", c"non-negative Integer", ptr::null());
-                    break 'command;
-                }
-                ranges::reovim_cmd_set_count(
-                    &mut ea,
-                    cmd.count as i32,
-                    true,
-                    dispatch_native::range(),
-                );
-            }
-            if present(3) {
-                if reject_modifier(e, ea.argt & masks[1] != 0, b"register", cmd.cmd.data) {
-                    break 'command;
-                }
-                if cmd.reg.size != 1 {
-                    expect(e, c"reg", c"single character", cmd.reg.data);
-                    break 'command;
-                }
-                let reg = *cmd.reg.data;
-                if reg == b'=' {
-                    fail(e, 1, b"Cannot use register \"=");
-                    break 'command;
-                }
-                if !crate::input::register::reovim_valid_yank_reg(
-                    reg as i8 as i32,
-                    ea.cmdidx != usercmd_retired::CMD_USER
-                        && ea.cmdidx != usercmd_retired::CMD_USER_BUF
-                        && ![344i32, 197].contains(&ea.cmdidx),
-                    crate::api::vim::vim_hf::registers(),
-                ) {
-                    let mut text = b"Invalid register: \"".to_vec();
-                    text.push(reg);
-                    fail(e, 1, &text);
-                    break 'command;
-                }
-                ea.regname = reg as i32;
-            }
-            ea.forceit = i32::from(cmd.bang);
-            if reject_modifier(
-                e,
-                ea.forceit == 0 || ea.argt & masks[0] != 0,
-                b"bang",
-                cmd.cmd.data,
-            ) {
-                break 'command;
-            }
-            if present(6) {
-                let mut magic = mem::zeroed::<MagicOptions>();
-                if !helpers::reovim_api_api_dict_to_keydict(
-                    crate::api::vim::vim_hf::helpers(),
-                    (&mut magic as *mut MagicOptions).cast(),
-                    KeyDict_cmd_magic_get_field,
-                    cmd.magic,
-                    e,
-                ) {
-                    break 'command;
-                }
-                info.file = if magic.present & [1u64 << 2, 1 << 1][0] != 0 {
-                    magic.file
-                } else {
-                    ea.argt & masks[12] != 0
-                };
-                info.bar = if magic.present & [1u64 << 2, 1 << 1][1] != 0 {
-                    magic.bar
-                } else {
-                    ea.argt & masks[3] != 0
-                };
-                if info.file {
-                    ea.argt |= masks[12];
-                } else {
-                    ea.argt &= !masks[12];
-                }
-            } else {
-                info.file = ea.argt & masks[12] != 0;
-                info.bar = ea.argt & masks[3] != 0;
-            }
-            if present(7) {
-                let mut mods = mem::zeroed::<ModOptions>();
-                if !helpers::reovim_api_api_dict_to_keydict(
-                    crate::api::vim::vim_hf::helpers(),
-                    (&mut mods as *mut ModOptions).cast(),
-                    KeyDict_cmd_mods_get_field,
-                    cmd.mods,
-                    e,
-                ) {
-                    break 'command;
-                }
-                if mods.present & MOD_BITS[3] != 0 {
-                    let mut filter = mem::zeroed::<FilterOptions>();
-                    if !helpers::reovim_api_api_dict_to_keydict(
-                        crate::api::vim::vim_hf::helpers(),
-                        (&mut filter as *mut FilterOptions).cast(),
-                        KeyDict_cmd_mods_filter_get_field,
-                        mods.filter,
-                        e,
-                    ) {
-                        break 'command;
-                    }
-                    if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
-                        info.modifiers.filter_force = filter.force;
-                        if *filter.pattern.data != 0 || filter.force {
-                            info.modifiers.filter_pattern = helpers::reovim_api_string_to_cstr(
-                                crate::api::vim::vim_hf::helpers(),
-                                filter.pattern,
-                            );
-                            (*info.modifiers.filter_match.as_mut_ptr()).prog =
-                                crate::regex::reovim_vim_regcomp(
-                                    info.modifiers.filter_pattern,
-                                    1i32,
-                                    &raw const crate::regex::reovim_regex_host,
-                                );
+                            *elem
                         }
-                    }
-                }
-                if mods.present & MOD_BITS[16] != 0 && (mods.tab as i32) >= 0 {
-                    info.modifiers.tab = (mods.tab as i32).wrapping_add(1);
-                }
-                if mods.present & MOD_BITS[17] != 0 && (mods.verbose as i32) >= 0 {
-                    info.modifiers.verbose = (mods.verbose as i32).wrapping_add(1);
-                }
-                let m_flags = &usercmd_retired::MODIFIER_FLAGS;
-                let m_splits = &usercmd_retired::MODIFIER_SPLITS;
-                if mods.vertical {
-                    info.modifiers.split |= m_splits[4];
-                }
-                if mods.horizontal {
-                    info.modifiers.split |= m_splits[5];
-                }
-                if mods.present & MOD_BITS[19] != 0 {
-                    let split = match bytes(mods.split.data) {
-                        b"" => 0,
-                        b"aboveleft" | b"leftabove" => m_splits[0],
-                        b"belowright" | b"rightbelow" => m_splits[1],
-                        b"topleft" => m_splits[3],
-                        b"botright" => m_splits[2],
                         _ => {
-                            invalid(e, c"mods.split", c"".as_ptr().cast(), 0);
+                            let actual = helpers::ApiObjectKind::from_raw(elem.kind)
+                                .map(|k| k.type_name().to_bytes());
+                            helpers::expect_cstr_bytes(e, c"command arg", b"valid type", actual);
                             break 'command;
                         }
                     };
-                    info.modifiers.split |= split;
+                    arg_objects.push(string);
                 }
-                let values = [
-                    mods.browse,
-                    mods.confirm,
-                    mods.hide,
-                    mods.keepalt,
-                    mods.keepjumps,
-                    mods.keepmarks,
-                    mods.keeppatterns,
-                    mods.lockmarks,
-                    mods.noswapfile,
-                    mods.unsilent,
-                    mods.noautocmd,
-                    mods.sandbox,
-                    mods.silent,
-                    mods.emsg_silent,
-                ];
-                for (i, value) in values.iter().enumerate() {
-                    if *value {
-                        info.modifiers.flags |= m_flags[i];
+                if !validate_cmd_arg_count(ea.argt, arg_objects.len(), masks) {
+                    fail(e, 1, b"Wrong number of arguments");
+                    break 'command;
+                }
+                args = helpers::arena_array_of(a.as_deref_mut(), &arg_objects);
+            }
+        }
+        if !range_only {
+            let first = helpers::array_items(&args).first();
+            let first_arg = match first.and_then(ApiValue::decode) {
+                Some(ApiValue::String(text)) => Some(helpers::string_bytes(text)),
+                _ => None,
+            };
+            if let Some(domain) = ranges::reovim_cmd_address_domain(ea.cmdidx, || first_arg) {
+                ea.addr_type = domain;
+            }
+        }
+        if present(1) {
+            if reject_modifier(e, ea.argt & masks[7] != 0, b"range", cmd_bytes) {
+                break 'command;
+            }
+            if cmd.range.size > 2 {
+                helpers::expect_cstr_bytes(e, c"range", b"<=2 elements", None);
+                break 'command;
+            }
+            let range_items = helpers::array_items(&cmd.range);
+            ea.addr_count = range_items.len() as i32;
+            let mut lines = Vec::with_capacity(range_items.len());
+            for item in range_items {
+                let Arg::Int(line @ 0..) = Arg::from(item) else {
+                    helpers::expect_cstr_bytes(e, c"range element", b"non-negative Integer", None);
+                    break 'command;
+                };
+                lines.push(line as i32);
+            }
+            if let (Some(&first), Some(&last)) = (lines.first(), lines.last()) {
+                ea.line1 = first;
+                ea.line2 = last;
+            }
+            if ranges::reovim_cmd_invalid_range(&ea).is_some() {
+                helpers::invalid_cstr(e, c"range", Some(b""), 0, true);
+                break 'command;
+            }
+        }
+        if ea.addr_count == 0 {
+            if ea.argt & masks[8] != 0 {
+                (ea.line1, ea.line2) = ranges::reovim_cmd_all_range(&ea);
+            } else {
+                let n = ranges::reovim_cmd_default_range(&ea);
+                ea.line1 = n;
+                ea.line2 = if ea.addr_type == usercmd_retired::ATTRIBUTE_CONTEXTS[2] {
+                    1
+                } else {
+                    n
+                };
+            }
+        }
+        if present(2) {
+            if count_arg {
+                fail(e, 1, b"Cannot specify both 'count' and numeric argument");
+                break 'command;
+            }
+            if reject_modifier(e, ea.argt & masks[10] != 0, b"count", cmd_bytes) {
+                break 'command;
+            }
+            if cmd.count < 0 {
+                helpers::expect_cstr_bytes(e, c"count", b"non-negative Integer", None);
+                break 'command;
+            }
+            ranges::reovim_cmd_set_count(&mut ea, cmd.count as i32, true);
+        }
+        if present(3) {
+            if reject_modifier(e, ea.argt & masks[1] != 0, b"register", cmd_bytes) {
+                break 'command;
+            }
+            let reg_bytes = helpers::string_bytes(&cmd.reg);
+            if reg_bytes.len() != 1 {
+                let actual = (!cmd.reg.data.is_null()).then(|| helpers::truncate_at_nul(reg_bytes));
+                helpers::expect_cstr_bytes(e, c"reg", b"single character", actual);
+                break 'command;
+            }
+            let reg = reg_bytes[0];
+            if reg == b'=' {
+                fail(e, 1, b"Cannot use register \"=");
+                break 'command;
+            }
+            if !crate::input::register::reovim_valid_yank_reg(
+                reg as i8 as i32,
+                ea.cmdidx != usercmd_retired::CMD_USER
+                    && ea.cmdidx != usercmd_retired::CMD_USER_BUF
+                    && ![344i32, 197].contains(&ea.cmdidx),
+            ) {
+                fail(
+                    e,
+                    1,
+                    &format_cmd_error(b"Invalid register: \"", &[reg], b""),
+                );
+                break 'command;
+            }
+            ea.regname = reg as i32;
+        }
+        ea.forceit = i32::from(cmd.bang);
+        if reject_modifier(
+            e,
+            ea.forceit == 0 || ea.argt & masks[0] != 0,
+            b"bang",
+            cmd_bytes,
+        ) {
+            break 'command;
+        }
+        let magic_opt = if present(6) {
+            let mut magic = MagicOptions::default();
+            if !helpers::dict_to_key(&mut magic, cmd.magic, e) {
+                break 'command;
+            }
+            Some(magic)
+        } else {
+            None
+        };
+        apply_magic_options(magic_opt.as_ref(), &mut ea, &mut info, masks);
+        if present(7) {
+            let mut mods = ModOptions::default();
+            if !helpers::dict_to_key(&mut mods, cmd.mods, e) {
+                break 'command;
+            }
+            if mods.present & MOD_BITS[3] != 0 {
+                let mut filter = FilterOptions::default();
+                if !helpers::dict_to_key(&mut filter, mods.filter, e) {
+                    break 'command;
+                }
+                if filter.present & super::keydict_masks::cmd_mods_filter::BIT_PATTERN != 0 {
+                    info.modifiers.shown.filter_force = filter.force;
+                    let pat_first = helpers::string_bytes(&filter.pattern)
+                        .first()
+                        .copied()
+                        .unwrap_or(0);
+                    if pat_first != 0 || filter.force {
+                        let pat_bytes =
+                            helpers::truncate_at_nul(helpers::string_bytes(&filter.pattern));
+                        let pattern = crate::allocation::HeapText::copy_of(pat_bytes);
+                        let extra = info.modifiers.extra();
+                        extra.filter_match =
+                            Some(Box::new(Match::new(Program::compile(&pattern, 1), false)));
+                        extra.filter_pattern = Some(pattern);
                     }
                 }
-                if info.modifiers.flags & m_flags[13] != 0 {
-                    info.modifiers.flags |= m_flags[12];
+            }
+            let split_bytes = (mods.present & MOD_BITS[19] != 0)
+                .then(|| helpers::truncate_at_nul(helpers::string_bytes(&mods.split)));
+            if let Err(err) =
+                apply_mod_options(&mods, split_bytes, ea.argt, &mut info.modifiers.shown)
+            {
+                match err {
+                    ModOptionError::InvalidSplit => {
+                        helpers::invalid_cstr(e, c"mods.split", Some(b""), 0, true);
+                    }
+                    ModOptionError::SandboxNotAllowed => {
+                        fail(e, 1, b"Command cannot be run in sandbox");
+                    }
                 }
-                if info.modifiers.flags & m_flags[11] != 0 && ea.argt & EXTRA_FLAGS[0] == 0 {
-                    fail(e, 1, b"Command cannot be run in sandbox");
+                break 'command;
+            }
+        }
+        build(&mut ea, &info, args);
+        if ea.argt & EXTRA_FLAGS[1] != 0 {
+            while ea.argument().to_bytes().starts_with(b"++") {
+                let taken =
+                    arguments::reovim_cmd_getargopt(&mut ExCommand::new(&mut ea, None, None));
+                if let Err(refused) = taken
+                    && !lookup::reovim_cmd_is_ni(ea.cmdidx)
+                {
+                    helpers::invalid_cstr(e, c"argument ", Some(refused.to_bytes()), 0, true);
                     break 'command;
                 }
             }
-            build(&mut line, &mut ea, &info, args);
-            ea.cmdlinep = &mut line;
-            if ea.argt & EXTRA_FLAGS[1] != 0 {
-                while *ea.arg == b'+' && *ea.arg.add(1) == b'+' {
-                    let old = ea.arg;
-                    let status = arguments::reovim_cmd_getargopt(
-                        (&mut ea as *mut Exarg).cast(),
-                        lookup.arguments(),
-                    );
-                    if status == 0 && !lookup::reovim_cmd_is_ni(ea.cmdidx, range.lookup()) {
-                        invalid(e, c"argument ", old, 0);
-                        break 'command;
-                    }
-                }
-            }
-            if ea.argt & EXTRA_FLAGS[2] != 0 && ea.usefilter == 0 {
-                ea.do_ecmd_cmd = arguments::reovim_cmd_getargcmd(&mut ea.arg, lookup.arguments());
-            }
-            let messages = &*crate::api::vim::vim_hf::messages();
-            let (mut capture, old_silent, old_redir, old_capture, old_col) = (
-                GArray {
-                    len: 0,
-                    maxlen: 0,
-                    itemsize: 1,
-                    growsize: 80,
-                    data: ptr::null_mut(),
-                },
-                *messages.silent(),
-                *messages.redirect_off(),
-                *messages.capture(),
-                *messages.column(),
-            );
-            if opts.output {
-                *messages.capture().cast_mut() = &mut capture;
-            }
-            let mut saved = mem::zeroed();
-            helpers::reovim_api_try_enter(crate::api::vim::vim_hf::helpers(), &mut saved);
-            if opts.output {
-                *messages.silent() += 1;
-                *messages.redirect_off() = false;
-                *messages.column() = 0;
-            }
-            let context = helpers::reovim_api_api_set_sctx(crate::api::vim::vim_hf::helpers(), id);
-            dispatch::reovim_execute_cmd(&mut ea, (&mut info as *mut ParseInfo).cast(), false);
-            *crate::api::helpers::helpers_hf::script() = context;
-            if opts.output {
-                *messages.capture().cast_mut() = old_capture;
-                *messages.silent() = old_silent;
-                *messages.redirect_off() = old_redir;
-                *messages.column() = old_col;
-            }
-            helpers::reovim_api_try_leave(crate::api::vim::vim_hf::helpers(), &saved, e);
-            if (*e).kind == -1 && opts.output && capture.len > 1 {
-                ret = helpers::arena_string(
-                    helper(),
-                    a,
-                    String {
-                        data: capture.data,
-                        size: capture.len as usize,
-                    },
-                );
-                if *ret.data == b'\n' {
-                    ret.data = ret.data.add(1);
-                    ret.size -= 1;
-                }
-            }
-            if opts.output {
-                crate::garray::reovim_ga_clear(
-                    &raw const crate::foundations::garray_retired::reovim_array_host,
-                    &mut capture,
-                );
-            }
         }
-        allocation::reovim_xfree(line.cast(), alloc);
-        allocation::reovim_xfree(ea.args.cast(), alloc);
-        allocation::reovim_xfree(ea.arglens.cast(), alloc);
-        ret
+        if ea.argt & EXTRA_FLAGS[2] != 0 && ea.usefilter == 0 {
+            arguments::reovim_cmd_getargcmd(&mut ExCommand::new(&mut ea, None, None));
+        }
+        let (capture, old_silent, old_redir, old_col) = (
+            opts.output.then(Capture::start),
+            reovim_base::editor_globals::msg_silent(),
+            reovim_base::editor_globals::redir_off(),
+            reovim_base::editor_globals::msg_col(),
+        );
+        let saved = helpers::try_enter();
+        if opts.output {
+            reovim_base::editor_globals::add_msg_silent(1);
+            reovim_base::editor_globals::set_redir_off(false);
+            reovim_base::editor_globals::set_msg_col(0);
+        }
+        let context = helpers::sctx(id);
+        dispatch::reovim_execute_cmd(
+            &mut ExCommand::new(&mut ea, None, None),
+            info.modifiers,
+            false,
+        );
+        reovim_base::editor_globals::CURRENT_SCRIPT.set(context);
+        let output = capture.map(Capture::finish);
+        if opts.output {
+            reovim_base::editor_globals::set_msg_silent(old_silent);
+            reovim_base::editor_globals::set_redir_off(old_redir);
+            reovim_base::editor_globals::set_msg_col(old_col);
+        }
+        helpers::try_leave(saved, e);
+        if e.kind == -1
+            && let Some(output) = output.filter(|output| output.len() > 1)
+        {
+            let trimmed = output.strip_prefix(b"\n").unwrap_or(&output);
+            ret = helpers::arena_bytes(a, trimmed);
+        }
     }
+    ret
 }
 
 // `api/command.c` is not compiled under REOVIM_RUST_CORE: its Host table and API entry
 // points live here.
-use crate::api::dispatch_retired::{
-    KeyDict_cmd_magic_get_field, KeyDict_cmd_mods_filter_get_field, KeyDict_cmd_mods_get_field,
+use crate::api::keyset::{
+    KeyDict_cmd_magic as MagicOptions, KeyDict_cmd_mods as ModOptions,
+    KeyDict_cmd_mods_filter as FilterOptions,
 };
 use crate::completion::user_context::usercmd_retired;
-use crate::ex_eval::retired::reovim_ex_exception_host;
-macro_rules! entry{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Retains Neovim's `api/command.c` C entry point contract.
- pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
+macro_rules! entry{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+ pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+     $body
+ }
 }}
-macro_rules! entry_export{($symbol:literal,$name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
- /// # Safety
- /// Retains Neovim's `api/command.c` C entry point contract.
- #[unsafe(export_name=$symbol)]pub unsafe extern "C-unwind" fn $name($($arg:$ty),*)->$ret{unsafe{$kernel($($arg),*)}}
+macro_rules! entry_export{($symbol:literal,$name:ident,($($arg:ident:$ty:ty),*)->$ret:ty,$body:expr)=>{
+ #[unsafe(export_name=$symbol)]pub extern "C-unwind" fn $name($($arg:$ty),*)->$ret{
+     $body
+ }
 }}
-entry!("nvim_parse_cmd",entry_nvim_parse_cmd,parse,(input:String,o:*const c_void,a:*mut Arena,e:*mut Error)->CommandOptions);
-entry_export!("nvim_cmd",entry_nvim_cmd,execute,(id:u64,cmd:*const CommandOptions,opts:*const ExecuteOptions,a:*mut Arena,e:*mut Error)->String);
-entry_export!("nvim_create_user_command",entry_nvim_create_user_command,create_global,(id:u64,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
-entry!("nvim_del_user_command",entry_nvim_del_user_command,delete_global,(name:String,e:*mut Error)->());
-entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,create_buffer,(id:u64,bid:i32,name:String,cmd:Object,o:*mut UserOptions,e:*mut Error)->());
-entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,delete_buffer,(id:i32,name:String,e:*mut Error)->());
-entry!("create_user_command",entry_create_user_command,create,(id:u64,name:String,cmd:Object,o:*mut UserOptions,local:i32,e:*mut Error)->());
-entry_export!("nvim_get_commands",entry_nvim_get_commands,get_global,(o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
-entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,get_buffer,(id:i32,o:*const GetOptions,a:*mut Arena,e:*mut Error)->Dict);
+entry!("nvim_parse_cmd",entry_nvim_parse_cmd,(input:String,_o:&EmptyOptions,a:Option<&mut Arena>,e:&mut Error)->CommandOptions,parse(helpers::string_bytes(&input),a,e));
+entry_export!("nvim_cmd",entry_nvim_cmd,(id:u64,cmd:&CommandOptions,opts:&ExecuteOptions,a:Option<&mut Arena>,e:&mut Error)->String,execute(id,cmd,opts,a,e));
+entry_export!("nvim_create_user_command",entry_nvim_create_user_command,(id:u64,name:String,cmd:Object,o:&mut UserOptions,e:&mut Error)->(),create_global(id,helpers::string_bytes(&name),cmd,o,e));
+entry!("nvim_del_user_command",entry_nvim_del_user_command,(name:String,e:&mut Error)->(),delete_global(helpers::string_bytes(&name),e));
+entry!("nvim_buf_create_user_command",entry_nvim_buf_create_user_command,(id:u64,bid:i32,name:String,cmd:Object,o:&mut UserOptions,e:&mut Error)->(),create_buffer(id,bid,helpers::string_bytes(&name),cmd,o,e));
+entry!("nvim_buf_del_user_command",entry_nvim_buf_del_user_command,(id:i32,name:String,e:&mut Error)->(),delete_buffer(id,helpers::string_bytes(&name),e));
+entry!("create_user_command",entry_create_user_command,(id:u64,name:String,cmd:Object,o:&mut UserOptions,local:i32,e:&mut Error)->(),create(id,helpers::string_bytes(&name),cmd,o,local,e));
+entry_export!("nvim_get_commands",entry_nvim_get_commands,(o:&GetOptions,a:Option<&mut Arena>,e:&mut Error)->Dict,get_global(o,a,e));
+entry!("nvim_buf_get_commands",entry_nvim_buf_get_commands,(id:i32,o:&GetOptions,a:Option<&mut Arena>,e:&mut Error)->Dict,get_buffer(id,o,a,e));
 
 const USER_BITS: [u64; 12] = [
     super::keydict_masks::user_command::BIT_ADDR,
@@ -1626,23 +1505,6 @@ const MOD_BITS: [u64; 20] = [
     super::keydict_masks::cmd_mods::BIT_VERTICAL,
     super::keydict_masks::cmd_mods::BIT_SPLIT,
 ];
-unsafe fn apply_autocmds_cast(
-    event: i32,
-    fname: *const u8,
-    fname_io: *const u8,
-    force: bool,
-    buf: *mut c_void,
-) -> bool {
-    unsafe {
-        crate::autocmd::retired::apply_autocmds(
-            event,
-            fname.cast_mut(),
-            fname_io.cast_mut(),
-            force,
-            buf,
-        )
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -1669,5 +1531,334 @@ mod tests {
                 value.to_string().as_bytes()
             );
         }
+    }
+
+    #[test]
+    fn parse_c_decimal_opt_parity() {
+        assert_eq!(super::parse_c_decimal_opt(b" 80x"), Some(80));
+        assert_eq!(super::parse_c_decimal_opt(b"   "), None);
+    }
+
+    #[test]
+    fn command_options_default_is_zeroed_without_unsafe() {
+        let opts = super::CommandOptions::default();
+        assert_eq!(opts.present, 0);
+        assert_eq!(opts.count, 0);
+        assert!(!opts.bang);
+        assert!(opts.cmd.data.is_null());
+        assert_eq!(opts.range.size, 0);
+        assert_eq!(opts.args.size, 0);
+        assert_eq!(opts.magic.size, 0);
+        assert_eq!(opts.mods.size, 0);
+        assert_eq!(opts.nargs.kind, 0);
+    }
+
+    #[test]
+    fn split_map_lhs_rhs_and_blank_checks() {
+        assert_eq!(
+            super::split_map_lhs_rhs(b"<leader>ff :echo 1"),
+            (10, Some(11))
+        );
+        assert_eq!(super::split_map_lhs_rhs(b"a\t  b c"), (1, Some(4)));
+        assert_eq!(super::split_map_lhs_rhs(b"onlylhs"), (7, None));
+        assert_eq!(super::split_map_lhs_rhs(b"lhs   \t"), (3, None));
+        assert_eq!(super::split_map_lhs_rhs(b""), (0, None));
+        assert!(super::is_ascii_blank(b" \t "));
+        assert!(!super::is_ascii_blank(b" x "));
+    }
+
+    #[test]
+    fn safe_defaults_and_validators_without_unsafe() {
+        let ea = super::Exarg::new();
+        assert!(ea.command_text().is_empty());
+        assert!(!ea.has_words());
+        let info = super::empty_parse_info();
+        assert!(!info.file && !info.bar);
+        assert!(info.modifiers.extra.is_none());
+
+        let magic = super::MagicOptions::default();
+        assert_eq!(magic.present, 0);
+        assert!(!magic.file && !magic.bar);
+        let mods = super::ModOptions::default();
+        assert_eq!(mods.present, 0);
+        assert_eq!(mods.filter.size, 0);
+        assert!(mods.split.data.is_null());
+        let filter = super::FilterOptions::default();
+        assert_eq!(filter.present, 0);
+        assert!(!filter.force);
+
+        let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4];
+        assert!(super::validate_cmd_arg_count(0x1 | 0x2 | 0x4, 1, &masks));
+        assert!(!super::validate_cmd_arg_count(0x1 | 0x2 | 0x4, 0, &masks));
+        assert!(super::validate_cmd_arg_count(0x1 | 0x2, 0, &masks));
+        assert!(!super::validate_cmd_arg_count(0x1 | 0x2, 2, &masks));
+        assert!(super::validate_cmd_arg_count(0x1 | 0x4, 3, &masks));
+        assert!(!super::validate_cmd_arg_count(0x1 | 0x4, 0, &masks));
+        assert!(super::validate_cmd_arg_count(0x1, 5, &masks));
+        assert!(super::validate_cmd_arg_count(0, 0, &masks));
+        assert!(!super::validate_cmd_arg_count(0, 1, &masks));
+
+        let splits = [10, 20, 30, 40];
+        assert_eq!(super::parse_mod_split(b"", &splits), Some(0));
+        assert_eq!(super::parse_mod_split(b"aboveleft", &splits), Some(10));
+        assert_eq!(super::parse_mod_split(b"rightbelow", &splits), Some(20));
+        assert_eq!(super::parse_mod_split(b"botright", &splits), Some(30));
+        assert_eq!(super::parse_mod_split(b"topleft", &splits), Some(40));
+        assert_eq!(super::parse_mod_split(b"sideways", &splits), None);
+    }
+
+    #[test]
+    fn nargs_indicator_addr_type_and_split_mod_names() {
+        let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4];
+        assert_eq!(super::nargs_indicator(0, &masks), b'0');
+        assert_eq!(super::nargs_indicator(0x1, &masks), b'*');
+        assert_eq!(super::nargs_indicator(0x1 | 0x2, &masks), b'?');
+        assert_eq!(super::nargs_indicator(0x1 | 0x4, &masks), b'+');
+        assert_eq!(super::nargs_indicator(0x1 | 0x2 | 0x4, &masks), b'1');
+
+        assert_eq!(super::addr_type_name(0), c"line");
+        assert_eq!(super::addr_type_name(4), c"buf");
+        assert_eq!(super::addr_type_name(11), c"none");
+        assert_eq!(super::addr_type_name(999), c"?");
+
+        let m_splits = [1, 2, 4, 8];
+        assert_eq!(super::split_mod_name(0, &m_splits), c"");
+        assert_eq!(super::split_mod_name(1, &m_splits), c"aboveleft");
+        assert_eq!(super::split_mod_name(2, &m_splits), c"belowright");
+        assert_eq!(super::split_mod_name(8, &m_splits), c"topleft");
+        assert_eq!(super::split_mod_name(4 | 8, &m_splits), c"botright");
+    }
+
+    #[test]
+    fn user_cmd_validation_and_arg_splitting_without_unsafe() {
+        assert_eq!(super::validate_new_user_command_name(b"Foo"), Ok(()));
+        assert_eq!(
+            super::validate_new_user_command_name(b"foo"),
+            Err(c"command name (must start with uppercase)")
+        );
+        assert_eq!(
+            super::validate_new_user_command_name(b"Bad-Name"),
+            Err(c"command name")
+        );
+
+        let masks = [0u32, 0, 0, 0, 0x1, 0x2, 0x4, 0x8, 0x10, 0x20, 0x40];
+        let contexts = [0, 1, 2];
+        assert_eq!(
+            super::parse_nargs_argt(true, super::Arg::Int(1), &masks),
+            Ok(0x1 | 0x2 | 0x4)
+        );
+        assert_eq!(
+            super::parse_nargs_argt(true, super::Arg::Str(b"?"), &masks),
+            Ok(0x1 | 0x2)
+        );
+        assert_eq!(
+            super::parse_nargs_argt(true, super::Arg::Int(2), &masks),
+            Err((None, 2))
+        );
+        assert_eq!(
+            super::parse_range_spec(true, super::Arg::Str(b"%"), &masks, &contexts),
+            Ok((0x8 | 0x10, Some(1), None))
+        );
+        assert_eq!(
+            super::parse_count_spec(true, super::Arg::Bool(true), &masks, &contexts),
+            Ok((0x40 | 0x20 | 0x8, Some(2), Some(0)))
+        );
+
+        let mut buf = [0u8; 32];
+        let mut tokens: Vec<Vec<u8>> = Vec::new();
+        super::split_user_cmd_args_into(b"one  two\\ b three", &mut buf, |tok| {
+            tokens.push(tok.to_vec());
+        });
+        assert_eq!(
+            tokens,
+            vec![b"one".to_vec(), b"two b".to_vec(), b"three".to_vec()]
+        );
+
+        assert_eq!(super::parse_nonneg_count_str(b"42"), Some(42));
+        assert_eq!(super::parse_nonneg_count_str(b"-1"), None);
+        assert_eq!(super::parse_nonneg_count_str(b"12x"), None);
+        assert_eq!(super::parse_nonneg_count_str(b""), None);
+        assert_eq!(
+            super::format_cmd_error(b"Command not found: ", b"Foo", b""),
+            b"Command not found: Foo"
+        );
+    }
+
+    #[test]
+    fn format_command_line_without_unsafe() {
+        let mut info = super::empty_parse_info();
+        info.modifiers.shown.tab = 3;
+        info.modifiers.shown.verbose = 2;
+        let mut addr_count = 2;
+        let built = super::format_command_line(
+            super::CommandLineSpec {
+                cmd_name: b"MyCmd",
+                argt: u32::MAX,
+                line1: 1,
+                line2: 10,
+                forceit: 1,
+                regname: b'a' as i32,
+                cm: &info.modifiers.shown,
+                arg_slices: &[b"first", b"second"],
+            },
+            &mut addr_count,
+        );
+        assert_eq!(addr_count, 2);
+        assert_eq!(
+            built
+                .words
+                .iter()
+                .map(ExactSizeIterator::len)
+                .collect::<Vec<_>>(),
+            [5, 6]
+        );
+        assert_eq!(built.bytes, b"2tab 1verbose 1,10MyCmd! a first second\0");
+        assert_eq!(
+            &built.bytes[built.name_index..built.name_index + 5],
+            b"MyCmd"
+        );
+    }
+
+    fn empty_user_options() -> super::UserOptions {
+        super::UserOptions {
+            present: 0,
+            addr: super::helpers::nil(),
+            bang: false,
+            bar: false,
+            complete: super::helpers::nil(),
+            count: super::helpers::nil(),
+            desc: super::helpers::nil(),
+            force: false,
+            keepscript: false,
+            nargs: super::helpers::nil(),
+            preview: super::helpers::nil(),
+            range: super::helpers::nil(),
+            register_: false,
+        }
+    }
+
+    #[test]
+    fn resolve_user_command_attrs_without_unsafe() {
+        let mut opts = empty_user_options();
+        opts.present = super::USER_BITS[super::RANGE] | super::USER_BITS[super::COUNT];
+        assert_eq!(
+            super::resolve_user_command_attrs(
+                &opts,
+                super::Arg::Other,
+                super::Arg::Other,
+                super::Arg::Other,
+            ),
+            Err(super::UserCmdAttrError::RangeAndCountConflict)
+        );
+
+        opts.present = super::USER_BITS[super::COMPLETE];
+        assert_eq!(
+            super::resolve_user_command_attrs(
+                &opts,
+                super::Arg::Other,
+                super::Arg::Other,
+                super::Arg::Other,
+            ),
+            Err(super::UserCmdAttrError::CompleteWithoutNargs)
+        );
+
+        opts.present = super::USER_BITS[super::NARGS] | super::USER_BITS[super::RANGE];
+        opts.bang = true;
+        opts.register_ = true;
+        let attrs = super::resolve_user_command_attrs(
+            &opts,
+            super::Arg::Str(b"+"),
+            super::Arg::Int(5),
+            super::Arg::Other,
+        )
+        .expect("valid user command attrs");
+        let masks = &super::usercmd_retired::ATTRIBUTE_MASKS;
+        assert_eq!(
+            attrs.argt,
+            masks[4] | masks[6] | masks[7] | masks[9] | masks[0] | masks[1]
+        );
+        assert_eq!(attrs.default, 5);
+        assert_eq!(attrs.address, super::usercmd_retired::ATTRIBUTE_CONTEXTS[1]);
+    }
+
+    #[test]
+    fn parse_mods_and_execute_helpers_without_unsafe() {
+        let mut info = super::empty_parse_info();
+        info.modifiers.shown.tab = 2;
+        info.modifiers.shown.verbose = 1;
+        info.modifiers.shown.flags = super::usercmd_retired::MODIFIER_FLAGS[12];
+        info.modifiers.shown.split = super::usercmd_retired::MODIFIER_SPLITS[4];
+        let pairs =
+            super::build_parse_mods_pairs(&info.modifiers.shown, super::helpers::empty_dict());
+        assert_eq!(pairs.len(), 20);
+        let keys: Vec<&core::ffi::CStr> = pairs.iter().map(|(k, _)| *k).collect();
+        assert_eq!(
+            keys,
+            vec![
+                c"filter",
+                c"silent",
+                c"emsg_silent",
+                c"unsilent",
+                c"sandbox",
+                c"noautocmd",
+                c"tab",
+                c"verbose",
+                c"browse",
+                c"confirm",
+                c"hide",
+                c"keepalt",
+                c"keepjumps",
+                c"keepmarks",
+                c"keeppatterns",
+                c"lockmarks",
+                c"noswapfile",
+                c"vertical",
+                c"horizontal",
+                c"split",
+            ]
+        );
+        let magic_pairs = super::build_parse_magic_pairs(true, false);
+        assert_eq!(magic_pairs[0].0, c"file");
+        assert_eq!(magic_pairs[1].0, c"bar");
+
+        let mut ea = super::Exarg::new();
+        let masks = &super::usercmd_retired::ATTRIBUTE_MASKS;
+        ea.argt = masks[12];
+        let magic = super::MagicOptions {
+            present: super::MAGIC_BIT_BAR,
+            bar: true,
+            ..Default::default()
+        };
+        super::apply_magic_options(Some(&magic), &mut ea, &mut info, masks);
+        assert!(info.file);
+        assert!(info.bar);
+        assert_ne!(ea.argt & masks[12], 0);
+
+        let mods = super::ModOptions {
+            emsg_silent: true,
+            sandbox: true,
+            ..Default::default()
+        };
+        let mut out_mods = super::empty_parse_info().modifiers.shown;
+        assert_eq!(
+            super::apply_mod_options(&mods, Some(b"bad"), 0, &mut out_mods),
+            Err(super::ModOptionError::InvalidSplit)
+        );
+        assert_eq!(
+            super::apply_mod_options(&mods, Some(b"topleft"), 0, &mut out_mods),
+            Err(super::ModOptionError::SandboxNotAllowed)
+        );
+        assert_eq!(
+            super::apply_mod_options(
+                &mods,
+                Some(b"topleft"),
+                super::EXTRA_FLAGS[0],
+                &mut out_mods
+            ),
+            Ok(())
+        );
+        let m_flags = &super::usercmd_retired::MODIFIER_FLAGS;
+        assert_ne!(out_mods.flags & m_flags[12], 0);
+        assert_ne!(out_mods.flags & m_flags[13], 0);
     }
 }

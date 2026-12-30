@@ -1,70 +1,98 @@
-//! Quickfix display bytes and callback ownership share the Native scratch buffers.
-use super::{Entry, List, retired};
-use crate::{
-    garray::{self, GArray},
-    value::{self, Callback, Payload, Value},
-};
-use core::{ffi::c_void, ptr};
-pub(super) const BUFFER_NAME: usize = 176;
-pub(super) const BUFFER_SHORT_NAME: usize = 168;
+//! Quickfix display bytes and callback ownership use an owned `Vec<u8>` scratch buffer.
+use super::{Entry, ListHandle, retired};
+use crate::option_callbacks::{self, CallbackOwner, CallbackUse};
+use crate::value::{self, Callback};
+use core::ffi::CStr;
+use reovim_base::buffer_store::BufferNumber;
+use reovim_state::typed_refs::{LiveBuffer, buf};
 const PATH_FLAGS: u32 = 1;
-unsafe fn values() -> &'static value::ValueHost {
-    &retired::reovim_value_host
-}
-unsafe fn field<T>(p: *mut c_void, offset: usize) -> *mut T {
-    unsafe { p.cast::<u8>().add(offset).cast() }
-}
-unsafe fn get() -> *mut GArray {
-    unsafe {
-        let array = (&raw mut retired::qfga).cast::<GArray>();
-        if !retired::reovim_qf_render_initialized {
-            retired::reovim_qf_render_initialized = true;
-            garray::reovim_ga_init(values().array(), array, 1, 256);
+const SCRATCH_INITIAL_CAP: usize = 256;
+const SCRATCH_MAX_RETAIN_CAP: usize = 1000;
+
+/// RAII handle owning the reusable thread-local quickfix render scratch buffer.
+/// Automatically returns the buffer to thread-local storage on drop (releasing it if oversized).
+pub(super) struct ScratchBuf(Vec<u8>);
+
+impl ScratchBuf {
+    pub(super) fn take() -> Self {
+        let mut buf = retired::take_render_buf();
+        if buf.capacity() == 0 {
+            buf.reserve(SCRATCH_INITIAL_CAP);
         }
-        (*array).len = 0;
-        array
+        buf.clear();
+        Self(buf)
     }
 }
-unsafe fn clear() {
-    unsafe {
-        let array = (&raw mut retired::qfga).cast::<GArray>();
-        if (*array).maxlen > 1000 {
-            garray::reovim_ga_clear(values().array(), array);
+
+impl core::ops::Deref for ScratchBuf {
+    type Target = Vec<u8>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for ScratchBuf {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for ScratchBuf {
+    fn drop(&mut self) {
+        let mut buf = core::mem::take(&mut self.0);
+        if buf.capacity() > SCRATCH_MAX_RETAIN_CAP {
+            buf = Vec::new();
         } else {
-            (*array).len = 0;
+            buf.clear();
         }
+        retired::return_render_buf(buf);
     }
 }
-unsafe fn format(gap: *mut GArray, mut text: *const u8) {
-    unsafe {
-        let arrays = values().array();
-        let end = text.add(crate::text::length(text));
-        while text < end {
-            // Grow at the same boundaries as appending one byte at a time.
-            garray::grow(arrays, gap, 1);
-            let at = (*gap).data.add((*gap).len as usize);
-            if *text == b'\n' {
-                *at = b' ';
-                (*gap).len += 1;
-                text = text.add(1);
-                while matches!(*text, b' ' | b'\t' | b'\n') {
-                    text = text.add(1);
+
+/// Clears the main-thread quickfix scratch buffer, releasing memory if it grew past 1000 bytes.
+pub(super) fn scratch_clear() {
+    let mut buf = retired::take_render_buf();
+    if buf.capacity() > SCRATCH_MAX_RETAIN_CAP {
+        buf = Vec::new();
+    } else {
+        buf.clear();
+    }
+    retired::return_render_buf(buf);
+}
+
+/// Releases the main-thread quickfix scratch buffer completely (used on editor teardown).
+pub(super) fn scratch_release() {
+    retired::return_render_buf(Vec::new());
+}
+
+/// Appends `input` into `out`, replacing each `\n` (plus any immediately following
+/// `' '`, `'\t'`, or `'\n'`) with a single `' '` byte while preserving all other bytes verbatim.
+pub(crate) fn append_collapsed_qf_text(out: &mut Vec<u8>, input: &[u8]) {
+    out.reserve(input.len());
+    let mut rest = input;
+    while !rest.is_empty() {
+        match rest.iter().position(|&b| b == b'\n') {
+            Some(nl) => {
+                out.extend_from_slice(&rest[..nl]);
+                out.push(b' ');
+                let mut next = nl + 1;
+                while next < rest.len() && matches!(rest[next], b' ' | b'\t' | b'\n') {
+                    next += 1;
                 }
-            } else if matches!(*text.add(1), 0 | b'\n') {
-                *at = *text;
-                (*gap).len += 1;
-                text = text.add(1);
-            } else {
-                let available = ((*gap).maxlen - (*gap).len) as usize;
-                let limit = available.min(end.offset_from(text) as usize);
-                let stop = crate::text::reovim_text_memscan(text, b'\n' as _, limit);
-                let n = stop.offset_from(text) as usize;
-                ptr::copy_nonoverlapping(text, at, n);
-                (*gap).len += n as i32;
-                text = stop;
+                rest = &rest[next..];
+            }
+            None => {
+                out.extend_from_slice(rest);
+                break;
             }
         }
     }
+}
+
+/// `text` without the spaces and tabs at its start.
+pub(super) fn skip_blanks(text: &[u8]) -> &[u8] {
+    let blanks = text.iter().take_while(|&&b| matches!(b, b' ' | b'\t'));
+    &text[blanks.count()..]
 }
 // i32::MIN is representable after widening; no allocation or printf dispatch.
 fn decimal(n: i32, out: &mut [u8; 11]) -> &[u8] {
@@ -84,228 +112,218 @@ fn decimal(n: i32, out: &mut [u8; 11]) -> &[u8] {
     }
     &out[i..]
 }
-unsafe fn range(gap: *mut GArray, e: *const Entry) {
-    unsafe {
-        let mut output = [0u8; 64];
-        let mut len = 0;
-        let mut digits = [0; 11];
-        let e = &*e;
-        let mut add = |prefix: &[u8], n| {
-            output[len..len + prefix.len()].copy_from_slice(prefix);
-            len += prefix.len();
-            let d = decimal(n, &mut digits);
-            output[len..len + d.len()].copy_from_slice(d);
-            len += d.len();
-        };
-        add(b"", e.line);
-        if e.end_line > 0 && e.line != e.end_line {
-            add(b"-", e.end_line);
-        }
-        if e.column > 0 {
-            add(b" col ", e.column);
-            if e.end_column > 0 && e.column != e.end_column {
-                add(b"-", e.end_column);
-            }
-        }
-        let io = retired::iobuff_ptr();
-        // Native IOSIZE is larger than the maximum four i32 fields plus separators.
-        ptr::copy_nonoverlapping(output.as_ptr(), io, len);
-        *io.add(len) = 0;
-        garray::reovim_ga_concat_len(values().array(), gap, io, len);
+/// Pure Safe Rust formatter for a quickfix entry's `line[-end_line][ col col[-end_col]]` range.
+pub(crate) fn format_qf_range(
+    line: i32,
+    end_line: i32,
+    column: i32,
+    end_column: i32,
+    output: &mut [u8; 64],
+) -> usize {
+    let mut len = 0;
+    let mut digits = [0u8; 11];
+    let mut add = |prefix: &[u8], n: i32| {
+        output[len..len + prefix.len()].copy_from_slice(prefix);
+        len += prefix.len();
+        let d = decimal(n, &mut digits);
+        output[len..len + d.len()].copy_from_slice(d);
+        len += d.len();
+    };
+    add(b"", line);
+    if end_line > 0 && line != end_line {
+        add(b"-", end_line);
     }
-}
-unsafe fn types(c: i32, n: i32) -> *mut u8 {
-    unsafe {
-        let short_type = (&raw mut retired::reovim_qf_render_short).cast::<u8>();
-        let prefix = match c {
-            87 | 119 => c" warning".as_ptr().cast(),
-            73 | 105 => c" info".as_ptr().cast(),
-            78 | 110 => c" note".as_ptr().cast(),
-            69 | 101 => c" error".as_ptr().cast(),
-            0 if n > 0 => c" error".as_ptr().cast(),
-            0 | 1 => c"".as_ptr().cast(),
-            _ => {
-                *short_type = b' ';
-                *short_type.add(1) = c as u8;
-                *short_type.add(2) = 0;
-                short_type
-            }
-        };
-        if n <= 0 {
-            return prefix.cast_mut();
+    if column > 0 {
+        add(b" col ", column);
+        if end_column > 0 && column != end_column {
+            add(b"-", end_column);
         }
-        let len = crate::text::length(prefix);
-        let out = (&raw mut retired::reovim_qf_render_number).cast::<u8>();
-        ptr::copy_nonoverlapping(prefix, out, len);
-        *out.add(len) = b' ';
-        let mut digits = [0; 11];
+    }
+    len
+}
+
+/// Pure Safe Rust formatter for quickfix error type + optional padded error number.
+pub(crate) fn format_qf_type_label(c: i32, n: i32, out: &mut [u8]) -> usize {
+    let mut single = [b' ', c as u8];
+    let prefix: &[u8] = match c {
+        87 | 119 => b" warning",
+        73 | 105 => b" info",
+        78 | 110 => b" note",
+        69 | 101 => b" error",
+        0 if n > 0 => b" error",
+        0 | 1 => b"",
+        _ => {
+            single[1] = c as u8;
+            &single
+        }
+    };
+    let mut len = prefix.len();
+    out[..len].copy_from_slice(prefix);
+    if n > 0 {
+        out[len] = b' ';
+        len += 1;
+        let mut digits = [0u8; 11];
         let number = decimal(n, &mut digits);
         let width = number.len().max(3);
-        ptr::write_bytes(out.add(len + 1), b' ', width - number.len());
-        ptr::copy_nonoverlapping(
-            number.as_ptr(),
-            out.add(len + 1 + width - number.len()),
-            number.len(),
-        );
-        *out.add(len + 1 + width) = 0;
-        out
+        let pad = width - number.len();
+        out[len..len + pad].fill(b' ');
+        len += pad;
+        out[len..len + number.len()].copy_from_slice(number);
+        len += number.len();
     }
+    out[len] = 0;
+    len
 }
-unsafe fn line(
-    b: *mut c_void,
-    n: i32,
-    e: *const Entry,
-    directory: *mut u8,
-    custom: *const u8,
-    first: bool,
-) -> i32 {
-    unsafe {
-        let gap = get();
-        let arrays = values().array();
-        if !custom.is_null() && *custom != 0 {
-            garray::reovim_ga_concat(arrays, gap, custom);
-        } else {
-            if !(*e).module.is_null() {
-                garray::reovim_ga_concat(arrays, gap, (*e).module);
-            } else if (*e).buffer != 0 {
-                let error_buffer = value::window::reovim_buflist_findnr(
-                    (*e).buffer,
-                    retired::window_host() as *const _,
-                );
-                if !error_buffer.is_null()
-                    && !(*field::<*mut u8>(error_buffer, BUFFER_NAME)).is_null()
-                {
-                    if (*e).kind == 1 {
-                        let tail = crate::paths::path_tail(*field(error_buffer, BUFFER_NAME));
-                        garray::reovim_ga_concat(arrays, gap, tail);
-                    } else {
-                        let short = *field::<*mut u8>(error_buffer, BUFFER_SHORT_NAME);
-                        if first
-                            && (short.is_null()
-                                || crate::paths::reovim_path_abs_name(short, PATH_FLAGS))
-                        {
-                            if *directory == 0 {
-                                crate::filesystem::operations::reovim_os_dirname(directory, 4096);
-                            }
-                            retired::shorten_buf_fname(error_buffer, directory, 0);
-                        }
-                        let name = if (*e).filename.is_null() {
-                            *field(error_buffer, BUFFER_NAME)
-                        } else {
-                            (*e).filename
-                        };
-                        garray::reovim_ga_concat(arrays, gap, name);
-                    }
-                }
-            }
-            garray::reovim_ga_append(arrays, gap, b'|');
-            if (*e).line > 0 {
-                range(gap, e);
-                garray::reovim_ga_concat(arrays, gap, types(i32::from((*e).kind), (*e).number));
-            } else if !(*e).pattern.is_null() {
-                format(gap, (*e).pattern);
-            }
-            garray::reovim_ga_append(arrays, gap, b'|');
-            garray::reovim_ga_append(arrays, gap, b' ');
-            format(
-                gap,
-                if (*gap).len > 3 {
-                    crate::text::reovim_text_skipwhite((*e).text)
-                } else {
-                    (*e).text
-                },
-            );
-        }
-        garray::reovim_ga_append(arrays, gap, 0);
-        i32::from(
-            crate::storage::memline::reovim_ml_append_buffer(
-                b,
-                n,
-                (*gap).data,
-                (*gap).len,
-                false,
-                retired::memline_host() as *const _,
-            ) != 0,
-        )
-    }
+
+/// Pure Safe Rust helper appending a quickfix entry's `line[-end_line][ col col[-end_col]]` range.
+pub(super) fn append_qf_range(out: &mut Vec<u8>, e: &Entry) {
+    let mut buf = [0u8; 64];
+    let len = format_qf_range(e.line, e.end_line, e.column, e.end_column, &mut buf);
+    out.extend_from_slice(&buf[..len]);
 }
-unsafe fn callback(l: *mut List, win: i32, first: i32, last: i32) -> *mut value::List {
-    unsafe {
-        if retired::reovim_qf_render_recursive {
-            return ptr::null_mut();
-        }
-        retired::reovim_qf_render_recursive = true;
-        let mut result = ptr::null_mut();
-        let cb: *mut Callback = if (*l).callback.kind != 0 {
-            &raw mut (*l).callback
-        } else {
-            (&raw mut retired::qftf_cb).cast()
-        };
-        if (*cb).kind != 0 {
-            let v = values();
-            let d = value::reovim_tv_dict_alloc_lock(v, 2);
-            for (key, n) in [
-                (c"quickfix", i64::from((*l).kind == 0)),
-                (c"winid", i64::from(win)),
-                (c"id", i64::from((*l).id)),
-                (c"start_idx", i64::from(first)),
-                (c"end_idx", i64::from(last)),
-            ] {
-                value::reovim_tv_dict_add_nr(v, d, key.as_ptr().cast(), key.count_bytes(), n);
-            }
-            (*d).refs += 1;
-            let mut argument = Value {
-                kind: 5,
-                lock: 0,
-                data: Payload { dict: d },
-            };
-            let mut ret = core::mem::MaybeUninit::<Value>::uninit();
-            *retired::textlock_ptr() += 1;
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
-                cb,
-                1,
-                &mut argument,
-                ret.as_mut_ptr(),
-            ) {
-                if (*ret.as_ptr()).kind == 4 {
-                    result = (*ret.as_ptr()).data.list;
-                    if !result.is_null() {
-                        (*result).refs += 1;
-                    }
-                }
-                value::clear_value(v, ret.as_mut_ptr());
-            }
-            *retired::textlock_ptr() -= 1;
-            value::reovim_tv_dict_unref(v, d);
-        }
-        retired::reovim_qf_render_recursive = false;
-        result
-    }
-}
-macro_rules! export {
-    ($name:ident, ($($arg:ident:$t:ty),*) -> $r:ty, $func:ident) => {
-        /// # Safety
-        /// Native supplies live metadata, exclusive scratch storage and canonical services.
-        pub unsafe extern "C" fn $name($($arg:$t),*) -> $r { unsafe { $func($($arg),*) } }
+
+/// The name that a line of the quickfix window shows for `entry`: `first` is false when the line
+/// above shows the same buffer. `directory` keeps the working directory from line to line.
+fn append_file_name(out: &mut Vec<u8>, entry: &Entry, directory: &mut [u8], first: bool) {
+    let Some(b) = BufferNumber::from(entry.buffer).get() else {
+        return;
     };
+    let Some(name) = b.read_cstr(buf::FNAME) else {
+        return;
+    };
+    if entry.kind == 1 {
+        out.extend_from_slice(crate::paths::native::path_tail_slice(name.to_bytes()));
+        return;
+    }
+    if first
+        && b.read_cstr(buf::SFNAME)
+            .is_none_or(|short| crate::paths::is_abs_name_bytes(short.to_bytes(), PATH_FLAGS))
+    {
+        if directory[0] == 0 {
+            super::dummy::current_directory(directory);
+        }
+        let directory = CStr::from_bytes_until_nul(directory).unwrap_or_default();
+        retired::shorten_buf_fname(b, directory, 0);
+    }
+    let name = entry.filename.as_deref();
+    match name {
+        Some(name) => out.extend_from_slice(name.to_bytes()),
+        None => out.extend_from_slice(&b.read_cstr_bytes(buf::FNAME)),
+    }
 }
-export!(reovim_qf_render_get, () -> *mut GArray, get);
-export!(reovim_qf_render_clear, () -> (), clear);
-export!(reovim_qf_render_format, (gap:*mut GArray,text:*const u8) -> (), format);
-export!(reovim_qf_render_range, (gap:*mut GArray,e:*const Entry) -> (), range);
-export!(reovim_qf_render_types, (c:i32,n:i32) -> *mut u8, types);
-/// # Safety
-/// The entry strings and buffer are live; append retains Native line ownership.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_qf_render_line(
-    _l: *mut List,
-    b: *mut c_void,
+
+/// Appends the line for `entry` after line `n` of the quickfix buffer `b`.
+pub(super) fn reovim_qf_render_line(
+    b: LiveBuffer<'_>,
     n: i32,
-    e: *const Entry,
-    directory: *mut u8,
-    custom: *const u8,
+    entry: &Entry,
+    directory: &mut [u8],
+    custom: Option<&[u8]>,
     first: bool,
-) -> i32 {
-    unsafe { line(b, n, e, directory, custom, first) }
+) -> bool {
+    let mut buf = ScratchBuf::take();
+    if let Some(custom_bytes) = custom.filter(|s| !s.is_empty()) {
+        buf.extend_from_slice(custom_bytes);
+    } else {
+        if let Some(module) = &entry.module {
+            buf.extend_from_slice(module.to_bytes());
+        } else if entry.buffer != 0 {
+            append_file_name(&mut buf, entry, directory, first);
+        }
+        buf.push(b'|');
+        if entry.line > 0 {
+            append_qf_range(&mut buf, entry);
+            let mut type_buf = [0u8; 32];
+            let type_len = format_qf_type_label(i32::from(entry.kind), entry.number, &mut type_buf);
+            buf.extend_from_slice(&type_buf[..type_len]);
+        } else if let Some(pattern) = &entry.pattern {
+            append_collapsed_qf_text(&mut buf, pattern.to_bytes());
+        }
+        buf.extend_from_slice(b"| ");
+        let text = entry.text.to_bytes();
+        let text = if buf.len() > 3 {
+            skip_blanks(text)
+        } else {
+            text
+        };
+        append_collapsed_qf_text(&mut buf, text);
+    }
+    buf.push(0);
+    crate::storage::memline::append_terminated(&mut b.to_mut(), n, &buf, false)
 }
-export!(reovim_qf_render_callback, (l:*mut List,win:i32,first:i32,last:i32) -> *mut value::List, callback);
+
+/// The lines that 'quickfixtextfunc' gives for the entries from number `first` on.
+pub(super) fn reovim_qf_render_callback(
+    l: &ListHandle,
+    win: i32,
+    first: i32,
+) -> Option<value::shared::OwnedList> {
+    let _render_guard = retired::QfRenderRecursiveGuard::try_enter()?;
+    // The function can replace the list, and its own callback: it gets a reference of its own.
+    let held = l.with(|l| {
+        (!l.callback.is_none())
+            .then(|| crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_copy(&l.callback))
+    });
+    let held = match held {
+        Some(own) => own.into(),
+        None => option_callbacks::callback(CallbackOwner::Global, CallbackUse::QuickfixText),
+    };
+    if held.is_none() {
+        return None;
+    }
+    let d = value::shared::OwnedDict::new();
+    let (kind, id, last) = l.with(|l| (l.kind, l.id, l.count()));
+    d.lock.set(2);
+    d.add_number(b"quickfix", i64::from(kind == 0));
+    d.add_number(b"winid", i64::from(win));
+    d.add_number(b"id", i64::from(id));
+    d.add_number(b"start_idx", i64::from(first));
+    d.add_number(b"end_idx", i64::from(last));
+    let mut ret = crate::value::Value::default();
+    let _lock = reovim_base::live_state::TextLock::enter();
+    let called = crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_call(
+        &held,
+        &mut [d.into(), retired::empty_value()],
+        &mut ret,
+    );
+    // A list keeps its values through the reference that is shared here.
+    ret.as_list().filter(|_| called).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_qf_range_and_type_label_match_vim_format() {
+        let mut buf = [0u8; 64];
+        let n = format_qf_range(10, 0, 0, 0, &mut buf);
+        assert_eq!(&buf[..n], b"10");
+        let n = format_qf_range(10, 12, 3, 8, &mut buf);
+        assert_eq!(&buf[..n], b"10-12 col 3-8");
+
+        let mut tbuf = [0u8; 32];
+        let n = format_qf_type_label(b'E' as i32, 42, &mut tbuf);
+        assert_eq!(&tbuf[..n], b" error  42");
+        let n = format_qf_type_label(b'W' as i32, 0, &mut tbuf);
+        assert_eq!(&tbuf[..n], b" warning");
+        let n = format_qf_type_label(b'X' as i32, 7, &mut tbuf);
+        assert_eq!(&tbuf[..n], b" X   7");
+        let n = format_qf_type_label(0, 0, &mut tbuf);
+        assert_eq!(&tbuf[..n], b"");
+    }
+
+    #[test]
+    fn collapse_qf_text_replaces_newlines_and_following_ws() {
+        let collapse = |input: &[u8]| {
+            let mut out = Vec::new();
+            append_collapsed_qf_text(&mut out, input);
+            out
+        };
+        assert_eq!(collapse(b""), b"");
+        assert_eq!(collapse(b"plain error"), b"plain error");
+        assert_eq!(collapse(b"line1\n  \t\nline2"), b"line1 line2");
+        assert_eq!(collapse(b"\n\t lead\ntrail\n"), b" lead trail ");
+        assert_eq!(collapse(&[0xfe, b'\n', b' ', 0xff]), &[0xfe, b' ', 0xff]);
+    }
+}

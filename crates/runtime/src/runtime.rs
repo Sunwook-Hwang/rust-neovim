@@ -1,294 +1,141 @@
 //! Vimscript sourcing and function frames share the editor execution stack.
-mod autoload;
-pub use autoload::{reovim_autoload_name, reovim_free_autoload_scriptnames};
+pub(crate) mod autoload;
+pub(crate) use autoload::reovim_autoload_name;
+pub use autoload::reovim_free_autoload_scriptnames;
 mod build;
 pub mod cache;
 pub mod commands;
-mod complete;
-mod defaults;
+pub(crate) mod complete;
+pub(crate) mod defaults;
 pub(crate) mod engine;
 pub mod lines;
 pub(crate) mod reader;
 mod script_bytes;
-pub use commands::reovim_do_source_str;
+pub(crate) use commands::reovim_do_source_str;
 pub use defaults::reovim_get_lib_dir;
 mod insert;
 pub mod named;
 pub mod pack;
-mod script_info;
-mod scripts;
-pub use scripts::reovim_free_scriptnames;
 pub mod retired;
-mod search;
-mod source;
-use crate::value::typval_retired::reovim_value_host;
-use crate::{
-    allocation::{xmemdupz, xstrdup},
-    garray::ga_grow,
-    options::{field, load},
-    value::{
-        self, List, Payload, Value,
-        {abi_types::ScriptContext, expr_types::StackEntry},
-    },
+pub mod script_info;
+pub(crate) mod search;
+pub mod source;
+use crate::value::{
+    self, List, Value, ValueView,
+    abi_types::ScriptContext,
+    execution_stack::{self, Kind, SourceName},
+    script_table,
 };
 pub use cache::reovim_runtime_search_path_validate;
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-use retired::{exestack, script_items};
-pub use source::reovim_do_in_runtimepath;
-#[repr(C)]
-pub(super) struct Fields {
-    pub(super) name: usize,
-    pub(super) expanded: usize,
-    pub(super) name_length: usize,
-    pub(super) function_context: usize,
-    pub(super) autocmd_context: usize,
-    pub(super) script_name: usize,
-}
-/// `&IObuff`
-const IOBUFF: *mut u8 = (&raw mut crate::startup::globals_retired::IObuff).cast();
-/// `&NameBuff`
-const NAMEBUFF: *mut u8 = (&raw mut crate::startup::globals_retired::NameBuff).cast();
-/// `&p_enc`
-const P_ENC: *const *mut u8 = (&raw const crate::startup::globals_retired::p_enc).cast();
-/// `&cmdmod`
-const CMDMOD: *const [u64; 16] = (&raw const crate::startup::globals_retired::cmdmod).cast();
-unsafe fn add_win_cmd_modifiers(
-    buf: *mut u8,
-    cmod: *const core::ffi::c_void,
-    multi_mods: *mut bool,
-) -> usize {
-    unsafe {
-        crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
-            buf,
-            cmod.cast(),
-            multi_mods,
-        )
-    }
-}
-unsafe fn time_msg(mesg: *const u8, start: *const c_void) {
-    unsafe { crate::upcalls_features::reovim_upcall_feat_prof_time_msg(mesg, start) }
-}
+use core::ffi::CStr;
+pub(crate) use source::do_in_runtimepath;
+use std::ffi::CString;
 
-unsafe fn push(kind: i32, name: *mut u8, line: i32, reserve: i32) -> *mut StackEntry {
-    unsafe {
-        ga_grow(&raw mut exestack, reserve);
-        let slot = exestack
-            .data
-            .cast::<StackEntry>()
-            .add(exestack.len as usize);
-        slot.write(StackEntry {
-            line,
-            name,
-            kind,
-            info: ptr::null_mut(),
-        });
-        exestack.len += 1;
-        slot
+/// `estack_sfile()`.
+pub(crate) fn reovim_estack_sfile(which: SourceName) -> Option<CString> {
+    let entries = execution_stack::frames();
+    let last = entries.last()?;
+    if which == SourceName::File && last.kind != Kind::Function {
+        return last.name.as_deref().map(CStr::to_owned);
     }
-}
-unsafe extern "C" fn reovim_estack_init() {
-    unsafe {
-        push(0, ptr::null_mut(), 0, 10);
-    }
-}
-pub unsafe extern "C" fn reovim_estack_push(
-    kind: i32,
-    name: *mut u8,
-    line: i32,
-) -> *mut StackEntry {
-    unsafe { push(kind, name, line, 1) }
-}
-unsafe extern "C" fn reovim_estack_push_ufunc(function: *mut c_void, line: i32) {
-    unsafe {
-        let h = retired::stack_fields();
-        let expanded = load::<*mut u8>(function, h.expanded);
-        let entry = push(
-            2,
-            if expanded.is_null() {
-                field(function, h.name)
-            } else {
-                expanded
-            },
-            line,
-            1,
-        );
-        (*entry).info = function;
-    }
-}
-pub unsafe extern "C" fn reovim_estack_pop() {
-    unsafe {
-        if exestack.len > 1 {
-            exestack.len -= 1;
-        }
-    }
-}
-
-unsafe fn context(entry: StackEntry) -> ScriptContext {
-    let h = retired::stack_fields();
-    unsafe {
-        load(
-            entry.info,
-            if entry.kind == 2 {
-                h.function_context
-            } else {
-                h.autocmd_context
-            },
-        )
-    }
-}
-
-unsafe extern "C" fn reovim_estack_sfile(which: i32) -> *mut u8 {
-    unsafe {
-        let entries =
-            core::slice::from_raw_parts(exestack.data.cast::<StackEntry>(), exestack.len as usize);
-        let last = entries.last().unwrap();
-        if which == 1 && last.kind != 2 {
-            return if last.name.is_null() {
-                ptr::null_mut()
-            } else {
-                xstrdup(last.name)
-            };
-        }
-        if which == 3 {
-            for &entry in entries.iter().rev() {
-                let name = match entry.kind {
-                    2 | 3 => {
-                        let sid = context(entry).id;
-                        if sid <= 0 {
-                            return ptr::null_mut();
-                        }
-                        let script = *script_items
-                            .data
-                            .cast::<*mut c_void>()
-                            .add(sid as usize - 1);
-                        load(script, retired::stack_fields().script_name)
-                    }
-                    1 => entry.name,
-                    _ => continue,
-                };
-                return xstrdup(name);
+    if which == SourceName::Script {
+        return entries.iter().rev().find_map(|entry| match entry.kind {
+            Kind::Function | Kind::Autocmd => {
+                Some(script_table::name(entry.definition().id).map(|name| (*name).to_owned()))
             }
-            return ptr::null_mut();
-        }
-        let mut text = Vec::new();
-        let mut previous = 1;
-        let mut named = false;
-        for (i, entry) in entries.iter().enumerate() {
-            if entry.name.is_null() {
-                continue;
-            }
-            named = true;
-            if previous != entry.kind {
-                match entry.kind {
-                    1 => text.extend_from_slice(b"script "),
-                    2 => text.extend_from_slice(b"function "),
-                    _ => {}
-                }
-                previous = entry.kind;
-            }
-            text.extend_from_slice(CStr::from_ptr(entry.name.cast()).to_bytes());
-            let bottom = i + 1 == entries.len();
-            if (!bottom || which == 2) && entry.line != 0 {
-                text.extend_from_slice(format!("[{}]", entry.line).as_bytes());
-            }
-            if !bottom {
-                text.extend_from_slice(b"..");
-            }
-        }
-        if !named {
-            return ptr::null_mut();
-        }
-        xmemdupz(text.as_ptr().cast(), text.len()).cast()
+            Kind::Script => Some(entry.name.as_deref().map(CStr::to_owned)),
+            _ => None,
+        })?;
     }
-}
-
-unsafe extern "C" fn reovim_stacktrace_push_item(
-    list: *mut List,
-    function: *mut c_void,
-    event: *const u8,
-    line: i32,
-    file: *const u8,
-) {
-    unsafe {
-        let v = &raw const reovim_value_host;
-        let d = value::reovim_tv_dict_alloc_lock(v, 2);
-        if !function.is_null() {
-            let h = retired::stack_fields();
-            value::reovim_tv_dict_add_func(
-                v,
-                d,
-                c"funcref".as_ptr().cast(),
-                7,
-                field(function, h.name),
-                load(function, h.name_length),
-            );
-        }
-        if !event.is_null() {
-            value::reovim_tv_dict_add_str_len(v, d, c"event".as_ptr().cast(), 5, event, -1);
-        }
-        value::reovim_tv_dict_add_nr(v, d, c"lnum".as_ptr().cast(), 4, i64::from(line));
-        value::reovim_tv_dict_add_str_len(v, d, c"filepath".as_ptr().cast(), 8, file, -1);
-        let tv = Value {
-            kind: 5,
-            lock: 1,
-            data: Payload { dict: d },
+    let mut text = Vec::new();
+    let mut previous = Kind::Script;
+    for (i, entry) in entries.iter().enumerate() {
+        let Some(name) = &entry.name else {
+            continue;
         };
-        value::reovim_tv_list_append_tv(v, list, &tv);
-    }
-}
-
-unsafe extern "C" fn reovim_stacktrace_create() -> *mut List {
-    unsafe {
-        let list = value::reovim_tv_list_alloc(&raw const reovim_value_host, exestack.len as isize);
-        let mut idx = 0;
-        while idx < exestack.len {
-            let entry = *exestack.data.cast::<StackEntry>().add(idx as usize);
+        if previous != entry.kind {
             match entry.kind {
-                1 => reovim_stacktrace_push_item(
-                    list,
-                    ptr::null_mut(),
-                    ptr::null(),
-                    entry.line,
-                    entry.name,
-                ),
-                2 | 3 => {
-                    let ctx = context(entry);
-                    let path = if ctx.id > 0 {
-                        scripts::reovim_get_scriptname(ctx, ptr::null_mut())
-                    } else {
-                        c"".as_ptr().cast_mut().cast()
-                    };
-                    let (function, event) = if entry.kind == 2 {
-                        (entry.info, ptr::null_mut())
-                    } else {
-                        (ptr::null_mut(), entry.name)
-                    };
-                    reovim_stacktrace_push_item(list, function, event, entry.line + ctx.line, path);
-                }
+                Kind::Script => text.extend_from_slice(b"script "),
+                Kind::Function => text.extend_from_slice(b"function "),
                 _ => {}
             }
-            idx += 1;
+            previous = entry.kind;
         }
-        list
+        text.extend_from_slice(name.to_bytes());
+        let bottom = i + 1 == entries.len();
+        if (!bottom || which == SourceName::Stack) && entry.line() != 0 {
+            text.extend_from_slice(format!("[{}]", entry.line()).as_bytes());
+        }
+        if !bottom {
+            text.extend_from_slice(b"..");
+        }
     }
-}
-unsafe extern "C" fn reovim_f_getstacktrace(result: *mut Value) {
-    unsafe {
-        value::headers::reovim_header_list_result(result, reovim_stacktrace_create());
+    if entries.iter().all(|entry| entry.name.is_none()) {
+        return None;
     }
+    // Names have no NUL.
+    CString::new(text).ok()
 }
 
-pub unsafe fn estack_init() {
-    unsafe { reovim_estack_init() }
+fn reovim_stacktrace_push_item(
+    list: &List,
+    function_name: Option<&[u8]>,
+    event: Option<&CStr>,
+    line: i32,
+    file: Option<&CStr>,
+) {
+    let d = value::shared::OwnedDict::new();
+    d.lock.set(2);
+    if let Some(name) = function_name {
+        let end = name.iter().position(|&b| b == 0).unwrap_or(name.len());
+        let name = &name[..end];
+        if let Ok(name) = std::ffi::CString::new(name) {
+            d.insert(b"funcref", value::function::FunctionName::new(&name).into());
+        }
+    }
+    if let Some(event) = event {
+        d.add_text(b"event", Some(event));
+    }
+    d.add_number(b"lnum", i64::from(line));
+    d.add_text(b"filepath", file);
+    list.append_owned(d.into());
 }
 
-pub unsafe fn estack_pop() {
-    unsafe { reovim_estack_pop() }
+/// The running scripts and functions.
+pub(crate) fn stacktrace() -> value::shared::OwnedList {
+    let entries = execution_stack::frames();
+    let list = value::shared::OwnedList::with_capacity(entries.len() as isize);
+    for entry in &entries {
+        match entry.kind {
+            Kind::Script => {
+                reovim_stacktrace_push_item(&list, None, None, entry.line(), entry.name.as_deref())
+            }
+            Kind::Function | Kind::Autocmd => {
+                let ctx = entry.definition();
+                let path = if ctx.id > 0 {
+                    script_table::name(ctx.id).map(|name| (*name).to_owned())
+                } else {
+                    Some(CString::default())
+                };
+                let function = entry.function().map(|function| function.name.to_bytes());
+                let event = match function {
+                    Some(_) => None,
+                    None => entry.name.as_deref(),
+                };
+                reovim_stacktrace_push_item(
+                    &list,
+                    function,
+                    event,
+                    entry.line() + ctx.line,
+                    path.as_deref(),
+                );
+            }
+            _ => {}
+        }
+    }
+    list
 }
 
-pub unsafe fn estack_push(kind: i32, name: *mut u8, line: i32) -> *mut StackEntry {
-    unsafe { reovim_estack_push(kind, name, line) }
+pub fn reovim_f_getstacktrace(result: &mut Value) {
+    *result = stacktrace().into();
 }

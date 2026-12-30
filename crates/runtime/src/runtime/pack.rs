@@ -1,31 +1,22 @@
 //! Add packages to runtimepath, then source plugins and filetype detectors in editor order.
 use super::{
     cache::reovim_update_runtime_search_path_thread,
-    search::{native_paths, path_limit, reovim_do_in_path, reovim_gen_expand_wildcards_and_cb},
-    source::{
-        AFTER, ALL, Callback, reovim_source_callback_vim_lua, reovim_source_in_path_vim_lua,
-        reovim_source_runtime_vim_lua,
-    },
+    search::{Visit, path_limit, search_path, visit_files},
+    source::{AFTER, ALL, reovim_source_in_path_vim_lua, source_runtime_vim_lua},
 };
 use crate::{
-    allocation::{xfree, xstrdup},
-    options::reovim_copy_option_part,
-    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd,
-    value::abi_types::Exarg,
+    upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as do_cmdline_cmd, value::abi_types::Exarg,
 };
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
+use core::ffi::CStr;
+use reovim_base::text::{copy_option_part_bytes, skip_to_option_part_offset};
 const ALL_DIRS: i32 = ALL | 2;
 const NO_AFTER: i32 = 64;
-static ADD_ONLY: u8 = 1;
-static LOAD_ONLY: u8 = 2;
-static BOTH: u8 = 3;
-use crate::options::retired::REOVIM_OPTION_HOST;
 
-fn token(item: &'static u8) -> *mut c_void {
-    ptr::from_ref(item).cast_mut().cast()
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PackMode {
+    AddOnly,
+    LoadOnly,
+    Both,
 }
 fn joined(base: &[u8], suffix: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(base.len() + suffix.len() + 1);
@@ -34,243 +25,167 @@ fn joined(base: &[u8], suffix: &[u8]) -> Vec<u8> {
     out.push(0);
     out
 }
-unsafe fn source_files(dir: &CStr, suffix: &[u8]) {
-    unsafe {
-        let mut pattern = joined(dir.to_bytes(), suffix);
-        let mut arg = pattern.as_mut_ptr();
-        reovim_gen_expand_wildcards_and_cb(
-            1,
-            &mut arg,
-            2,
-            true,
-            reovim_source_callback_vim_lua,
-            ptr::null_mut(),
-        );
+fn source_files(dir: &CStr, suffix: &[u8]) {
+    let pattern = joined(dir.to_bytes(), suffix);
+    let pattern = CStr::from_bytes_until_nul(&pattern).unwrap_or(c"");
+    visit_files(pattern, 2, true, &mut |files, all| {
+        super::source::source_vim_lua(files, all, None);
+    });
+}
+fn reovim_load_pack_plugin(opt: bool, fname: &CStr) {
+    let dir = crate::paths::native::fix_name_text(fname);
+    source_files(&dir, b"/plugin/**/*");
+    if opt
+        && reovim_expr::value::expression::evaluator::eval_to_number(c"g:did_load_filetypes", false)
+            > 0
+    {
+        do_cmdline_cmd(c"augroup filetypedetect");
+        source_files(&dir, b"/ftdetect/*");
+        do_cmdline_cmd(c"augroup END");
     }
 }
-unsafe extern "C" fn reovim_load_pack_plugin(opt: bool, fname: *mut u8) -> i32 {
-    unsafe {
-        let absolute = native_paths().fix_name(fname);
-        let dir = CStr::from_ptr(absolute.cast());
-        source_files(dir, b"/plugin/**/*");
-        let mut expr = *b"g:did_load_filetypes\0";
-        if opt
-            && crate::upcalls_l4_eval::reovim_upcall_l4e_x_eval_to_number(expr.as_mut_ptr(), false)
-                > 0
-        {
-            do_cmdline_cmd(c"augroup filetypedetect".as_ptr().cast());
-            source_files(dir, b"/ftdetect/*");
-            do_cmdline_cmd(c"augroup END".as_ptr().cast());
-        }
-        xfree(absolute.cast());
-        1
-    }
-}
-unsafe extern "C" fn reovim_add_pack_plugins(
-    opt: bool,
-    count: i32,
-    files: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-) {
-    unsafe {
-        let n = if all { count } else { count.min(1) };
-        if cookie != token(&LOAD_ONLY) {
-            let mut buf = vec![0u8; path_limit()];
-            for i in 0..n {
-                let file = *files.add(i as usize);
-                let mut present = false;
-                let mut cursor =
-                    *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
-                while *cursor != 0 {
-                    reovim_copy_option_part(
-                        &mut cursor,
-                        buf.as_mut_ptr(),
-                        buf.len(),
-                        c",".as_ptr().cast_mut().cast(),
-                        &raw const REOVIM_OPTION_HOST.0,
-                    );
-                    if native_paths().fnamecmp(buf.as_ptr(), file) == 0 {
+fn reovim_add_pack_plugins(opt: bool, files: &[&CStr], all: bool, mode: PackMode) {
+    let selected = if all {
+        files
+    } else {
+        &files[..files.len().min(1)]
+    };
+    if mode != PackMode::LoadOnly {
+        let mut buf = vec![0u8; path_limit()];
+        for &file in selected {
+            let mut present = false;
+            super::retired::with_rtp(|rtp_cstr| {
+                let mut rtp = rtp_cstr.to_bytes();
+                while !rtp.is_empty() {
+                    let (n, consumed) = copy_option_part_bytes(rtp, b",", &mut buf);
+                    let skip = skip_to_option_part_offset(&rtp[consumed..]);
+                    rtp = &rtp[consumed + skip..];
+                    if let Ok(entry) = CStr::from_bytes_until_nul(&buf[..=n])
+                        && crate::same_name(entry, file)
+                    {
                         present = true;
                         break;
                     }
                 }
-                if !present && super::insert::reovim_add_pack_dir_to_rtp(file, false) == 0 {
-                    return;
-                }
-            }
-            if !all && n > 0 {
+            });
+            if !present && super::insert::reovim_add_pack_dir_to_rtp(file, false) == 0 {
                 return;
             }
         }
-        if cookie != token(&ADD_ONLY) {
-            for i in 0..n {
-                reovim_load_pack_plugin(opt, *files.add(i as usize));
-            }
-        }
-    }
-}
-unsafe extern "C" fn reovim_add_start_pack_plugins(
-    n: i32,
-    files: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-) -> bool {
-    unsafe {
-        reovim_add_pack_plugins(false, n, files, all, cookie);
-    }
-    n > 0
-}
-unsafe extern "C" fn reovim_add_opt_pack_plugins(
-    n: i32,
-    files: *mut *mut u8,
-    all: bool,
-    cookie: *mut c_void,
-) -> bool {
-    unsafe {
-        reovim_add_pack_plugins(true, n, files, all, cookie);
-    }
-    n > 0
-}
-pub(super) unsafe extern "C" fn reovim_pack_has_entries(mut pattern: *mut u8) -> bool {
-    unsafe {
-        let mut num = 0;
-        let mut files = ptr::null_mut();
-        let paths = native_paths();
-        if paths.gen_expand_wildcards(1, &mut pattern, &mut num, &mut files, 1) == 1 {
-            paths.free_wild(num, files);
-        }
-        num > 0
-    }
-}
-unsafe extern "C" fn reovim_add_pack_start_dir(
-    n: i32,
-    files: *mut *mut u8,
-    all: bool,
-    _cookie: *mut c_void,
-) -> bool {
-    unsafe {
-        for i in 0..if all { n } else { n.min(1) } {
-            let name = CStr::from_ptr((*files.add(i as usize)).cast());
-            for suffix in [b"/start/*".as_slice(), b"/pack/*/start/*"] {
-                if name.count_bytes() + suffix.len() + 1 > path_limit() {
-                    continue;
-                }
-                let mut pattern = joined(name.to_bytes(), suffix);
-                if reovim_pack_has_entries(pattern.as_mut_ptr()) {
-                    super::insert::reovim_add_pack_dir_to_rtp(pattern.as_mut_ptr(), true);
-                }
-            }
-        }
-        n > 1
-    }
-}
-unsafe fn in_packages(name: *mut u8, flags: i32, callback: Callback, cookie: *mut c_void) -> i32 {
-    unsafe {
-        reovim_do_in_path(
-            *(&raw const crate::startup::globals_retired::p_pp).cast::<*mut u8>(),
-            c"".as_ptr().cast(),
-            name,
-            flags,
-            callback,
-            cookie,
-        )
-    }
-}
-pub(super) unsafe extern "C" fn reovim_add_pack_start_dirs() {
-    unsafe {
-        in_packages(
-            ptr::null_mut(),
-            ALL_DIRS,
-            reovim_add_pack_start_dir,
-            ptr::null_mut(),
-        );
-    }
-}
-pub(super) unsafe extern "C" fn reovim_load_start_packages() {
-    unsafe {
-        *(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>() = true;
-        for pattern in [c"pack/*/start/*", c"start/*"] {
-            in_packages(
-                pattern.as_ptr().cast_mut().cast(),
-                ALL_DIRS,
-                reovim_add_start_pack_plugins,
-                token(&LOAD_ONLY),
-            );
-        }
-        reovim_update_runtime_search_path_thread(false);
-    }
-}
-pub(super) unsafe extern "C" fn reovim_ex_packloadall(e: *mut Exarg) {
-    unsafe {
-        if !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>()
-            || (*e).forceit != 0
-        {
-            reovim_add_pack_start_dirs();
-            reovim_load_start_packages();
-        }
-    }
-}
-pub(super) unsafe extern "C" fn reovim_load_plugins() {
-    unsafe {
-        if *(&raw const crate::startup::globals_retired::p_lpl).cast::<i32>() == 0 {
+        if !all && !selected.is_empty() {
             return;
         }
-        let mut path = *(&raw const crate::startup::globals_retired::p_rtp).cast::<*mut u8>();
-        let pattern = c"plugin/**/*".as_ptr().cast_mut().cast();
-        let owns_path =
-            !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>();
-        if owns_path {
-            path = xstrdup(path);
-            reovim_add_pack_start_dirs();
+    }
+    if mode != PackMode::AddOnly {
+        for &file in selected {
+            reovim_load_pack_plugin(opt, file);
         }
-        reovim_source_in_path_vim_lua(path, pattern, ALL | NO_AFTER);
-        crate::upcalls_features::reovim_upcall_feat_prof_startup_message(
-            c"loading rtp plugins".as_ptr().cast(),
-            ptr::null(),
-        );
-        if owns_path {
-            xfree(path.cast());
-        }
-        if !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>() {
-            reovim_load_start_packages();
-        }
-        crate::upcalls_features::reovim_upcall_feat_prof_startup_message(
-            c"loading packages".as_ptr().cast(),
-            ptr::null(),
-        );
-        reovim_source_runtime_vim_lua(pattern, ALL | AFTER);
-        crate::upcalls_features::reovim_upcall_feat_prof_startup_message(
-            c"loading after plugins".as_ptr().cast(),
-            ptr::null(),
-        );
     }
 }
-pub(super) unsafe extern "C" fn reovim_ex_packadd(e: *mut Exarg) {
-    unsafe {
-        let mode = if (*e).forceit != 0 { &ADD_ONLY } else { &BOTH };
-        let cookie = token(mode);
-        let mut found = 1;
-        if !*(&raw mut crate::startup::globals_retired::did_source_packages).cast::<bool>() {
-            let mut pattern = joined(b"pack/*/start/", CStr::from_ptr((*e).arg.cast()).to_bytes());
-            found = in_packages(
-                pattern.as_mut_ptr(),
-                ALL_DIRS,
-                reovim_add_start_pack_plugins,
-                cookie,
-            );
+pub(super) fn reovim_pack_has_entries(pattern: &CStr) -> bool {
+    reovim_features::completion::expand_files(pattern, 1).is_some_and(|files| !files.is_empty())
+}
+fn add_pack_start_dir(files: &[&CStr], all: bool) {
+    let selected = if all {
+        files
+    } else {
+        &files[..files.len().min(1)]
+    };
+    for &name in selected {
+        for suffix in [b"/start/*".as_slice(), b"/pack/*/start/*"] {
+            if name.count_bytes() + suffix.len() + 1 > path_limit() {
+                continue;
+            }
+            let pattern = joined(name.to_bytes(), suffix);
+            if let Ok(cstr) = CStr::from_bytes_with_nul(&pattern)
+                && reovim_pack_has_entries(cstr)
+            {
+                super::insert::reovim_add_pack_dir_to_rtp(cstr, true);
+            }
         }
-        let mut pattern = joined(b"pack/*/opt/", CStr::from_ptr((*e).arg.cast()).to_bytes());
-        in_packages(
-            pattern.as_mut_ptr(),
-            ALL_DIRS | if found == 0 { 4 } else { 0 },
-            reovim_add_opt_pack_plugins,
-            cookie,
-        );
-        reovim_update_runtime_search_path_thread(false);
     }
+}
+fn in_packages(name: Option<&CStr>, flags: i32, visit: &mut Visit<'_>) -> i32 {
+    let packpath = reovim_base::option_values::PACKPATH.read();
+    i32::from(search_path(c"packpath", &packpath, c"", name, flags, visit))
+}
+pub(super) fn reovim_add_pack_start_dirs() {
+    in_packages(None, ALL_DIRS, &mut add_pack_start_dir);
+}
+pub(super) fn reovim_load_start_packages() {
+    reovim_base::editor_globals::set_did_source_packages(true);
+    for pattern in [c"pack/*/start/*", c"start/*"] {
+        in_packages(Some(pattern), ALL_DIRS, &mut |files, all| {
+            reovim_add_pack_plugins(false, files, all, PackMode::LoadOnly);
+        });
+    }
+    reovim_update_runtime_search_path_thread(false);
+}
+/// `:packloadall`.
+pub fn reovim_ex_packloadall(e: &Exarg) {
+    if !reovim_base::editor_globals::did_source_packages() || e.forceit != 0 {
+        reovim_add_pack_start_dirs();
+        reovim_load_start_packages();
+    }
+}
+fn time_message(message: &CStr) {
+    crate::upcalls_features::reovim_upcall_feat_prof_time_msg(message, None);
 }
 
-pub unsafe fn load_plugins() {
-    unsafe { reovim_load_plugins() }
+pub(crate) fn reovim_load_plugins() {
+    if !super::retired::load_plugins() {
+        return;
+    }
+    let pattern = c"plugin/**/*";
+    let rtp_snapshot = if !reovim_base::editor_globals::did_source_packages() {
+        let copy = super::retired::rtp_cstring();
+        reovim_add_pack_start_dirs();
+        Some(copy)
+    } else {
+        None
+    };
+    if let Some(ref path_cstr) = rtp_snapshot {
+        reovim_source_in_path_vim_lua(c"packpath", path_cstr, pattern, ALL | NO_AFTER);
+    } else {
+        super::retired::with_rtp(|rtp| {
+            reovim_source_in_path_vim_lua(c"runtimepath", rtp, pattern, ALL | NO_AFTER)
+        });
+    }
+    drop(rtp_snapshot);
+    time_message(c"loading rtp plugins");
+    if !reovim_base::editor_globals::did_source_packages() {
+        reovim_load_start_packages();
+    }
+    time_message(c"loading packages");
+    source_runtime_vim_lua(pattern, ALL | AFTER);
+    time_message(c"loading after plugins");
+}
+/// `:packadd`.
+pub fn reovim_ex_packadd(e: &Exarg) {
+    let (forceit, arg) = (e.forceit != 0, e.argument().to_bytes());
+    let mode = if forceit {
+        PackMode::AddOnly
+    } else {
+        PackMode::Both
+    };
+    let mut found = 1;
+    if !reovim_base::editor_globals::did_source_packages() {
+        let pattern = joined(b"pack/*/start/", arg);
+        if let Ok(cstr) = CStr::from_bytes_with_nul(&pattern) {
+            found = in_packages(Some(cstr), ALL_DIRS, &mut |files, all| {
+                reovim_add_pack_plugins(false, files, all, mode);
+            });
+        }
+    }
+    let pattern = joined(b"pack/*/opt/", arg);
+    if let Ok(cstr) = CStr::from_bytes_with_nul(&pattern) {
+        in_packages(
+            Some(cstr),
+            ALL_DIRS | if found == 0 { 4 } else { 0 },
+            &mut |files, all| {
+                reovim_add_pack_plugins(true, files, all, mode);
+            },
+        );
+    }
+    reovim_update_runtime_search_path_thread(false);
 }

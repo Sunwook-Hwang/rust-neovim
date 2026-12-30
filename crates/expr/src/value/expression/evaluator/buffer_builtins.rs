@@ -1,32 +1,96 @@
 //! Buffer argument lookup preserves temporary option and diagnostic state.
 use super::*;
-#[repr(C)]
-pub struct BufferBuiltinHost(pub u8);
-macro_rules! buffer_builtin{
- ($name:ident,$symbol:ident,($h:ident $(,$arg:ident:$ty:ty)*)->$ret:ty,$body:block)=>{
-  unsafe fn $name($h:&BufferBuiltinHost,$($arg:$ty),*)->$ret{$body}
-  /// # Safety
-  /// Host state is native main-thread state and the value obeys its active type.
-  pub unsafe extern "C" fn $symbol(host:*const BufferBuiltinHost,$($arg:$ty),*)->$ret{unsafe{$name(&*host,$($arg),*)}}
- };
+use core::ffi::CStr;
+use reovim_state::typed_refs::LiveBuffer;
+
+/// Pure Safe Rust classification of string buffer selectors (`""`, `"$"`, or pattern).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BufferNameKind {
+    Current,
+    Last,
+    Pattern,
 }
-buffer_builtin!(tv_get_buf,reovim_tv_get_buf,(h,tv:*mut Value,current_tab:i32)->*mut c_void,{
- unsafe{
-  if (*tv).kind==NUMBER{return funcs_retired::native::buflist_findnr((*tv).data.number as i32);}
-if (*tv).kind!=STRING{return ptr::null_mut();}
-  let name=(*tv).data.string;if name.is_null() || *name==0{return *h.current();}
-if *name==b'$' && *name.add(1)==0{return *h.last();}
-  let saved_magic=*h.magic();*h.magic()=1;let saved_compat=*h.compatibility();*h.compatibility()=h.empty();
-  let number=funcs_retired::native::buflist_findpat(name,name.add(garray::string_len(name)),true,false,current_tab!=0);let mut buffer=funcs_retired::native::buflist_findnr(number);
-  *h.magic()=saved_magic;*h.compatibility()=saved_compat;if buffer.is_null(){buffer=funcs_retired::native::find_buffer(tv);}buffer
- }
-});
-buffer_builtin!(tv_get_buf_from_arg,reovim_tv_get_buf_from_arg,(h,tv:*mut Value)->*mut c_void,{
- unsafe{if !crate::value::expression::reovim_tv_check_str_or_nr((*h.evaluator()).expression(),tv){return ptr::null_mut();}*h.emsg_off()+=1;let buffer=tv_get_buf(h,tv,0);*h.emsg_off()-=1;buffer}
-});
-buffer_builtin!(get_buf_arg,reovim_get_buf_arg,(h,tv:*mut Value)->*mut c_void,{
- unsafe{*h.emsg_off()+=1;let buffer=tv_get_buf(h,tv,0);*h.emsg_off()-=1;if buffer.is_null(){let v=&crate::value::typval_retired::reovim_value_host;let mut numbuf=[0u8;65];let text=crate::value::reovim_tv_get_string_buf_chk(v,tv,numbuf.as_mut_ptr());(crate::value::typval_retired::reovim_value_string_error)(c"E158: Invalid buffer name: %s".as_ptr().cast(),if text.is_null(){v.empty()}else{text});}buffer}
-});
+
+#[inline]
+pub(crate) fn classify_buffer_name(name: &[u8]) -> BufferNameKind {
+    match name {
+        b"" => BufferNameKind::Current,
+        b"$" => BufferNameKind::Last,
+        _ => BufferNameKind::Pattern,
+    }
+}
+
+pub(crate) fn reovim_tv_get_buf<'a>(tv: &Value, current_tab: i32) -> Option<LiveBuffer<'a>> {
+    if let Some(number) = tv.as_number() {
+        return LiveBuffer::from_raw(funcs_retired::native::buflist_findnr(number as i32));
+    }
+    if tv.kind() != STRING {
+        return None;
+    }
+    let Some(name) = tv.as_text() else {
+        return LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr());
+    };
+    let name_bytes = name.to_bytes();
+    match classify_buffer_name(name_bytes) {
+        BufferNameKind::Current => {
+            return LiveBuffer::from_raw(reovim_base::live_state::current_buffer_ptr());
+        }
+        BufferNameKind::Last => {
+            return LiveBuffer::from_raw(reovim_base::live_state::last_buffer_ptr());
+        }
+        BufferNameKind::Pattern => {}
+    }
+    let saved_magic = reovim_base::option_values::MAGIC.get();
+    reovim_base::option_values::MAGIC.set(true);
+    let blank_cpo = reovim_base::option_values::CPOPTIONS.blank();
+    let number = funcs_retired::native::buflist_findpat(
+        name_bytes,
+        name_bytes.len(),
+        true,
+        false,
+        current_tab != 0,
+    );
+    let buffer = funcs_retired::native::buflist_findnr(number);
+    reovim_base::option_values::MAGIC.set(saved_magic);
+    drop(blank_cpo);
+    LiveBuffer::from_raw(buffer)
+        .or_else(|| crate::value::buffer::find_buffer_live(Some(ValueRef::from_value(tv))))
+}
+
+pub(crate) fn reovim_tv_get_buf_from_arg<'a>(tv: &Value) -> Option<LiveBuffer<'a>> {
+    if !crate::value::expression::check_str_or_nr_val(tv) {
+        return None;
+    }
+    reovim_base::editor_globals::add_emsg_off(1);
+    let buffer = reovim_tv_get_buf(tv, 0);
+    reovim_base::editor_globals::add_emsg_off(-1);
+    buffer
+}
+
+pub(crate) fn reovim_get_buf_arg<'a>(tv: &Value) -> Option<LiveBuffer<'a>> {
+    reovim_base::editor_globals::add_emsg_off(1);
+    let buffer = reovim_tv_get_buf(tv, 0);
+    reovim_base::editor_globals::add_emsg_off(-1);
+    if buffer.is_none() {
+        let mut numbuf = [0u8; 65];
+        let text = safe_tv::get_string_buf(tv, &mut numbuf).unwrap_or(c"");
+        safe_tv::emit_string_error(c"E158: Invalid buffer name: %s", text);
+    }
+    buffer
+}
 
 #[path = "buffer_builtins_funcs_retired.rs"]
 pub mod buffer_builtins_funcs_retired;
+
+#[cfg(test)]
+mod tests {
+    use super::{BufferNameKind, classify_buffer_name};
+
+    #[test]
+    fn classify_buffer_name_distinguishes_current_last_and_pattern() {
+        assert_eq!(classify_buffer_name(b""), BufferNameKind::Current);
+        assert_eq!(classify_buffer_name(b"$"), BufferNameKind::Last);
+        assert_eq!(classify_buffer_name(b"$foo"), BufferNameKind::Pattern);
+        assert_eq!(classify_buffer_name(b"init.lua"), BufferNameKind::Pattern);
+    }
+}

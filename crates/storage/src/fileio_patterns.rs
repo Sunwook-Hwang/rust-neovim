@@ -1,306 +1,331 @@
 //! Translate filename wildcards and match the full, short or tail name.
-use crate::upcalls::{
-    reovim_upcall_l2_fileio_emsg, reovim_upcall_l2_pat_copy_option_part,
-    reovim_upcall_l2_pat_regcomp, reovim_upcall_l2_pat_regexec_file, reovim_upcall_l2_pat_regfree,
-    reovim_upcall_l2_pat_tail, reovim_upcall_l4e_t_chartab,
-};
-use core::{ffi::c_void, ptr, slice};
+use crate::upcalls::{PathPattern, reovim_upcall_l2_path_pattern};
+use core::ffi::CStr;
 use reovim_base::{
-    allocation::{reovim_xfree, reovim_xmalloc, reovim_xstrdup},
-    memory_retired::reovim_allocation_host,
-    paths::{BACKSLASH, UNIX, WINDOWS, separator},
-    text::{length, reovim_text_chartab},
+    paths::{BACKSLASH, HOST_PATH_FLAGS, UNIX, WINDOWS, separator, tail_start_offset},
+    text::{copy_option_part_bytes, skip_to_option_part_offset},
+    unicode::{CHARTAB, CharTable},
 };
+use std::ffi::CString;
 
-#[repr(transparent)]
-pub struct PatternHost(pub u8);
-// SAFETY: `PatternHost` is a stateless zero-sized marker descriptor.
-unsafe impl Sync for PatternHost {}
+/// Translates a filename wildcard pattern (`full[..limit_len]`) into a Vim regex byte string.
+///
+/// `full` is the NUL-free slice up to the NUL terminator so that trailing escapes can inspect
+/// one byte past a caller-specified prefix limit, matching Neovim's `file_pat_to_reg_pat`.
+fn translate_pattern_bytes(
+    full: &[u8],
+    limit_len: usize,
+    windows: bool,
+    no_backslash: bool,
+    is_fname_char: impl Fn(u8) -> bool,
+) -> Result<(Vec<u8>, bool), &'static core::ffi::CStr> {
+    if limit_len == 0 {
+        return Ok((b"^$".to_vec(), false));
+    }
+    let prefix = &full[..limit_len.min(full.len())];
+    let cap = 4 + prefix
+        .iter()
+        .map(|&b| match b {
+            b'/' | b'\\' if windows => 4,
+            b'*' | b'.' | b',' | b'{' | b'}' | b'~' => 2,
+            _ => 1,
+        })
+        .sum::<usize>();
+    let mut out = Vec::with_capacity(cap);
+    let mut has_dirs = false;
+    let sep_flags = if windows { BACKSLASH | WINDOWS } else { UNIX };
 
-impl PatternHost {
-    pub unsafe extern "C-unwind" fn translate(
-        &self,
-        mut p: *const u8,
-        limit: *const u8,
-        dirs: *mut u8,
-        no_backslash: i32,
-    ) -> *mut u8 {
-        unsafe {
-            if !dirs.is_null() {
-                *dirs = 0;
-            }
-            let alloc = &raw const reovim_allocation_host;
-            let end = if limit.is_null() {
-                p.add(length(p))
-            } else {
-                limit
-            };
-            if p == end {
-                return reovim_xstrdup(c"^$".as_ptr().cast(), alloc);
-            }
-            let windows = cfg!(windows);
-            let bytes = slice::from_raw_parts(p, end.offset_from(p) as usize);
-            // A final escape can consume one byte beyond a caller-specified prefix.
-            let cap = 4 + bytes
-                .iter()
-                .map(|&b| match b {
-                    b'/' | b'\\' if windows => 4,
-                    b'*' | b'.' | b',' | b'{' | b'}' | b'~' => 2,
-                    _ => 1,
-                })
-                .sum::<usize>();
-            let out = reovim_xmalloc(cap, alloc).cast::<u8>();
-            let mut dst = out;
-            let mut append = |s: &[u8]| {
-                ptr::copy_nonoverlapping(s.as_ptr(), dst, s.len());
-                dst = dst.add(s.len());
-            };
-            let mut last = end.sub(1);
-            if *p == b'*' {
-                while *p == b'*' && p < last {
-                    p = p.add(1);
-                }
-            } else {
-                append(b"^");
-            }
-            let dollar = *last != b'*';
-            if !dollar {
-                while last > p && *last == b'*' {
-                    last = last.sub(1);
+    let mut i = 0usize;
+    let mut last = limit_len - 1;
+    if full.first() == Some(&b'*') {
+        while i < last && full.get(i) == Some(&b'*') {
+            i += 1;
+        }
+    } else {
+        out.push(b'^');
+    }
+    let dollar = full.get(last) != Some(&b'*');
+    if !dollar {
+        while last > i && full.get(last) == Some(&b'*') {
+            last -= 1;
+        }
+    }
+
+    let mut nested = 0i32;
+    while i <= last && nested >= 0 {
+        let Some(&byte) = full.get(i) else {
+            break;
+        };
+        if byte == 0 {
+            break;
+        }
+        match byte {
+            b'*' => {
+                out.extend_from_slice(b".*");
+                while full.get(i + 1) == Some(&b'*') {
+                    i += 1;
                 }
             }
-            let mut nested = 0i32;
-            while p <= last && *p != 0 && nested >= 0 {
-                let byte = *p;
-                match byte {
-                    b'*' => {
-                        append(b".*");
-                        while *p.add(1) == b'*' {
-                            p = p.add(1);
-                        }
-                    }
-                    b'.' | b'~' => append(&[b'\\', byte]),
-                    b'?' => append(b"."),
-                    b'\\' => {
-                        let next = *p.add(1);
-                        if next != 0 {
-                            let is_dir = windows
-                                && no_backslash == 0
-                                && next != b'+'
-                                && (matches!(next, b'*' | b'?')
-                                    || reovim_text_chartab(
-                                        i32::from(next),
-                                        reovim_upcall_l4e_t_chartab(),
-                                        0x40, /* CT_FNAME_CHAR */
-                                        true,
-                                    ));
-                            if is_dir {
-                                append(b"[\\/]");
-                                if !dirs.is_null() {
-                                    *dirs = 1;
-                                }
-                            } else {
-                                p = p.add(1);
-                                if (next == b'?' && (!windows || no_backslash != 0))
-                                    || matches!(
-                                        next,
-                                        b',' | b'%' | b'#' | b' ' | 9..=13 | b'{' | b'}'
-                                    )
-                                {
-                                    append(&[next]);
-                                } else if next == b'\\' && *p.add(1) == b'\\' && *p.add(2) == b'{' {
-                                    append(b"\\{");
-                                    p = p.add(2);
-                                } else {
-                                    if !dirs.is_null()
-                                        && separator(
-                                            i32::from(next),
-                                            if cfg!(windows) {
-                                                BACKSLASH | WINDOWS
-                                            } else {
-                                                UNIX
-                                            },
-                                            false,
-                                        )
-                                        && (!windows || no_backslash == 0 || next != b'\\')
-                                    {
-                                        *dirs = 1;
-                                    }
-                                    append(&[b'\\', next]);
-                                }
-                            }
-                        }
-                    }
-                    b'/' if windows => {
-                        append(b"[\\/]");
-                        if !dirs.is_null() {
-                            *dirs = 1;
-                        }
-                    }
-                    b'{' => {
-                        append(b"\\(");
-                        nested += 1;
-                    }
-                    b'}' => {
-                        append(b"\\)");
-                        nested -= 1;
-                    }
-                    b',' if nested != 0 => append(b"\\|"),
-                    _ => {
-                        if !dirs.is_null()
-                            && separator(
-                                i32::from(byte),
-                                if cfg!(windows) {
-                                    BACKSLASH | WINDOWS
-                                } else {
-                                    UNIX
-                                },
-                                false,
-                            )
+            b'.' | b'~' => {
+                out.push(b'\\');
+                out.push(byte);
+            }
+            b'?' => out.push(b'.'),
+            b'\\' => {
+                let next = full.get(i + 1).copied().unwrap_or(0);
+                if next != 0 {
+                    let is_dir = windows
+                        && !no_backslash
+                        && next != b'+'
+                        && (matches!(next, b'*' | b'?') || is_fname_char(next));
+                    if is_dir {
+                        out.extend_from_slice(b"[\\/]");
+                        has_dirs = true;
+                    } else {
+                        i += 1;
+                        if (next == b'?' && (!windows || no_backslash))
+                            || matches!(next, b',' | b'%' | b'#' | b' ' | 9..=13 | b'{' | b'}')
                         {
-                            *dirs = 1;
-                        }
-                        append(&[byte]);
-                    }
-                }
-                p = p.add(1);
-            }
-            if dollar {
-                append(b"$");
-            }
-            append(&[0]);
-            if nested != 0 {
-                reovim_upcall_l2_fileio_emsg(
-                    if nested < 0 {
-                        c"E219: Missing {."
-                    } else {
-                        c"E220: Missing }."
-                    }
-                    .as_ptr()
-                    .cast(),
-                );
-                reovim_xfree(out.cast(), alloc);
-                return ptr::null_mut();
-            }
-            out
-        }
-    }
-    pub unsafe extern "C-unwind" fn matches(
-        &self,
-        pat: *mut u8,
-        prog: *mut *mut c_void,
-        full: *mut u8,
-        short: *mut u8,
-        tail: *mut u8,
-        dirs: i32,
-    ) -> bool {
-        // SAFETY: Caller passes valid pattern/prog and NUL-terminated path pointers.
-        unsafe {
-            let p = if prog.is_null() {
-                reovim_upcall_l2_pat_regcomp(pat, 1)
-            } else {
-                *prog
-            };
-            let ok = !p.is_null()
-                && if dirs != 0 {
-                    reovim_upcall_l2_pat_regexec_file(p, full)
-                        || (!short.is_null() && reovim_upcall_l2_pat_regexec_file(p, short))
-                } else {
-                    reovim_upcall_l2_pat_regexec_file(p, tail)
-                };
-            if prog.is_null() {
-                reovim_upcall_l2_pat_regfree(p);
-            } else {
-                *prog = p;
-            }
-            ok
-        }
-    }
-    pub unsafe extern "C-unwind" fn matches_list(
-        &self,
-        list: *mut u8,
-        short: *mut u8,
-        full: *mut u8,
-        scratch: *mut u8,
-        cap: usize,
-    ) -> bool {
-        unsafe {
-            let tail = reovim_upcall_l2_pat_tail(short);
-            let key = core::ffi::CStr::from_ptr(list.cast()).to_bytes();
-            let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
-            FILEPAT_CACHE.with(|cell| {
-                let mut cache = cell.borrow_mut();
-                let pos = match cache
-                    .iter()
-                    .position(|e| e.key == key && e.compile_opts == compile_opts)
-                {
-                    Some(pos) => pos,
-                    None => {
-                        if cache.len() >= FILEPAT_CACHE_SLOTS {
-                            let old = cache.remove(0);
-                            free_progs(old.progs);
-                        }
-                        cache.push(FilePatList {
-                            key: key.to_vec(),
-                            compile_opts,
-                            progs: Vec::new(),
-                            pending: 0,
-                            failed: false,
-                        });
-                        cache.len() - 1
-                    }
-                };
-                let entry = &mut cache[pos];
-                for (prog, dirs) in &mut entry.progs {
-                    if self.matches(ptr::null_mut(), prog, full, short, tail, *dirs) {
-                        return true;
-                    }
-                }
-                // Parts past the compiled prefix run in order like upstream `match_file_list`:
-                // stop at the first match, and once a part fails, never cache it or anything
-                // after it, so its error is raised again on every call.
-                let mut p = list.add(entry.pending);
-                while *p != 0 {
-                    let start = p.offset_from(list) as usize;
-                    reovim_upcall_l2_pat_copy_option_part(
-                        &mut p,
-                        scratch,
-                        cap,
-                        c",".as_ptr().cast_mut().cast(),
-                    );
-                    let mut dirs = 0;
-                    let pat = self.translate(scratch, ptr::null(), &mut dirs, 0);
-                    if pat.is_null() {
-                        if !entry.failed {
-                            entry.failed = true;
-                            entry.pending = start;
-                        }
-                        return false;
-                    }
-                    let dirs = i32::from(dirs);
-                    let hit = if entry.failed {
-                        self.matches(pat, ptr::null_mut(), full, short, tail, dirs)
-                    } else {
-                        let prog = reovim_upcall_l2_pat_regcomp(pat, 1);
-                        if prog.is_null() {
-                            entry.failed = true;
-                            entry.pending = start;
-                            false
+                            out.push(next);
+                        } else if next == b'\\'
+                            && full.get(i + 1) == Some(&b'\\')
+                            && full.get(i + 2) == Some(&b'{')
+                        {
+                            out.extend_from_slice(b"\\{");
+                            i += 2;
                         } else {
-                            entry.progs.push((prog, dirs));
-                            entry.pending = p.offset_from(list) as usize;
-                            let last = entry.progs.last_mut().unwrap();
-                            self.matches(ptr::null_mut(), &mut last.0, full, short, tail, dirs)
+                            if separator(i32::from(next), sep_flags, false)
+                                && (!windows || !no_backslash || next != b'\\')
+                            {
+                                has_dirs = true;
+                            }
+                            out.push(b'\\');
+                            out.push(next);
                         }
-                    };
-                    reovim_xfree(pat.cast(), &raw const reovim_allocation_host);
-                    if hit {
-                        return true;
                     }
                 }
-                false
-            })
+            }
+            b'/' if windows => {
+                out.extend_from_slice(b"[\\/]");
+                has_dirs = true;
+            }
+            b'{' => {
+                out.extend_from_slice(b"\\(");
+                nested += 1;
+            }
+            b'}' => {
+                out.extend_from_slice(b"\\)");
+                nested -= 1;
+            }
+            b',' if nested != 0 => out.extend_from_slice(b"\\|"),
+            _ => {
+                if separator(i32::from(byte), sep_flags, false) {
+                    has_dirs = true;
+                }
+                out.push(byte);
+            }
         }
+        i += 1;
+    }
+    if dollar {
+        out.push(b'$');
+    }
+    if nested != 0 {
+        return Err(if nested < 0 {
+            c"E219: Missing {."
+        } else {
+            c"E220: Missing }."
+        });
+    }
+    Ok((out, has_dirs))
+}
+
+/// Translates `full[..limit_len]` into a Vim regex byte vector, invoking `on_error` on
+/// unmatched braces.
+fn translate_or_report(
+    full: &[u8],
+    limit_len: usize,
+    no_backslash: bool,
+    is_fname_char: impl Fn(u8) -> bool,
+    on_error: impl FnOnce(&'static core::ffi::CStr),
+) -> Option<(Vec<u8>, bool)> {
+    match translate_pattern_bytes(full, limit_len, cfg!(windows), no_backslash, is_fname_char) {
+        Ok(res) => Some(res),
+        Err(msg) => {
+            on_error(msg);
+            None
+        }
+    }
+}
+
+/// Copies the next comma-separated option part from `list[offset..]` into `scratch`,
+/// returning `(part_len, next_offset)` or `None` when `offset >= list.len()`.
+fn next_option_part(list: &[u8], offset: usize, scratch: &mut [u8]) -> Option<(usize, usize)> {
+    if offset >= list.len() {
+        return None;
+    }
+    let rest = &list[offset..];
+    let (part_len, consumed) = copy_option_part_bytes(rest, b",", scratch);
+    let next_offset = offset + consumed + skip_to_option_part_offset(&rest[consumed..]);
+    Some((part_len, next_offset))
+}
+
+/// Whether `byte` is a character of 'isfname'.
+fn is_fname_char(byte: u8) -> bool {
+    CHARTAB.has(byte.into(), CharTable::FNAME, true)
+}
+
+/// The wildcard pattern in the first `limit` bytes of `full` as a regular expression, and whether it is
+/// for whole paths.
+fn regex_for(full: &[u8], limit: usize, no_backslash: bool) -> Option<(CString, bool)> {
+    let report = reovim_base::upcalls::emsg_cstr;
+    let (regex, has_dirs) = translate_or_report(full, limit, no_backslash, is_fname_char, report)?;
+    Some((CString::new(regex).ok()?, has_dirs))
+}
+
+/// nvim's `file_pat_to_reg_pat()`: the wildcard pattern in the first `limit` bytes of `pattern`, or in all
+/// of it, as a regular expression. `None` when it has an error, which has been reported.
+pub fn file_pattern(pattern: &CStr, limit: Option<usize>) -> Option<CString> {
+    let full = pattern.to_bytes();
+    regex_for(full, limit.unwrap_or(full.len()), false).map(|(regex, _)| regex)
+}
+
+/// The regular expression for all of the file name pattern `pattern`; `None` after an error.
+pub fn translate_name(pattern: &CStr) -> Option<CString> {
+    let pattern = pattern.to_bytes();
+    regex_for(pattern, pattern.len(), false).map(|(regex, _)| regex)
+}
+
+/// The regular expression for all of the file name pattern `pattern`, in which a backslash is no
+/// separator, and whether it is for whole paths; `None` after an error.
+pub fn name_pattern(pattern: &[u8]) -> Option<(CString, bool)> {
+    regex_for(pattern, pattern.len(), true)
+}
+/// Returns the path tail (after the last path separator), or `c""` when `path` is `None`.
+fn tail_cstr(path: Option<&CStr>) -> &CStr {
+    let Some(path) = path else {
+        return c"";
+    };
+    let bytes = path.to_bytes();
+    let offset = tail_start_offset(bytes, HOST_PATH_FLAGS, |b| b.is_ascii_alphabetic());
+    CStr::from_bytes_with_nul(&path.to_bytes_with_nul()[offset..])
+        .expect("subslice of CStr with trailing NUL is a valid CStr")
+}
+
+/// nvim's `match_file_list()`: whether an item of the option value `list` matches the file with the
+/// names `short` and `full`.
+pub fn matches_list(list: &CStr, short: Option<&CStr>, full: Option<&CStr>) -> bool {
+    let tail = tail_cstr(short);
+    let key = list.to_bytes();
+    let compile_opts = reovim_base::globals_retired::regex_compile_options_key();
+    FILEPAT_CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        cache.retain(|e| !e.single_call);
+        let pos = match cache
+            .iter()
+            .position(|e| e.key == key && e.compile_opts == compile_opts)
+        {
+            Some(pos) => pos,
+            None => {
+                if cache.len() >= FILEPAT_CACHE_SLOTS {
+                    cache.remove(0);
+                }
+                cache.push(FilePatList {
+                    key: key.to_vec(),
+                    compile_opts,
+                    progs: Vec::new(),
+                    pending: 0,
+                    failed: false,
+                    single_call: false,
+                });
+                cache.len() - 1
+            }
+        };
+        let entry = &mut cache[pos];
+        for compiled in &mut entry.progs {
+            let (hit, replaced) = compiled.matches(full, short, tail);
+            entry.single_call |= replaced;
+            if hit {
+                return true;
+            }
+        }
+        // Parts past the compiled prefix run in order like upstream `match_file_list`:
+        // stop at the first match, and once a part fails, never cache it or anything
+        // after it, so its error is raised again on every call.
+        let mut offset = entry.pending;
+        let mut scratch = vec![
+            0;
+            if offset < key.len() {
+                reovim_base::paths::MAXPATHL
+            } else {
+                0
+            }
+        ];
+        while let Some((part_len, next_offset)) = next_option_part(key, offset, &mut scratch) {
+            let Some((mut pat, has_dirs)) = translate_or_report(
+                &scratch[..part_len],
+                part_len,
+                false,
+                is_fname_char,
+                reovim_base::upcalls::emsg_cstr,
+            ) else {
+                if !entry.failed {
+                    entry.failed = true;
+                    entry.pending = offset;
+                }
+                return false;
+            };
+            pat.push(0);
+            let compiled = CStr::from_bytes_until_nul(&pat)
+                .ok()
+                .and_then(|pat| reovim_upcall_l2_path_pattern(pat, 1))
+                .map(|prog| CompiledProg {
+                    prog,
+                    dirs: has_dirs,
+                });
+            let hit = if entry.failed {
+                compiled.is_some_and(|mut compiled| compiled.matches(full, short, tail).0)
+            } else {
+                entry.single_call |= reovim_base::globals_retired::regex_program_embeds_state();
+                if let Some(mut compiled) = compiled {
+                    entry.pending = next_offset;
+                    let (hit, replaced) = compiled.matches(full, short, tail);
+                    entry.progs.push(compiled);
+                    entry.single_call |= replaced;
+                    hit
+                } else {
+                    entry.failed = true;
+                    entry.pending = offset;
+                    false
+                }
+            };
+            offset = next_offset;
+            if hit {
+                return true;
+            }
+        }
+        false
+    })
+}
+
+struct CompiledProg {
+    prog: Box<dyn PathPattern>,
+    dirs: bool,
+}
+
+impl CompiledProg {
+    /// Matches this compiled pattern against the full/short path (`dirs == true`) or tail.
+    /// Returns `(matched, program_replaced)`.
+    fn matches(&mut self, full: Option<&CStr>, short: Option<&CStr>, tail: &CStr) -> (bool, bool) {
+        let ic = reovim_base::option_values::FILEIGNORECASE.get();
+        let replaced = self.prog.replaced();
+        let mut exec = |text: &CStr| self.prog.matches(text, ic);
+        let matched = if self.dirs {
+            full.is_some_and(&mut exec) || short.is_some_and(exec)
+        } else {
+            exec(tail)
+        };
+        (matched, self.prog.replaced() != replaced)
     }
 }
 
@@ -309,8 +334,11 @@ impl PatternHost {
 /// `progs`, and `failed` marks that part as malformed, so it and later parts are never cached.
 struct FilePatList {
     key: Vec<u8>,
-    compile_opts: (i32, bool),
-    progs: Vec<(*mut c_void, i32)>,
+    compile_opts: reovim_base::globals_retired::RegexCompileKey,
+    /// Dropped before the next call, as upstream compiles on every call: a program holds editor
+    /// state besides `compile_opts`, or gave up with E363 and was replaced by the other engine's.
+    single_call: bool,
+    progs: Vec<CompiledProg>,
     pending: usize,
     failed: bool,
 }
@@ -322,17 +350,17 @@ thread_local! {
         const { core::cell::RefCell::new(Vec::new()) };
 }
 
-unsafe fn free_progs(progs: Vec<(*mut c_void, i32)>) {
-    for (prog, _) in progs {
-        if !prog.is_null() {
-            // SAFETY: `prog` was compiled by `compile_list` and is no longer referenced.
-            unsafe { reovim_upcall_l2_pat_regfree(prog) };
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::{tail_cstr, translate_pattern_bytes};
+
+    #[test]
+    fn tail_cstr_extracts_tail_and_handles_none() {
+        assert_eq!(tail_cstr(None), c"");
+        assert_eq!(tail_cstr(Some(c"foo.rs")), c"foo.rs");
+        assert_eq!(tail_cstr(Some(c"/a/b/foo.rs")), c"foo.rs");
+    }
+
     #[test]
     fn rs_217_matches_list_caches_compiled_patterns() {
         let src = include_str!("fileio_patterns.rs")
@@ -342,6 +370,31 @@ mod tests {
         assert!(
             src.contains("FILEPAT_CACHE"),
             "RS-217: matches_list must reuse compiled patterns until the option text changes"
+        );
+    }
+
+    #[test]
+    fn translate_pattern_bytes_handles_globs_braces_and_errors() {
+        let (pat, dirs) = translate_pattern_bytes(b"*.rs", 4, false, false, |_| false).unwrap();
+        assert_eq!(pat, b"\\.rs$");
+        assert!(!dirs);
+        let (pat, _) = translate_pattern_bytes(b"a*", 2, false, false, |_| false).unwrap();
+        assert_eq!(pat, b"^a");
+        let (pat, _) = translate_pattern_bytes(b"*", 1, false, false, |_| false).unwrap();
+        assert_eq!(pat, b".*");
+
+        let (pat, dirs) =
+            translate_pattern_bytes(b"src/{a,b}.txt", 13, false, false, |_| false).unwrap();
+        assert_eq!(pat, b"^src/\\(a\\|b\\)\\.txt$");
+        assert!(dirs);
+
+        assert_eq!(
+            translate_pattern_bytes(b"{a,b", 4, false, false, |_| false).unwrap_err(),
+            c"E220: Missing }."
+        );
+        assert_eq!(
+            translate_pattern_bytes(b"a}", 2, false, false, |_| false).unwrap_err(),
+            c"E219: Missing {."
         );
     }
 }

@@ -1,238 +1,295 @@
 //! Native user-command attribute parsing, including original failure side effects.
 use super::user_context::usercmd_retired as retired;
 use super::*;
-#[repr(C)]
+use crate::message::FormatArg;
+use std::ffi::CString;
+
 pub struct AddressName {
     pub kind: i32,
-    pub name: *const u8,
-    pub short_name: *const u8,
+    pub name: &'static CStr,
+    pub short_name: &'static CStr,
 }
-/// Entries in the Native `addr_type_complete` table.
-pub(in crate::completion) const ADDRESS_COUNT: usize = 8;
-unsafe fn equal_name(name: &[u8], value: *const u8) -> bool {
-    for (index, byte) in name.iter().enumerate() {
-        if unsafe { *value.add(index) } != *byte {
-            return false;
-        }
-    }
-    true
+
+/// The names of the kind of address that a user command has; those that count lines have none.
+pub(super) fn address_name(address: i32) -> Option<&'static AddressName> {
+    retired::addr_type_complete.iter().find(|candidate| {
+        candidate.kind != retired::ATTRIBUTE_CONTEXTS[1] && candidate.kind == address
+    })
 }
-unsafe fn fail(error: i32, text: *const u8) -> i32 {
-    unsafe {
-        retired::reovim_usercmd_native_attribute_error(error, text);
-    }
-    0
+
+/// The attributes of `:command` before the name. What an attribute sets before a later one is
+/// refused is dropped with them.
+pub(super) struct Attributes {
+    pub flags: u32,
+    pub default: i32,
+    pub buffer: bool,
+    pub completion: i32,
+    pub completion_argument: Option<CString>,
+    pub address: i32,
 }
-/// # Safety
-/// Value is a writable Native NUL string, outputs and Native tables/services are valid.
-pub unsafe extern "C" fn reovim_parse_addr_type_arg(
-    value: *mut u8,
-    length: i32,
-    address: *mut i32,
-) -> i32 {
-    unsafe {
-        for index in 0..ADDRESS_COUNT {
-            let entry = &retired::addr_type_complete.0[index];
-            let name = bytes(entry.name);
-            if name.len() as i32 == length && equal_name(name, value) {
-                *address = entry.kind;
-                return 1;
-            }
-        }
-        let mut end = value;
-        while *end != 0 && !matches!(*end, b' ' | b'\t') {
-            end = end.add(1);
-        }
-        *end = 0;
-        fail(0, value)
-    }
+
+/// What a `-complete=` value means.
+pub struct Completion {
+    pub kind: i32,
+    /// The `EX_*` flags that it adds to the command.
+    pub flags: u32,
+    /// The function of `custom` and `customlist`.
+    pub argument: Option<CString>,
 }
-/// # Safety
-/// Value has readable bounded bytes and Native NUL storage; output pointers are valid.
-pub unsafe extern "C" fn reovim_parse_compl_arg(
-    value: *const u8,
-    length: i32,
-    completion: *mut i32,
-    flags: *mut u32,
-    argument: *mut *mut u8,
-) -> i32 {
-    unsafe {
-        let mut end = length;
-        let mut extra = ptr::null();
-        let mut extra_length = 0;
-        for index in 0..length {
-            if *value.add(index as usize) == b',' {
-                extra = value.add(index as usize + 1);
-                extra_length = (length - index - 1) as usize;
-                end = index;
-                break;
-            }
-        }
-        let mut found = false;
-        for index in 0..retired::COMPLETION_COUNT {
-            let candidate = retired::command_complete.0[index];
-            if candidate.is_null() {
-                continue;
-            }
-            if end > 0 && *candidate != *value {
-                continue;
-            }
-            let name = bytes(candidate);
-            if name.len() as i32 == end && equal_name(name, value) {
-                *completion = index as i32;
-                if *completion == retired::ATTRIBUTE_CONTEXTS[3] {
-                    *flags |= retired::ATTRIBUTE_MASKS[11];
-                } else if retired::ATTRIBUTE_CONTEXTS[4..].contains(&*completion) {
-                    *flags |= retired::ATTRIBUTE_MASKS[12];
-                }
-                found = true;
-                break;
-            }
-        }
-        if !found {
-            return fail(1, value);
-        }
-        let custom =
-            *completion == retired::EXPAND_USER_DEFINED || *completion == retired::EXPAND_USER_LIST;
-        if !custom && !extra.is_null() {
-            return fail(2, ptr::null());
-        }
-        if custom && extra.is_null() {
-            return fail(3, ptr::null());
-        }
-        if !extra.is_null() {
-            let output = crate::options::retired::xmalloc(extra_length + 1);
-            crate::text::reovim_text_stpncpy(output, extra, extra_length);
-            *output.add(extra_length) = 0;
-            *argument = output;
-        }
-        1
+
+pub(super) fn is_blank(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t')
+}
+
+/// `text` from its first byte that is no space or tab.
+pub(super) fn skip_blanks(text: &[u8]) -> &[u8] {
+    let blanks = text.iter().take_while(|&&byte| is_blank(byte)).count();
+    &text[blanks..]
+}
+
+/// The length of the word that `text` starts with.
+pub(super) fn word_length(text: &[u8]) -> usize {
+    text.iter().take_while(|&&byte| !is_blank(byte)).count()
+}
+
+/// Splits a `-complete=` argument at the first comma into `(name, extra)`.
+pub(crate) fn split_compl_arg(value: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match value.iter().position(|&b| b == b',') {
+        Some(idx) => (&value[..idx], Some(&value[idx + 1..])),
+        None => (value, None),
     }
 }
-/// # Safety
-/// Attribute is writable Native string storage including byte at length, outputs are valid.
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn reovim_uc_scan_attr(
-    attr: *mut u8,
-    length: usize,
-    flags: *mut u32,
-    default: *mut i32,
-    local: *mut i32,
-    completion: *mut i32,
-    argument: *mut *mut u8,
-    address: *mut i32,
-) -> i32 {
-    unsafe {
+
+/// Splits a user-command attribute at the first `=` into `(name, value)`.
+pub(crate) fn split_attr_kv(attr: &[u8]) -> (&[u8], Option<&[u8]>) {
+    match attr.iter().position(|&b| b == b'=') {
+        Some(idx) => (&attr[..idx], Some(&attr[idx + 1..])),
+        None => (attr, None),
+    }
+}
+
+/// Case-insensitive ASCII prefix match matching C `strncasecmp(input, keyword, input.len()) == 0`.
+pub(crate) fn ascii_prefix_eq_ignore_case(input: &[u8], keyword: &[u8]) -> bool {
+    input.len() <= keyword.len() && keyword[..input.len()].eq_ignore_ascii_case(input)
+}
+
+/// Classifies a valueless user-command attribute (`bang`, `buffer`, `register`, `keepscript`, `bar`).
+pub(crate) fn classify_simple_attr(attr: &[u8]) -> Option<usize> {
+    const SIMPLE: [&[u8]; 5] = [b"bang", b"buffer", b"register", b"keepscript", b"bar"];
+    SIMPLE
+        .iter()
+        .position(|&name| ascii_prefix_eq_ignore_case(attr, name))
+}
+
+/// Maps a `-nargs=` value (`0`, `1`, `*`, `?`, `+`) to its `EX_*` flag bitmask.
+pub(crate) fn parse_nargs_flags(value: &[u8], masks: &[u32; 13]) -> Option<u32> {
+    match value {
+        b"0" => Some(0),
+        b"1" => Some(masks[4] | masks[5] | masks[6]),
+        b"*" => Some(masks[4]),
+        b"?" => Some(masks[4] | masks[5]),
+        b"+" => Some(masks[4] | masks[6]),
+        _ => None,
+    }
+}
+
+fn fail<T>(error: i32, text: FormatArg<'_>) -> Option<T> {
+    retired::reovim_usercmd_native_attribute_error(error, text);
+    None
+}
+
+/// The kind of address that `value` names, `None` after an error message.
+pub fn parse_addr_type(value: &[u8]) -> Option<i32> {
+    if let Some(entry) = retired::addr_type_complete
+        .iter()
+        .find(|entry| entry.name.to_bytes() == value)
+    {
+        return Some(entry.kind);
+    }
+    fail(0, FormatArg::Bytes(&value[..word_length(value)]))
+}
+
+/// Parses the `-complete=` value in the first `length` bytes of `text`, `None` after an error
+/// message, which shows all of `text`.
+pub fn parse_completion(text: &[u8], length: usize) -> Option<Completion> {
+    let (head, extra) = split_compl_arg(&text[..length]);
+    let kind = super::user::completion_kind(head);
+    let Some(kind) = kind else {
+        return fail(1, FormatArg::Bytes(text));
+    };
+    let custom = kind == retired::EXPAND_USER_DEFINED || kind == retired::EXPAND_USER_LIST;
+    if !custom && extra.is_some() {
+        return fail(2, FormatArg::Null);
+    }
+    if custom && extra.is_none() {
+        return fail(3, FormatArg::Null);
+    }
+    let flags = if kind == retired::ATTRIBUTE_CONTEXTS[3] {
+        retired::ATTRIBUTE_MASKS[11]
+    } else if retired::ATTRIBUTE_CONTEXTS[4..].contains(&kind) {
+        retired::ATTRIBUTE_MASKS[12]
+    } else {
+        0
+    };
+    Some(Completion {
+        kind,
+        flags,
+        argument: extra.map(super::registry::c_string),
+    })
+}
+
+impl Attributes {
+    /// Takes the attribute in the first `length` bytes of `text`, the line after its `-`. `None`
+    /// after an error message.
+    pub(super) fn scan(&mut self, text: &[u8], length: usize) -> Option<()> {
         if length == 0 {
-            return fail(4, ptr::null());
+            return fail(4, FormatArg::Null);
         }
-        let simple = [c"bang", c"buffer", c"register", c"keepscript", c"bar"];
-        for (index, name) in simple.iter().enumerate() {
-            if retired::strncasecmp(attr, name.as_ptr().cast(), length) == 0 {
-                match index {
-                    0 => *flags |= retired::ATTRIBUTE_MASKS[0],
-                    1 => *local |= retired::UC_BUFFER,
-                    2 => *flags |= retired::ATTRIBUTE_MASKS[1],
-                    3 => *flags |= retired::ATTRIBUTE_MASKS[2],
-                    _ => *flags |= retired::ATTRIBUTE_MASKS[3],
-                }
-                return 1;
+        let attr = &text[..length];
+        if let Some(index) = classify_simple_attr(attr) {
+            match index {
+                0 => self.flags |= retired::ATTRIBUTE_MASKS[0],
+                1 => self.buffer = true,
+                2 => self.flags |= retired::ATTRIBUTE_MASKS[1],
+                3 => self.flags |= retired::ATTRIBUTE_MASKS[2],
+                _ => self.flags |= retired::ATTRIBUTE_MASKS[3],
             }
+            return Some(());
         }
-        let mut value = ptr::null_mut();
-        let mut value_length = 0;
-        let mut name_length = length;
-        for index in 0..length as i32 {
-            if *attr.add(index as usize) == b'=' {
-                value = attr.add(index as usize + 1);
-                value_length = length - index as usize - 1;
-                name_length = index as usize;
-                break;
-            }
-        }
-        let matches = |name: &core::ffi::CStr| {
-            retired::strncasecmp(attr, name.as_ptr().cast(), name_length) == 0
-        };
-        if matches(c"nargs") {
-            if value_length != 1 {
-                return fail(5, ptr::null());
-            }
-            *flags |= match *value {
-                b'0' => 0,
-                b'1' => {
-                    retired::ATTRIBUTE_MASKS[4]
-                        | retired::ATTRIBUTE_MASKS[5]
-                        | retired::ATTRIBUTE_MASKS[6]
-                }
-                b'*' => retired::ATTRIBUTE_MASKS[4],
-                b'?' => retired::ATTRIBUTE_MASKS[4] | retired::ATTRIBUTE_MASKS[5],
-                b'+' => retired::ATTRIBUTE_MASKS[4] | retired::ATTRIBUTE_MASKS[6],
-                _ => return fail(5, ptr::null()),
+        let (name, value) = split_attr_kv(attr);
+        if ascii_prefix_eq_ignore_case(name, b"nargs") {
+            let Some(mask) =
+                value.and_then(|value| parse_nargs_flags(value, &retired::ATTRIBUTE_MASKS))
+            else {
+                return fail(5, FormatArg::Null);
             };
-        } else if matches(c"range") {
-            *flags |= retired::ATTRIBUTE_MASKS[7];
-            if value_length == 1 && *value == b'%' {
-                *flags |= retired::ATTRIBUTE_MASKS[8];
-            } else if !value.is_null() {
-                if *default >= 0 {
-                    return fail(6, ptr::null());
-                }
-                let mut end = value;
-                *default =
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_x_getdigits_int(&mut end, true, 0);
-                *flags |= retired::ATTRIBUTE_MASKS[9];
-                if end != value.add(value_length) || value_length == 0 {
-                    return fail(7, ptr::null());
+            self.flags |= mask;
+        } else if ascii_prefix_eq_ignore_case(name, b"range") {
+            self.flags |= retired::ATTRIBUTE_MASKS[7];
+            if value == Some(b"%") {
+                self.flags |= retired::ATTRIBUTE_MASKS[8];
+            } else if let Some(value) = value {
+                self.count(value)?;
+                self.flags |= retired::ATTRIBUTE_MASKS[9];
+                if value.is_empty() {
+                    return fail(7, FormatArg::Null);
                 }
             }
-            if *address == retired::ATTRIBUTE_CONTEXTS[0] {
-                *address = retired::ATTRIBUTE_CONTEXTS[1];
+            if self.address == retired::ATTRIBUTE_CONTEXTS[0] {
+                self.address = retired::ATTRIBUTE_CONTEXTS[1];
             }
-        } else if matches(c"count") {
-            *flags |= retired::ATTRIBUTE_MASKS[10]
+        } else if ascii_prefix_eq_ignore_case(name, b"count") {
+            self.flags |= retired::ATTRIBUTE_MASKS[10]
                 | retired::ATTRIBUTE_MASKS[9]
                 | retired::ATTRIBUTE_MASKS[7];
-            if *address == retired::ATTRIBUTE_CONTEXTS[0] {
-                *address = retired::ATTRIBUTE_CONTEXTS[2];
+            if self.address == retired::ATTRIBUTE_CONTEXTS[0] {
+                self.address = retired::ATTRIBUTE_CONTEXTS[2];
             }
-            if !value.is_null() {
-                if *default >= 0 {
-                    return fail(6, ptr::null());
-                }
-                let mut end = value;
-                *default =
-                    crate::upcalls_l4_eval::reovim_upcall_l4e_x_getdigits_int(&mut end, true, 0);
-                if end != value.add(value_length) {
-                    return fail(7, ptr::null());
-                }
+            if let Some(value) = value {
+                self.count(value)?;
             }
-            *default = (*default).max(0);
-        } else if matches(c"complete") {
-            if value.is_null() {
-                return fail(8, c"-complete".as_ptr().cast());
+            self.default = self.default.max(0);
+        } else if ascii_prefix_eq_ignore_case(name, b"complete") {
+            let Some(value) = value else {
+                return fail(8, FormatArg::Str(c"-complete"));
+            };
+            let parsed = parse_completion(&text[name.len() + 1..], value.len())?;
+            self.completion = parsed.kind;
+            self.flags |= parsed.flags;
+            if parsed.argument.is_some() {
+                self.completion_argument = parsed.argument;
             }
-            if reovim_parse_compl_arg(value, value_length as i32, completion, flags, argument) == 0
-            {
-                return 0;
-            }
-        } else if matches(c"addr") {
-            *flags |= retired::ATTRIBUTE_MASKS[7];
-            if value.is_null() {
-                return fail(8, c"-addr".as_ptr().cast());
-            }
-            if reovim_parse_addr_type_arg(value, value_length as i32, address) == 0 {
-                return 0;
-            }
-            if *address != retired::ATTRIBUTE_CONTEXTS[1] {
-                *flags |= retired::ATTRIBUTE_MASKS[9];
+        } else if ascii_prefix_eq_ignore_case(name, b"addr") {
+            self.flags |= retired::ATTRIBUTE_MASKS[7];
+            let Some(value) = value else {
+                return fail(8, FormatArg::Str(c"-addr"));
+            };
+            self.address = parse_addr_type(value)?;
+            if self.address != retired::ATTRIBUTE_CONTEXTS[1] {
+                self.flags |= retired::ATTRIBUTE_MASKS[9];
             }
         } else {
-            let saved = *attr.add(length);
-            *attr.add(length) = 0;
-            retired::reovim_usercmd_native_attribute_error(9, attr);
-            *attr.add(length) = saved;
-            return 0;
+            return fail(9, FormatArg::Bytes(attr));
         }
-        1
+        Some(())
+    }
+
+    /// The default count in `value`, all of which has to be a number.
+    fn count(&mut self, value: &[u8]) -> Option<()> {
+        if self.default >= 0 {
+            return fail(6, FormatArg::Null);
+        }
+        let (count, consumed) = reovim_base::text::getdigits_i32_bytes(value, true, 0);
+        self.default = count;
+        if consumed != value.len() {
+            return fail(7, FormatArg::Null);
+        }
+        Some(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_compl_arg_handles_comma_and_plain() {
+        assert_eq!(split_compl_arg(b"file"), (b"file".as_slice(), None));
+        assert_eq!(
+            split_compl_arg(b"custom,MyFunc"),
+            (b"custom".as_slice(), Some(b"MyFunc".as_slice()))
+        );
+        assert_eq!(
+            split_compl_arg(b"customlist,v:lua.foo,bar"),
+            (b"customlist".as_slice(), Some(b"v:lua.foo,bar".as_slice()))
+        );
+        assert_eq!(
+            split_compl_arg(b"custom,"),
+            (b"custom".as_slice(), Some(b"".as_slice()))
+        );
+        assert_eq!(split_compl_arg(b""), (b"".as_slice(), None));
+    }
+
+    #[test]
+    fn split_attr_kv_handles_equals_and_bare() {
+        assert_eq!(split_attr_kv(b"bang"), (b"bang".as_slice(), None));
+        assert_eq!(
+            split_attr_kv(b"nargs=+"),
+            (b"nargs".as_slice(), Some(b"+".as_slice()))
+        );
+        assert_eq!(
+            split_attr_kv(b"range="),
+            (b"range".as_slice(), Some(b"".as_slice()))
+        );
+        assert_eq!(
+            split_attr_kv(b"a=b=c"),
+            (b"a".as_slice(), Some(b"b=c".as_slice()))
+        );
+    }
+
+    #[test]
+    fn classify_simple_attr_matches_case_insensitive_prefixes() {
+        assert_eq!(classify_simple_attr(b"bang"), Some(0));
+        assert_eq!(classify_simple_attr(b"BAN"), Some(0));
+        assert_eq!(classify_simple_attr(b"buffer"), Some(1));
+        assert_eq!(classify_simple_attr(b"buf"), Some(1));
+        assert_eq!(classify_simple_attr(b"register"), Some(2));
+        assert_eq!(classify_simple_attr(b"keepscript"), Some(3));
+        assert_eq!(classify_simple_attr(b"bar"), Some(4));
+        assert_eq!(classify_simple_attr(b"bangs"), None);
+        assert_eq!(classify_simple_attr(b"nargs"), None);
+    }
+
+    #[test]
+    fn parse_nargs_flags_maps_all_valid_and_rejects_invalid() {
+        let m = retired::ATTRIBUTE_MASKS;
+        assert_eq!(parse_nargs_flags(b"0", &m), Some(0));
+        assert_eq!(parse_nargs_flags(b"1", &m), Some(m[4] | m[5] | m[6]));
+        assert_eq!(parse_nargs_flags(b"*", &m), Some(m[4]));
+        assert_eq!(parse_nargs_flags(b"?", &m), Some(m[4] | m[5]));
+        assert_eq!(parse_nargs_flags(b"+", &m), Some(m[4] | m[6]));
+        assert_eq!(parse_nargs_flags(b"", &m), None);
+        assert_eq!(parse_nargs_flags(b"2", &m), None);
+        assert_eq!(parse_nargs_flags(b"10", &m), None);
     }
 }

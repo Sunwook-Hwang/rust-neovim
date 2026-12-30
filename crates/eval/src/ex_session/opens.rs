@@ -1,341 +1,339 @@
 //! Whole-session output connects Rust buffer, frame and window controllers.
 use super::{
-    field,
-    globals::reovim_store_session_globals,
-    path::{reovim_ses_arglist, reovim_ses_escape_fname, reovim_ses_fname, reovim_ses_put_fname},
-    reovim_put_eol, reovim_put_line, reovim_ses_do_win, reovim_ses_win_rec, reovim_ses_winsizes,
-    view::{address, buffer, read, reovim_put_view},
+    SessionFile,
+    globals::store_session_globals,
+    path::{ses_arglist, ses_escape_fname, ses_fname, ses_put_fname},
+    ses_do_win, ses_win_rec, ses_winsizes,
+    view::{ViewOptions, put_view},
 };
-use crate::ffi::libc_ext::{fprintf, fputs};
-use core::ffi::c_void;
-unsafe fn load<T: Copy>(object: *const c_void, index: usize) -> T {
-    unsafe {
-        object
-            .cast::<u8>()
-            .add(super::retired::reovim_opens_offsets[index])
-            .cast::<T>()
-            .read()
-    }
-}
+use core::ffi::{CStr, c_void};
+use reovim_base::arena::TabpageId;
+use reovim_base::arglist::Args;
+use reovim_base::typed_refs::{LiveBuffer, LiveWindow, WindowRef, buf, win};
+use std::{ffi::CString, io::Write};
+
 // No callbacks occur in this predicate. Combine selection with edit eligibility
 // so the same Native buffer/name/type fields need not be traversed twice.
-unsafe fn edit_candidate(window: *const c_void) -> bool {
-    unsafe {
-        if field::<bool>(window, 7) {
-            return false;
-        }
-        let b = buffer(window);
-        if read::<*const u8>(b, 10).is_null()
-            || field::<bool>(b, 16)
-            || !field::<*const c_void>(b, 15).is_null()
-        {
-            return false;
-        }
-        let kind = field::<*const u8>(b, 17);
-        if (*kind == b'n' && *kind.add(2) == b'f') || matches!(*kind, b'a' | b'p') {
-            return false;
-        }
-        let flags = super::retired::ssop_flags();
-        if field::<*const u8>(b, 14).is_null() {
-            // ses_do_win gives the blank selection precedence over terminal type.
-            flags & 128 != 0
-        } else {
-            *kind != b't' || flags & 65536 != 0
-        }
+fn edit_candidate(window: LiveWindow<'_>, flags: u32) -> bool {
+    if window.is_floating() {
+        return false;
+    }
+    let Some(buffer) = window.buffer() else {
+        return false;
+    };
+    if !buffer.has_text(buf::FULL_NAME) || buffer.is_help() || buffer.read(buf::TERMINAL).is_some()
+    {
+        return false;
+    }
+    let buftype = buffer.read_cstr_bytes(buf::BUFTYPE);
+    if super::is_non_editable_buftype(&buftype) {
+        return false;
+    }
+    if !buffer.has_text(buf::FNAME) {
+        // ses_do_win gives the blank selection precedence over terminal type.
+        flags & 128 != 0
+    } else {
+        buftype.first() != Some(&b't') || flags & 65536 != 0
     }
 }
-/// # Safety
-/// Native lists/frames, option slots and field offsets are live and valid.
-/// FILE/services obey original makeopens reentry and list lifetime contracts.
-pub unsafe extern "C-unwind" fn reovim_makeopens(file: *mut c_void, directory: *const u8) -> i32 {
-    unsafe {
-        let ssop_ptr = super::retired::ssop_flags_ptr();
-        let alloc_free = |p: *mut c_void| super::retired::reovim_allocation_host.free(p);
-        let first_buffer =
-            (&raw const crate::startup::globals_retired::firstbuf).cast::<*const c_void>();
-        let first_tab =
-            (&raw const crate::startup::globals_retired::first_tabpage).cast::<*const c_void>();
-        let current_tab =
-            (&raw const crate::startup::globals_retired::curtab).cast::<*const c_void>();
-        let first_window =
-            (&raw const crate::startup::globals_retired::firstwin).cast::<*mut c_void>();
-        let current_window =
-            (&raw const crate::startup::globals_retired::curwin).cast::<*mut c_void>();
-        let global_directory =
-            (&raw const crate::startup::globals_retired::globaldir).cast::<*const u8>();
-        let global_arguments = (&raw const crate::startup::globals_retired::global_alist).cast();
-        let show_tabline = (&raw const crate::startup::globals_retired::p_stal).cast::<i64>();
-        let window_height = (&raw const crate::startup::globals_retired::p_wh).cast::<i64>();
-        let window_width = (&raw const crate::startup::globals_retired::p_wiw).cast::<i64>();
-        let short_messages =
-            (&raw const crate::startup::globals_retired::p_shm).cast::<*const u8>();
-        let only_windows = super::retired::ssop_flags() & 1 == 0;
-        let mut restore_size = true;
-        let mut edited = core::ptr::null_mut();
-        let mut current_argument = 0;
-        let mut next_argument = 0;
-        macro_rules! line {
-            ($text:expr) => {
-                if reovim_put_line(file, $text.as_ptr().cast()) == 0 {
-                    return 0;
-                }
-            };
+
+fn should_write_badd(buf: LiveBuffer<'_>, only_windows: bool, ssop_flags: u32) -> bool {
+    !(only_windows && buf.read(buf::WINDOWS) == 0)
+        && !(buf.is_help() && ssop_flags & 64 == 0)
+        && !(buf.read_cstr_bytes(buf::BUFTYPE).first() == Some(&b't') && ssop_flags & 65536 == 0)
+        && buf.has_text(buf::FNAME)
+        && buf.read(buf::LISTED) != 0
+}
+
+pub(super) fn makeopens(out: &mut SessionFile, directory: &CStr) -> bool {
+    let ssop_flags = reovim_base::editor_globals::SSOP_FLAGS.get();
+    let autochdir = reovim_base::option_values::AUTOCHDIR.get();
+    let show_tabline = reovim_base::option_values::SHOWTABLINE.get();
+    let window_height = reovim_base::option_values::WINHEIGHT.get();
+    let window_width = reovim_base::option_values::WINWIDTH.get();
+
+    let only_windows = ssop_flags & 1 == 0;
+    let mut restore_size = true;
+    let mut edited: Option<WindowRef> = None;
+    let mut current_argument = 0;
+    let mut next_argument = 0;
+    if !out.put_line("let v:this_session=expand(\"<sfile>:p\")")
+        || !out.put_line("doautoall SessionLoadPre")
+    {
+        return false;
+    }
+    if ssop_flags & 256 != 0 && !store_session_globals(out) {
+        return false;
+    }
+    if !out.put_line("silent only") {
+        return false;
+    }
+    if ssop_flags & 32768 != 0 && !out.put_line("silent tabonly") {
+        return false;
+    }
+    if ssop_flags & 2048 != 0 {
+        if !out.put_line("exe \"cd \" . escape(expand(\"<sfile>:p:h\"), ' ')") {
+            return false;
         }
-        line!(c"let v:this_session=expand(\"<sfile>:p\")");
-        line!(c"doautoall SessionLoadPre");
-        if super::retired::ssop_flags() & 256 != 0 && reovim_store_session_globals(file) == 0 {
-            return 0;
+    } else if ssop_flags & 4096 != 0 {
+        let global_directory = reovim_base::editor_globals::GLOBALDIR.get();
+        let name = crate::environment::home_replaced(
+            global_directory.as_deref().unwrap_or(directory).to_bytes(),
+        );
+        let escaped = ses_escape_fname(CString::new(name).ok().as_deref());
+        let Some(escaped) = escaped else {
+            return false;
+        };
+        if !out.put_bytes(b"cd ") || !out.put_bytes(escaped.to_bytes()) || !out.put_eol() {
+            return false;
         }
-        line!(c"silent only");
-        if super::retired::ssop_flags() & 32768 != 0 {
-            line!(c"silent tabonly");
-        }
-        if super::retired::ssop_flags() & 2048 != 0 {
-            line!(c"exe \"cd \" . escape(expand(\"<sfile>:p:h\"), ' ')");
-        } else if super::retired::ssop_flags() & 4096 != 0 {
-            let name = super::retired::reovim_session_home(if (*global_directory).is_null() {
-                directory
-            } else {
-                *global_directory
-            });
-            let escaped = reovim_ses_escape_fname(name, ssop_ptr);
-            let failed = fprintf(file, c"cd %s\n".as_ptr().cast(), escaped) < 0;
-            alloc_free(escaped.cast());
-            alloc_free(name.cast());
-            if failed {
-                return 0;
-            }
-        }
-        if fprintf(file,c"%s".as_ptr().cast(),c"if expand('%') == '' && !&modified && line('$') <= 1 && getline(1) == ''\n  let s:wipebuf = bufnr('%')\nendif\n".as_ptr())<0 {return 0;}
-        if super::retired::ssop_flags() & 32 == 0 {
-            line!(c"let s:shortmess_save = &shortmess");
-        }
-        line!(c"set shortmess+=aoO");
-        let mut buf = *first_buffer;
-        while !buf.is_null() {
-            if !(only_windows && load::<i32>(buf, 1) == 0)
-                && !(field::<bool>(buf, 16) && super::retired::ssop_flags() & 64 == 0)
-                && !(*field::<*const u8>(buf, 17) == b't'
-                    && super::retired::ssop_flags() & 65536 == 0)
-                && !field::<*const u8>(buf, 14).is_null()
-                && read::<i32>(buf, 12) != 0
+    }
+    if !out.put_bytes(
+        b"if expand('%') == '' && !&modified && line('$') <= 1 && getline(1) == ''\n  \
+              let s:wipebuf = bufnr('%')\n\
+              endif\n",
+    ) {
+        return false;
+    }
+    if ssop_flags & 32 == 0 && !out.put_line("let s:shortmess_save = &shortmess") {
+        return false;
+    }
+    if !out.put_line("set shortmess+=aoO") {
+        return false;
+    }
+    let mut buf_opt = crate::value::window::host::firstbuf_live();
+    while let Some(buf) = buf_opt {
+        if should_write_badd(buf, only_windows, ssop_flags) {
+            let line =
+                buf.with_win_infos(|infos| infos.first().map_or(1, |info| info.position.line));
+            if write!(out, "badd +{line} ").is_err()
+                || !ses_fname(out, buf, true, ssop_flags, autochdir, true)
             {
-                let line = if load::<usize>(buf, 2) == 0 {
-                    1i64
-                } else {
-                    i64::from(load::<i32>(*load::<*const *const c_void>(buf, 3), 4))
-                };
-                if fprintf(file, c"badd +%lld ".as_ptr().cast(), line) < 0
-                    || reovim_ses_fname(file, buf, ssop_ptr, true) == 0
-                {
-                    return 0;
-                }
-            }
-            buf = load(buf, 0);
-        }
-        if reovim_ses_arglist(
-            file,
-            c"argglobal".as_ptr().cast(),
-            address(global_arguments, 1).cast(),
-            super::retired::ssop_flags() & 4096 == 0,
-            ssop_ptr,
-        ) == 0
-        {
-            return 0;
-        }
-        if super::retired::ssop_flags() & 4 != 0
-            && fprintf(
-                file,
-                c"set lines=%lld columns=%lld\n".as_ptr().cast(),
-                i64::from(super::retired::rows()),
-                i64::from(super::retired::columns()),
-            ) < 0
-        {
-            return 0;
-        }
-        let mut restore_tabline = false;
-        if *show_tabline == 1 && !load::<*const c_void>(*first_tab, 5).is_null() {
-            line!(c"set stal=2");
-            restore_tabline = true;
-        }
-        if super::retired::ssop_flags() & 32768 != 0 {
-            let mut tab = *first_tab;
-            while !tab.is_null() {
-                if !load::<*const c_void>(tab, 5).is_null() {
-                    line!(c"tabnew +setlocal\\ bufhidden=wipe");
-                }
-                tab = load(tab, 5);
-            }
-            if !load::<*const c_void>(*first_tab, 5).is_null() {
-                line!(c"tabrewind");
+                return false;
             }
         }
-        let mut restore_dimensions = false;
-        let mut tab = *first_tab;
-        while !tab.is_null() {
-            let mut need_next = false;
-            let mut current_number = 1;
-            let first;
-            let top;
-            if super::retired::ssop_flags() & 32768 != 0 {
-                if tab == *current_tab {
-                    first = *first_window;
-                    top = super::retired::topframe();
-                } else {
-                    first = load(tab, 6);
-                    top = load(tab, 7);
-                }
-                if tab != *first_tab {
-                    need_next = true;
-                }
+        buf_opt = buf.next();
+    }
+    if !ses_arglist(
+        out,
+        "argglobal",
+        Some(&Args::global()),
+        ssop_flags & 4096 == 0,
+    ) {
+        return false;
+    }
+    if ssop_flags & 4 != 0
+        && writeln!(
+            out,
+            "set lines={} columns={}",
+            i64::from(crate::value::window::host::rows_val()),
+            i64::from(crate::value::window::host::columns_val()),
+        )
+        .is_err()
+    {
+        return false;
+    }
+    let first_tab = reovim_base::tabpage_store::first();
+    let mut restore_tabline = false;
+    if show_tabline == 1 && first_tab.and_then(TabpageId::next).is_some() {
+        if !out.put_line("set stal=2") {
+            return false;
+        }
+        restore_tabline = true;
+    }
+    if ssop_flags & 32768 != 0 {
+        let mut tab_opt = first_tab;
+        while let Some(tab) = tab_opt {
+            if tab.next().is_some() && !out.put_line("tabnew +setlocal\\ bufhidden=wipe") {
+                return false;
+            }
+            tab_opt = tab.next();
+        }
+        if first_tab.and_then(TabpageId::next).is_some() && !out.put_line("tabrewind") {
+            return false;
+        }
+    }
+    let current_tab = reovim_base::live_state::current_tab();
+    let first_window = crate::value::window::host::firstwin_live();
+    let current_window_ref = crate::value::window::host::curwin_live().map(LiveWindow::raw);
+    let mut restore_dimensions = false;
+    let mut tab_opt = first_tab;
+    while let Some(mut tab) = tab_opt {
+        let mut need_next = false;
+        let mut current_number = 1;
+        let first;
+        let top;
+        if ssop_flags & 32768 != 0 {
+            if Some(tab) == current_tab {
+                first = first_window;
+                top = reovim_base::frame_store::topframe();
             } else {
-                tab = *current_tab;
-                first = *first_window;
-                top = super::retired::topframe();
+                first = tab.first_win();
+                top = tab.frame();
             }
-            let mut window = first;
-            while !window.is_null() {
-                if edit_candidate(window) {
-                    if need_next {
-                        line!(c"tabnext");
-                    }
-                    need_next = false;
-                    if fputs(c"edit ".as_ptr().cast(), file) < 0
-                        || reovim_ses_fname(file, buffer(window), ssop_ptr, true) == 0
-                    {
-                        return 0;
-                    }
-                    if read::<i32>(window, 5) == 0 {
-                        edited = window;
-                    }
-                    break;
-                }
-                window = field::<*mut c_void>(window, 2);
-            }
-            if need_next {
-                line!(c"tabnext");
-            }
-            if field::<u8>(top, 9) != 0 {
-                line!(c"let s:save_splitbelow = &splitbelow");
-                line!(c"let s:save_splitright = &splitright");
-                line!(c"set splitbelow splitright");
-                if reovim_ses_win_rec(file, top) == 0 {
-                    return 0;
-                }
-                line!(c"let &splitbelow = s:save_splitbelow");
-                line!(c"let &splitright = s:save_splitright");
-            }
-            let mut number = 0;
-            window = first;
-            while !window.is_null() {
-                if reovim_ses_do_win(window) != 0 {
-                    number += 1;
-                } else if !field::<bool>(window, 7) {
-                    restore_size = false;
-                }
-                if *current_window == window {
-                    current_number = number;
-                }
-                window = field(window, 2);
-            }
-            if !first.is_null() && !field::<*const c_void>(first, 2).is_null() {
-                line!(c"wincmd t");
-                if !restore_dimensions {
-                    line!(c"let s:save_winminheight = &winminheight");
-                    line!(c"let s:save_winminwidth = &winminwidth");
-                }
-                if fprintf(
-                    file,
-                    c"set winminheight=0\nset winheight=1\nset winminwidth=0\nset winwidth=1\n"
-                        .as_ptr()
-                        .cast(),
-                ) < 0
-                {
-                    return 0;
-                }
-                restore_dimensions = true;
-            }
-            if number > 1 && reovim_ses_winsizes(file, restore_size, first) == 0 {
-                return 0;
-            }
-            if super::retired::ssop_flags() & 4096 != 0 && !read::<*const u8>(tab, 2).is_null() {
-                if fputs(c"tcd ".as_ptr().cast(), file) < 0
-                    || reovim_ses_put_fname(file, read(tab, 2), ssop_ptr) == 0
-                    || reovim_put_eol(file) == 0
-                {
-                    return 0;
-                }
-                super::retired::did_lcd = 1;
-            }
-            window = first;
-            while !window.is_null() {
-                if reovim_ses_do_win(window) != 0 {
-                    if reovim_put_view(
-                        file,
-                        window,
-                        tab,
-                        window != edited,
-                        ssop_ptr,
-                        current_argument,
-                    ) == 0
-                    {
-                        return 0;
-                    }
-                    if number > 1 {
-                        line!(c"wincmd w");
-                    }
-                    next_argument = read(window, 4);
-                }
-                window = field(window, 2);
-            }
-            current_argument = next_argument;
-            if current_number > 1
-                && fprintf(file, c"%dwincmd w\n".as_ptr().cast(), current_number) < 0
-            {
-                return 0;
-            }
-            if number > 1 && reovim_ses_winsizes(file, restore_size, first) == 0 {
-                return 0;
-            }
-            if super::retired::ssop_flags() & 32768 == 0 {
-                break;
-            }
-            tab = load(tab, 5);
-        }
-        if super::retired::ssop_flags() & 32768 != 0
-            && fprintf(
-                file,
-                c"tabnext %d\n".as_ptr().cast(),
-                super::retired::reovim_session_tab_index(*current_tab),
-            ) < 0
-        {
-            return 0;
-        }
-        if restore_tabline {
-            line!(c"set stal=1");
-        }
-        if fprintf(file,c"%s".as_ptr().cast(),c"if exists('s:wipebuf') && len(win_findbuf(s:wipebuf)) == 0 && getbufvar(s:wipebuf, '&buftype') isnot# 'terminal'\n  silent exe 'bwipe ' . s:wipebuf\nendif\nunlet! s:wipebuf\n".as_ptr())<0 {return 0;}
-        if fprintf(
-            file,
-            c"set winheight=%lld winwidth=%lld\n".as_ptr().cast(),
-            *window_height,
-            *window_width,
-        ) < 0
-        {
-            return 0;
-        }
-        if super::retired::ssop_flags() & 32 != 0 {
-            if fprintf(file, c"set shortmess=%s\n".as_ptr().cast(), *short_messages) < 0 {
-                return 0;
+            if Some(tab) != first_tab {
+                need_next = true;
             }
         } else {
-            line!(c"let &shortmess = s:shortmess_save");
+            let Some(ct) = current_tab else {
+                break;
+            };
+            tab = ct;
+            first = first_window;
+            top = reovim_base::frame_store::topframe();
         }
-        if restore_dimensions {
-            line!(c"let &winminheight = s:save_winminheight");
-            line!(c"let &winminwidth = s:save_winminwidth");
+        let mut win_opt = first;
+        while let Some(window) = win_opt {
+            if edit_candidate(window, ssop_flags) {
+                if need_next && !out.put_line("tabnext") {
+                    return false;
+                }
+                need_next = false;
+                let Some(win_buf) = window.buffer() else {
+                    return false;
+                };
+                if !out.put_bytes(b"edit ")
+                    || !ses_fname(out, win_buf, true, ssop_flags, autochdir, true)
+                {
+                    return false;
+                }
+                if window.read(win::ARG_IDX_INVALID) == 0 {
+                    edited = Some(window.raw());
+                }
+                break;
+            }
+            win_opt = window.next();
         }
-        if fprintf(file,c"%s".as_ptr().cast(),c"let s:sx = expand(\"<sfile>:p:r\").\"x.vim\"\nif filereadable(s:sx)\n  exe \"source \" . fnameescape(s:sx)\nendif\n".as_ptr())<0 {return 0;}
-        1
+        if need_next && !out.put_line("tabnext") {
+            return false;
+        }
+        if let Some(top_frame) = top
+            && !top_frame.is_leaf()
+            && (!out.put_line("let s:save_splitbelow = &splitbelow")
+                || !out.put_line("let s:save_splitright = &splitright")
+                || !out.put_line("set splitbelow splitright")
+                || !ses_win_rec(out, top_frame, ssop_flags)
+                || !out.put_line("let &splitbelow = s:save_splitbelow")
+                || !out.put_line("let &splitright = s:save_splitright"))
+        {
+            return false;
+        }
+        let mut number = 0;
+        win_opt = first;
+        while let Some(window) = win_opt {
+            if ses_do_win(window, ssop_flags) {
+                number += 1;
+            } else if !window.is_floating() {
+                restore_size = false;
+            }
+            if current_window_ref == Some(window.raw()) {
+                current_number = number;
+            }
+            win_opt = window.next();
+        }
+        if first.and_then(LiveWindow::next).is_some() {
+            if !out.put_line("wincmd t") {
+                return false;
+            }
+            if !restore_dimensions
+                && (!out.put_line("let s:save_winminheight = &winminheight")
+                    || !out.put_line("let s:save_winminwidth = &winminwidth"))
+            {
+                return false;
+            }
+            if !out.put_bytes(
+                b"set winminheight=0\nset winheight=1\nset winminwidth=0\nset winwidth=1\n",
+            ) {
+                return false;
+            }
+            restore_dimensions = true;
+        }
+        if number > 1 && !ses_winsizes(out, restore_size, first, ssop_flags) {
+            return false;
+        }
+        if ssop_flags & 4096 != 0
+            && let Some(dir) = tab.local_dir()
+        {
+            if !out.put_bytes(b"tcd ")
+                || !ses_put_fname(out, Some(dir.as_c_str()))
+                || !out.put_eol()
+            {
+                return false;
+            }
+            super::retired::set_did_lcd(true);
+        }
+        win_opt = first;
+        while let Some(window) = win_opt {
+            if ses_do_win(window, ssop_flags) {
+                if !put_view(
+                    out,
+                    window,
+                    tab,
+                    Some(window.raw()) != edited,
+                    ViewOptions::Session(ssop_flags),
+                    current_argument,
+                ) {
+                    return false;
+                }
+                if number > 1 && !out.put_line("wincmd w") {
+                    return false;
+                }
+                next_argument = window.read(win::ARG_INDEX);
+            }
+            win_opt = window.next();
+        }
+        current_argument = next_argument;
+        if current_number > 1 && writeln!(out, "{current_number}wincmd w").is_err() {
+            return false;
+        }
+        if number > 1 && !ses_winsizes(out, restore_size, first, ssop_flags) {
+            return false;
+        }
+        if ssop_flags & 32768 == 0 {
+            break;
+        }
+        tab_opt = tab.next();
     }
+    if ssop_flags & 32768 != 0 {
+        let tab_index = super::retired::tabpage_index(current_tab);
+        if writeln!(out, "tabnext {tab_index}").is_err() {
+            return false;
+        }
+    }
+    if restore_tabline && !out.put_line("set stal=1") {
+        return false;
+    }
+    if !out.put_bytes(
+            b"if exists('s:wipebuf') && len(win_findbuf(s:wipebuf)) == 0 && getbufvar(s:wipebuf, '&buftype') isnot# 'terminal'\n  \
+              silent exe 'bwipe ' . s:wipebuf\n\
+              endif\n\
+              unlet! s:wipebuf\n",
+        ) {
+            return false;
+        }
+    if writeln!(out, "set winheight={window_height} winwidth={window_width}").is_err() {
+        return false;
+    }
+    if ssop_flags & 32 != 0 {
+        if !out.put_bytes(b"set shortmess=")
+            || !out.put_bytes(reovim_base::option_values::SHORTMESS.read().to_bytes())
+            || !out.put_eol()
+        {
+            return false;
+        }
+    } else if !out.put_line("let &shortmess = s:shortmess_save") {
+        return false;
+    }
+    if restore_dimensions
+        && (!out.put_line("let &winminheight = s:save_winminheight")
+            || !out.put_line("let &winminwidth = s:save_winminwidth"))
+    {
+        return false;
+    }
+    out.put_bytes(
+        b"let s:sx = expand(\"<sfile>:p:r\").\"x.vim\"\n\
+              if filereadable(s:sx)\n  \
+              exe \"source \" . fnameescape(s:sx)\n\
+              endif\n",
+    )
 }

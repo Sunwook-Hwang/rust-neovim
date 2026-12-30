@@ -1,517 +1,495 @@
-//! Intrusive parent/child event queues, synchronized by the caller.
-//! Counters retain the Native convention (including child registration).
-use core::{cell::RefCell, ffi::c_void, mem, ptr};
-use reovim_base::allocation::{AllocationHost, reovim_xfree, reovim_xmalloc};
+//! The queues of the event loop. What waits in them are calls, and a queue owns them until they run.
+//!
+//! A queue can be the child of another one. What is put into a child also has its place in the parent, so whoever
+//! empties the parent runs the events of all its children in the order in which they came.
+//!
+//! A [`Queue`] is a handle that everybody may keep: the queue of a handle that was freed is empty and drops what is
+//! put into it. All queues belong to the thread of the editor.
+use core::{
+    cell::RefCell,
+    marker::PhantomData,
+    num::NonZeroU64,
+    sync::atomic::{AtomicUsize, Ordering},
+};
+use std::collections::VecDeque;
 
-const ITEM_FREELIST_CAP: usize = 64;
+/// A call that waits. Without captured values it takes no memory of its own.
+pub type Event = Box<dyn FnOnce()>;
 
-struct ItemFreelist {
-    items: RefCell<Vec<*mut Item>>,
+/// How many places of events that a child gave away itself a parent keeps, beyond those that count.
+const GONE_PLACES: usize = 64;
+/// An empty queue keeps no more room than for so many events.
+const KEPT_ROOM: usize = 1024;
+
+/// How many events wait in all queues. At 0, as nearly always, no queue has to be looked up to know that it is
+/// empty. Events that a thread leaves behind at its end still count: then the queues are looked up.
+static WAITING: AtomicUsize = AtomicUsize::new(0);
+
+#[inline(always)]
+fn nothing_waits() -> bool {
+    WAITING.load(Ordering::Relaxed) == 0
 }
 
-impl ItemFreelist {
-    const fn new() -> Self {
-        Self {
-            items: RefCell::new(Vec::new()),
-        }
-    }
-
-    #[inline]
-    fn pop(&self) -> Option<*mut Item> {
-        self.items.try_borrow_mut().ok()?.pop()
-    }
-
-    #[inline]
-    fn push(&self, item: *mut Item) -> bool {
-        let Ok(mut items) = self.items.try_borrow_mut() else {
-            return false;
-        };
-        if items.len() >= ITEM_FREELIST_CAP {
-            return false;
-        }
-        items.push(item);
-        true
-    }
-
-    fn drain_with(&self, h: *const AllocationHost) {
-        let Ok(mut items) = self.items.try_borrow_mut() else {
-            return;
-        };
-        for item in items.drain(..) {
-            // SAFETY: Every pointer cached in `items` was originally allocated with
-            // `reovim_xmalloc(size_of::<Item>(), ...)` and unlinked from all queues before
-            // being pushed here; `drain(..)` ensures each pointer is freed at most once,
-            // and `h` is a valid allocation host provided by teardown or `Drop`.
-            unsafe { reovim_xfree(item.cast(), h) };
-        }
-    }
+/// The handle of a queue: its slot in the lower half, and in the upper half which queue of this slot it is.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Queue {
+    id: NonZeroU64,
+    _of_this_thread: PhantomData<*const ()>,
 }
 
-impl Drop for ItemFreelist {
-    fn drop(&mut self) {
-        self.drain_with(&raw const reovim_allocation_host);
-    }
+enum Entry {
+    Event(Event),
+    /// The place of the event `number` of a child.
+    OfChild(Queue, u64),
+}
+
+struct Waiting {
+    parent: Option<Queue>,
+    /// Told to a root when a child gets an event.
+    on_put: Option<fn()>,
+    entries: VecDeque<Entry>,
+    /// The number of the first entry; every entry has the next one.
+    first: u64,
+    /// How many of `entries` still count.
+    len: usize,
+}
+
+struct Slot {
+    generation: u32,
+    queue: Option<Waiting>,
+}
+
+struct Queues {
+    slots: Vec<Slot>,
+    free: Vec<u32>,
 }
 
 std::thread_local! {
-    static ITEM_FREELIST: ItemFreelist = const { ItemFreelist::new() };
-}
-
-#[inline]
-unsafe fn alloc_item(h: *const AllocationHost) -> *mut Item {
-    if let Ok(Some(item)) = ITEM_FREELIST.try_with(ItemFreelist::pop) {
-        return item;
-    }
-    // SAFETY: Caller passes a valid `AllocationHost` pointer; `reovim_xmalloc` returns
-    // an aligned allocation of `size_of::<Item>()` bytes (or aborts on OOM).
-    unsafe { reovim_xmalloc(mem::size_of::<Item>(), h).cast::<Item>() }
-}
-
-#[inline]
-unsafe fn free_item(item: *mut Item, h: *const AllocationHost) {
-    if let Ok(true) = ITEM_FREELIST.try_with(|fl| fl.push(item)) {
-        return;
-    }
-    // SAFETY: `item` was allocated via `alloc_item` (`reovim_xmalloc`), has already been
-    // unlinked from all queues, and is not cached on the freelist; `h` is a valid host.
-    unsafe { reovim_xfree(item.cast(), h) }
-}
-
-/// Release all cached `Item` nodes on the current thread's freelist.
-/// Called during `reovim_event_teardown` (and automatically on thread exit via `Drop`).
-pub fn drain_item_freelist(h: *const AllocationHost) {
-    let _ = ITEM_FREELIST.try_with(|fl| fl.drain_with(h));
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Event {
-    pub handler: Option<unsafe extern "C" fn(*mut *mut c_void)>,
-    pub argv: [*mut c_void; 10],
-}
-#[repr(C)]
-pub struct Node {
-    pub next: *mut Node,
-    previous: *mut Node,
-}
-#[repr(C)]
-pub struct Queue {
-    parent: *mut Queue,
-    headtail: Node,
-    on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
-    data: *mut c_void,
-    size: usize,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct ItemData {
-    event: Event,
-    parent_item: *mut Item,
-}
-#[repr(C)]
-union Data {
-    queue: *mut Queue,
-    item: ItemData,
-}
-#[repr(C)]
-pub struct Item {
-    data: Data,
-    link: bool,
-    node: Node,
-}
-#[repr(C)]
-pub struct Multicast {
-    event: Event,
-    fired: bool,
-    refcount: i32,
-    allocation: *const AllocationHost,
-}
-pub const NIL: Event = Event {
-    handler: None,
-    argv: [ptr::null_mut(); 10],
-};
-unsafe fn unlink(node: *mut Node) {
-    unsafe {
-        (*(*node).previous).next = (*node).next;
-        (*(*node).next).previous = (*node).previous;
-    }
-}
-unsafe fn append(head: *mut Node, node: *mut Node) {
-    unsafe {
-        (*node).next = head;
-        (*node).previous = (*head).previous;
-        (*(*head).previous).next = node;
-        (*head).previous = node;
-    }
-}
-unsafe fn node_data(node: *mut Node, _: *const AllocationHost) -> *mut Item {
-    unsafe { node.byte_sub(mem::offset_of!(Item, node)).cast() }
-}
-unsafe fn create(
-    parent: *mut Queue,
-    on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
-    data: *mut c_void,
-    h: *const AllocationHost,
-) -> *mut Queue {
-    unsafe {
-        let q = reovim_xmalloc(mem::size_of::<Queue>(), h).cast::<Queue>();
-        ptr::addr_of_mut!((*q).parent).write(parent);
-        ptr::addr_of_mut!((*q).on_put).write(on_put);
-        ptr::addr_of_mut!((*q).data).write(data);
-        ptr::addr_of_mut!((*q).size).write(0);
-        let head = ptr::addr_of_mut!((*q).headtail);
-        head.write(Node {
-            next: head,
-            previous: head,
-        });
-        q
-    }
-}
-unsafe fn new(
-    on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>,
-    data: *mut c_void,
-    h: *const AllocationHost,
-) -> *mut Queue {
-    unsafe { create(ptr::null_mut(), on_put, data, h) }
-}
-unsafe fn child(parent: *mut Queue, h: *const AllocationHost) -> *mut Queue {
-    unsafe {
-        assert!((*parent).parent.is_null());
-        (*parent).size = (*parent).size.wrapping_add(1);
-        create(parent, None, ptr::null_mut(), h)
-    }
-}
-unsafe fn free(q: *mut Queue, h: *const AllocationHost) {
-    unsafe {
-        assert!(!q.is_null());
-        let head = ptr::addr_of_mut!((*q).headtail);
-        let mut node = (*head).next;
-        while node != head {
-            let next = (*node).next;
-            let item = node_data(node, h);
-            if !(*q).parent.is_null() {
-                let parent = (*item).data.item.parent_item;
-                unlink(ptr::addr_of_mut!((*parent).node));
-                free_item(parent, h);
-            }
-            unlink(node);
-            free_item(item, h);
-            node = next;
-        }
-        reovim_xfree(q.cast(), h);
-    }
-}
-unsafe fn empty(q: *mut Queue, _: *const AllocationHost) -> bool {
-    unsafe {
-        assert!(!q.is_null());
-        (*q).headtail.next == ptr::addr_of_mut!((*q).headtail)
-    }
-}
-unsafe fn item_event(item: *mut Item, remove: bool, h: *const AllocationHost) -> Event {
-    unsafe {
-        assert!(!item.is_null());
-        if (*item).link {
-            let linked = (*item).data.queue;
-            assert!(!empty(linked, h));
-            let child = node_data((*linked).headtail.next, h);
-            let event = (*child).data.item.event;
-            if remove {
-                unlink(ptr::addr_of_mut!((*child).node));
-                free_item(child, h);
-            }
-            event
-        } else {
-            let parent = (*item).data.item.parent_item;
-            if remove && !parent.is_null() {
-                unlink(ptr::addr_of_mut!((*parent).node));
-                free_item(parent, h);
-                (*item).data.item.parent_item = ptr::null_mut();
-            }
-            (*item).data.item.event
-        }
-    }
-}
-unsafe fn remove(q: *mut Queue, h: *const AllocationHost) -> Event {
-    unsafe {
-        assert!(!empty(q, h));
-        let node = (*q).headtail.next;
-        unlink(node);
-        let item = node_data(node, h);
-        assert!(!(*item).link || (*q).parent.is_null());
-        let event = item_event(item, true, h);
-        (*q).size = (*q).size.wrapping_sub(1);
-        free_item(item, h);
-        event
-    }
-}
-unsafe fn get(q: *mut Queue, h: *const AllocationHost) -> Event {
-    unsafe { if empty(q, h) { NIL } else { remove(q, h) } }
-}
-unsafe fn push(q: *mut Queue, event: Event, h: *const AllocationHost) {
-    unsafe {
-        let item = alloc_item(h);
-        ptr::addr_of_mut!((*item).link).write(false);
-        ptr::addr_of_mut!((*item).data).write(Data {
-            item: ItemData {
-                event,
-                parent_item: ptr::null_mut(),
-            },
-        });
-        append(
-            ptr::addr_of_mut!((*q).headtail),
-            ptr::addr_of_mut!((*item).node),
-        );
-        let parent = (*q).parent;
-        if !parent.is_null() {
-            let link = alloc_item(h);
-            ptr::addr_of_mut!((*item).data.item.parent_item).write(link);
-            ptr::addr_of_mut!((*link).link).write(true);
-            ptr::addr_of_mut!((*link).data).write(Data { queue: q });
-            append(
-                ptr::addr_of_mut!((*parent).headtail),
-                ptr::addr_of_mut!((*link).node),
-            );
-        }
-        (*q).size = (*q).size.wrapping_add(1);
-    }
-}
-unsafe fn put(q: *mut Queue, event: Event, h: *const AllocationHost) {
-    unsafe {
-        assert!(!q.is_null());
-        push(q, event, h);
-        let parent = (*q).parent;
-        if !parent.is_null()
-            && let Some(callback) = (*parent).on_put
-        {
-            callback(parent, (*parent).data);
-        }
-    }
-}
-unsafe fn move_events(destination: *mut Queue, source: *mut Queue, h: *const AllocationHost) {
-    unsafe {
-        if empty(source, h) {
-            return;
-        }
-        // Root-only nodes need neither parent notification nor a new allocation.
-        // Roots containing child links retain the original path.
-        if source != destination && (*source).parent.is_null() && (*destination).parent.is_null() {
-            let head = ptr::addr_of_mut!((*source).headtail);
-            let mut node = (*head).next;
-            let mut count = 0usize;
-            while node != head && !(*node_data(node, h)).link {
-                count += 1;
-                node = (*node).next;
-            }
-            if node == head {
-                if count != 0 {
-                    let target = ptr::addr_of_mut!((*destination).headtail);
-                    let first = (*head).next;
-                    let last = (*head).previous;
-                    (*(*target).previous).next = first;
-                    (*first).previous = (*target).previous;
-                    (*last).next = target;
-                    (*target).previous = last;
-                    (*head).next = head;
-                    (*head).previous = head;
-                    (*source).size = (*source).size.wrapping_sub(count);
-                    (*destination).size = (*destination).size.wrapping_add(count);
-                }
-                return;
-            }
-        }
-        move_linked_events(destination, source, h);
-    }
-}
-// Keep the established root splice path separate from callback-capable moves.
-#[inline(never)]
-unsafe fn move_linked_events(
-    destination: *mut Queue,
-    source: *mut Queue,
-    h: *const AllocationHost,
-) {
-    unsafe {
-        while !empty(source, h) {
-            let source_node = (*source).headtail.next;
-            let source_item = node_data(source_node, h);
-            let (item, node, mut link) = if (*source_item).link {
-                // Root extraction consumes the child's head without changing its
-                // registered size, exactly as item_event/remove. Reuse both nodes.
-                let child = (*source_item).data.queue;
-                assert!(!empty(child, h));
-                let node = (*child).headtail.next;
-                let item = node_data(node, h);
-                unlink(source_node);
-                unlink(node);
-                (item, node, source_item)
-            } else {
-                let link = (*source_item).data.item.parent_item;
-                unlink(source_node);
-                if !link.is_null() {
-                    unlink(ptr::addr_of_mut!((*link).node));
-                }
-                (source_item, source_node, link)
-            };
-            (*source).size = (*source).size.wrapping_sub(1);
-            let parent = (*destination).parent;
-            if parent.is_null() {
-                if !link.is_null() {
-                    free_item(link, h);
-                    link = ptr::null_mut();
-                }
-            } else {
-                if link.is_null() {
-                    link = alloc_item(h);
-                    ptr::addr_of_mut!((*link).link).write(true);
-                }
-                ptr::addr_of_mut!((*link).data).write(Data { queue: destination });
-                append(
-                    ptr::addr_of_mut!((*parent).headtail),
-                    ptr::addr_of_mut!((*link).node),
-                );
-            }
-            ptr::addr_of_mut!((*item).data.item.parent_item).write(link);
-            append(ptr::addr_of_mut!((*destination).headtail), node);
-            (*destination).size = (*destination).size.wrapping_add(1);
-            if !parent.is_null()
-                && let Some(callback) = (*parent).on_put
-            {
-                callback(parent, (*parent).data);
-            }
-            // The callback may consume these nodes or change queue parents.
-            // No node/link or mutable queue-state snapshot is used afterwards.
-        }
-    }
-}
-unsafe fn process(q: *mut Queue, h: *const AllocationHost) {
-    unsafe {
-        assert!(!q.is_null());
-        while !empty(q, h) {
-            let mut event = remove(q, h);
-            if let Some(callback) = event.handler {
-                callback(event.argv.as_mut_ptr());
-            }
-        }
-    }
-}
-unsafe fn purge(q: *mut Queue, h: *const AllocationHost) {
-    unsafe {
-        assert!(!q.is_null());
-        while !empty(q, h) {
-            remove(q, h);
-        }
-    }
-}
-unsafe fn replace_parent(q: *mut Queue, parent: *mut Queue, h: *const AllocationHost) {
-    unsafe {
-        assert!(empty(q, h));
-        (*q).parent = parent;
-    }
-}
-unsafe fn size(q: *mut Queue, _: *const AllocationHost) -> usize {
-    unsafe { (*q).size }
-}
-unsafe extern "C" fn oneshot(argv: *mut *mut c_void) {
-    unsafe {
-        let data = (*argv).cast::<Multicast>();
-        if !(*data).fired {
-            (*data).fired = true;
-            if let Some(callback) = (*data).event.handler {
-                callback(ptr::addr_of_mut!((*data).event.argv).cast());
-            }
-        }
-        (*data).refcount = (*data).refcount.wrapping_sub(1);
-        if (*data).refcount == 0 {
-            let h = (*data).allocation;
-            reovim_xfree(data.cast(), h);
-        }
-    }
-}
-unsafe fn create_oneshot(event: Event, count: i32, h: *const AllocationHost) -> Event {
-    unsafe {
-        let data = reovim_xmalloc(mem::size_of::<Multicast>(), h).cast::<Multicast>();
-        data.write(Multicast {
-            event,
-            fired: false,
-            refcount: count,
-            allocation: h,
-        });
-        let mut result = NIL;
-        result.handler = Some(oneshot);
-        result.argv[0] = data.cast();
-        result
-    }
-}
-macro_rules! export {
-    ($name:ident,$kernel:ident,($($arg:ident:$ty:ty),*)->$ret:ty)=>{
-        /// # Safety
-        /// Queue/list storage and the allocation host are valid and externally synchronized.
-        /// Callbacks obey Native lifetime contracts; the host outlives queued one-shot events.
-        pub unsafe extern "C" fn $name($($arg:$ty,)*allocation:*const AllocationHost)->$ret {
-            unsafe {$kernel($($arg,)*allocation)}
-        }
-    }
-}
-export!(reovim_multiqueue_new,new,(on_put:Option<unsafe extern "C" fn(*mut Queue,*mut c_void)>,data:*mut c_void)->*mut Queue);
-export!(reovim_multiqueue_new_child,child,(parent:*mut Queue)->*mut Queue);
-export!(reovim_multiqueue_free,free,(q:*mut Queue)->());
-export!(reovim_multiqueue_get,get,(q:*mut Queue)->Event);
-export!(reovim_multiqueue_put_event,put,(q:*mut Queue,event:Event)->());
-export!(reovim_multiqueue_move_events,move_events,(destination:*mut Queue,source:*mut Queue)->());
-export!(reovim_multiqueue_process_events,process,(q:*mut Queue)->());
-export!(reovim_multiqueue_purge_events,purge,(q:*mut Queue)->());
-export!(reovim_multiqueue_empty,empty,(q:*mut Queue)->bool);
-export!(reovim_multiqueue_size,size,(q:*mut Queue)->usize);
-export!(reovim_event_create_oneshot,create_oneshot,(event:Event,count:i32)->Event);
-
-use reovim_base::memory_retired::reovim_allocation_host;
-
-macro_rules! c_entry {
-    ($c_name:literal, $entry:ident, $kernel:ident, ($($arg:ident: $ty:ty),*) -> $ret:ty) => {
-        /// # Safety
-        /// Retains Neovim's `event/multiqueue.c` C entry point contract.
-        #[unsafe(export_name = $c_name)]
-        pub unsafe extern "C" fn $entry($($arg: $ty),*) -> $ret {
-            unsafe { $kernel($($arg,)* &raw const reovim_allocation_host) }
-        }
+    static QUEUES: RefCell<Queues> = const {
+        RefCell::new(Queues {
+            slots: Vec::new(),
+            free: Vec::new(),
+        })
     };
 }
 
-c_entry!("multiqueue_new", entry_multiqueue_new, new, (on_put: Option<unsafe extern "C" fn(*mut Queue, *mut c_void)>, data: *mut c_void) -> *mut Queue);
-c_entry!("multiqueue_new_child", entry_multiqueue_new_child, child, (parent: *mut Queue) -> *mut Queue);
-c_entry!("multiqueue_free", entry_multiqueue_free, free, (q: *mut Queue) -> ());
-c_entry!("multiqueue_get", entry_multiqueue_get, get, (q: *mut Queue) -> Event);
-c_entry!("multiqueue_put_event", entry_multiqueue_put_event, put, (q: *mut Queue, event: Event) -> ());
-c_entry!("multiqueue_move_events", entry_multiqueue_move_events, move_events, (destination: *mut Queue, source: *mut Queue) -> ());
-c_entry!("multiqueue_process_events", entry_multiqueue_process_events, process, (q: *mut Queue) -> ());
-c_entry!("multiqueue_purge_events", entry_multiqueue_purge_events, purge, (q: *mut Queue) -> ());
-c_entry!("multiqueue_empty", entry_multiqueue_empty, empty, (q: *mut Queue) -> bool);
-c_entry!("multiqueue_replace_parent", entry_multiqueue_replace_parent, replace_parent, (q: *mut Queue, parent: *mut Queue) -> ());
-c_entry!("multiqueue_size", entry_multiqueue_size, size, (q: *mut Queue) -> usize);
-c_entry!("event_create_oneshot", entry_event_create_oneshot, create_oneshot, (event: Event, count: i32) -> Event);
-reovim_base::layout!(
-    reovim_event_multiqueue_layout,
-    Event { handler, argv },
-    Node { next, previous },
-    Queue {
-        parent,
-        headtail,
-        on_put,
-        data,
-        size
-    },
-    Item { data, link, node },
-    Multicast {
-        event,
-        fired,
-        refcount,
-        allocation
+impl Queues {
+    #[inline]
+    fn get(&self, queue: Queue) -> Option<&Waiting> {
+        let slot = self.slots.get(queue.slot())?;
+        (slot.generation == queue.generation())
+            .then_some(slot.queue.as_ref())
+            .flatten()
     }
-);
 
-#[doc(hidden)]
-pub fn item_freelist_len() -> usize {
-    ITEM_FREELIST.with(|fl| fl.items.borrow().len())
+    #[inline]
+    fn get_mut(&mut self, queue: Queue) -> Option<&mut Waiting> {
+        let slot = self.slots.get_mut(queue.slot())?;
+        (slot.generation == queue.generation())
+            .then_some(slot.queue.as_mut())
+            .flatten()
+    }
+
+    fn add(&mut self, parent: Option<Queue>, on_put: Option<fn()>) -> Queue {
+        let slot = self.free.pop().unwrap_or_else(|| {
+            self.slots.push(Slot {
+                generation: 0,
+                queue: None,
+            });
+            u32::try_from(self.slots.len() - 1).expect("fewer than 2^32 queues live at a time")
+        });
+        let place = &mut self.slots[slot as usize];
+        // Never 0, so that the handle is not 0 either.
+        place.generation = place.generation.wrapping_add(1).max(1);
+        place.queue = Some(Waiting {
+            parent,
+            on_put,
+            entries: VecDeque::new(),
+            first: 0,
+            len: 0,
+        });
+        Queue::new(place.generation, slot)
+    }
+
+    /// Takes `count` places away from the parent of a child that gave their events away itself.
+    fn leave_parent(&mut self, parent: Option<Queue>, count: usize) {
+        let Some(parent) = parent else {
+            return;
+        };
+        let Some(waiting) = self.get_mut(parent) else {
+            return;
+        };
+        waiting.len -= count;
+        if waiting.len == 0 {
+            waiting.clear();
+        } else if waiting.entries.len() > 2 * waiting.len + GONE_PLACES {
+            let entries = core::mem::take(&mut waiting.entries);
+            let entries: VecDeque<Entry> = entries
+                .into_iter()
+                .filter(|entry| match entry {
+                    Entry::Event(_) => true,
+                    Entry::OfChild(child, number) => self.holds(*child, *number),
+                })
+                .collect();
+            if let Some(waiting) = self.get_mut(parent) {
+                waiting.entries = entries;
+            }
+        }
+    }
+
+    fn holds(&self, child: Queue, number: u64) -> bool {
+        self.get(child)
+            .is_some_and(|waiting| waiting.first <= number && waiting.len != 0)
+    }
+
+    /// Takes the first event of a queue.
+    fn take(&mut self, queue: Queue) -> Option<Event> {
+        loop {
+            let waiting = self.get_mut(queue)?;
+            if waiting.len == 0 {
+                return None;
+            }
+            let entry = waiting.entries.pop_front()?;
+            waiting.first += 1;
+            let (child, number) = match entry {
+                Entry::Event(event) => {
+                    waiting.len -= 1;
+                    let parent = waiting.parent;
+                    waiting.let_room_go();
+                    self.leave_parent(parent, 1);
+                    WAITING.fetch_sub(1, Ordering::Relaxed);
+                    return Some(event);
+                }
+                Entry::OfChild(child, number) => (child, number),
+            };
+            if !self.holds(child, number) {
+                continue;
+            }
+            if let Some(waiting) = self.get_mut(queue) {
+                waiting.len -= 1;
+                waiting.let_room_go();
+            }
+            let waiting = self.get_mut(child)?;
+            let Entry::Event(event) = waiting.entries.pop_front()? else {
+                unreachable!("a child has no children")
+            };
+            waiting.first += 1;
+            waiting.len -= 1;
+            waiting.let_room_go();
+            WAITING.fetch_sub(1, Ordering::Relaxed);
+            return Some(event);
+        }
+    }
 }
 
-#[doc(hidden)]
-pub const ITEM_FREELIST_CAP_FOR_TEST: usize = ITEM_FREELIST_CAP;
+impl Waiting {
+    fn clear(&mut self) {
+        self.first += self.entries.len() as u64;
+        self.entries.clear();
+        self.let_room_go();
+    }
+
+    /// Gives the memory of a flood of events back.
+    #[inline]
+    fn let_room_go(&mut self) {
+        if self.entries.capacity() > KEPT_ROOM && self.entries.is_empty() {
+            self.entries = VecDeque::new();
+        }
+    }
+}
+
+impl Queue {
+    fn new(generation: u32, slot: u32) -> Self {
+        let id = NonZeroU64::new(u64::from(generation) << 32 | u64::from(slot))
+            .expect("the generation is not 0");
+        Self {
+            id,
+            _of_this_thread: PhantomData,
+        }
+    }
+
+    #[inline]
+    const fn slot(self) -> usize {
+        self.id.get() as u32 as usize
+    }
+
+    #[inline]
+    const fn generation(self) -> u32 {
+        (self.id.get() >> 32) as u32
+    }
+
+    /// A queue without a parent. `on_put` is called when one of its children got an event.
+    #[must_use]
+    pub fn root(on_put: Option<fn()>) -> Self {
+        QUEUES.with_borrow_mut(|queues| queues.add(None, on_put))
+    }
+
+    /// A child of `self`, which has no parent.
+    #[must_use]
+    pub fn child(self) -> Self {
+        QUEUES.with_borrow_mut(|queues| {
+            assert!(
+                queues.get(self).is_none_or(|queue| queue.parent.is_none()),
+                "a child has no children"
+            );
+            queues.add(Some(self), None)
+        })
+    }
+
+    /// Ends the queue. The events that wait in it are dropped and do not run.
+    pub fn free(self) {
+        let freed = QUEUES.with_borrow_mut(|queues| {
+            let slot = queues.slots.get_mut(self.slot())?;
+            if slot.generation != self.generation() {
+                return None;
+            }
+            let freed = slot.queue.take()?;
+            queues.free.push(self.id.get() as u32);
+            queues.leave_parent(freed.parent, freed.len);
+            let events = freed.entries.iter();
+            let events = events.filter(|entry| matches!(entry, Entry::Event(_)));
+            WAITING.fetch_sub(events.count(), Ordering::Relaxed);
+            Some(freed)
+        });
+        // What an event owns may use a queue when it goes.
+        drop(freed);
+    }
+
+    /// Gives an empty queue another parent.
+    pub fn set_parent(self, parent: Self) {
+        QUEUES.with_borrow_mut(|queues| {
+            if let Some(waiting) = queues.get_mut(self) {
+                assert!(waiting.len == 0, "only an empty queue changes its parent");
+                waiting.parent = Some(parent);
+            }
+        });
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn is_empty(self) -> bool {
+        nothing_waits() || self.has_none()
+    }
+
+    #[inline(never)]
+    fn has_none(self) -> bool {
+        QUEUES.with_borrow(|queues| queues.get(self).is_none_or(|queue| queue.len == 0))
+    }
+
+    /// Puts a call behind the others.
+    #[inline]
+    pub fn put(self, call: impl FnOnce() + 'static) {
+        self.put_event(Box::new(call));
+    }
+
+    pub fn put_event(self, event: Event) {
+        let put = QUEUES.with_borrow_mut(|queues| {
+            let Some(waiting) = queues.get_mut(self) else {
+                return Err(event);
+            };
+            let number = waiting.first + waiting.entries.len() as u64;
+            waiting.entries.push_back(Entry::Event(event));
+            waiting.len += 1;
+            WAITING.fetch_add(1, Ordering::Relaxed);
+            let parent = waiting.parent.and_then(|parent| queues.get_mut(parent));
+            Ok(parent.and_then(|parent| {
+                parent.entries.push_back(Entry::OfChild(self, number));
+                parent.len += 1;
+                parent.on_put
+            }))
+        });
+        if let Ok(Some(on_put)) = put {
+            on_put();
+        }
+    }
+
+    /// Takes the first event out, to run it.
+    #[must_use]
+    pub fn take(self) -> Option<Event> {
+        if nothing_waits() {
+            return None;
+        }
+        QUEUES.with_borrow_mut(|queues| queues.take(self))
+    }
+
+    /// Runs the events until there is none, also those that come meanwhile, and says whether there was one.
+    #[inline]
+    pub fn run(self) -> bool {
+        !self.is_empty() && self.run_events()
+    }
+
+    fn run_events(self) -> bool {
+        let _script = reovim_base::own_work::Script::runs();
+        while !reovim_base::late_error::waits()
+            && let Some(event) = self.take()
+        {
+            event();
+        }
+        true
+    }
+
+    /// Drops the events that wait.
+    pub fn purge(self) {
+        while self.take().is_some() {}
+    }
+}
+
+/// Puts `call` into `queue`; without a queue it runs now.
+#[inline]
+pub fn put_or_run(queue: Option<Queue>, call: impl FnOnce() + 'static) {
+    match queue {
+        Some(queue) => queue.put(call),
+        None => call(),
+    }
+}
+
+/// Puts one call into two queues: it runs for the one that comes first.
+pub fn put_once(queues: [Queue; 2], call: impl FnOnce() + 'static) {
+    let call = std::rc::Rc::new(core::cell::Cell::new(Some(call)));
+    for queue in queues {
+        let call = std::rc::Rc::clone(&call);
+        queue.put(move || {
+            if let Some(call) = call.take() {
+                call();
+            }
+        });
+    }
+}
+
+const _: () = assert!(size_of::<Option<Queue>>() == 8);
+
+#[cfg(test)]
+mod tests {
+    use super::{Queue, put_once};
+    use std::{cell::RefCell, rc::Rc};
+
+    #[derive(Clone, Default)]
+    struct Log(Rc<RefCell<Vec<u32>>>);
+    impl Log {
+        fn put(&self, queue: Queue, number: u32) {
+            let log = self.clone();
+            queue.put(move || log.0.borrow_mut().push(number));
+        }
+        fn taken(&self) -> Vec<u32> {
+            self.0.take()
+        }
+    }
+
+    #[test]
+    fn a_parent_runs_the_events_of_its_children_in_the_order_they_came() {
+        let log = Log::default();
+        let root = Queue::root(None);
+        let (a, b) = (root.child(), root.child());
+        for (queue, number) in [(a, 1), (root, 2), (b, 3), (a, 4), (b, 5)] {
+            log.put(queue, number);
+        }
+        b.take().expect("3 waits")();
+        assert_eq!(log.taken(), [3]);
+        root.run();
+        assert_eq!(log.taken(), [1, 2, 4, 5]);
+        assert!(a.is_empty() && b.is_empty() && root.is_empty());
+    }
+
+    #[test]
+    fn events_of_a_freed_queue_are_dropped_and_do_not_run() {
+        let log = Log::default();
+        let root = Queue::root(None);
+        let child = root.child();
+        log.put(child, 1);
+        log.put(root, 2);
+        log.put(child, 3);
+        assert_eq!(Rc::strong_count(&log.0), 4);
+        child.free();
+        assert_eq!(Rc::strong_count(&log.0), 2);
+        let next = root.child();
+        assert_ne!(next, child);
+        log.put(child, 4);
+        assert!(child.is_empty() && next.is_empty());
+        root.run();
+        assert_eq!(log.taken(), [2]);
+        root.free();
+        log.put(next, 5);
+        next.run();
+        assert_eq!(log.taken(), [5]);
+    }
+
+    #[test]
+    fn a_child_that_moves_leaves_no_place_behind() {
+        let log = Log::default();
+        let (main, wait) = (Queue::root(None), Queue::root(None));
+        let child = main.child();
+        log.put(main, 1);
+        log.put(child, 2);
+        child.run();
+        child.set_parent(wait);
+        log.put(child, 3);
+        main.run();
+        assert_eq!(log.taken(), [2, 1]);
+        assert!(!wait.is_empty());
+        wait.run();
+        assert_eq!(log.taken(), [3]);
+    }
+
+    #[test]
+    fn a_parent_forgets_the_places_of_events_that_the_child_ran() {
+        let root = Queue::root(None);
+        let child = root.child();
+        root.put(|| ());
+        for _ in 0..10_000 {
+            child.put(|| ());
+            child.run();
+        }
+        let kept = super::QUEUES
+            .with_borrow(|queues| queues.get(root).expect("the root lives").entries.len());
+        assert!(kept <= super::GONE_PLACES + 3, "{kept} places");
+        assert!(!root.is_empty());
+        root.run();
+        assert!(root.is_empty());
+    }
+
+    #[test]
+    fn every_event_that_leaves_a_queue_is_counted() {
+        // The other tests run at the same time: only the direction from here is known.
+        let root = Queue::root(None);
+        let child = root.child();
+        for _ in 0..3 {
+            root.put(|| ());
+            child.put(|| ());
+        }
+        assert!(!super::nothing_waits() && !root.is_empty() && !child.is_empty());
+        root.take().expect("6 wait")();
+        child.take().expect("3 wait")();
+        child.free();
+        assert!(!super::nothing_waits() && !root.is_empty());
+        assert!(root.run() && !root.run());
+        assert!(root.take().is_none());
+        root.free();
+    }
+
+    #[test]
+    fn an_event_may_put_and_free_while_it_runs() {
+        let log = Log::default();
+        let root = Queue::root(None);
+        let child = root.child();
+        let inner = log.clone();
+        child.put(move || {
+            inner.put(root, 2);
+            child.free();
+        });
+        log.put(child, 1);
+        root.run();
+        assert_eq!(log.taken(), [2]);
+    }
+
+    #[test]
+    fn one_call_in_two_queues_runs_once() {
+        let log = Log::default();
+        let queues = [Queue::root(None), Queue::root(None)];
+        let inner = log.clone();
+        put_once(queues, move || inner.0.borrow_mut().push(1));
+        queues[1].run();
+        queues[0].run();
+        assert_eq!(log.taken(), [1]);
+    }
+}

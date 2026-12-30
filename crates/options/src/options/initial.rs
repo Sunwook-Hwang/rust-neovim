@@ -3,133 +3,149 @@ use super::*;
 
 // Batch 24 z2: former `InitialHost` scalar fields, initialized in `option_retired.rs`.
 /// `kOptHelplang`
-pub(crate) const HELP_INDEX: i32 = 130;
+pub(crate) const HELP_INDEX: i32 = ids::K_OPT_HELPLANG;
 /// `kOptShell`
-pub(crate) const SHELL_INDEX: i32 = 256;
+pub(crate) const SHELL_INDEX: i32 = ids::K_OPT_SHELL;
 /// `kOptBackupskip`
-pub(crate) const BACKUP_INDEX: i32 = 19;
+pub(crate) const BACKUP_INDEX: i32 = ids::K_OPT_BACKUPSKIP;
 /// `kOptCdpath`
-pub(crate) const CDPATH_INDEX: i32 = 33;
+pub(crate) const CDPATH_INDEX: i32 = ids::K_OPT_CDPATH;
 /// 1: UNIX, 2: BACKSLASH_IN_FILENAME, 4: MSWIN.
-pub(crate) const PATH_FLAGS: u32 = if cfg!(windows) { 2 | 4 } else { 1 };
-/// `STRNICMP`: `strncasecmp` on Unix, `_strnicmp` on Windows.
-#[cfg(windows)]
-use crate::ffi::libc_ext::_strnicmp as prefix_compare;
-#[cfg(unix)]
-use crate::ffi::libc_ext::strncasecmp as prefix_compare;
-const SEPARATOR: *const u8 = if cfg!(windows) {
-    c"\\".as_ptr().cast()
-} else {
-    c"/".as_ptr().cast()
-};
-const TEMPORARY: *const u8 = if cfg!(target_os = "macos") {
-    c"/private/tmp".as_ptr().cast()
+pub(crate) const PATH_FLAGS: u32 = reovim_base::paths::HOST_PATH_FLAGS;
+const SEPARATOR: &[u8] = if cfg!(windows) { b"\\" } else { b"/" };
+const TEMPORARY: Option<&[u8]> = if cfg!(target_os = "macos") {
+    Some(b"/private/tmp")
 } else if cfg!(unix) {
-    c"/tmp".as_ptr().cast()
+    Some(b"/tmp")
 } else {
-    ptr::null()
+    None
 };
-macro_rules! initial {
-    ($name:ident,($($arg:ident:$typ:ty),*)->$ret:ty,$h:ident,$body:block)=>{
-        /// # Safety
-        /// Native storage, returned environment ownership and platform services obey the original contracts.
-        pub unsafe extern "C" fn $name($($arg:$typ,)*)->$ret {
-            unsafe {let $h=&super::retired::REOVIM_OPTION_HOST.0;$body}
-        }
-    };
+fn shell_contains(needle: &[u8]) -> bool {
+    let shell = reovim_base::option_values::SHELL.read();
+    crate::paths::native::path_tail_slice(shell.to_bytes())
+        .windows(needle.len())
+        .any(|part| part == needle)
 }
-unsafe fn shell_contains(needle: &[u8]) -> bool {
-    unsafe {
-        let name = crate::paths::retired::entry_path_tail(
-            *(&raw mut crate::startup::globals_retired::p_sh).cast::<*mut u8>(),
-        );
-        bytes(name).windows(needle.len()).any(|part| part == needle)
-    }
+pub extern "C" fn reovim_csh_like_shell() -> i32 {
+    i32::from(shell_contains(b"csh"))
 }
-initial!(reovim_csh_like_shell,()->i32,h,{let _=h;i32::from(shell_contains(b"csh"))});
-initial!(reovim_fish_like_shell,()->bool,h,{let _=h;shell_contains(b"fish")});
-initial!(reovim_is_tty_option,(name:*const u8)->bool,h,{!reovim_find_tty_option_end(name,h).is_null()});
-initial!(reovim_did_set_shellslash,()->*const u8,h,{
-    let _=h;
+pub extern "C" fn reovim_fish_like_shell() -> bool {
+    shell_contains(b"fish")
+}
+pub fn reovim_did_set_shellslash() -> Option<OptionError> {
     // buf_adjust / alist_adjust / scripts_adjust (BACKSLASH_IN_FILENAME) were `NULL` host
     // entries: Windows is not built, so this is never reached (as before).
-    core::hint::unreachable_unchecked()
-});
-initial!(reovim_set_helplang_default,(language:*const u8)->(),h,{
-    if language.is_null() {return;}
-    let length=bytes(language).len();
-    if length<2 || lifecycle::reovim_option_was_set(HELP_INDEX) {return;}
-    let help_language = (&raw mut crate::startup::globals_retired::p_hlg).cast::<*mut u8>();
-    free_option(h,*help_language);
-    let text=duplicate_option_text(h,core::slice::from_raw_parts(language,length));*help_language=text;
-    if prefix_compare(text,c"zh_".as_ptr().cast(),3)==0 && length>=5 {
-        *text=(*text.add(3)).to_ascii_lowercase();*text.add(1)=(*text.add(4)).to_ascii_lowercase();
-    }else if *text==b'C' {*text=b'e';*text.add(1)=b'n';}
-    *text.add(2)=0;
-});
-initial!(reovim_set_init_default_shell,()->(),h,{
-    let _=h;
-    let shell=crate::environment::access::reovim_os_getenv(c"SHELL".as_ptr().cast());
-    if !shell.is_null() {
-        let source=bytes(shell);
-        if source.contains(&b' ') {
-            let text=crate::allocation::xmalloc(source.len()+3).cast::<u8>();
-            *text=b'"';ptr::copy_nonoverlapping(source.as_ptr(),text.add(1),source.len());*text.add(source.len()+1)=b'"';*text.add(source.len()+2)=0;
-            lifecycle::reovim_set_string_default(SHELL_INDEX,text,true);
-        }else {lifecycle::reovim_set_string_default(SHELL_INDEX,shell,false);}
-        crate::allocation::xfree(shell.cast());
+    unreachable!("shellslash is only active on BACKSLASH_IN_FILENAME targets")
+}
+/// `set_helplang_default()`: the language of a locale as the default of 'helplang'.
+pub fn reovim_set_helplang_default(language: Option<&CStr>) {
+    if !lifecycle::reovim_option_was_set(HELP_INDEX)
+        && let Some(code) = language.and_then(|text| parse::normalize_helplang(text.to_bytes()))
+    {
+        reovim_base::option_values::HELPLANG.set(&code);
     }
-});
-initial!(reovim_set_init_default_cdpath,()->(),h,{
-    let _=h;
-    let value=crate::options::retired::vim_getenv(c"CDPATH".as_ptr().cast());
-    if value.is_null() {return;}
-    let source=bytes(value);let text=crate::allocation::xmalloc(source.len()*2+2).cast::<u8>();*text=b',';let mut length=1;
-    for &character in source {
-        if crate::paths::reovim_path_list_separator(character as i32,PATH_FLAGS) {*text.add(length)=b',';length+=1;}
-        else {if matches!(character,b' '|b',') {*text.add(length)=b'\\';length+=1;}*text.add(length)=character;length+=1;}
+}
+/// `set_init_default_shell()`: $SHELL as the default of 'shell', in quotes when it has a space.
+pub fn reovim_set_init_default_shell() {
+    let Some(source) = crate::environment::access::getenv_bytes(c"SHELL") else {
+        return;
+    };
+    let text = if source.contains(&b' ') {
+        [b"\"", source.as_slice(), b"\""].concat()
+    } else {
+        source
+    };
+    lifecycle::change_option_default(SHELL_INDEX, DefaultValue::Text(OptionText::copy_of(&text)));
+}
+/// `set_init_default_cdpath()`: $CDPATH as the default of 'cdpath'.
+pub fn reovim_set_init_default_cdpath() {
+    let Some(source) = crate::environment::vim_getenv(c"CDPATH") else {
+        return;
+    };
+    let mut text = Vec::with_capacity(source.len() + 1);
+    text.push(b',');
+    for &character in &source {
+        if crate::paths::reovim_path_list_separator(character as i32, PATH_FLAGS) {
+            text.push(b',');
+        } else {
+            if matches!(character, b' ' | b',') {
+                text.push(b'\\');
+            }
+            text.push(character);
+        }
     }
-    *text.add(length)=0;
-    lifecycle::reovim_change_option_default(CDPATH_INDEX,OptionValue{kind:2,data:OptionData{string:OptionString{data:text,size:length}}});
-    crate::allocation::xfree(value.cast());
-});
-initial!(reovim_set_init_default_backupskip,()->(),h,{
-    let mut output=vec![0u8];let mut item=Vec::new();
+    lifecycle::change_option_default(CDPATH_INDEX, DefaultValue::Text(OptionText::copy_of(&text)));
+}
+pub extern "C" fn reovim_set_init_default_backupskip() {
+    let mut output = vec![0u8];
+    let mut item = Vec::new();
     for index in 0..4 {
-        let temporary=index==0;
-        let value=if temporary {TEMPORARY.cast_mut()} else {crate::options::retired::vim_getenv([c"TMPDIR",c"TEMP",c"TMP"][index-1].as_ptr().cast())};
-        if !value.is_null() && *value!=0 {
-            let source=bytes(value);
-            let trailing=!temporary && crate::paths::reovim_path_after_separator(value,value.add(source.len()),PATH_FLAGS)!=0;
-            item.clear();item.reserve(source.len()+3);item.extend_from_slice(source);
-            if !trailing {item.extend_from_slice(bytes(SEPARATOR));}
-            item.push(b'*');let length=item.len();item.push(0);
-            let flags=load::<u32>(option_ptr(h,BACKUP_INDEX),super::OPTION_FLAGS);
-            if reovim_find_dup_item(output.as_ptr(),item.as_ptr(),length,flags,h).is_null() {
-                output.pop();if !output.is_empty() {output.push(b',');}output.extend_from_slice(&item);
+        let temporary = index == 0;
+        let value = if temporary {
+            TEMPORARY.map(<[u8]>::to_vec)
+        } else {
+            crate::environment::vim_getenv([c"TMPDIR", c"TEMP", c"TMP"][index - 1])
+        };
+        if let Some(source) = value.as_deref().filter(|value| !value.is_empty()) {
+            let trailing = !temporary && crate::paths::ends_with_separator(source, PATH_FLAGS);
+            item.clear();
+            item.reserve(source.len() + 3);
+            item.extend_from_slice(source);
+            if !trailing {
+                item.extend_from_slice(SEPARATOR);
+            }
+            item.push(b'*');
+            let length = item.len();
+            item.push(0);
+            let flags = lifecycle::reovim_get_option(BACKUP_INDEX).flags();
+            if parse::find_dup_item(
+                &output[..output.len() - 1],
+                &item[..length],
+                flags & OPTION_COMMA != 0,
+            )
+            .is_none()
+            {
+                output.pop();
+                if !output.is_empty() {
+                    output.push(b',');
+                }
+                output.extend_from_slice(&item);
             }
         }
-        if !temporary {crate::allocation::xfree(value.cast());}
     }
     drop(item);
-    if output.len()>1 {
-        let text=duplicate_option_text(h,&output[..output.len()-1]);lifecycle::reovim_set_string_default(BACKUP_INDEX,text,true);
+    if output.len() > 1 {
+        lifecycle::change_option_default(
+            BACKUP_INDEX,
+            DefaultValue::Text(OptionText::copy_of(&output[..output.len() - 1])),
+        );
     }
-});
-initial!(reovim_set_init_expand_env,()->(),h,{
+}
+/// `set_init_2()`: expands the environment variables in the defaults of the text options.
+pub fn reovim_set_init_expand_env() {
     for index in 0..super::OPTION_COUNT as i32 {
-        let option=option_ptr(h,index);let flags=load::<u32>(option,super::OPTION_FLAGS);
-        if flags&2!=0 {continue;}
-        let variable=load::<*mut c_void>(option,super::OPTION_VAR);
-        let text=if flags&(1<<15)!=0 && !variable.is_null() {crate::options::retired::translate(*variable.cast::<*const u8>()).cast_mut()}else{reovim_option_expand(index,ptr::null(),h)};
-        if !text.is_null() {
-            let copied=duplicate_option_text(h,bytes(text));let size=bytes(copied).len();reovim_set_option_varp(index,variable,OptionValue{kind:2,data:OptionData{string:OptionString{data:copied,size}}},true,h);
-            let copied=duplicate_option_text(h,bytes(text));let size=bytes(copied).len();lifecycle::reovim_change_option_default(index,OptionValue{kind:2,data:OptionData{string:OptionString{data:copied,size}}});
+        let option = lifecycle::reovim_get_option(index);
+        let flags = option.flags();
+        if flags & 2 != 0 {
+            continue;
+        }
+        let OptionVariable::Text(variable) = option.variable else {
+            continue;
+        };
+        let value = variable.read();
+        let text = if flags & (1 << 15) != 0 {
+            Some(value.to_bytes().to_vec())
+        } else {
+            option_expand(index, None)
+        };
+        if let Some(text) = text {
+            variable.set(&text);
+            lifecycle::change_option_default(index, DefaultValue::Text(OptionText::copy_of(&text)));
         }
     }
-});
-initial!(reovim_set_init_fenc_default,()->(),h,{
-    let encoding=crate::value::mbyte::retired::enc_locale();
-    let file_encoding = (&raw mut crate::startup::globals_retired::fenc_default).cast::<*mut u8>();
-    *file_encoding=if encoding.is_null() {duplicate_option_text(h,b"utf-8")}else{encoding};
-});
+}
+/// Sets `fenc_default` from the locale's encoding, `"utf-8"` when it names none.
+pub fn set_init_fenc_default() {
+    let encoding = crate::value::mbyte::enc_locale_bytes().unwrap_or_else(|| b"utf-8".to_vec());
+    reovim_base::editor_globals::FENC_DEFAULT.replace(std::ffi::CString::new(encoding).ok());
+}

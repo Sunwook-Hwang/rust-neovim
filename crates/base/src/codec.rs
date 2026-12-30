@@ -1,16 +1,5 @@
 //! Binary codecs retain native allocation ownership and exact byte contracts.
 pub use crate::sha256;
-use core::{ffi::c_void, ptr};
-
-#[inline(always)]
-pub unsafe fn allocate(size: usize) -> *mut c_void {
-    unsafe { crate::allocation::xmalloc(size) }
-}
-
-#[inline(always)]
-pub unsafe fn free(ptr: *mut c_void) {
-    unsafe { crate::allocation::xfree(ptr) }
-}
 const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const fn decode_table() -> [u8; 256] {
     let mut table = [0; 256];
@@ -23,171 +12,174 @@ const fn decode_table() -> [u8; 256] {
 }
 const DECODE: [u8; 256] = decode_table();
 
-pub extern "C" fn reovim_vim_htobe64(value: u64) -> u64 {
-    value.to_be()
-}
-pub extern "C" fn reovim_vim_htobe32(value: u32) -> u32 {
-    value.to_be()
+/// Encoded byte length (excluding any NUL terminator) for `input_len` raw bytes.
+#[inline]
+pub const fn base64_encoded_len(input_len: usize) -> usize {
+    input_len.div_ceil(3) * 4
 }
 
-/// # Safety
-/// Source is readable for `length` bytes. Host allocation sizes follow native limits.
-pub unsafe extern "C" fn reovim_base64_encode(source: *const u8, length: usize) -> *mut u8 {
-    unsafe {
-        debug_assert!(!source.is_null());
-        let output_length = length.div_ceil(3) * 4;
-        let destination = allocate(output_length + 1).cast::<u8>();
-        let mut read = 0;
-        let mut write = 0;
-        while read + 7 < length {
-            let bits = ptr::read_unaligned(source.add(read).cast::<u64>()).to_be();
-            for (offset, shift) in [58, 52, 46, 40, 34, 28, 22, 16].into_iter().enumerate() {
-                *destination.add(write + offset) = ALPHABET[((bits >> shift) & 63) as usize];
-            }
-            read += 6;
-            write += 8;
+/// Encode `source` into `destination` (which must have length >= `base64_encoded_len(source.len())`).
+/// Returns the number of encoded bytes written.
+pub fn base64_encode_into(source: &[u8], destination: &mut [u8]) -> usize {
+    let length = source.len();
+    let output_length = base64_encoded_len(length);
+    let mut read = 0;
+    let mut write = 0;
+    while read + 7 < length {
+        let chunk: [u8; 8] = source[read..read + 8].try_into().unwrap();
+        let bits = u64::from_be_bytes(chunk);
+        for (offset, shift) in [58, 52, 46, 40, 34, 28, 22, 16].into_iter().enumerate() {
+            destination[write + offset] = ALPHABET[((bits >> shift) & 63) as usize];
         }
-        while read + 3 < length {
-            let bits = ptr::read_unaligned(source.add(read).cast::<u32>()).to_be();
-            for (offset, shift) in [26, 20, 14, 8].into_iter().enumerate() {
-                *destination.add(write + offset) = ALPHABET[((bits >> shift) & 63) as usize];
-            }
-            read += 3;
-            write += 4;
-        }
-        if read < length {
-            let a = *source.add(read);
-            *destination.add(write) = ALPHABET[(a >> 2) as usize];
-            write += 1;
-            if read + 1 < length {
-                let b = *source.add(read + 1);
-                *destination.add(write) = ALPHABET[(((a & 3) << 4) | (b >> 4)) as usize];
-                write += 1;
-                if read + 2 < length {
-                    let c = *source.add(read + 2);
-                    *destination.add(write) = ALPHABET[(((b & 15) << 2) | (c >> 6)) as usize];
-                    *destination.add(write + 1) = ALPHABET[(c & 63) as usize];
-                    write += 2;
-                } else {
-                    *destination.add(write) = ALPHABET[((b & 15) << 2) as usize];
-                    write += 1;
-                }
-            } else {
-                *destination.add(write) = ALPHABET[((a & 3) << 4) as usize];
-                write += 1;
-            }
-        }
-        while write < output_length {
-            *destination.add(write) = b'=';
-            write += 1;
-        }
-        *destination.add(output_length) = 0;
-        destination
+        read += 6;
+        write += 8;
     }
+    while read + 3 < length {
+        let chunk: [u8; 4] = source[read..read + 4].try_into().unwrap();
+        let bits = u32::from_be_bytes(chunk);
+        for (offset, shift) in [26, 20, 14, 8].into_iter().enumerate() {
+            destination[write + offset] = ALPHABET[((bits >> shift) & 63) as usize];
+        }
+        read += 3;
+        write += 4;
+    }
+    if read < length {
+        let a = source[read];
+        destination[write] = ALPHABET[(a >> 2) as usize];
+        write += 1;
+        if read + 1 < length {
+            let b = source[read + 1];
+            destination[write] = ALPHABET[(((a & 3) << 4) | (b >> 4)) as usize];
+            write += 1;
+            if read + 2 < length {
+                let c = source[read + 2];
+                destination[write] = ALPHABET[(((b & 15) << 2) | (c >> 6)) as usize];
+                destination[write + 1] = ALPHABET[(c & 63) as usize];
+                write += 2;
+            } else {
+                destination[write] = ALPHABET[((b & 15) << 2) as usize];
+                write += 1;
+            }
+        } else {
+            destination[write] = ALPHABET[((a & 3) << 4) as usize];
+            write += 1;
+        }
+    }
+    destination[write..output_length].fill(b'=');
+    output_length
 }
 
-/// # Safety
-/// Source is readable for `length` bytes, output length is writable, and native
-/// allocation/index sizes are representable. Returned storage remains native-owned.
-pub unsafe extern "C" fn reovim_base64_decode(
-    source: *const u8,
-    length: usize,
-    output_length: *mut usize,
-) -> *mut u8 {
-    unsafe {
-        debug_assert!(!source.is_null() && !output_length.is_null());
-        if !length.is_multiple_of(4) {
-            *output_length = 0;
-            return ptr::null_mut();
+/// Compute the expected decoded byte length for a base64 input, or `None` if `source.len()`
+/// is not a multiple of 4.
+#[inline]
+pub fn base64_decoded_len(source: &[u8]) -> Option<usize> {
+    let length = source.len();
+    if !length.is_multiple_of(4) {
+        return None;
+    }
+    let mut size = (length / 4) * 3;
+    if length >= 1 && source[length - 1] == b'=' {
+        size -= 1;
+    }
+    if length >= 2 && source[length - 2] == b'=' {
+        size -= 1;
+    }
+    Some(size)
+}
+
+/// Decode base64 `source` into `destination` (which must have length >= `base64_decoded_len(source)`).
+/// Returns `Some(written)` on valid base64, or `None` on invalid characters or padding.
+pub fn base64_decode_into(source: &[u8], destination: &mut [u8]) -> Option<usize> {
+    let size = base64_decoded_len(source)?;
+    let length = source.len();
+    let mut accumulator = 0u32;
+    let mut bits = 0u32;
+    let mut write = 0;
+    let mut read = 0;
+    let mut leftover: Option<usize> = None;
+    // Complete alphabet-only quartets need no per-byte bit-count state.
+    // Padding/invalid input stays on the scalar path, including the bytes
+    // already written before the native free callback observes a failure.
+    while length - read >= 4 {
+        let quartet: [u8; 4] = source[read..read + 4].try_into().unwrap();
+        let digits = quartet.map(|byte| DECODE[byte as usize]);
+        if digits.contains(&0) {
+            break;
         }
-        let mut size = (length / 4) * 3;
-        if length >= 1 && *source.add(length - 1) == b'=' {
-            size -= 1;
-        }
-        if length >= 2 && *source.add(length - 2) == b'=' {
-            size -= 1;
-        }
-        let destination = allocate(size).cast::<u8>();
-        let mut accumulator = 0u32;
-        let mut bits = 0;
-        let mut write = 0;
-        let mut read = 0;
-        let mut leftover = -1i32;
-        // Complete alphabet-only quartets need no per-byte bit-count state.
-        // Padding/invalid input stays on the scalar path, including the bytes
-        // already written before the native free callback observes a failure.
-        while length - read >= 4 {
-            let quartet = ptr::read_unaligned(source.add(read).cast::<[u8; 4]>());
-            let digits = quartet.map(|byte| DECODE[byte as usize]);
-            if digits.contains(&0) {
+        let [a, b, c, d] = digits.map(|digit| digit - 1);
+        destination[write] = (a << 2) | (b >> 4);
+        destination[write + 1] = (b << 4) | (c >> 2);
+        destination[write + 2] = (c << 6) | d;
+        accumulator = (u32::from(c) << 6) | u32::from(d);
+        read += 4;
+        write += 3;
+    }
+    while read < length {
+        let byte = source[read];
+        let digit = DECODE[byte as usize];
+        if digit == 0 {
+            if byte == b'=' {
+                leftover = Some(read);
                 break;
             }
-            let [a, b, c, d] = digits.map(|digit| digit - 1);
-            *destination.add(write) = (a << 2) | (b >> 4);
-            *destination.add(write + 1) = (b << 4) | (c >> 2);
-            *destination.add(write + 2) = (c << 6) | d;
-            accumulator = (u32::from(c) << 6) | u32::from(d);
-            read += 4;
-            write += 3;
+            return None;
         }
-        while read < length {
-            let byte = *source.add(read);
-            let digit = DECODE[byte as usize];
-            if digit == 0 {
-                if byte == b'=' {
-                    leftover = read as i32;
-                    break;
-                }
-                free(destination.cast());
-                *output_length = 0;
-                return ptr::null_mut();
-            }
-            accumulator = ((accumulator << 6) & 0xfff) + u32::from(digit - 1);
-            bits += 6;
-            if bits >= 8 {
-                bits -= 8;
-                *destination.add(write) = (accumulator >> bits) as u8;
-                write += 1;
-            }
-            read += 1;
+        accumulator = ((accumulator << 6) & 0xfff) + u32::from(digit - 1);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            destination[write] = (accumulator >> bits) as u8;
+            write += 1;
         }
-        let mut valid = bits <= 4 && accumulator & ((1 << bits) - 1) == 0;
-        if valid && leftover > -1 {
-            let mut padding = 0;
-            while (leftover as usize) < length {
-                if *source.add(leftover as usize) != b'=' {
-                    valid = false;
-                    break;
-                }
-                padding += 1;
-                leftover += 1;
-            }
-            if padding != bits / 2 {
-                valid = false;
-            }
-        }
-        if !valid {
-            free(destination.cast());
-            *output_length = 0;
-            return ptr::null_mut();
-        }
-        *output_length = size;
-        destination
+        read += 1;
     }
+    if bits > 4 || accumulator & ((1 << bits) - 1) != 0 {
+        return None;
+    }
+    if let Some(start) = leftover {
+        let tail = &source[start..];
+        if tail.iter().any(|&b| b != b'=') || tail.len() != (bits / 2) as usize {
+            return None;
+        }
+    }
+    Some(size)
 }
 
-/// # Safety
-/// Retains Neovim's `base64_encode` C entry point contract.
-pub unsafe extern "C" fn entry_base64_encode(source: *const u8, length: usize) -> *mut u8 {
-    unsafe { reovim_base64_encode(source, length) }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-/// # Safety
-/// Retains Neovim's `base64_decode` C entry point contract.
-pub unsafe extern "C" fn entry_base64_decode(
-    source: *const u8,
-    length: usize,
-    output_length: *mut usize,
-) -> *mut u8 {
-    unsafe { reovim_base64_decode(source, length, output_length) }
+    #[test]
+    fn base64_roundtrip_and_padding_validation() {
+        for input in [
+            &b""[..],
+            b"f",
+            b"fo",
+            b"foo",
+            b"foob",
+            b"fooba",
+            b"foobar",
+            b"0123456789abcdefXYZ",
+            &[0, 1, 2, 253, 254, 255, 128, 64, 32, 16],
+        ] {
+            let mut encoded = vec![0u8; base64_encoded_len(input.len())];
+            let enc_len = base64_encode_into(input, &mut encoded);
+            assert_eq!(enc_len, encoded.len());
+
+            let dec_len = base64_decoded_len(&encoded).unwrap();
+            assert_eq!(dec_len, input.len());
+            let mut decoded = vec![0u8; dec_len];
+            assert_eq!(
+                base64_decode_into(&encoded, &mut decoded),
+                Some(input.len())
+            );
+            assert_eq!(decoded, input);
+        }
+
+        // Invalid inputs: bad length, invalid char, bad padding, non-zero trailing bits.
+        for bad in [&b"abc"[..], b"====", b"ab=c", b"Zg=a", b"Zh=="] {
+            let mut out = vec![0u8; 8];
+            assert_eq!(base64_decode_into(bad, &mut out), None);
+        }
+    }
 }

@@ -1,48 +1,96 @@
 //! Provider diagnostic formatting preserves arbitrary Native string bytes.
 use core::ffi::CStr;
 
-/// # Safety
-/// Provider namespace and name/message are live Native NUL-terminated strings.
-pub unsafe fn report(namespace: i32, name: *const u8, message: *const u8) {
-    unsafe {
-        let allocation = &raw const crate::foundations::memory_retired::reovim_allocation_host;
-        let ns = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_describe_ns_native(
-            namespace,
-            c"(UNKNOWN PLUGIN)".as_ptr().cast(),
+/// Formats the NUL-terminated `(log_msg, scheduled_msg)` pair for a decoration provider error,
+/// preserving arbitrary non-UTF-8 Native bytes.
+pub(crate) fn format_provider_diagnostics(
+    name: &[u8],
+    ns: &[u8],
+    message: &[u8],
+) -> (Vec<u8>, Vec<u8>) {
+    let suffix_len = name.len() + ns.len() + message.len() + 12;
+    let mut log_msg = Vec::with_capacity(30 + suffix_len);
+    for chunk in [
+        b"Error in decoration provider \"".as_slice(),
+        name,
+        b"\" (ns=",
+        ns,
+        b"):\n",
+        message,
+        b"\0",
+    ] {
+        log_msg.extend_from_slice(chunk);
+    }
+
+    let mut scheduled_msg = Vec::with_capacity(21 + suffix_len);
+    scheduled_msg.push(b'D');
+    // Skip "Error in d" (10 bytes) so "Error in decoration provider ..." becomes "Decoration provider ...".
+    scheduled_msg.extend_from_slice(&log_msg[10..]);
+    (log_msg, scheduled_msg)
+}
+
+/// Truncates a namespace name at its first NUL byte, matching Neovim's C string `ns_name`.
+fn ns_cstr_bytes(ns: &[u8]) -> &[u8] {
+    ns.split(|&b| b == 0).next().unwrap_or(ns)
+}
+
+pub(crate) fn report(namespace: i32, name: &CStr, message: &[u8]) {
+    let ns_name = crate::upcalls_l6_api::reovim_upcall_l6a_reovim_api_describe_ns_native(namespace);
+    let ns_bytes = ns_cstr_bytes(ns_name.as_deref().unwrap_or(b"(UNKNOWN PLUGIN)"));
+    let (log_msg, scheduled_msg) = format_provider_diagnostics(name.to_bytes(), ns_bytes, message);
+    let log_text = CStr::from_bytes_until_nul(&log_msg).unwrap_or(c"");
+    // LOGLVL_ERR
+    crate::logging::log_bytes(4, c"reovim_provider_log", 40, log_text.to_bytes());
+    crate::message::schedule_semsg_fmt(
+        true,
+        c"%s",
+        &[crate::message::FormatArg::Bytes(&scheduled_msg)],
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{format_provider_diagnostics, ns_cstr_bytes};
+
+    #[test]
+    fn truncates_namespace_name_at_first_nul() {
+        let (log_msg, scheduled_msg) =
+            format_provider_diagnostics(b"win", ns_cstr_bytes(b"a\0b"), b"boom");
+        assert_eq!(
+            log_msg,
+            b"Error in decoration provider \"win\" (ns=a):\nboom\0"
         );
-        let name = CStr::from_ptr(name.cast()).to_bytes();
-        let ns = CStr::from_ptr(ns.cast()).to_bytes();
-        let message = CStr::from_ptr(message.cast()).to_bytes();
-        let capacity = name.len() + ns.len() + message.len() + 40;
-        let text = crate::allocation::reovim_xmalloc(capacity, allocation).cast::<u8>();
-        let mut length = 0;
-        for bytes in [
-            b"Error in decoration provider \"".as_slice(),
-            name,
-            b"\" (ns=",
-            ns,
-            b"):\n",
-            message,
-        ] {
-            core::ptr::copy_nonoverlapping(bytes.as_ptr(), text.add(length), bytes.len());
-            length += bytes.len();
-        }
-        *text.add(length) = 0;
-        crate::logging::log_cstr(
-            4, // LOGLVL_ERR
-            core::ptr::null(),
-            c"reovim_provider_log",
-            40,
-            true,
-            CStr::from_ptr(text.cast()),
+        assert_eq!(
+            scheduled_msg,
+            b"Decoration provider \"win\" (ns=a):\nboom\0"
         );
-        core::ptr::copy(text.add(9), text, length - 9 + 1);
-        *text = b'D';
-        crate::message::schedule_text(
-            text,
-            true,
-            &crate::decoration_provider::reovim_message_core_host,
+    }
+
+    #[test]
+    fn formats_provider_log_and_scheduled_messages() {
+        let (log_msg, scheduled_msg) =
+            format_provider_diagnostics(b"on_line", b"my.plugin", b"boom");
+        assert_eq!(
+            log_msg,
+            b"Error in decoration provider \"on_line\" (ns=my.plugin):\nboom\0"
         );
-        crate::allocation::reovim_xfree(text.cast(), allocation);
+        assert_eq!(
+            scheduled_msg,
+            b"Decoration provider \"on_line\" (ns=my.plugin):\nboom\0"
+        );
+    }
+
+    #[test]
+    fn preserves_empty_and_non_utf8_bytes() {
+        let (log_msg, scheduled_msg) =
+            format_provider_diagnostics(b"", b"\xff\xfe", b"bad\x80byte");
+        assert_eq!(
+            log_msg,
+            b"Error in decoration provider \"\" (ns=\xff\xfe):\nbad\x80byte\0"
+        );
+        assert_eq!(
+            scheduled_msg,
+            b"Decoration provider \"\" (ns=\xff\xfe):\nbad\x80byte\0"
+        );
     }
 }

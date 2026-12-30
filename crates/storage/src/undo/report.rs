@@ -1,188 +1,267 @@
 //! Undo summaries and leaf listing share Native localized output services.
 use super::{retired, *};
-use reovim_base::garray::{self, ArrayHost, GArray};
-/// # Safety
-/// Output has capacity bytes, capacity is nonzero; Native time/localization providers are live.
-pub unsafe fn format_time(out: *mut u8, capacity: usize, stamp: i64) {
-    unsafe {
-        let clock = reovim_base::libc_ext::time;
-        if (clock)(ptr::null_mut()) - stamp >= 100 {
-            let format = if (clock)(ptr::null_mut()) - stamp < 43200 {
-                c"%H:%M:%S"
-            } else {
-                c"%Y/%m/%d %H:%M:%S"
-            };
-            if retired::reovim_undo_native_calendar(out, capacity, stamp, format.as_ptr().cast())
-                == 0
-            {
-                *out = 0;
-            }
-        } else {
-            retired::reovim_undo_native_seconds(out, capacity, (clock)(ptr::null_mut()) - stamp);
-        }
+
+/// Formatting strategy for an undo timestamp relative to the current wall clock.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum TimeFormat {
+    SecondsAgo(i64),
+    TimeOfDay,
+    FullDateTime,
+}
+
+#[inline]
+fn classify_time_delta(now: i64, stamp: i64) -> TimeFormat {
+    let delta = now.wrapping_sub(stamp);
+    if delta < 100 {
+        TimeFormat::SecondsAgo(delta)
+    } else if delta < 43200 {
+        TimeFormat::TimeOfDay
+    } else {
+        TimeFormat::FullDateTime
     }
 }
-/// # Safety
-/// Undo counters/current tree and window links satisfy the Native completion contract.
-pub unsafe fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
-    unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let w = &*u.window();
-        if *super::retired::global_ptr::<u32>(11) & retired::FDO_FLAG_UNDO != 0
-            && *super::retired::global_ptr::<bool>(8)
-        {
-            retired::foldOpenCursor();
-        }
-        if quiet || *super::retired::global_ptr::<i32>(10) != 0 || !retired::messaging() {
+
+/// Computes the `(summary_kind, updated_oldcount)` pair for `undo_end`.
+#[inline]
+fn classify_undo_summary(oldcount: i32, newcount: i32) -> (i32, i32) {
+    let diff = oldcount - newcount;
+    match diff {
+        -1 => (0, diff),
+        n if n < 0 => (1, diff),
+        1 => (2, diff),
+        n if n > 1 => (3, diff),
+        _ => (if newcount == 1 { 4 } else { 5 }, newcount),
+    }
+}
+
+/// Pads a NUL-terminated string inside `buf` with ASCII spaces up to `target_len`, preserving the
+/// NUL terminator and never exceeding `buf.len() - 1`.
+fn pad_cstr_with_spaces(buf: &mut [u8], target_len: usize) {
+    if buf.is_empty() {
+        return;
+    }
+    let cur_len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len() - 1);
+    let max_len = target_len.min(buf.len() - 1);
+    if cur_len < max_len {
+        buf[cur_len..max_len].fill(b' ');
+        buf[max_len] = 0;
+    }
+}
+
+pub fn format_time_slice(dst: &mut [u8], stamp: i64) {
+    if dst.is_empty() {
+        return;
+    }
+    let format = match classify_time_delta(retired::os_time().cast_signed(), stamp) {
+        TimeFormat::SecondsAgo(delta) => {
+            retired::format_seconds(dst, delta);
             return;
         }
-        if (*state(current(u), u)).flags & 1 != 0 {
-            retired::u_newcount -= 1;
-        }
-        retired::u_oldcount -= retired::u_newcount;
-        let kind = match retired::u_oldcount {
-            -1 => 0,
-            n if n < 0 => 1,
-            1 => 2,
-            n if n > 1 => 3,
-            _ => {
-                retired::u_oldcount = retired::u_newcount;
-                if retired::u_newcount == 1 { 4 } else { 5 }
-            }
-        };
-        let cur = *field::<*mut Header>(current(u), B_U_CURHEAD);
-        let header = if !cur.is_null() {
-            if absolute && !(*cur).next.pointer.is_null() {
-                did_undo = false;
-                (*cur).next.pointer
-            } else if did_undo {
-                cur
-            } else {
-                (*cur).next.pointer
-            }
-        } else {
-            *field::<*mut Header>(current(u), B_U_NEWHEAD)
-        };
-        let mut text = [0u8; 80];
-        if !header.is_null() {
-            format_time(text.as_mut_ptr(), text.len(), (*header).time);
-        }
-        let mut win = *w.first_win();
-        while !win.is_null() {
-            if *field::<*mut c_void>(win, super::window::WIN_BUFFER) == current(u)
-                && *field::<i64>(win, super::window::WIN_CONCEAL) > 0
-            {
-                crate::upcalls::reovim_upcall_l6s_redraw_later(win, super::window::UPDATE_INVALID);
-            }
-            win = *field(win, super::window::WIN_NEXT);
-        }
-        if *w.visual_active() {
-            retired::check_pos(current(u), w.visual());
-        }
-        retired::reovim_undo_native_summary(
-            kind,
-            i64::from(retired::u_oldcount).abs(),
-            did_undo,
-            if header.is_null() {
-                0
-            } else {
-                (*header).sequence
-            },
-            text.as_ptr(),
-        );
+        TimeFormat::TimeOfDay => c"%H:%M:%S",
+        TimeFormat::FullDateTime => c"%Y/%m/%d %H:%M:%S",
+    };
+    if retired::calendar(dst, stamp, format) == 0 {
+        dst[0] = 0;
     }
 }
-/// # Safety
-/// Undo tree is well formed; IO buffer and array allocator remain live during list rendering.
-pub unsafe fn undo_list() {
-    unsafe {
-        let u = &retired::reovim_storage_undo_host;
-        let array: *const ArrayHost = reovim_base::garray::array_host();
-        let io_buffer: *mut u8 = super::retired::global_ptr::<u8>(9);
-        let io_capacity = retired::IOSIZE;
-        let mut changes = 1;
-        retired::lastmark = retired::lastmark.wrapping_add(1);
-        let mark = retired::lastmark;
-        retired::lastmark = retired::lastmark.wrapping_add(1);
-        let no_mark = retired::lastmark;
-        let mut storage = core::mem::MaybeUninit::<GArray>::uninit();
-        garray::reovim_ga_init(array, storage.as_mut_ptr(), size_of::<*mut u8>() as i32, 20);
-        let mut storage = storage.assume_init();
-        let mut header = *field::<*mut Header>(current(u), B_U_OLDHEAD);
-        while !header.is_null() {
-            if (*header).previous.pointer.is_null()
-                && (*header).walk != mark
-                && (*header).walk != no_mark
-            {
-                retired::reovim_undo_native_leaf_prefix(
-                    io_buffer,
-                    io_capacity,
-                    (*header).sequence,
-                    changes,
-                );
-                let len = string_len(io_buffer);
-                format_time(io_buffer.add(len), io_capacity - len, (*header).time);
-                if (*header).save_number > 0 {
-                    while string_len(io_buffer) < 33 {
-                        let len = string_len(io_buffer);
-                        if len + 1 < io_capacity {
-                            *io_buffer.add(len) = b' ';
-                            *io_buffer.add(len + 1) = 0;
-                        } else {
-                            break;
-                        }
-                    }
-                    retired::reovim_undo_native_leaf_saved(
-                        io_buffer,
-                        io_capacity,
-                        (*header).save_number,
-                    );
-                }
-                garray::reovim_ga_grow(array, &raw mut storage, 1);
-                *storage.data.cast::<*mut u8>().add(storage.len as usize) =
-                    allocation::reovim_xstrdup(io_buffer, u.allocation());
-                storage.len += 1;
+
+pub fn undo_end(mut did_undo: bool, absolute: bool, quiet: bool) {
+    if reovim_base::editor_globals::FDO_FLAGS.intersects(retired::FDO_FLAG_UNDO)
+        && reovim_base::editor_globals::key_typed()
+    {
+        retired::foldOpenCursor();
+    }
+    if quiet || reovim_base::editor_globals::global_busy() != 0 || !retired::messaging() {
+        return;
+    }
+    let cur_buf = current_live_mut();
+    let cur_buf = cur_buf.as_ref();
+    if cur_buf.has_no_lines() {
+        retired::add_u_newcount(-1);
+    }
+    let newcount = retired::get_u_newcount();
+    let (kind, oldcount) = classify_undo_summary(retired::get_u_oldcount(), newcount);
+    retired::set_u_oldcount(oldcount);
+    let step = with_steps(|steps| {
+        let current = cur_buf.read(buf::U_CURHEAD);
+        let before = steps.get(steps.to_undo(cur_buf));
+        let shown = if current.is_none() {
+            before
+        } else if absolute && before.is_some() {
+            did_undo = false;
+            before
+        } else if did_undo {
+            steps.get(current)
+        } else {
+            before
+        };
+        shown.map(|header| (header.sequence, header.time))
+    });
+    let mut text = [0u8; 80];
+    if let Some((_, time)) = step {
+        format_time_slice(&mut text, time);
+    }
+    for win in reovim_base::live_state::windows() {
+        if win.read(win::BUFFER) == current() && win.read(win::CONCEAL) > 0 {
+            crate::upcalls::reovim_upcall_l6s_redraw_later(win, UPDATE_INVALID);
+        }
+    }
+    if reovim_base::editor_globals::visual_active() {
+        let mut visual = reovim_base::editor_globals::VISUAL.get();
+        retired::check_pos(current_live_mut().as_ref(), &mut visual);
+        reovim_base::editor_globals::VISUAL.set(visual);
+    }
+    retired::summary(
+        kind,
+        i64::from(oldcount).abs(),
+        did_undo,
+        step.map_or(0, |(sequence, _)| sequence),
+        CStr::from_bytes_until_nul(&text).unwrap_or_default(),
+    );
+}
+
+/// The newest state of each branch of the undo tree of `buf`, as `:undolist` shows it: its number, how
+/// many changes lead to it, its time and the number of the write in it.
+fn leaves(buf: LiveBuffer<'_>) -> Vec<(i32, i32, i64, i32)> {
+    let mark = retired::next_lastmark();
+    let no_mark = retired::next_lastmark();
+    let mut leaves = Vec::with_capacity(20);
+    let mut changes = 1;
+    let mut at = buf.read(buf::U_OLDHEAD);
+    steps::with_steps_mut(|steps| {
+        while let Some(header) = steps.get_mut(at) {
+            let is_new = header.walk != mark && header.walk != no_mark;
+            if header.previous.is_none() && is_new {
+                leaves.push((header.sequence, changes, header.time, header.save_number));
             }
-            (*header).walk = mark;
-            let unseen = |p: *mut Header| !p.is_null() && (*p).walk != no_mark && (*p).walk != mark;
-            if unseen((*header).previous.pointer) {
-                header = (*header).previous.pointer;
+            header.walk = mark;
+            let here = at;
+            let (next, previous) = (header.next, header.previous);
+            let (alternate, alternate_previous) = (header.alternate, header.alternate_previous);
+            let unseen = |id| {
+                steps
+                    .get(id)
+                    .is_some_and(|to: &Header| to.walk != no_mark && to.walk != mark)
+            };
+            if unseen(previous) {
+                at = previous;
                 changes += 1;
-            } else if unseen((*header).alternate.pointer) {
-                header = (*header).alternate.pointer;
-            } else if (*header).alternate_previous.pointer.is_null()
-                && unseen((*header).next.pointer)
-            {
-                header = (*header).next.pointer;
+            } else if unseen(alternate) {
+                at = alternate;
+            } else if alternate_previous.is_none() && unseen(next) {
+                at = next;
                 changes -= 1;
             } else {
-                (*header).walk = no_mark;
-                if !(*header).alternate_previous.pointer.is_null() {
-                    header = (*header).alternate_previous.pointer;
+                if let Some(header) = steps.get_mut(here) {
+                    header.walk = no_mark;
+                }
+                if alternate_previous.is_some() {
+                    at = alternate_previous;
                 } else {
-                    header = (*header).next.pointer;
+                    at = next;
                     changes -= 1;
                 }
             }
         }
-        retired::msg_ext_set_kind(c"list_cmd".as_ptr().cast());
-        if storage.len == 0 {
-            retired::reovim_undo_native_list_message(false);
-        } else {
-            (*array).sort(storage.data.cast(), storage.len);
-            retired::msg_start();
-            retired::reovim_undo_native_list_message(true);
-            let mut i = 0;
-            while i < storage.len && !*(*(*u.memline()).memfile()).interrupt() {
-                retired::msg_putchar(10);
-                if *(*(*u.memline()).memfile()).interrupt() {
-                    break;
-                }
-                retired::msg_puts(*storage.data.cast::<*mut u8>().add(i as usize));
-                i += 1;
+    });
+    leaves
+}
+
+/// `:undolist`.
+/// # Safety
+/// Undo tree is well formed and Native messaging services are live during list rendering.
+pub fn undo_list() {
+    let mut line_buf = [0u8; 256];
+    let text_end = |line: &[u8]| line.iter().position(|&b| b == 0).unwrap_or(line.len() - 1);
+    let mut entries: Vec<Vec<u8>> = leaves(current_live_mut().as_ref())
+        .into_iter()
+        .map(|(sequence, changes, time, save_number)| {
+            retired::format_leaf_prefix(&mut line_buf, sequence, changes);
+            let len = text_end(&line_buf);
+            format_time_slice(&mut line_buf[len..], time);
+            if save_number > 0 {
+                pad_cstr_with_spaces(&mut line_buf, 33);
+                retired::format_leaf_saved(&mut line_buf, save_number);
             }
-            retired::msg_end();
-            garray::reovim_ga_clear_strings(array, &raw mut storage);
+            line_buf[..text_end(&line_buf)].to_vec()
+        })
+        .collect();
+    retired::msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    if entries.is_empty() {
+        retired::reovim_undo_native_list_message(false);
+        return;
+    }
+    entries.sort_unstable();
+    retired::msg_start();
+    retired::reovim_undo_native_list_message(true);
+    for item in &entries {
+        if reovim_base::editor_globals::got_int() {
+            break;
         }
+        retired::msg_putchar(10);
+        if reovim_base::editor_globals::got_int() {
+            break;
+        }
+        retired::msg_puts(item);
+    }
+    retired::msg_end();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_time_delta_thresholds() {
+        assert_eq!(classify_time_delta(1000, 950), TimeFormat::SecondsAgo(50));
+        assert_eq!(classify_time_delta(1000, 901), TimeFormat::SecondsAgo(99));
+        assert_eq!(classify_time_delta(1000, 900), TimeFormat::TimeOfDay);
+        assert_eq!(
+            classify_time_delta(50000, 50000 - 43199),
+            TimeFormat::TimeOfDay
+        );
+        assert_eq!(
+            classify_time_delta(50000, 50000 - 43200),
+            TimeFormat::FullDateTime
+        );
+    }
+
+    #[test]
+    fn classify_undo_summary_cases() {
+        assert_eq!(classify_undo_summary(0, 1), (0, -1));
+        assert_eq!(classify_undo_summary(0, 3), (1, -3));
+        assert_eq!(classify_undo_summary(2, 1), (2, 1));
+        assert_eq!(classify_undo_summary(5, 2), (3, 3));
+        assert_eq!(classify_undo_summary(1, 1), (4, 1));
+        assert_eq!(classify_undo_summary(2, 2), (5, 2));
+    }
+
+    #[test]
+    fn pad_cstr_with_spaces_pads_safely() {
+        let mut buf = [0u8; 10];
+        buf[..3].copy_from_slice(b"abc");
+        pad_cstr_with_spaces(&mut buf, 6);
+        assert_eq!(&buf[..7], b"abc   \0");
+
+        // Never overflows buffer capacity
+        let mut small = [0u8; 5];
+        small[..2].copy_from_slice(b"hi");
+        pad_cstr_with_spaces(&mut small, 33);
+        assert_eq!(&small, b"hi  \0");
+    }
+
+    #[test]
+    fn safe_undo_formatters_render_seconds_prefix_and_saved() {
+        let mut buf = [0u8; 64];
+        retired::format_seconds(&mut buf, 1);
+        assert_eq!(&buf[..13], b"1 second ago\0");
+        retired::format_seconds(&mut buf, 42);
+        assert_eq!(&buf[..15], b"42 seconds ago\0");
+
+        retired::format_leaf_prefix(&mut buf, 3, 12);
+        assert_eq!(&buf[..17], b"     3      12  \0");
+        pad_cstr_with_spaces(&mut buf, 20);
+        retired::format_leaf_saved(&mut buf, 7);
+        assert_eq!(&buf[..26], b"     3      12          7\0");
     }
 }

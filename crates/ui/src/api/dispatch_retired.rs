@@ -1,6 +1,6 @@
 //! Retired `api/private/dispatch.c` (REOVIM_RUST_CORE): all generated `KeyDict_*` layouts,
-//! `*_table` / `*_hash` / `KeyDict_*_get_field` lookup tables, `handle_*` RPC wrappers,
-//! `method_handlers[]`, `reovim_api_dispatch_host`, and `msgpack_rpc_get_handler_for`.
+//! the lookup tables of the ShaDa structs, `handle_*` RPC wrappers,
+//! `method_handlers[]`, and `reovim_api_dispatch_host`.
 #![allow(
     non_upper_case_globals,
     non_snake_case,
@@ -10,148 +10,137 @@
     clippy::missing_safety_doc
 )]
 
-use super::{
-    dispatch::{Host, reovim_api_msgpack_rpc_get_handler_for},
-    helpers::{
-        Hash, Host as HelpersHost, Key, entry_api_dict_to_keydict as api_dict_to_keydict,
-        entry_api_set_error as api_set_error, reovim_api_helpers_host,
-    },
-};
+use super::helpers::{self, array_items};
 use crate::{
     allocation::Arena,
-    command::ex_docmd_retired::expr_map_locked,
-    completion::ex_getln_retired::{
-        c_get_text_locked_msg as get_text_locked_msg, c_text_locked as text_locked,
-    },
-    decoration::{ApiArray, ApiData, ApiDict, ApiError, ApiObject, ApiString},
-    event::unpacker::Handler,
-    startup::globals_retired::{e_textlock, textlock},
+    decoration::{ApiArray, ApiDict, ApiError, ApiObject, ApiString},
+    event::unpacker::{ApiReply, Handler, Role},
 };
-use core::ffi::c_void;
+use core::ffi::CStr;
+use reovim_state::script::{api_value::ApiValue, keyset::*};
 
-pub unsafe extern "C" fn handle_ui_client_redraw(
-    channel_id: u64,
-    args: ApiArray,
-    arena: *mut Arena,
-    error: *mut ApiError,
-) -> ApiObject {
-    // SAFETY: Caller obeys RPC dispatch ABI; link-time upcall target verified in `upcall_checks`.
-    unsafe {
-        crate::upcalls_l6_ui::reovim_upcall_l6u_handle_ui_client_redraw(
-            channel_id,
-            args,
-            arena.cast(),
-            error,
-        )
-    }
+/// A `redraw` request goes to the UI client; the server refuses it.
+pub fn handle_ui_client_redraw(
+    _channel_id: u64,
+    _args: &ApiArray,
+    _arena: &mut Arena,
+    error: &mut ApiError,
+) -> ApiReply {
+    helpers::set_error(error, 1, b"'redraw' cannot be sent as a request");
+    nil_object()
 }
 
-#[repr(transparent)]
-pub struct SyncKeyTable<const N: usize>(pub [Key; N]);
-unsafe impl<const N: usize> Sync for SyncKeyTable<N> {}
-
-#[repr(transparent)]
-pub struct SyncHandlers<const N: usize>(pub [Handler; N]);
-unsafe impl<const N: usize> Sync for SyncHandlers<N> {}
-
-#[inline(always)]
-fn nil_object() -> ApiObject {
-    ApiObject {
-        kind: 0,
-        data: ApiData { integer: 0 },
-    }
-}
-
-#[inline(always)]
-unsafe fn api_keydict_to_dict(
-    value: *mut c_void,
-    table: *mut Key,
-    size: usize,
-    arena: *mut Arena,
-) -> ApiDict {
-    unsafe { super::helpers::entry_api_keydict_to_dict(value, table.cast_const(), size, arena) }
+fn nil_object() -> ApiReply {
+    ApiReply::Lent(ApiObject::default())
 }
 
 #[cold]
 #[inline(never)]
-unsafe fn handle_arity_err(error: *mut ApiError, expected: usize, got: usize) -> ApiObject {
-    // SAFETY: Caller passes a valid `ApiError` pointer on the main editor thread.
-    unsafe {
-        api_set_error(
-            error,
-            0,
-            c"Wrong number of arguments: expecting %zu but got %zu"
-                .as_ptr()
-                .cast(),
-            expected,
-            got,
-        );
-    }
+fn handle_arity_err(error: &mut ApiError, expected: usize, got: usize) -> ApiReply {
+    let message = format!("Wrong number of arguments: expecting {expected} but got {got}");
+    helpers::set_error(error, 0, message.as_bytes());
     nil_object()
 }
 
 #[cold]
 #[inline(never)]
-unsafe fn handle_arg_type_err(
-    error: *mut ApiError,
+fn handle_arg_type_err(
+    error: &mut ApiError,
     idx: i32,
-    api_name: *const u8,
-    expected: *const u8,
-) -> ApiObject {
-    // SAFETY: Caller passes a valid `ApiError` pointer and NUL-terminated static C strings.
-    unsafe {
-        api_set_error(
-            error,
-            0,
-            c"Wrong type for argument %d when calling %s, expecting %s"
-                .as_ptr()
-                .cast(),
-            idx,
-            api_name,
-            expected,
-        );
-    }
+    api_name: &CStr,
+    expected: &CStr,
+) -> ApiReply {
+    let (api_name, expected) = (api_name.to_string_lossy(), expected.to_string_lossy());
+    let message =
+        format!("Wrong type for argument {idx} when calling {api_name}, expecting {expected}");
+    helpers::set_error(error, 0, message.as_bytes());
     nil_object()
 }
 
 #[inline(never)]
-unsafe fn handle_check_textlock(error: *mut ApiError, allow_cmdwin: bool) -> bool {
-    // SAFETY: Runs on the main editor thread with a valid `ApiError` pointer.
-    unsafe {
-        if !allow_cmdwin {
-            if text_locked() {
-                api_set_error(error, 0, c"%s".as_ptr().cast(), get_text_locked_msg());
-                return true;
-            }
-        } else if *(&raw const textlock).cast::<i32>() != 0 || expr_map_locked() {
-            api_set_error(
-                error,
-                0,
-                c"%s".as_ptr().cast(),
-                (&raw const e_textlock).cast::<u8>(),
-            );
-            return true;
+fn handle_check_textlock(error: &mut ApiError, allow_cmdwin: bool) -> bool {
+    let refusal = helpers::change_refusal(allow_cmdwin);
+    if let Some(message) = refusal {
+        helpers::set_error(error, 0, message.to_bytes());
+    }
+    refusal.is_some()
+}
+
+/// A buffer, window or tabpage: an object of type `KIND` or a number that is not negative.
+fn handle_argument<const KIND: i32>(object: &ApiObject) -> Option<i32> {
+    match ApiValue::decode(object)? {
+        ApiValue::Buffer(id) | ApiValue::Window(id) | ApiValue::Tabpage(id)
+            if object.kind == KIND && id >= 0 =>
+        {
+            Some(id as i32)
         }
+        ApiValue::Integer(id) if id >= 0 => Some(id as i32),
+        _ => None,
     }
-    false
 }
 
-include!(concat!(env!("OUT_DIR"), "/api_keysets.rs"));
+fn boolean_argument(object: &ApiObject) -> Option<bool> {
+    match ApiValue::decode(object)? {
+        ApiValue::Boolean(value) => Some(value),
+        ApiValue::Integer(value) if value >= 0 => Some(value as i32 != 0),
+        _ => None,
+    }
+}
+
+fn integer_argument(object: &ApiObject) -> Option<i64> {
+    match ApiValue::decode(object)? {
+        ApiValue::Integer(value) => Some(value),
+        _ => None,
+    }
+}
+
+fn float_argument(object: &ApiObject) -> Option<f64> {
+    match ApiValue::decode(object)? {
+        ApiValue::Float(value) => Some(value),
+        ApiValue::Integer(value) => Some(value as f64),
+        _ => None,
+    }
+}
+
+fn string_argument(object: &ApiObject) -> Option<ApiString> {
+    match ApiValue::decode(object)? {
+        ApiValue::String(value) => Some(*value),
+        _ => None,
+    }
+}
+
+fn array_argument(object: &ApiObject) -> Option<ApiArray> {
+    match ApiValue::decode(object)? {
+        ApiValue::Array(value) => Some(*value),
+        _ => None,
+    }
+}
+
+/// A dict, or the empty array that a client sends for an empty one.
+fn dict_argument(object: &ApiObject) -> Option<ApiDict> {
+    match ApiValue::decode(object)? {
+        ApiValue::Dict(value) => Some(*value),
+        ApiValue::Array(value) if value.size == 0 => Some(ApiDict::default()),
+        _ => None,
+    }
+}
+
+fn reference_argument(object: &ApiObject) -> Option<i32> {
+    match ApiValue::decode(object)? {
+        ApiValue::LuaRef(reference) => Some(reference),
+        _ => None,
+    }
+}
+
+/// Reads the options in `object` into `options`: `Some(false)` when `error` says what is wrong
+/// with one of them, `None` when `object` is not a dict.
+fn options_argument(
+    object: &ApiObject,
+    options: &mut dyn KeyDict,
+    error: &mut ApiError,
+) -> Option<bool> {
+    let dict = dict_argument(object)?;
+    Some(helpers::dict_to_key(options, dict, error))
+}
+
 include!(concat!(env!("OUT_DIR"), "/api_dispatch_wrappers.rs"));
-
-/// # Safety
-/// Retains the `api/private/dispatch.c` `msgpack_rpc_get_handler_for` C entry point contract.
-pub unsafe extern "C" fn msgpack_rpc_get_handler_for(
-    name: *const u8,
-    name_len: usize,
-    error: *mut ApiError,
-) -> Handler {
-    unsafe {
-        reovim_api_msgpack_rpc_get_handler_for(
-            &raw const reovim_api_dispatch_host,
-            name,
-            name_len,
-            error,
-        )
-    }
-}

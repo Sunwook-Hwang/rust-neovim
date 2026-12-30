@@ -1,5 +1,14 @@
 use super::*;
+use crate::lua::stack::OwnedLuaState;
 use core::mem::{align_of, offset_of};
+
+const LUA_GLOBALSINDEX: i32 = -10002;
+
+fn run_chunk(vm: &OwnedLuaState, chunk: &[u8]) {
+    if let Err(err) = vm.eval(chunk, c"luv test") {
+        panic!("{err}");
+    }
+}
 
 #[test]
 fn context_has_the_pinned_c_layout() {
@@ -15,97 +24,77 @@ fn context_has_the_pinned_c_layout() {
     assert_eq!(offset_of!(LuvCtx, extra), 6 * pointer);
 }
 
-unsafe extern "C-unwind" fn push_context(l: *mut State) -> i32 {
-    // SAFETY: Lua calls this function with a live stack; the registry owns the context.
-    unsafe {
-        let ctx = context(l);
-        lua::lua_pushlightuserdata(l, ctx.cast());
-    }
+fn push_context(s: LuvStack) -> i32 {
+    let ctx = context(s);
+    s.inner()
+        .push_lightuserdata(ptr::without_provenance_mut(ctx.addr()));
     1
 }
 
 #[test]
 fn context_is_stack_neutral_and_shared_by_coroutines() {
-    // SAFETY: This owns an isolated Lua state and closes it after its protected chunk.
-    unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
-        lua::lua_pushinteger(l, 17);
-        let initial_height = lua::lua_gettop(l);
-        let ctx = context(l);
-        assert!(!ctx.is_null());
-        assert!(ptr::eq(context(l), ctx));
-        assert_eq!(lua::lua_gettop(l), initial_height);
-        assert!((*ctx).loop_.is_null());
-        assert!((*ctx).event_pcall.is_none());
+    let vm = OwnedLuaState::new();
+    vm.open_libs();
+    let s = LuvStack::from_lua(vm.stack());
+    s.push_integer(17);
+    let initial_height = s.get_top();
+    let l = s.inner().as_ptr();
+    let ctx = context(s);
+    assert_ne!(ctx.addr(), 0);
+    assert_eq!(context(s).addr(), ctx.addr());
+    assert_eq!(s.get_top(), initial_height);
+    with_ctx(s, |c| {
+        assert!(c.loop_.is_none());
+        assert!(c.event_pcall.is_none());
+    });
 
-        set_loop(l, ptr::null_mut());
-        assert!(ptr::eq((*ctx).state, l));
-        assert_eq!((*ctx).mode, -1);
+    set_loop_stack(s, None);
+    with_ctx(s, |c| {
+        assert!(ptr::eq(c.state.inner().as_ptr(), l));
+        assert_eq!(c.mode, -1);
+    });
 
-        lua::lua_pushcclosure(l, push_context, 0);
-        lua::lua_setfield(l, -10002, c"get_context".as_ptr().cast());
-        let chunk = b"
+    s.inner().push_value(LUA_GLOBALSINDEX);
+    s.register_safe_functions(&[(c"get_context", push_context)]);
+    s.pop(1);
+    run_chunk(
+        &vm,
+        b"
           local context = get_context()
           local thread = coroutine.create(get_context)
           local ok, result = coroutine.resume(thread)
           assert(ok and result == context)
           assert(type(debug.getregistry().luv_context) == 'userdata')
           assert(type(debug.getregistry().LUV_HANDLES) == 'table')
-        ";
-        assert_eq!(
-            lua::luaL_loadbuffer(
-                l,
-                chunk.as_ptr(),
-                chunk.len(),
-                c"luv context".as_ptr().cast()
-            ),
-            0
-        );
-        assert_eq!(lua::lua_pcall(l, 0, 0, 0), 0);
-        assert_eq!(lua::lua_gettop(l), initial_height);
-        assert_eq!(lua::lua_tointeger(l, -1), 17);
-        lua::lua_close(l);
-    }
-}
-
-unsafe fn run_chunk(l: *mut State, chunk: &[u8]) {
-    // SAFETY: The caller supplies the live state; the chunk is executed protected.
-    unsafe {
-        assert_eq!(
-            lua::luaL_loadbuffer(l, chunk.as_ptr(), chunk.len(), c"luv test".as_ptr().cast()),
-            0
-        );
-        assert_eq!(lua::lua_pcall(l, 0, 0, 0), 0);
-    }
+        ",
+    );
+    assert_eq!(s.get_top(), initial_height);
+    assert_eq!(s.to_integer(-1), 17);
 }
 
 #[test]
 fn isolated_module_drains_its_loop_and_does_not_own_a_borrowed_loop() {
-    // SAFETY: The test owns both Lua states and closes the borrowed user first.
-    unsafe {
-        let owner = lua::luaL_newstate();
-        assert!(!owner.is_null());
-        lua::luaL_openlibs(owner);
-        assert_eq!(module::open_common(owner), 1);
-        lua::lua_setfield(owner, -10002, c"native_uv".as_ptr().cast());
-        let ctx = context(owner);
-        let loop_ = (*ctx).loop_;
-        assert!(!loop_.is_null());
+    let owner = OwnedLuaState::new();
+    owner.open_libs();
+    let owner_s = LuvStack::from_lua(owner.stack());
+    assert_eq!(module::open_common_stack(owner_s), 1);
+    owner_s.set_field(LUA_GLOBALSINDEX, c"native_uv");
 
-        let borrower = lua::luaL_newstate();
-        assert!(!borrower.is_null());
-        lua::luaL_openlibs(borrower);
-        set_loop(borrower, loop_);
-        assert_eq!(module::open_common(borrower), 1);
-        lua::lua_setfield(borrower, -10002, c"native_uv".as_ptr().cast());
-        run_chunk(borrower, b"assert(native_uv._loop == nil)");
-        lua::lua_close(borrower);
+    {
+        let borrower = OwnedLuaState::new();
+        borrower.open_libs();
+        let borrower_s = LuvStack::from_lua(borrower.stack());
+        let loop_ = with_ctx(owner_s, |c| c.loop_);
+        assert!(loop_.is_some());
+        set_loop_stack(borrower_s, loop_);
+        assert_eq!(module::open_common_stack(borrower_s), 1);
+        borrower_s.set_field(LUA_GLOBALSINDEX, c"native_uv");
+        run_chunk(&borrower, b"assert(native_uv._loop == nil)");
+    }
 
-        run_chunk(
-            owner,
-            b"
+    run_chunk(
+        &owner,
+        b"
           assert(type(native_uv._loop) == 'userdata')
           assert(getmetatable(native_uv._loop) == debug.getregistry()['uv_loop.meta'])
           local event = assert(native_uv.new_fs_event())
@@ -113,26 +102,22 @@ fn isolated_module_drains_its_loop_and_does_not_own_a_borrowed_loop() {
           event:close(function(...)
             closed = select('#', ...) == 0 and event:is_closing()
           end)
+          native_uv.run('default')
+          assert(closed)
         ",
-        );
-        crate::runtime_rs::uv::luv_loop::run(loop_, 0);
-        run_chunk(owner, b"assert(closed)");
-        lua::lua_close(owner);
-    }
+    );
 }
 
 #[test]
 fn filesystem_requests_preserve_arity_and_scandir_identity() {
-    // SAFETY: This test owns the Lua VM and runs its loop on the same thread.
-    unsafe {
-        let l = lua::luaL_newstate();
-        assert!(!l.is_null());
-        lua::luaL_openlibs(l);
-        assert_eq!(module::open_common(l), 1);
-        lua::lua_setfield(l, -10002, c"native_uv".as_ptr().cast());
-        run_chunk(
-            l,
-            br#"
+    let vm = OwnedLuaState::new();
+    vm.open_libs();
+    let s = LuvStack::from_lua(vm.stack());
+    assert_eq!(module::open_common_stack(s), 1);
+    s.set_field(LUA_GLOBALSINDEX, c"native_uv");
+    run_chunk(
+        &vm,
+        br#"
           local uv = native_uv
           local template = os.tmpname()
           os.remove(template)
@@ -160,16 +145,10 @@ fn filesystem_requests_preserve_arity_and_scandir_identity() {
             scanned = true
           end))
           assert(type(scan) == 'userdata' and not scanned)
+          uv.run('default')
+          assert(scanned)
+          assert(uv.fs_unlink(dir .. '/input'))
+          assert(uv.fs_rmdir(dir))
         "#,
-        );
-        let loop_ = (*context(l)).loop_;
-        crate::runtime_rs::uv::luv_loop::run(loop_, 0);
-        run_chunk(
-            l,
-            b"assert(scanned)
-              assert(native_uv.fs_unlink(dir .. '/input'))
-              assert(native_uv.fs_rmdir(dir))",
-        );
-        lua::lua_close(l);
-    }
+    );
 }

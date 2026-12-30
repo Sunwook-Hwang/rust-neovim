@@ -1,173 +1,168 @@
 //! Route raw terminal chunks through focus, bracketed paste, or libtermkey.
-pub mod controller;
-pub(crate) mod replies;
-pub use controller::{tinput_destroy, tinput_start, tinput_stop};
-
-use crate::decoration::{ApiArray, ApiData, ApiObject, ApiString};
-use crate::event::rpc_channel::retired::reovim_rpc_channel_host;
-use crate::event::{
-    loop_state::{read, write},
-    rpc_channel,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr, slice,
-};
-
-type Input = *mut c_void;
-#[repr(C)]
-struct Layout {
-    paste: usize,
-    tk: usize,
-    key_buffer: usize,
-    key_buffer_len: usize,
-    key_buffer_size: usize,
-    initial_buffer_size: usize,
-    tui: usize,
-    primary_cb: usize,
-    key_encoding: usize,
-    bg_timer: usize,
-    in_fd: usize,
-    timeout: usize,
-    timeoutlen: usize,
-    hook: usize,
-    timer: usize,
-    loop_: usize,
-    stream: usize,
-    ttimeout_opt: *const i32,
-    ttm_opt: *const i64,
-}
+mod controller;
+mod replies;
+pub use super::termkey::terminfo::KeyStrings;
 
 use super::termkey::TermKey;
+use crate::event::{packer::Item, stream::StreamId};
+use crate::runtime_rs::uv::timer::TimerId;
+use core::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
+};
+use std::rc::Rc;
 
-#[inline]
-unsafe fn tk_mut(input: Input) -> &'static mut TermKey {
-    unsafe {
-        let ptr: *mut TermKey = read(input, tinput_layout().tk);
-        &mut *ptr
+const KEY_BUFFER_SIZE: usize = 0x1000;
+const INITIAL_BUFFER_SIZE: usize = 256;
+
+/// The input of the terminal: its stream, the decoder of its bytes and the keys that wait to be sent.
+/// The TUI has one handle, the callbacks of the stream and of the timers have others. A callback calls
+/// back into the TUI, which changes the input again, so nothing here stays borrowed during a call out.
+#[derive(Clone, Default)]
+pub struct TermInput(Rc<State>);
+
+#[derive(Default)]
+struct State {
+    /// 0 outside of a bracketed paste, 1 for its first chunk, 2 for the others, 3 for the last one
+    /// and -1 for a paste of one chunk.
+    paste: Cell<i8>,
+    key_encoding: Cell<i32>,
+    timeout: Cell<bool>,
+    timeoutlen: Cell<i64>,
+    /// `None` before `init` and after `close`.
+    decoder: RefCell<Option<TermKey>>,
+    bg_timer: Cell<Option<TimerId>>,
+    timer: Cell<Option<TimerId>>,
+    stream: Cell<Option<StreamId>>,
+    /// Never longer than [`KEY_BUFFER_SIZE`].
+    keys: RefCell<Vec<u8>>,
+    /// Called once, at the next answer to a request for the primary device attributes.
+    on_primary_attributes: Cell<Option<fn()>>,
+}
+
+impl TermInput {
+    /// 'ttimeout'
+    pub fn set_timeout(&self, on: bool) {
+        self.0.timeout.set(on);
+    }
+
+    /// 'ttimeoutlen'
+    pub fn set_timeoutlen(&self, ms: i64) {
+        self.0.timeoutlen.set(ms);
+    }
+
+    /// 1 when the terminal tells keys in kitty's form, 2 for xterm's modifyOtherKeys, 0 for neither.
+    pub fn key_encoding(&self) -> i32 {
+        self.0.key_encoding.get()
+    }
+
+    pub fn set_key_encoding(&self, encoding: i32) {
+        self.0.key_encoding.set(encoding);
+    }
+
+    /// What to call when the terminal tells its primary device attributes: it has answered all that
+    /// was asked before then.
+    pub fn on_primary_attributes(&self, call: fn()) {
+        self.0.on_primary_attributes.set(Some(call));
+    }
+
+    /// Whether the terminal closed its end of the input.
+    pub fn did_eof(&self) -> bool {
+        self.0.stream.get().is_some_and(StreamId::is_at_end)
+    }
+
+    /// `None` when the decoder is gone: a reply can stop the TUI in the middle of a chunk.
+    fn decode<R>(&self, f: impl FnOnce(&mut TermKey) -> R) -> Option<R> {
+        self.0.decoder.borrow_mut().as_mut().map(f)
     }
 }
 
-#[inline]
-unsafe fn tinput_layout() -> &'static Layout {
-    unsafe { &*crate::upcalls_l6_grid::reovim_upcall_l6g_tui_tinput_layout().cast::<Layout>() }
+/// Sends the notification `name` to the server.
+pub fn send(name: &CStr, args: &[Item<'_>]) {
+    crate::event::rpc_channel::notify(
+        reovim_base::editor_globals::ui_client_channel_id(),
+        name,
+        args,
+    );
 }
 
-pub fn boolean(n: bool) -> ApiObject {
-    ApiObject {
-        kind: 1,
-        data: ApiData { boolean: n },
-    }
-}
-fn integer(n: i64) -> ApiObject {
-    ApiObject {
-        kind: 2,
-        data: ApiData { integer: n },
-    }
-}
-pub fn string(data: *const u8, size: usize) -> ApiObject {
-    ApiObject {
-        kind: 4,
-        data: ApiData {
-            string: ApiString {
-                data: data.cast_mut(),
-                size,
-            },
-        },
-    }
-}
-pub unsafe fn send(name: &CStr, args: &mut [ApiObject]) {
-    let array = ApiArray {
-        size: args.len(),
-        capacity: args.len(),
-        items: args.as_mut_ptr(),
-    };
-    unsafe {
-        rpc_channel::reovim_rpc_channel_rpc_send_event(
-            *(&raw const crate::startup::globals_retired::ui_client_channel_id).cast::<u64>(),
-            name.as_ptr().cast(),
-            array,
-            &raw const reovim_rpc_channel_host,
+fn reovim_tinput_flush(input: &TermInput) {
+    let state = &*input.0;
+    let mut keys = state.keys.take();
+    let phase = state.paste.get();
+    if phase != 0 {
+        send(
+            c"nvim_paste",
+            &[
+                Item::Text(&keys),
+                Item::Boolean(true),
+                Item::Integer(phase.into()),
+            ],
         );
-    }
-}
-
-unsafe fn reovim_tinput_flush(input: Input) {
-    unsafe {
-        let h = tinput_layout();
-        let len: usize = read(input, h.key_buffer_len);
-        let keys = string(input.byte_add(h.key_buffer).cast(), len);
-        let phase: i8 = read(input, h.paste);
-        if phase != 0 {
-            send(
-                c"nvim_paste",
-                &mut [keys, boolean(true), integer(phase.into())],
-            );
-            if read::<i8>(input, h.paste) == 1 {
-                write(input, h.paste, 2i8);
-            }
-        } else if len > 0 {
-            send(c"nvim_input", &mut [keys]);
+        if state.paste.get() == 1 {
+            state.paste.set(2);
         }
-        write(input, h.key_buffer_len, 0usize);
+    } else if !keys.is_empty() {
+        send(c"nvim_input", &[Item::Text(&keys)]);
     }
+    keys.clear();
+    state.keys.replace(keys);
 }
 
-unsafe fn reovim_tinput_enqueue(input: Input, data: *const u8, size: usize) {
-    unsafe {
-        let h = tinput_layout();
-        let mut len: usize = read(input, h.key_buffer_len);
-        if len > h.key_buffer_size.wrapping_sub(size) {
+fn reovim_tinput_enqueue(input: &TermInput, data: &[u8]) {
+    let keys = &input.0.keys;
+    // One read can give more than the buffer takes, for a paste.
+    for part in data.chunks(KEY_BUFFER_SIZE) {
+        if keys.borrow().len() + part.len() > KEY_BUFFER_SIZE {
             reovim_tinput_flush(input);
-            len = read(input, h.key_buffer_len);
         }
-        let count = size.min(h.key_buffer_size - len);
-        if count > 0 {
-            ptr::copy_nonoverlapping(data, input.byte_add(h.key_buffer + len).cast(), count);
-        }
-        write(input, h.key_buffer_len, len + count);
+        keys.borrow_mut().extend_from_slice(part);
     }
 }
 
-unsafe fn focus(data: &[u8]) -> bool {
-    let gained = match data {
-        [0x1b, b'[', b'I', ..] => true,
-        [0x1b, b'[', b'O', ..] => false,
-        _ => return false,
+fn detect_focus_event(data: &[u8]) -> Option<bool> {
+    match data {
+        [0x1b, b'[', b'I', ..] => Some(true),
+        [0x1b, b'[', b'O', ..] => Some(false),
+        _ => None,
+    }
+}
+
+fn focus(data: &[u8]) -> bool {
+    let Some(gained) = detect_focus_event(data) else {
+        return false;
     };
-    unsafe { send(c"nvim_ui_set_focus", &mut [boolean(gained)]) };
+    send(c"nvim_ui_set_focus", &[Item::Boolean(gained)]);
     true
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PasteMarker {
     Consumed,
     Incomplete,
     Literal,
 }
 
-unsafe fn bracketed_paste(input: Input, data: &[u8]) -> PasteMarker {
+fn bracketed_paste(input: &TermInput, data: &[u8]) -> PasteMarker {
     const START: &[u8] = b"\x1b[200~";
     const END: &[u8] = b"\x1b[201~";
-    unsafe {
-        let h = tinput_layout();
-        let phase: i8 = read(input, h.paste);
-        if data.starts_with(START) {
-            if phase != 0 {
-                return PasteMarker::Literal;
-            }
-            reovim_tinput_flush(input);
-            write(input, h.paste, 1i8);
-        } else if data.starts_with(END) {
-            if phase != 0 {
-                write(input, h.paste, if phase == 2 { 3i8 } else { -1i8 });
-                reovim_tinput_flush(input);
-                write(input, h.paste, 0i8);
-            }
-        } else if START.starts_with(data) || END.starts_with(data) {
-            return PasteMarker::Incomplete;
-        } else {
+    let phase = input.0.paste.get();
+    if data.starts_with(START) {
+        if phase != 0 {
             return PasteMarker::Literal;
         }
+        reovim_tinput_flush(input);
+        input.0.paste.set(1);
+    } else if data.starts_with(END) {
+        if phase != 0 {
+            input.0.paste.set(if phase == 2 { 3 } else { -1 });
+            reovim_tinput_flush(input);
+            input.0.paste.set(0);
+        }
+    } else if START.starts_with(data) || END.starts_with(data) {
+        return PasteMarker::Incomplete;
+    } else {
+        return PasteMarker::Literal;
     }
     PasteMarker::Consumed
 }
@@ -178,63 +173,88 @@ fn resize(tk: &mut TermKey, size: usize) {
     }
 }
 
-unsafe fn reovim_tinput_raw(input: Input, force: bool, data: *const u8, size: usize) -> usize {
-    unsafe {
-        let h = tinput_layout();
-        let mut offset = 0;
-        loop {
-            let bytes = if size == 0 {
-                &[][..]
+fn reovim_tinput_raw(input: &TermInput, force: bool, data: &[u8]) -> usize {
+    let size = data.len();
+    let mut offset = 0;
+    loop {
+        let bytes = &data[offset..];
+        let mut marker = 0;
+        if !force {
+            if focus(bytes) {
+                marker = 3;
             } else {
-                slice::from_raw_parts(data.add(offset), size - offset)
-            };
-            let mut marker = 0;
-            if !force {
-                if focus(bytes) {
-                    marker = 3;
-                } else {
-                    match bracketed_paste(input, bytes) {
-                        PasteMarker::Incomplete => return offset,
-                        PasteMarker::Consumed => marker = 6,
-                        PasteMarker::Literal => {}
-                    }
+                match bracketed_paste(input, bytes) {
+                    PasteMarker::Incomplete => return offset,
+                    PasteMarker::Consumed => marker = 6,
+                    PasteMarker::Literal => {}
                 }
             }
-            if marker > 0 {
-                offset += marker;
+        }
+        if marker > 0 {
+            offset += marker;
+        } else {
+            // Leave the next escape byte at the start of the next iteration.
+            let count = bytes
+                .iter()
+                .enumerate()
+                .skip(1)
+                .find(|(_, b)| **b == 0x1b)
+                .map_or(bytes.len(), |(i, _)| i);
+            let in_paste = input.0.paste.get() != 0;
+            if in_paste {
+                reovim_tinput_enqueue(input, &bytes[..count]);
+                offset += count;
             } else {
-                // Leave the next escape byte at the start of the next iteration.
-                let count = bytes
-                    .iter()
-                    .enumerate()
-                    .skip(1)
-                    .find(|(_, b)| **b == 0x1b)
-                    .map_or(bytes.len(), |(i, _)| i);
-                if read::<i8>(input, h.paste) != 0 {
-                    reovim_tinput_enqueue(input, bytes.as_ptr(), count);
-                    offset += count;
-                } else {
-                    let tk = tk_mut(input);
+                let pushed = input.decode(|tk| {
                     let remaining = tk.get_buffer_remaining();
                     if count > remaining {
                         let old = tk.get_buffer_size();
                         resize(tk, (old + (count - remaining)).max(old * 2));
                     }
-                    offset += tk.push_bytes(&bytes[..count]);
-                    controller::getkeys(input, false);
-                }
-            }
-            if offset == size {
-                break;
+                    tk.push_bytes(&bytes[..count])
+                });
+                let Some(pushed) = pushed else {
+                    return size;
+                };
+                offset += pushed;
+                controller::getkeys(input, false);
             }
         }
-        let tk = tk_mut(input);
+        if offset == size {
+            break;
+        }
+    }
+    input.decode(|tk| {
         let capacity = tk.get_buffer_size();
-        if capacity > h.initial_buffer_size
-            && capacity - tk.get_buffer_remaining() < h.initial_buffer_size
+        if capacity > INITIAL_BUFFER_SIZE
+            && capacity - tk.get_buffer_remaining() < INITIAL_BUFFER_SIZE
         {
-            resize(tk, h.initial_buffer_size);
+            resize(tk, INITIAL_BUFFER_SIZE);
         }
-        offset
+    });
+    offset
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detect_focus_event_parses_csi_in_and_out() {
+        assert_eq!(detect_focus_event(b"\x1b[Irest"), Some(true));
+        assert_eq!(detect_focus_event(b"\x1b[O"), Some(false));
+        assert_eq!(detect_focus_event(b"\x1b[200~"), None);
+        assert_eq!(detect_focus_event(b""), None);
+    }
+
+    #[test]
+    fn keys_wait_until_the_buffer_is_full() {
+        let input = TermInput::default();
+        reovim_tinput_enqueue(&input, b"abc");
+        reovim_tinput_enqueue(&input, &[]);
+        reovim_tinput_enqueue(&input, &[b'x'; KEY_BUFFER_SIZE - 3]);
+        assert_eq!(input.0.keys.borrow().len(), KEY_BUFFER_SIZE);
+        assert!(input.0.keys.borrow().starts_with(b"abcx"));
+        assert_eq!(input.decode(|_| ()), None);
     }
 }

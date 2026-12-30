@@ -1,258 +1,245 @@
 //! Ex entry points for sourcing Vimscript files, buffer ranges and strings.
-use super::{StackEntry, exestack, lines};
-use crate::{
-    allocation::{xfree, xstrdup},
-    garray::{ga_append_via_ptr, ga_init},
-    options::{field, load},
-    storage::memline::reovim_ml_get,
-    value::abi_types::Exarg,
-    value::mbyte::{Conversion, reovim_convert_setup_ext, reovim_enc_canonize},
-};
-use core::{ffi::c_void, ptr};
+use super::retired;
+use crate::storage::memline::ml_get_line_bytes;
+use crate::value::{abi_types::Exarg, execution_stack};
+use core::ffi::CStr;
+use reovim_base::encoding;
+use reovim_base::line_source::{LineSource, SourceKind};
+use reovim_features::ex_command::ExCommand;
+use std::ffi::CString;
+const OPTIONS_SCRIPT: &CStr = c"$VIMRUNTIME/scripts/optwin.lua";
 
-#[repr(C)]
-pub(super) struct Commands {
-    pub(super) full_name: usize,
-    pub(super) buffer_id: usize,
-    pub(super) conversion: usize,
-    pub(super) io: *mut u8,
-    pub(super) io_size: usize,
-    pub(super) encoding: *const *mut u8,
-    pub(super) modifiers: *const c_void,
-    pub(super) options_script: *mut u8,
-    pub(super) open_flags: i32,
-    pub(super) add_modifiers: unsafe extern "C" fn(*mut u8, *const c_void, *mut bool) -> usize,
-    pub(super) error: unsafe extern "C-unwind" fn(i32, *const u8),
-}
-
-use crate::{
-    ffi::libc_ext::snprintf, storage::memline::native::REOVIM_MEMLINE_HOST,
-    value::mbyte::retired::reovim_mbyte_host,
-};
-
-pub(super) unsafe extern "C-unwind" fn reovim_do_source(
-    name: *mut u8,
-    check_other: bool,
-    vimrc: i32,
-    sid: *mut i32,
-) -> i32 {
-    unsafe {
-        super::engine::reovim_do_source_ext(
-            name,
-            check_other,
-            vimrc,
-            sid,
-            ptr::null(),
-            false,
-            ptr::null(),
-        )
+fn write_truncated_cstr(buf: &mut [u8], parts: &[&[u8]]) {
+    if buf.is_empty() {
+        return;
     }
-}
-
-pub(super) unsafe extern "C-unwind" fn reovim_cmd_source_buffer(e: *const Exarg, lua: bool) {
-    unsafe {
-        super::engine::reovim_do_source_ext(
-            ptr::null_mut(),
-            false,
-            0,
-            ptr::null_mut(),
-            e.cast(),
-            lua,
-            ptr::null(),
-        );
+    let max_bytes = buf.len() - 1;
+    let mut pos = 0;
+    for &part in parts {
+        let remaining = max_bytes - pos;
+        if remaining == 0 {
+            break;
+        }
+        let take = part.len().min(remaining);
+        buf[pos..pos + take].copy_from_slice(&part[..take]);
+        pos += take;
     }
+    buf[pos] = 0;
 }
 
-pub unsafe extern "C-unwind" fn reovim_do_source_str(text: *const u8, mut name: *mut u8) -> i32 {
-    unsafe {
-        let entry = exestack
-            .data
-            .cast::<StackEntry>()
-            .add(exestack.len as usize - 1);
-        let mut buffer = [0u8; 256];
-        if !(*entry).name.is_null() {
-            snprintf(
-                buffer.as_mut_ptr(),
-                buffer.len(),
-                c"%s called at %s:%d".as_ptr().cast(),
-                name,
-                (*entry).name,
-                (*entry).line,
-            );
-            name = buffer.as_mut_ptr();
-        }
-        super::engine::reovim_do_source_ext(
-            name,
-            false,
-            0,
-            ptr::null_mut(),
-            ptr::null(),
-            false,
-            text,
-        )
-    }
+fn format_source_str_name(buf: &mut [u8], name: &[u8], caller: &[u8], line: i32) {
+    let line_text = line.to_string();
+    write_truncated_cstr(
+        buf,
+        &[name, b" called at ", caller, b":", line_text.as_bytes()],
+    );
 }
 
-unsafe extern "C-unwind" fn reovim_cmd_source(name: *mut u8, e: *mut Exarg) {
-    unsafe {
-        let h = super::retired::commands_host();
-        if let Some(e) = e.as_ref() {
-            if *name != 0 && e.addr_count > 0 {
-                (h.error)(0, ptr::null());
-                return;
-            }
-            if *name == 0 {
-                if e.forceit != 0 {
-                    (h.error)(1, ptr::null());
-                } else {
-                    reovim_cmd_source_buffer(e, false);
-                }
-                return;
-            }
-            if e.forceit != 0 {
-                let direct = *(&raw const crate::startup::globals_retired::global_busy)
-                    .cast::<i32>()
-                    != 0
-                    || *(&raw const crate::startup::globals_retired::listcmd_busy).cast::<bool>()
-                    || !e.nextcmd.is_null()
-                    || crate::upcalls_features::reovim_upcall_feat_ex_cstack_index(e.cstack.cast())
-                        >= 0;
-                crate::upcalls_l5_input::reovim_upcall_l5i_buf_openscript(name, direct);
-                return;
-            }
-        }
-        if reovim_do_source(name, false, 0, ptr::null_mut()) == 0 {
-            (h.error)(2, name);
-        }
-    }
+fn format_source_buffer_name(buf: &mut [u8], lua: bool, buf_id: i32) {
+    let prefix: &[u8] = if lua {
+        b":{range}lua buffer="
+    } else {
+        b":source buffer="
+    };
+    let id_text = buf_id.to_string();
+    write_truncated_cstr(buf, &[prefix, id_text.as_bytes()]);
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_source(e: *mut Exarg) {
-    unsafe {
-        reovim_cmd_source((*e).arg, e);
-    }
+pub(crate) fn reovim_do_source(name: &CStr, check_other: bool, vimrc: i32) -> i32 {
+    super::engine::reovim_do_source_ext(Some(name), check_other, vimrc, None, None, false, None)
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_options() {
-    unsafe {
-        let h = super::retired::commands_host();
-        let mut modifiers = [0u8; 500];
-        (h.add_modifiers)(modifiers.as_mut_ptr(), h.modifiers, &mut false);
-        crate::environment::reovim_os_setenv(c"OPTWIN_CMD".as_ptr().cast(), modifiers.as_ptr(), 1);
-        reovim_cmd_source(h.options_script, ptr::null_mut());
-    }
+pub(crate) fn reovim_cmd_source_buffer(e: &Exarg, lua: bool) {
+    super::engine::reovim_do_source_ext(None, false, 0, None, Some(e), lua, None);
 }
 
-/// Opens a buffered stdio stream for `:source`, or returns null on failure.
-pub(super) unsafe extern "C" fn reovim_open_script(filename: *const u8) -> *mut c_void {
-    unsafe {
-        let h = super::retired::commands_host();
-        let fd = crate::filesystem::reovim_os_open(filename, h.open_flags, 0);
-        if fd < 0 {
-            return ptr::null_mut();
-        }
-        crate::filesystem::descriptors::os_set_cloexec(fd);
-        let stream = crate::ffi::libc_ext::fdopen(fd, c"rb".as_ptr().cast());
-        if stream.is_null() {
-            crate::ffi::libc_ext::close(fd);
-        }
-        stream
-    }
+/// Runs the lines of `text`, a script that messages call `name`.
+pub(crate) fn reovim_do_source_str(text: &CStr, name: &CStr) -> i32 {
+    let mut buffer = [0u8; 256];
+    let name = if let Some(caller) = execution_stack::name() {
+        let line = execution_stack::line();
+        format_source_str_name(&mut buffer, name.to_bytes(), caller.to_bytes(), line);
+        CStr::from_bytes_until_nul(&buffer).unwrap_or_default()
+    } else {
+        name
+    };
+    super::engine::reovim_do_source_ext(Some(name), false, 0, None, None, false, Some(text))
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_do_source_buffer_init(
-    cookie: *mut c_void,
-    e: *const Exarg,
-    lua: bool,
-) -> *mut u8 {
-    unsafe {
-        if (*(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>()).is_null() {
-            return ptr::null_mut();
-        }
-        let h = super::retired::commands_host();
-        let mut name = load::<*mut u8>(
-            *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-            h.full_name,
-        );
-        if name.is_null() {
-            let pattern = if lua {
-                c":{range}lua buffer=%d"
-            } else {
-                c":source buffer=%d"
-            };
-            snprintf(
-                h.io,
-                h.io_size,
-                pattern.as_ptr().cast(),
-                load::<i32>(
-                    *(&raw const crate::startup::globals_retired::curbuf).cast::<*mut c_void>(),
-                    h.buffer_id,
-                ),
-            );
-            name = h.io;
-        }
-        let result = xstrdup(name);
-        let arr = lines::buffer_lines(cookie);
-        ga_init(arr, size_of::<*mut u8>() as i32, 100);
-        for n in (*e).line1..=(*e).line2 {
-            let line = reovim_ml_get(n, &raw const REOVIM_MEMLINE_HOST.0);
-            let slot = ga_append_via_ptr(arr, size_of::<*mut u8>()).cast::<*mut u8>();
-            slot.write(xstrdup(line));
-        }
-        lines::start_buffer(cookie, (*e).line1 - 1);
-        result
-    }
-}
-
-pub(super) unsafe extern "C-unwind" fn reovim_ex_scriptencoding(e: *mut Exarg) {
-    unsafe {
-        let h = super::retired::commands_host();
-        if lines::reovim_sourcing_a_script(e) == 0 {
-            (h.error)(3, ptr::null());
+fn reovim_cmd_source(name: &CStr, command: Option<&mut ExCommand<'_>>) {
+    if let Some(e) = command {
+        if !name.is_empty() && e.addr_count > 0 {
+            retired::source_command_error(0, None);
             return;
         }
-        let arg = (*e).arg;
-        let name = if *arg != 0 {
-            reovim_enc_canonize(arg, &raw const reovim_mbyte_host)
-        } else {
-            arg
-        };
-        let conv = field::<Conversion>(lines::cookie(e), h.conversion);
-        reovim_convert_setup_ext(
-            conv,
-            name,
-            true,
-            *h.encoding,
-            true,
-            &raw const reovim_mbyte_host,
-        );
-        if arg != name {
-            xfree(name.cast());
+        if name.is_empty() {
+            if e.forceit != 0 {
+                retired::source_command_error(1, None);
+            } else {
+                super::engine::reovim_do_source_ext(None, false, 0, None, Some(e), false, None);
+            }
+            return;
         }
+        if e.forceit != 0 {
+            let busy = reovim_base::editor_globals::global_busy() != 0
+                || reovim_base::editor_globals::listcmd_busy()
+                || e.has_next();
+            let nested = !e.conditionals().is_empty();
+            reovim_edit::input::buffer::reovim_openscript(name, busy || nested);
+            return;
+        }
+    }
+    if super::engine::reovim_do_source_ext(Some(name), false, 0, None, None, false, None) == 0 {
+        retired::source_command_error(2, Some(name));
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_do_finish(e: *mut Exarg, reanimate: bool) {
-    unsafe {
-        if reanimate {
-            lines::set_finished(lines::cookie(e), false);
-        }
-        if !crate::upcalls_features::reovim_upcall_feat_ex_finish_cstack((*e).cstack.cast()) {
-            lines::set_finished(lines::cookie(e), true);
-        }
+/// `:source`.
+pub fn reovim_ex_source(e: &mut ExCommand<'_>) {
+    let name = e.arg_cstr().to_owned();
+    reovim_cmd_source(&name, Some(e));
+}
+
+pub fn reovim_ex_options() {
+    let mut modifiers = [0u8; 500];
+    crate::completion::user_context::usercmd_retired::add_win_cmd_modifiers(
+        &mut modifiers,
+        &mut false,
+    );
+    if let Ok(value) = CStr::from_bytes_until_nul(&modifiers) {
+        crate::environment::access::os_setenv(c"OPTWIN_CMD", value, true);
+    }
+    reovim_cmd_source(OPTIONS_SCRIPT, None);
+}
+
+/// Opens a buffered file reader for `:source`, or returns `None` on failure.
+pub(super) fn reovim_open_script(filename: &CStr) -> Option<super::script_bytes::ScriptReader> {
+    #[cfg(unix)]
+    let path = {
+        use std::os::unix::ffi::OsStrExt;
+        std::ffi::OsStr::from_bytes(filename.to_bytes())
+    };
+    #[cfg(not(unix))]
+    let path = std::str::from_utf8(filename.to_bytes()).ok()?;
+    std::fs::File::open(path)
+        .ok()
+        .map(super::script_bytes::ScriptReader::new)
+}
+
+/// The name and the lines of the range of the current buffer that `e` sources.
+pub(super) fn reovim_do_source_buffer_init(
+    e: Option<&Exarg>,
+    lua: bool,
+) -> Option<(Vec<u8>, Vec<CString>)> {
+    let e = e?;
+    let curbuf = crate::value::window::host::curbuf_live()?;
+    let result = if let Some(name) = curbuf.read_cstr(reovim_base::typed_refs::buf::FULL_NAME) {
+        name.to_bytes_with_nul().to_vec()
+    } else {
+        let mut fallback = [0u8; 64];
+        let buf_id = curbuf.read(reovim_base::typed_refs::buf::NUMBER);
+        format_source_buffer_name(&mut fallback, lua, buf_id);
+        let len = fallback
+            .iter()
+            .position(|&b| b == 0)
+            .unwrap_or(fallback.len() - 1);
+        fallback[..=len].to_vec()
+    };
+    let mut buffer = curbuf.to_mut();
+    let lines = (e.line1..=e.line2).map(|n| {
+        let line = ml_get_line_bytes(&mut buffer, n);
+        let end = memchr::memchr(0, &line).unwrap_or(line.len());
+        CString::new(&line[..end]).expect("the NUL is cut off")
+    });
+    let lines = lines.collect();
+    Some((result, lines))
+}
+
+/// `:scriptencoding`.
+pub fn reovim_ex_scriptencoding(e: &ExCommand<'_>) {
+    let Some(script) = e
+        .source()
+        .filter(|source| source.kind() == SourceKind::Script)
+    else {
+        retired::source_command_error(3, None);
+        return;
+    };
+    let name = e.argument();
+    let name = if name.is_empty() {
+        CString::default()
+    } else {
+        CString::new(encoding::canonize(name.to_bytes())).unwrap_or_default()
+    };
+    script.set_script_encoding(&name);
+}
+
+/// Marks the script that `e` is read from as finished or not.
+fn set_script_finished(e: &ExCommand<'_>, finished: bool) {
+    if let Some(body) = e.source().and_then(LineSource::body) {
+        body.state.finished.set(finished);
+    }
+}
+pub(crate) fn reovim_do_finish(e: &mut ExCommand<'_>, reanimate: bool) {
+    if !e.reads_script() {
+        return;
+    }
+    if reanimate {
+        set_script_finished(e, false);
+    }
+    if !reovim_features::ex_eval::cleanup::finish_waits_for_finally(e.conditionals()) {
+        set_script_finished(e, true);
+    }
+}
+/// `:finish`.
+pub fn reovim_ex_finish(e: &mut ExCommand<'_>) {
+    if e.reads_script() {
+        reovim_do_finish(e, false);
+    } else {
+        retired::source_command_error(4, None);
     }
 }
 
-pub(super) unsafe extern "C-unwind" fn reovim_ex_finish(e: *mut Exarg) {
-    unsafe {
-        if lines::reovim_sourcing_a_script(e) != 0 {
-            reovim_do_finish(e, false);
-        } else {
-            (super::retired::commands_host().error)(4, ptr::null());
-        }
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub unsafe fn do_source(name: *mut u8, check_other: bool, vimrc: i32, sid: *mut i32) -> i32 {
-    unsafe { reovim_do_source(name, check_other, vimrc, sid) }
+    fn cstr_prefix(buf: &[u8]) -> &[u8] {
+        let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+        &buf[..end]
+    }
+
+    #[test]
+    fn format_source_str_name_formats_full_and_negative_line() {
+        let mut buf = [0xffu8; 64];
+        format_source_str_name(&mut buf, b"nvim_exec2", b"init.lua", 42);
+        assert_eq!(cstr_prefix(&buf), b"nvim_exec2 called at init.lua:42");
+
+        format_source_str_name(&mut buf, b"cmd", b"a.vim", -1);
+        assert_eq!(cstr_prefix(&buf), b"cmd called at a.vim:-1");
+    }
+
+    #[test]
+    fn format_source_str_name_truncates_and_nul_terminates() {
+        let mut small = [0xffu8; 10];
+        format_source_str_name(&mut small, b"nvim_exec2", b"init.lua", 42);
+        assert_eq!(small[9], 0);
+        assert_eq!(cstr_prefix(&small), b"nvim_exec");
+
+        let mut tiny = [0xffu8; 1];
+        format_source_str_name(&mut tiny, b"a", b"b", 1);
+        assert_eq!(tiny, [0]);
+
+        let mut empty = [];
+        format_source_str_name(&mut empty, b"a", b"b", 1);
+    }
+
+    #[test]
+    fn format_source_buffer_name_matches_lua_and_vim_formats() {
+        let mut buf = [0xffu8; 64];
+        format_source_buffer_name(&mut buf, false, 7);
+        assert_eq!(cstr_prefix(&buf), b":source buffer=7");
+
+        format_source_buffer_name(&mut buf, true, 123);
+        assert_eq!(cstr_prefix(&buf), b":{range}lua buffer=123");
+    }
 }

@@ -1,199 +1,137 @@
 //! Top-level tag search owns rounds and restoration; file scanning stays in Rust.
-use super::{files::NameState, stream::State};
-use core::{ffi::c_void, mem::MaybeUninit, ptr};
-const BUFFER_TAG_CASE: usize = 10872;
-const BUFFER_TAGFUNC: usize = 10328;
-const MANY: i32 = 300;
-unsafe fn apply(s: *mut State, pat: *mut u8, filename: *mut u8) -> i32 {
-    unsafe {
-        if (*s).flags & 256 != 0
-            || super::retired::tfu_in_use
-            || **(*super::retired::curbuf_ptr())
-                .cast::<u8>()
-                .add(BUFFER_TAGFUNC)
-                .cast::<*mut u8>()
-                == 0
-        {
-            return 2;
-        }
-        super::retired::tfu_in_use = true;
-        let result = super::function::reovim_tag_function(
-            pat,
-            ptr::addr_of_mut!((*s).arrays).cast(),
-            ptr::addr_of_mut!((*s).count),
-            (*s).flags,
-            filename,
-        );
-        super::retired::tfu_in_use = false;
-        result
+use super::{enumerate::TagFiles, matches::TagMatches, stream::State};
+use core::ffi::CStr;
+use reovim_base::{option_values, typed_refs::buf};
+pub(super) const MANY: i32 = 300;
+
+/// What to search for, and how.
+pub(super) struct Search<'a> {
+    pub pattern: &'a CStr,
+    /// The `TAG_` flags.
+    pub flags: i32,
+    /// The search ends with the file in which this many matches are reached.
+    pub minimum: i32,
+    /// The file whose tags go first.
+    pub filename: Option<&'a CStr>,
+}
+
+fn apply(s: &mut State, search: &Search<'_>) -> i32 {
+    let has_function = crate::value::window::host::curbuf_live()
+        .is_some_and(|buffer| buffer.first_byte(buf::TAGFUNC) != 0);
+    if s.flags & 256 != 0 || super::retired::tfu_in_use() || !has_function {
+        return 2;
+    }
+    let _guard = super::retired::TagFuncInUseGuard::enter();
+    super::function::reovim_tag_function(&mut s.found, search)
+}
+
+/// Whether 'ignorecase' holds for this search, by 'tagcase'.
+fn ignores_case(pattern: &CStr) -> bool {
+    let ignorecase = option_values::IGNORECASE.get();
+    let local = crate::value::window::host::curbuf_live().map_or(0, |b| b.read(buf::TAG_FLAGS));
+    let by_pattern = |ignorecase: bool, smartcase: bool| {
+        crate::search::patterns::ignorecase_opt(
+            pattern,
+            i32::from(ignorecase),
+            i32::from(smartcase),
+        ) != 0
+    };
+    match if local != 0 {
+        local
+    } else {
+        reovim_base::editor_globals::TC_FLAGS.get()
+    } {
+        1 => ignorecase,
+        2 => true,
+        4 => false,
+        8 => by_pattern(ignorecase, option_values::SMARTCASE.get()),
+        16 => by_pattern(true, true),
+        _ => std::process::abort(),
     }
 }
-/// # Safety
-/// Pattern/result pointers and Native expansion frame retain caller ownership.
-#[allow(clippy::too_many_arguments)] // Mirrors the Native entry and caller-owned expansion frame.
-pub(crate) unsafe fn reovim_tag_find(
-    pat: *mut u8,
-    count: *mut i32,
-    output: *mut *mut *mut u8,
-    flags: i32,
-    minimum: i32,
-    filename: *mut u8,
-    frame: *mut c_void,
-) -> i32 {
-    unsafe {
-        let r = &super::retired::reovim_regex_host;
-        let saved_ic = *super::retired::p_ic_ptr();
-        let local_case = *(*super::retired::curbuf_ptr())
-            .cast::<u8>()
-            .add(BUFFER_TAG_CASE)
-            .cast::<u32>();
-        let case = if local_case != 0 {
-            local_case
-        } else {
-            *super::retired::tc_flags_ptr()
-        };
-        if case == 1 {
-        } else if case == 2 {
-            *super::retired::p_ic_ptr() = 1;
-        } else if case == 4 {
-            *super::retired::p_ic_ptr() = 0;
-        } else if case == 8 {
-            let search = &super::retired::reovim_search_host;
-            *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(
-                pat,
-                *search.ignorecase(),
-                *search.smartcase(),
-                &raw const super::retired::reovim_search_host,
-            );
-        } else if case == 16 {
-            *super::retired::p_ic_ptr() = crate::search::patterns::reovim_ignorecase_opt(
-                pat,
-                1,
-                1,
-                &raw const super::retired::reovim_search_host,
-            );
-        } else {
-            std::process::abort();
+
+fn in_help_buffer() -> bool {
+    crate::value::window::host::curbuf_live().is_some_and(|buffer| buffer.read(buf::HELP))
+}
+
+fn set_help_buffer(help: bool) {
+    if let Some(mut buffer) = crate::value::window::host::curbuf_live_mut() {
+        buffer.write(buf::HELP, help);
+    }
+}
+
+/// The matches of `search`; `None` when it failed.
+pub(super) fn find(search: &Search<'_>) -> Option<TagMatches> {
+    let &Search {
+        pattern,
+        flags,
+        minimum,
+        filename,
+    } = search;
+    let saved_ic = option_values::IGNORECASE.get();
+    option_values::IGNORECASE.set(ignores_case(pattern));
+    let saved_help = in_help_buffer();
+    let mut s = State::new(pattern, flags, minimum);
+    if s.help_only {
+        set_help_buffer(true);
+    }
+    if in_help_buffer()
+        && let [subject @ .., b'@', first, second] = pattern.to_bytes()
+        && !subject.is_empty()
+        && first.is_ascii_alphabetic()
+        && second.is_ascii_alphabetic()
+    {
+        s.language_find = Some([*first, *second]);
+        s.pattern.truncate(subject.len());
+    }
+    s.pattern.len = super::shorten_to_taglength(s.pattern.len);
+    let saved_errors = reovim_base::editor_globals::emsg_off();
+    reovim_base::editor_globals::set_emsg_off(1);
+    s.pattern.prepare(flags & 4 != 0);
+    reovim_base::editor_globals::set_emsg_off(saved_errors);
+    let found = 'search: {
+        if flags & 4 != 0 && s.pattern.matched.prog.is_none() {
+            break 'search false;
         }
-        let saved_help = *(*super::retired::curbuf_ptr())
-            .cast::<u8>()
-            .add(super::files::BUFFER_HELP)
-            .cast::<bool>();
-        let mut state = MaybeUninit::<State>::uninit();
-        let s = state.as_mut_ptr();
-        super::stream::reovim_tag_state_init(s, pat, flags, minimum);
-        if (*s).help_only {
-            *(*super::retired::curbuf_ptr())
-                .cast::<u8>()
-                .add(super::files::BUFFER_HELP)
-                .cast::<bool>() = true;
+        match apply(&mut s, search) {
+            2 => {}
+            result => break 'search result != 0,
         }
-        let mut saved_pat = ptr::null_mut();
-        if *(*super::retired::curbuf_ptr())
-            .cast::<u8>()
-            .add(super::files::BUFFER_HELP)
-            .cast::<bool>()
-            && (*(*s).pattern).len > 3
-        {
-            let len = (*(*s).pattern).len as usize;
-            if *pat.add(len - 3) == b'@'
-                && (*pat.add(len - 2)).is_ascii_alphabetic()
-                && (*pat.add(len - 1)).is_ascii_alphabetic()
-            {
-                let size = len - 3;
-                saved_pat = r.alloc(size + 1).cast::<u8>();
-                ptr::copy_nonoverlapping(pat, saved_pat, size);
-                *saved_pat.add(size) = 0;
-                (*s).language_find = pat.add(len - 2);
-                (*(*s).pattern).pattern = saved_pat;
-                (*(*s).pattern).len -= 3;
-            }
+        if flags & 128 != 0 && s.language_find.is_none() {
+            s.text = crate::value::window::host::curbuf_live().is_some_and(|buffer| {
+                let name = buffer.read_cstr_bytes(buf::FNAME);
+                name.len() > 4 && name[name.len() - 4..].eq_ignore_ascii_case(b".txt")
+            });
         }
-        if *super::retired::p_tl_ptr() != 0
-            && i64::from((*(*s).pattern).len) > *super::retired::p_tl_ptr()
-        {
-            (*(*s).pattern).len = *super::retired::p_tl_ptr() as i32;
-        }
-        let saved_errors = *super::retired::emsg_off_ptr();
-        *super::retired::emsg_off_ptr() = 1;
-        super::prepare((*s).pattern, flags & 4 != 0);
-        *super::retired::emsg_off_ptr() = saved_errors;
-        let result = (|| {
-            if flags & 4 != 0 && (*(*s).pattern).matched.prog.is_null() {
-                return 0;
-            }
-            let callback = apply(s, pat, filename);
-            if callback != 2 {
-                return callback;
-            }
-            if flags & 128 != 0 && (*s).language_find.is_null() {
-                let name = *(*super::retired::curbuf_ptr())
-                    .cast::<u8>()
-                    .add(super::stream::BUFFER_NAME)
-                    .cast::<*mut u8>();
-                if !name.is_null() {
-                    let len = crate::text::length(name);
-                    if len > 4
-                        && crate::text::reovim_vim_strnicmp(
-                            name.add(len - 4),
-                            c".txt".as_ptr().cast_mut().cast(),
-                            usize::MAX,
-                        ) == 0
-                    {
-                        (*s).text = true;
-                    }
-                }
-            }
-            let all = minimum == i32::MAX || minimum == MANY;
-            let noic = flags & 8 != 0;
-            (*(*s).pattern).matched.ic = (*super::retired::p_ic_ptr() != 0 || !noic)
-                && (all || (*(*s).pattern).head_len == 0 || *super::retired::p_tbs_ptr() == 0);
-            let mut result = 0;
-            for round in 1..=2 {
-                (*s).linear = (*(*s).pattern).head_len == 0
-                    || *super::retired::p_tbs_ptr() == 0
-                    || round == 2;
-                let mut name = MaybeUninit::<NameState>::uninit();
-                let n = name.as_mut_ptr();
-                let mut first = 1;
-                while super::enumerate::reovim_tag_next_filename(n, first, (*s).filename) == 1 {
-                    super::collect::reovim_tag_in_file(s, flags, filename, frame);
-                    if (*s).stop {
-                        result = 1;
-                        break;
-                    }
-                    first = 0;
-                }
-                super::files::reovim_tag_free_name(n);
-                if (*s).stop
-                    || (*s).linear
-                    || (*super::retired::p_ic_ptr() == 0 && noic)
-                    || (*(*s).pattern).matched.ic
-                {
+        let all = minimum == i32::MAX || minimum == MANY;
+        let noic = flags & 8 != 0;
+        s.pattern.matched.ic = (option_values::IGNORECASE.get() || !noic)
+            && (all || s.pattern.head_len == 0 || !option_values::TAGBSEARCH.get());
+        for round in 1..=2 {
+            s.linear = s.pattern.head_len == 0 || !option_values::TAGBSEARCH.get() || round == 2;
+            for file in TagFiles::default() {
+                reovim_base::text::strlcpy_bytes(&mut s.filename, file.to_bytes());
+                super::collect::reovim_tag_in_file(&mut s, filename);
+                if s.stop {
                     break;
                 }
-                (*(*s).pattern).matched.ic = true;
             }
-            if !(*s).stop {
-                if !(*s).opened && flags & 32 != 0 {
-                    let m = &raw const super::retired::reovim_message_core_host;
-                    crate::message::reovim_emsg(c"E433: No tags file".as_ptr().cast(), m);
-                }
-                result = 1;
+            super::retired::clear_tag_fnames();
+            if s.stop
+                || s.linear
+                || (!option_values::IGNORECASE.get() && noic)
+                || s.pattern.matched.ic
+            {
+                break;
             }
-            result
-        })();
-        super::stream::reovim_tag_state_free(s);
-        if result == 0 {
-            (*s).count = 0;
+            s.pattern.matched.ic = true;
         }
-        *count = super::matching::reovim_tag_copy_matches(s, output);
-        *(*super::retired::curbuf_ptr())
-            .cast::<u8>()
-            .add(super::files::BUFFER_HELP)
-            .cast::<bool>() = saved_help;
-        r.free(saved_pat.cast());
-        *super::retired::p_ic_ptr() = saved_ic;
-        result
-    }
+        if !s.stop && !s.opened && flags & 32 != 0 {
+            crate::message::emsg_cstr(c"E433: No tags file");
+        }
+        true
+    };
+    set_help_buffer(saved_help);
+    option_values::IGNORECASE.set(saved_ic);
+    found.then(|| s.found.finish(flags & 2 == 0))
 }

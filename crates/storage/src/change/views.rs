@@ -1,272 +1,225 @@
 //! Changed-range invalidation and diff/spell notifications use Native window caches.
+use super::retired;
 use super::*;
-mod updates {
-    use core::ffi::c_void;
-    pub type UpdateHost = u8;
-    pub unsafe fn reovim_update_changes(
-        buf: *mut c_void,
-        lnum: i32,
-        added: i64,
-        removed: i64,
-        _h: *const UpdateHost,
-    ) {
-        unsafe { crate::upcalls::reovim_upcall_l2_chg_update_changes(buf, lnum, added, removed) }
-    }
-}
-use updates::UpdateHost;
-#[repr(C)]
-pub struct CachedLine {
-    pub line: i32,
-    pub size: u16,
-    pub valid: bool,
-    pub folded: bool,
-    pub fold_end: i32,
-    pub last: i32,
-}
+use reovim_base::typed_refs::LiveWindow;
+
 // `buf_T` / `MarkTree` field offsets and `UPD_VALID`.
-pub const B_MARKTREE: usize = 12504;
-const TREE_KEYS: usize = 32;
-const B_MOD_SET: usize = 273;
-const B_MOD_TOP: usize = 276;
-const B_MOD_BOT: usize = 280;
-const B_MOD_XLABLE: usize = 284;
 pub(super) const UPD_VALID: i32 = 10;
 
-#[repr(C)]
-pub struct ViewHost(pub u8);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct ModRegion {
+    set: bool,
+    top: i32,
+    bot: i32,
+    xlines: i32,
+}
 
-impl ViewHost {
-    #[inline(always)]
-    pub(crate) fn change(&self) -> *const ChangeHost {
-        &raw const super::retired::reovim_storage_change_host
-    }
-    #[inline(always)]
-    pub fn updates(&self) -> *const UpdateHost {
-        (&raw const super::retired::reovim_storage_update_host).cast()
-    }
-}
-unsafe fn cached(w: *mut c_void, index: usize, _host: &WindowHost) -> *mut CachedLine {
-    unsafe { (*field::<*mut CachedLine>(w, window::WIN_LINES)).add(index) }
-}
-/// # Safety
-/// Buffer modification region and marktree counters are initialized; metadata access preserves Native kinds.
-pub unsafe extern "C" fn reovim_change_redraw_range(
-    b: *mut c_void,
-    line: i32,
-    mut end: i32,
-    extra: i32,
-    host: *const ViewHost,
-) {
-    unsafe {
-        let _h = &*host;
-        if extra != 0 && *field::<usize>(b, B_MARKTREE + TREE_KEYS) > 0 {
-            end += 1 + i32::from(extra < 0 && super::retired::metadata(b, 0) != 0);
+fn update_mod_region(region: ModRegion, line: i32, end: i32, extra: i32) -> ModRegion {
+    if region.set {
+        let top = region.top.min(line);
+        let mut bot = region.bot;
+        if line < bot {
+            bot = (bot + extra).max(line);
         }
-        if *field::<bool>(b, B_MOD_SET) {
-            *field::<i32>(b, B_MOD_TOP) = (*field::<i32>(b, B_MOD_TOP)).min(line);
-            if line < *field::<i32>(b, B_MOD_BOT) {
-                *field::<i32>(b, B_MOD_BOT) += extra;
-                *field::<i32>(b, B_MOD_BOT) = (*field::<i32>(b, B_MOD_BOT)).max(line);
-            }
-            *field::<i32>(b, B_MOD_BOT) = (*field::<i32>(b, B_MOD_BOT)).max(end + extra);
-            *field::<i32>(b, B_MOD_XLABLE) += extra;
-        } else {
-            *field::<bool>(b, B_MOD_SET) = true;
-            *field::<i32>(b, B_MOD_TOP) = line;
-            *field::<i32>(b, B_MOD_BOT) = end + extra;
-            *field::<i32>(b, B_MOD_XLABLE) = extra;
+        bot = bot.max(end + extra);
+        ModRegion {
+            set: true,
+            top,
+            bot,
+            xlines: region.xlines + extra,
+        }
+    } else {
+        ModRegion {
+            set: true,
+            top: line,
+            bot: end + extra,
+            xlines: extra,
         }
     }
 }
-/// # Safety
-/// Window cache owns valid CachedLine entries; cursor/cache callbacks leave the window live.
-pub unsafe extern "C" fn reovim_change_invalidate_window(
-    win: *mut c_void,
+
+/// Adds the lines `line` to `end` to the part of `buffer` that is drawn again.
+fn redraw_range(buffer: LiveBuffer<'_>, line: i32, mut end: i32, extra: i32) {
+    if extra != 0 && buffer.has_extmarks() {
+        end += 1 + i32::from(extra < 0 && retired::metadata(buffer, 0) != 0);
+    }
+    let next = update_mod_region(
+        ModRegion {
+            set: buffer.read(buf::MOD_SET),
+            top: buffer.read(buf::MOD_TOP),
+            bot: buffer.read(buf::MOD_BOT),
+            xlines: buffer.read(buf::MOD_XLINES),
+        },
+        line,
+        end,
+        extra,
+    );
+    let mut buffer = buffer.to_mut();
+    buffer.write(buf::MOD_SET, next.set);
+    buffer.write(buf::MOD_TOP, next.top);
+    buffer.write(buf::MOD_BOT, next.bot);
+    buffer.write(buf::MOD_XLINES, next.xlines);
+}
+
+/// `b` is only looked up; nothing happens when there is no such buffer.
+pub extern "C" fn reovim_change_redraw_range(b: *mut c_void, line: i32, end: i32, extra: i32) {
+    if let Some(buffer) = LiveBuffer::find(b) {
+        redraw_range(buffer, line, end, extra);
+    }
+}
+
+/// Invalidates `window`'s cursor, botline and cached-line state for a change of
+/// `line..end` that shifts later lines by `extra`.
+pub(crate) fn invalidate_window(
+    window: LiveWindow<'_>,
     line: i32,
     col: i32,
     mut end: i32,
     extra: i32,
-    host: *const ViewHost,
 ) {
-    unsafe {
-        let h = &*host;
-        let w = &*(*h.change()).window();
-        if (*field::<Position>(win, w.win_cursor())).line <= line {
-            let index = super::retired::find_wl_entry(win, line);
-            if index >= 0
-                && (*field::<Position>(win, w.win_cursor())).line
-                    > (*cached(win, index as usize, w)).line
-            {
-                super::retired::changed_line_abv_curs_win(win);
-            }
-        }
-        if (*field::<Position>(win, w.win_cursor())).line > line {
-            super::retired::changed_line_abv_curs_win(win);
-        } else if (*field::<Position>(win, w.win_cursor())).line == line
-            && (*field::<Position>(win, w.win_cursor())).col >= col
-        {
-            super::retired::changed_cline_bef_curs(win);
-        }
-        if *field::<i32>(win, window::WIN_BOTLINE) >= line {
-            if extra < 0 {
-                super::retired::invalidate_botline_win(win);
-            } else {
-                super::retired::approximate_botline_win(win);
-            }
-        }
-        if (extra < 0
-            && *field::<i32>(win, window::WIN_WRAP) != 0
-            && super::retired::metadata(*field::<*mut c_void>(win, window::WIN_BUFFER), 1) != 0)
-            || (extra != 0
-                && super::retired::metadata(*field::<*mut c_void>(win, window::WIN_BUFFER), 0) != 0)
-        {
-            end += 1;
-        }
-        let mut i = 0;
-        while i < *field::<i32>(win, window::WIN_LINES_VALID) {
-            let entry = cached(win, i as usize, w);
-            if (*entry).valid {
-                if (*entry).line >= line {
-                    if i == 0 || (*entry).line < end {
-                        (*entry).valid = false;
-                    } else if extra != 0 {
-                        (*entry).line += extra;
-                        (*entry).fold_end += extra;
-                        (*entry).last += extra;
-                    }
-                } else if (*entry).last >= line {
-                    (*entry).valid = false;
-                }
-            }
-            i += 1;
+    let cursor = window.read(win::CURSOR);
+    if let Some(buf) = window.buffer()
+        && ((extra < 0 && window.read(win::WRAP) != 0 && retired::metadata(buf, 1) != 0)
+            || (extra != 0 && retired::metadata(buf, 0) != 0))
+    {
+        end += 1;
+    }
+    let held = window.with_known_lines(|known| known.text_changed(line, end, extra));
+    if cursor.line <= line && held.is_some_and(|first| cursor.line > first) {
+        retired::changed_line_abv_curs_win(window);
+    }
+    if cursor.line > line {
+        retired::changed_line_abv_curs_win(window);
+    } else if cursor.line == line && cursor.col >= col {
+        retired::changed_cline_bef_curs(window);
+    }
+    if window.read(win::BOTLINE) >= line {
+        if extra < 0 {
+            retired::invalidate_botline_win(window);
+        } else {
+            retired::approximate_botline_win(window);
         }
     }
 }
-/// # Safety
-/// Native tab/window chains remain live and next links are read after each cache invalidation callback.
-pub unsafe extern "C" fn reovim_change_invalidate_buffer(
-    b: *mut c_void,
+
+/// Marks the lines `line..end` as changed in every window that shows `buffer`.
+pub fn invalidate_buffer(buffer: LiveBuffer<'_>, line: i32, col: i32, end: i32, extra: i32) {
+    for win in buffer.windows() {
+        invalidate_window(win, line, col, end, extra);
+    }
+}
+
+fn diff_redraw(line: i32, end: i32) {
+    for win in reovim_base::live_state::windows() {
+        if win.read(win::DIFF) != 0 && win.as_ptr() != reovim_base::live_state::current_window_ptr()
+        {
+            retired::redraw_later(win, UPD_VALID);
+            let translated = retired::diff_lnum_win(line, win);
+            if translated > 0 {
+                reovim_change_redraw_range(
+                    win.read(win::BUFFER).as_ptr(),
+                    translated,
+                    end - line + translated,
+                    0,
+                );
+            }
+        }
+    }
+}
+
+/// Lines `line` to `end` (exclusive) of `buffer` changed from column `col` on, `extra` lines were added.
+pub fn lines_changed(
+    buffer: LiveBuffer<'_>,
     line: i32,
     col: i32,
     end: i32,
     extra: i32,
-    host: *const ViewHost,
+    event: bool,
 ) {
-    unsafe {
-        let h = &*host;
-        let w = &*(*h.change()).window();
-        let mut tab = *w.first_tab();
-        while !tab.is_null() {
-            let mut win = if tab == *w.current_tab() {
-                *w.first_win()
-            } else {
-                *field::<*mut c_void>(tab, window::TAB_FIRST)
-            };
-            while !win.is_null() {
-                if *field::<*mut c_void>(win, window::WIN_BUFFER) == b {
-                    reovim_change_invalidate_window(win, line, col, end, extra, h);
-                }
-                win = *field(win, window::WIN_NEXT);
-            }
-            tab = *field(tab, window::TAB_NEXT);
-        }
+    redraw_range(buffer, line, end, extra);
+    let curwin = super::curwin();
+    if extra == 0
+        && curwin.read(win::DIFF) != 0
+        && curwin.read(win::BUFFER) == buffer.as_ptr()
+        && retired::diff_internal() == 0
+    {
+        diff_redraw(line, end);
+    }
+    common::change_common(buffer, curwin, line, col, end, extra);
+    if event {
+        let lines = i64::from(end + extra - line);
+        retired::update_changes(buffer, line, lines, i64::from(end - line));
     }
 }
-unsafe fn diff_redraw(line: i32, end: i32, h: &ViewHost) {
-    unsafe {
-        let w = &*(*h.change()).window();
-        let mut win = *w.first_win();
-        while !win.is_null() {
-            if *field::<i32>(win, window::WIN_DIFF) != 0 && win != *w.current_win() {
-                super::retired::redraw_later(win, UPD_VALID);
-                let translated = super::retired::diff_lnum_win(line, win);
-                if translated > 0 {
-                    reovim_change_redraw_range(
-                        *field::<*mut c_void>(win, window::WIN_BUFFER),
-                        translated,
-                        end - line + translated,
-                        0,
-                        h,
-                    );
-                }
-            }
-            win = *field(win, window::WIN_NEXT);
-        }
-    }
-}
-/// # Safety
-/// Buffer ranges, current diff windows and callbacks obey Native notification ordering.
-pub unsafe extern "C-unwind" fn reovim_change_lines(
+
+/// `b` is only looked up; nothing happens when there is no such buffer.
+pub extern "C-unwind" fn reovim_change_lines(
     b: *mut c_void,
     line: i32,
     col: i32,
     end: i32,
     extra: i32,
     event: bool,
-    host: *const ViewHost,
 ) {
-    unsafe {
-        let h = &*host;
-        let w = &*(*h.change()).window();
-        reovim_change_redraw_range(b, line, end, extra, h);
-        if extra == 0
-            && *field::<i32>(*w.current_win(), window::WIN_DIFF) != 0
-            && *field::<*mut c_void>(*w.current_win(), window::WIN_BUFFER) == b
-            && super::retired::diff_internal() == 0
-        {
-            diff_redraw(line, end, h);
-        }
-        super::retired::changed_common(b, line, col, end, extra);
-        if event {
-            updates::reovim_update_changes(
-                b,
-                line,
-                i64::from(end + extra - line),
-                i64::from(end - line),
-                h.updates(),
-            );
-        }
-    }
-}
-/// # Safety
-/// Current buffer/window globals remain live; each callback reentry is followed by fresh global reads.
-pub unsafe extern "C-unwind" fn reovim_change_bytes(line: i32, col: i32, host: *const ViewHost) {
-    unsafe {
-        let h = &*host;
-        let c = &*h.change();
-        let w = &*c.window();
-        reovim_change_redraw_range(current(c), line, line + 1, 0, h);
-        super::retired::changed_common(current(c), line, col, line + 1, 0);
-        if super::retired::spell_check_window(*w.current_win())
-            && line < (*lines(current(c), c)).count
-            && !CStr::from_ptr((*c.cpo()).cast()).to_bytes().contains(&b'$')
-        {
-            crate::upcalls::reovim_upcall_l2_chg_window_redraw_line(*w.current_win(), line + 1);
-        }
-        updates::reovim_update_changes(current(c), line, 1, 1, h.updates());
-        if *field::<i32>(*w.current_win(), window::WIN_DIFF) != 0 {
-            diff_redraw(line, line + 1, h);
-        }
+    if let Some(buffer) = LiveBuffer::find(b) {
+        lines_changed(buffer, line, col, end, extra, event);
     }
 }
 
-pub unsafe fn changed_lines(
-    b: *mut c_void,
-    line: i32,
-    col: i32,
-    end: i32,
-    extra: i32,
-    do_buf_event: bool,
-) {
-    unsafe {
-        reovim_change_lines(
-            b,
-            line,
-            col,
-            end,
-            extra,
-            do_buf_event,
-            super::retired::reovim_storage_change_host.views(),
-        )
+/// Marks line `line` of the current buffer, that of `view`, as changed from column `col` on: windows, diffs, the
+/// change list and listeners.
+pub fn changed_bytes(view: CurrentView<'_>, line: i32, col: i32) {
+    redraw_range(view.buffer, line, line + 1, 0);
+    common::change_common(view.buffer, view.window, line, col, line + 1, 0);
+    // Code that ran for the first change of the buffer can have gone to another one.
+    let view = view.again();
+    let window = view.window.as_ptr();
+    if retired::spell_check_window(view.window)
+        && line < view.buffer.line_count()
+        && !reovim_base::option_values::CPOPTIONS.has_flag(b'$')
+    {
+        retired::window_redraw_line(window, line + 1);
+    }
+    retired::update_changes(view.buffer, line, 1, 1);
+    // A listener can go to another window too.
+    if view.window.or_current().read(win::DIFF) != 0 {
+        diff_redraw(line, line + 1);
+    }
+}
+
+pub use reovim_change_lines as changed_lines;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn update_mod_region_merges_and_initializes() {
+        let initial = ModRegion {
+            set: false,
+            top: 0,
+            bot: 0,
+            xlines: 0,
+        };
+        let first = update_mod_region(initial, 5, 8, 2);
+        assert_eq!(
+            first,
+            ModRegion {
+                set: true,
+                top: 5,
+                bot: 10,
+                xlines: 2,
+            }
+        );
+        let merged = update_mod_region(first, 3, 4, -1);
+        assert_eq!(
+            merged,
+            ModRegion {
+                set: true,
+                top: 3,
+                bot: 9,
+                xlines: 1,
+            }
+        );
     }
 }

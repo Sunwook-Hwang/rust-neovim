@@ -1,42 +1,44 @@
 //! Main-loop handle slots. A released slot can never resurrect a stale ID.
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-pub struct HandleId(u32);
+pub struct HandleId(usize);
+
+/// An id is as wide as the pointer that libuv keeps for a handle: the slot is its lower half.
+const HALF: u32 = usize::BITS / 2;
+/// The highest slot and the highest generation.
+const LAST: usize = (1 << HALF) - 1;
 
 impl HandleId {
-    fn new(index: u16, generation: u16) -> Self {
-        Self((u32::from(generation) << 16) | u32::from(index))
+    fn new(index: usize, generation: usize) -> Self {
+        Self((generation << HALF) | index)
     }
 
     fn index(self) -> usize {
-        self.0 as u16 as usize
+        self.0 & LAST
     }
 
-    fn generation(self) -> u16 {
-        (self.0 >> 16) as u16
+    fn generation(self) -> usize {
+        self.0 >> HALF
     }
 
     pub fn token(self) -> usize {
-        self.0 as usize
+        self.0
     }
 
     pub fn from_token(token: usize) -> Option<Self> {
-        u32::try_from(token)
-            .ok()
-            .filter(|&token| token != 0)
-            .map(Self)
+        (token != 0).then_some(Self(token))
     }
 }
 
 struct Slot<T> {
-    generation: u16,
+    generation: usize,
     entry: Option<T>,
-    next_free: Option<u16>,
+    next_free: Option<usize>,
 }
 
 pub struct UvRegistry<T> {
     slots: Vec<Slot<T>>,
-    free: Option<u16>,
+    free: Option<usize>,
 }
 
 impl<T> UvRegistry<T> {
@@ -49,18 +51,26 @@ impl<T> UvRegistry<T> {
 
     pub fn insert(&mut self, entry: T) -> Option<HandleId> {
         if let Some(index) = self.free {
-            let slot = &mut self.slots[usize::from(index)];
+            let slot = &mut self.slots[index];
             self.free = slot.next_free.take();
             slot.entry = Some(entry);
             return Some(HandleId::new(index, slot.generation));
         }
-        let index = u16::try_from(self.slots.len()).ok()?;
+        let index = Some(self.slots.len()).filter(|&index| index <= LAST)?;
         self.slots.push(Slot {
             generation: 1,
             entry: Some(entry),
             next_free: None,
         });
         Some(HandleId::new(index, 1))
+    }
+
+    pub fn get(&self, id: HandleId) -> Option<&T> {
+        let slot = self.slots.get(id.index())?;
+        if slot.generation != id.generation() {
+            return None;
+        }
+        slot.entry.as_ref()
     }
 
     pub fn get_mut(&mut self, id: HandleId) -> Option<&mut T> {
@@ -78,10 +88,9 @@ impl<T> UvRegistry<T> {
         }
         let entry = slot.entry.take()?;
         // Retire an exhausted slot instead of wrapping its generation.
-        if let Some(generation) = slot.generation.checked_add(1) {
-            slot.generation = generation;
-            let index = id.0 as u16;
-            slot.next_free = self.free.replace(index);
+        if slot.generation < LAST {
+            slot.generation += 1;
+            slot.next_free = self.free.replace(id.index());
         }
         Some(entry)
     }
@@ -109,11 +118,26 @@ mod tests {
     }
 
     #[test]
+    fn more_than_65536_handles_are_open_at_once() {
+        let mut registry = UvRegistry::new();
+        let ids: Vec<_> = (0..70_000)
+            .map(|entry| registry.insert(entry).unwrap())
+            .collect();
+        for (entry, &id) in ids.iter().enumerate() {
+            assert_eq!(HandleId::from_token(id.token()), Some(id));
+            assert_eq!(registry.get(id), Some(&entry));
+        }
+        assert_eq!(registry.remove(ids[69_999]), Some(69_999));
+        assert_eq!(registry.get(ids[69_999]), None);
+        assert_eq!(registry.get(ids[69_999 - 65_536]), Some(&4_463));
+    }
+
+    #[test]
     fn exhausted_generation_retires_slot() {
         let mut registry = UvRegistry::new();
         let first = registry.insert(1).unwrap();
-        registry.slots[first.index()].generation = u16::MAX;
-        let exhausted = HandleId::new(0, u16::MAX);
+        registry.slots[first.index()].generation = LAST;
+        let exhausted = HandleId::new(0, LAST);
         assert_eq!(registry.remove(exhausted), Some(1));
         let next = registry.insert(2).unwrap();
         assert_ne!(next.index(), exhausted.index());

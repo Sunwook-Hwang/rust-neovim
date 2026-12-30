@@ -1,395 +1,409 @@
 //! Sign Vimscript controllers connect Native argument ownership to Rust sign state.
 use super::*;
-use crate::value::Value;
-const UNKNOWN: i32 = 0;
-const LIST: i32 = 4;
-const DICT: i32 = 5;
-unsafe fn get_string(tv: *const Value, h: &Host) -> *const u8 {
-    unsafe { value::reovim_tv_get_string_buf_chk(h.values(), tv, h.number_scratch()) }
+use crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg as buffer;
+use crate::value::arg_check::ArgType;
+use crate::value::{UNKNOWN, Value, ValueMut, ValueRef};
+use reovim_features::safe_facade::{DictRef, ListRef, TypvalKind, TypvalRef};
+
+fn get_cstr<'a>(tv: TypvalRef<'a>, buf: &'a mut [u8; 65]) -> Option<&'a CStr> {
+    if tv.kind() == TypvalKind::String {
+        return Some(tv.as_raw().as_text().unwrap_or(c""));
+    }
+    let mut tmp = [0u8; 65];
+    let bytes = ValueRef::from_value(tv.as_raw()).str_bytes(&mut tmp)?;
+    if bytes.len() >= buf.len() {
+        return None;
+    }
+    buf[..bytes.len()].copy_from_slice(bytes);
+    buf[bytes.len()] = 0;
+    CStr::from_bytes_until_nul(&buf[..=bytes.len()]).ok()
 }
-unsafe fn unchecked_string(tv: *const Value, h: &Host) -> *const u8 {
-    unsafe {
-        let text = get_string(tv, h);
-        if text.is_null() {
-            (*h.values()).empty()
+
+fn resolve_buffer_arg(tv: &Value) -> Option<BufferRef> {
+    buffer(tv).map(|buffer| buffer.raw())
+}
+
+fn resolve_buffer(tv: TypvalRef<'_>) -> Option<BufferRef> {
+    resolve_buffer_arg(tv.as_raw())
+}
+
+fn get_lnum(tv: TypvalRef<'_>) -> i32 {
+    reovim_expr::value::expression::tv_get_lnum(tv.as_raw())
+}
+
+fn check_str_arg(args: &[Value], index: usize) -> bool {
+    args.get(index)
+        .is_some_and(|arg| ArgType::String.check(arg, index))
+}
+
+fn optional_dict(args: &[Value], index: usize) -> bool {
+    args.get(index)
+        .is_none_or(|arg| ArgType::Dict.check_optional(arg, index))
+}
+
+fn check_optional_nonnull_dict(args: &[Value], index: usize) -> Option<Option<&OwnedDict>> {
+    let Some(arg) = args.get(index) else {
+        return Some(None);
+    };
+    let arg_ref = TypvalRef::from_ref(arg);
+    if arg_ref.is_unknown() {
+        return Some(None);
+    }
+    if !ArgType::NonNullDict.check(arg, index) {
+        return None;
+    }
+    Some(arg_ref.as_raw().as_dict())
+}
+
+fn append_sign_info_dicts(out: &OwnedList, name: Option<&[u8]>) {
+    for sign in defined_signs(name) {
+        out.append_dict(sign_get_info_dict(&sign));
+    }
+}
+
+fn map_dict_list(args: &[Value], ret: &mut Value, f: impl FnMut(Option<&OwnedDict>) -> i32) {
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(out) = ret_val.alloc_list(-3) else {
+        return;
+    };
+    let Some(arg0) = args.first().map(TypvalRef::from_ref) else {
+        return;
+    };
+    if arg0.kind() != TypvalKind::List {
+        report_plain_error(SignError::ListRequired);
+        return;
+    }
+    append_dict_results(arg0.as_raw().as_list(), out, f);
+}
+
+/// Appends `f(dict)` for each `Dict` item of `list` to `out`; any other item reports E715 and
+/// appends -1. A null `Dict` item is passed as `None`.
+fn append_dict_results(
+    list: Option<&OwnedList>,
+    out: &OwnedList,
+    mut f: impl FnMut(Option<&OwnedDict>) -> i32,
+) {
+    let Some(list) = list else {
+        return;
+    };
+    for tv in ListRef::from_ref(list).iter() {
+        let result = if tv.kind() == TypvalKind::Dict {
+            f(tv.as_raw().as_dict())
         } else {
-            text
-        }
-    }
-}
-unsafe fn find(dict: *const Dict, key: &CStr, h: &Host) -> *mut Value {
-    unsafe {
-        let item = value::reovim_tv_dict_find(h.values(), dict, key.as_ptr().cast(), -1);
-        if item.is_null() {
-            ptr::null_mut()
-        } else {
-            ptr::addr_of_mut!((*item).value)
-        }
-    }
-}
-unsafe fn buffer(tv: *mut Value, _h: &Host) -> *mut c_void {
-    unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_get_buf_arg(tv) }
-}
-unsafe fn optional_dict(args: *const Value, index: usize, _h: &Host) -> bool {
-    unsafe {
-        (*args.add(index)).kind == UNKNOWN
-            || crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_dict(args, index as i32) != 0
-    }
-}
-unsafe fn return_list(ret: *mut Value, len: i32, h: &Host) -> *mut List {
-    unsafe {
-        value::reovim_tv_list_alloc_ret(h.values(), ret, len as isize);
-        (*ret).data.list
-    }
-}
-pub(super) unsafe fn f_sign_define(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        if (*args).kind == LIST && (*args.add(1)).kind == UNKNOWN {
-            let out = return_list(ret, -3, h);
-            sign_define_multiple((*args).data.list, out, h);
-            return;
-        }
-        (*ret).data.number = -1;
-        let name = get_string(args, h);
-        if name.is_null() || !optional_dict(args, 1, h) {
-            return;
-        }
-        let dict = if (*args.add(1)).kind == DICT {
-            (*args.add(1)).data.dict
-        } else {
-            ptr::null_mut()
+            report_plain_error(SignError::DictRequired);
+            -1
         };
-        (*ret).data.number = sign_define_from_dict(name.cast_mut(), dict, h) as i64;
+        out.append_number(i64::from(result));
     }
 }
-pub(super) unsafe fn f_sign_getdefined(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        let out = return_list(ret, 0, h);
-        if (*args).kind == UNKNOWN {
-            let mut i = 0;
-            while i < (*h.names()).set.hash.keys {
-                let sp = *(*h.names())
-                    .values
-                    .cast::<*mut Definition>()
-                    .add(i as usize);
-                value::reovim_tv_list_append_dict(h.values(), out, sign_get_info_dict(sp, h));
-                i += 1;
-            }
-        } else {
-            let sp = lookup(unchecked_string(args, h), h);
-            if !sp.is_null() {
-                value::reovim_tv_list_append_dict(h.values(), out, sign_get_info_dict(sp, h));
-            }
+
+pub fn f_sign_define(args: &[Value], ret: &mut Value) {
+    let Some(arg0) = args.first().map(TypvalRef::from_ref) else {
+        return;
+    };
+    let arg1 = args.get(1).map(TypvalRef::from_ref);
+    if arg0.kind() == TypvalKind::List && arg1.is_none_or(|v| v.is_unknown()) {
+        if let Some(out) = ValueMut::from_value(ret).alloc_list(-3) {
+            append_dict_results(arg0.as_raw().as_list(), out, |dict| {
+                sign_define_from_dict(None, dict)
+            });
+        }
+        return;
+    }
+    ret.set_number(-1);
+    let mut name_buf = [0u8; 65];
+    let Some(name) = get_cstr(arg0, &mut name_buf) else {
+        return;
+    };
+    if !optional_dict(args, 1) {
+        return;
+    }
+    let dict = arg1
+        .filter(|v| v.kind() == TypvalKind::Dict)
+        .and_then(|tv| tv.as_raw().as_dict());
+    ret.set_number(i64::from(sign_define_from_dict(Some(name), dict)));
+}
+
+pub fn f_sign_getdefined(args: &[Value], ret: &mut Value) {
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(out) = ret_val.alloc_list(0) else {
+        return;
+    };
+    match args.first().map(TypvalRef::from_ref) {
+        None => append_sign_info_dicts(out, None),
+        Some(arg0) => {
+            let mut name_buf = [0u8; 65];
+            let name = get_cstr(arg0, &mut name_buf).map_or(b"".as_slice(), CStr::to_bytes);
+            append_sign_info_dicts(out, Some(name));
         }
     }
 }
-pub(super) unsafe fn f_sign_getplaced(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        let out = return_list(ret, 0, h);
-        let mut buf = ptr::null_mut();
-        let mut line = 0;
-        let mut id = 0;
-        let mut group = ptr::null();
-        let mut error = false;
-        if (*args).kind != UNKNOWN {
-            buf = buffer(args, h);
-            if buf.is_null() {
-                return;
-            }
-            if (*args.add(1)).kind != UNKNOWN {
-                if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, 1) == 0 {
+
+pub fn f_sign_getplaced(args: &mut [Value], ret: &mut Value) {
+    let mut ret_val = ValueMut::from_value(ret);
+    let Some(out) = ret_val.alloc_list(0) else {
+        return;
+    };
+    let mut buf = None;
+    let mut line = 0;
+    let mut id = 0;
+    let mut group_buf = [0u8; 65];
+    let d;
+    let mut group: Option<&CStr> = None;
+
+    if let Some(arg0) = args.first_mut()
+        && arg0.kind() != UNKNOWN
+    {
+        buf = resolve_buffer_arg(arg0);
+        if buf.is_none() {
+            return;
+        }
+        let Some(dict_opt) = check_optional_nonnull_dict(args, 1) else {
+            return;
+        };
+        if let Some(dict) = dict_opt {
+            d = DictRef::from_ref(dict);
+            if let Some(tv) = d.find("lnum") {
+                line = get_lnum(tv);
+                if line <= 0 {
                     return;
                 }
-                let dict = (*args.add(1)).data.dict;
-                let v = find(dict, c"lnum", h);
-                if !v.is_null() {
-                    line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(v);
-                    if line <= 0 {
-                        return;
-                    }
-                }
-                let v = find(dict, c"id", h);
-                if !v.is_null() {
-                    id = value::reovim_tv_get_number_chk(h.values(), v, &mut error) as i32;
-                    if error {
-                        return;
-                    }
-                }
-                let v = find(dict, c"group", h);
-                if !v.is_null() {
-                    group = get_string(v, h);
-                    if group.is_null() {
-                        return;
-                    }
-                    if *group == 0 {
-                        group = ptr::null();
-                    }
+            }
+            if let Some(tv) = d.find("id") {
+                let Some(n) = tv.get_number_checked() else {
+                    return;
+                };
+                id = n as i32;
+            }
+            if let Some(tv) = d.find("group") {
+                let Some(g) = get_cstr(tv, &mut group_buf) else {
+                    return;
+                };
+                if !g.to_bytes().is_empty() {
+                    group = Some(g);
                 }
             }
         }
-        sign_get_placed(buf, line, id, group, out, h);
     }
+    sign_get_placed(buf, line, id, group, out);
 }
-pub(super) unsafe fn f_sign_jump(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        (*ret).data.number = -1;
-        let mut error = false;
-        let id = value::reovim_tv_get_number_chk(h.values(), args, &mut error) as i32;
-        if error {
-            return;
-        }
-        if id <= 0 {
-            report_sign_error(4, ptr::null(), h);
-            return;
-        }
-        let mut group = get_string(args.add(1), h);
-        if group.is_null() {
-            return;
-        }
-        if *group == 0 {
-            group = ptr::null();
-        }
-        let buf = buffer(args.add(2), h);
-        if buf.is_null() {
-            return;
-        }
-        (*ret).data.number = sign_jump(id, group, buf, h) as i64;
+
+pub fn f_sign_jump(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(-1);
+    let [arg0, arg1, arg2, ..] = args else {
+        return;
+    };
+    let Some(n) = TypvalRef::from_ref(arg0).get_number_checked() else {
+        return;
+    };
+    let id = n as i32;
+    if id <= 0 {
+        report_plain_error(SignError::InvalidArgument);
+        return;
     }
+    let mut group_buf = [0u8; 65];
+    let Some(g) = get_cstr(TypvalRef::from_ref(arg1), &mut group_buf) else {
+        return;
+    };
+    let group = (!g.to_bytes().is_empty()).then_some(g);
+    let Some(buf) = resolve_buffer_arg(arg2) else {
+        return;
+    };
+    ret.set_number(i64::from(sign_jump(id, group, buf)));
 }
-pub(super) unsafe fn sign_place_from_dict(
-    mut id_tv: *mut Value,
-    mut group_tv: *mut Value,
-    mut name_tv: *mut Value,
-    mut buf_tv: *mut Value,
-    dict: *const Dict,
-    h: &Host,
+
+pub(crate) fn sign_place_from_dict(
+    id_tv: Option<&Value>,
+    group_tv: Option<&Value>,
+    name_tv: Option<&Value>,
+    buf_tv: Option<&mut Value>,
+    dict: Option<&OwnedDict>,
 ) -> i32 {
-    unsafe {
-        let mut id = 0;
-        let mut error = false;
-        if id_tv.is_null() {
-            id_tv = find(dict, c"id", h);
-        }
-        if !id_tv.is_null() {
-            id = value::reovim_tv_get_number_chk(h.values(), id_tv, &mut error) as i32;
-            if error {
+    let dict_ref = dict.map(|dict| DictRef::from_ref(dict));
+    let id = match id_tv
+        .map(TypvalRef::from_ref)
+        .or_else(|| dict_ref.as_ref().and_then(|d| d.find("id")))
+    {
+        Some(tv) => {
+            let Some(n) = tv.get_number_checked() else {
                 return -1;
-            }
-            if id < 0 {
-                report_sign_error(4, ptr::null(), h);
-                return -1;
-            }
-        }
-        let mut group = ptr::null();
-        if group_tv.is_null() {
-            group_tv = find(dict, c"group", h);
-        }
-        if !group_tv.is_null() {
-            group = get_string(group_tv, h);
-            if group.is_null() {
-                return -1;
-            }
-            if *group == 0 {
-                group = ptr::null();
-            }
-        }
-        if name_tv.is_null() {
-            name_tv = find(dict, c"name", h);
-        }
-        if name_tv.is_null() {
-            return -1;
-        }
-        let name = get_string(name_tv, h);
-        if name.is_null() {
-            return -1;
-        }
-        if buf_tv.is_null() {
-            buf_tv = find(dict, c"buffer", h);
-        }
-        if buf_tv.is_null() {
-            return -1;
-        }
-        let buf = buffer(buf_tv, h);
-        if buf.is_null() {
-            return -1;
-        }
-        let mut line = 0;
-        let tv = find(dict, c"lnum", h);
-        if !tv.is_null() {
-            line = crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_get_lnum(tv);
-            if line <= 0 {
-                report_sign_error(4, ptr::null(), h);
-                return -1;
-            }
-        }
-        let mut priority = -1;
-        let tv = find(dict, c"priority", h);
-        if !tv.is_null() {
-            priority = value::reovim_tv_get_number_chk(h.values(), tv, &mut error) as i32;
-            if error {
-                return -1;
-            }
-        }
-        let mut uid = id as u32;
-        if sign_place(&mut uid, group, name, buf, line, priority, h) == 1 {
-            uid as i32
-        } else {
-            -1
-        }
-    }
-}
-pub(super) unsafe fn f_sign_place(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        (*ret).data.number = -1;
-        let mut dict = ptr::null_mut();
-        if (*args.add(4)).kind != UNKNOWN {
-            if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, 4) == 0 {
-                return;
-            }
-            dict = (*args.add(4)).data.dict;
-        }
-        (*ret).data.number =
-            sign_place_from_dict(args, args.add(1), args.add(2), args.add(3), dict, h) as i64;
-    }
-}
-pub(super) unsafe fn f_sign_placelist(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        let out = return_list(ret, -3, h);
-        if (*args).kind != LIST {
-            report_sign_error(5, ptr::null(), h);
-            return;
-        }
-        let list = (*args).data.list;
-        let mut node = if list.is_null() {
-            ptr::null_mut()
-        } else {
-            (*list).first
-        };
-        while !node.is_null() {
-            let tv = ptr::addr_of!((*node).value);
-            let result = if (*tv).kind == DICT {
-                sign_place_from_dict(
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    ptr::null_mut(),
-                    (*tv).data.dict,
-                    h,
-                )
-            } else {
-                report_sign_error(2, ptr::null(), h);
-                -1
             };
-            value::reovim_tv_list_append_number(h.values(), out, result as i64);
-            node = (*node).next;
-        }
-    }
-}
-pub(super) unsafe fn f_sign_undefine(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        if (*args).kind == LIST && (*args.add(1)).kind == UNKNOWN {
-            let out = return_list(ret, -3, h);
-            sign_undefine_multiple((*args).data.list, out, h);
-            return;
-        }
-        (*ret).data.number = -1;
-        if (*args).kind == UNKNOWN {
-            free_signs(h);
-            (*ret).data.number = 0;
-        } else {
-            let name = get_string(args, h);
-            if !name.is_null() && sign_undefine_by_name(name, h) == 1 {
-                (*ret).data.number = 0;
+            let n = n as i32;
+            if n < 0 {
+                report_plain_error(SignError::InvalidArgument);
+                return -1;
             }
+            n
         }
-    }
-}
-pub(super) unsafe fn sign_unplace_from_dict(
-    group_tv: *const Value,
-    dict: *const Dict,
-    h: &Host,
-) -> i32 {
-    unsafe {
-        let mut group = if group_tv.is_null() {
-            value::reovim_tv_dict_get_string(
-                h.values(),
-                dict,
-                c"group".as_ptr().cast(),
-                false,
-                h.number_scratch(),
-            )
-            .cast_const()
-        } else {
-            unchecked_string(group_tv, h)
-        };
-        if !group.is_null() && *group == 0 {
-            group = ptr::null();
-        }
-        let mut buf = ptr::null_mut();
-        let mut id = 0;
-        if !dict.is_null() {
-            let v = find(dict, c"buffer", h);
-            if !v.is_null() {
-                buf = buffer(v, h);
-                if buf.is_null() {
-                    return -1;
-                }
-            }
-            if !find(dict, c"id", h).is_null() {
-                id = value::reovim_tv_dict_get_number_def(
-                    h.values(),
-                    dict,
-                    c"id".as_ptr().cast(),
-                    0,
-                ) as i32;
-                if id <= 0 {
-                    report_sign_error(4, ptr::null(), h);
-                    return -1;
-                }
-            }
-        }
-        sign_unplace(buf, id, group, 0, h) - 1
-    }
-}
-pub(super) unsafe fn f_sign_unplace(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        (*ret).data.number = -1;
-        if crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_str(args, 0) == 0
-            || !optional_dict(args, 1, h)
-        {
-            return;
-        }
-        let dict = if (*args.add(1)).kind != UNKNOWN {
-            (*args.add(1)).data.dict
-        } else {
-            ptr::null_mut()
-        };
-        (*ret).data.number = sign_unplace_from_dict(args, dict, h) as i64;
-    }
-}
-pub(super) unsafe fn f_sign_unplacelist(args: *mut Value, ret: *mut Value, h: &Host) {
-    unsafe {
-        let out = return_list(ret, -3, h);
-        if (*args).kind != LIST {
-            report_sign_error(5, ptr::null(), h);
-            return;
-        }
-        let list = (*args).data.list;
-        let mut node = if list.is_null() {
-            ptr::null_mut()
-        } else {
-            (*list).first
-        };
-        while !node.is_null() {
-            let tv = ptr::addr_of!((*node).value);
-            let result = if (*tv).kind == DICT {
-                sign_unplace_from_dict(ptr::null(), (*tv).data.dict, h)
-            } else {
-                report_sign_error(2, ptr::null(), h);
-                -1
+        None => 0,
+    };
+
+    let mut group_buf = [0u8; 65];
+    let group = match group_tv
+        .map(TypvalRef::from_ref)
+        .or_else(|| dict_ref.as_ref().and_then(|d| d.find("group")))
+    {
+        Some(tv) => {
+            let Some(g) = get_cstr(tv, &mut group_buf) else {
+                return -1;
             };
-            value::reovim_tv_list_append_number(h.values(), out, result as i64);
-            node = (*node).next;
+            (!g.to_bytes().is_empty()).then_some(g)
+        }
+        None => None,
+    };
+
+    let Some(name_ref) = name_tv
+        .map(TypvalRef::from_ref)
+        .or_else(|| dict_ref.as_ref().and_then(|d| d.find("name")))
+    else {
+        return -1;
+    };
+    let mut name_buf = [0u8; 65];
+    let Some(name) = get_cstr(name_ref, &mut name_buf) else {
+        return -1;
+    };
+
+    let buf = match buf_tv {
+        Some(v) => resolve_buffer_arg(v),
+        None => dict_ref
+            .as_ref()
+            .and_then(|d| d.find("buffer"))
+            .and_then(resolve_buffer),
+    };
+    let Some(buf) = buf else {
+        return -1;
+    };
+
+    let line = match dict_ref.as_ref().and_then(|d| d.find("lnum")) {
+        Some(tv) => {
+            let l = get_lnum(tv);
+            if l <= 0 {
+                report_plain_error(SignError::InvalidArgument);
+                return -1;
+            }
+            l
+        }
+        None => 0,
+    };
+
+    let priority = match dict_ref.as_ref().and_then(|d| d.find("priority")) {
+        Some(tv) => {
+            let Some(n) = tv.get_number_checked() else {
+                return -1;
+            };
+            n as i32
+        }
+        None => -1,
+    };
+
+    let mut uid = id as u32;
+    if sign_place(&mut uid, group, name, buf, line, priority) == 1 {
+        uid as i32
+    } else {
+        -1
+    }
+}
+
+pub fn f_sign_place(args: &mut [Value], ret: &mut Value) {
+    ret.set_number(-1);
+    if check_optional_nonnull_dict(args, 4).is_none() {
+        return;
+    }
+    let (prefix, dict_slot) = if args.len() > 4 {
+        let (p, r) = args.split_at_mut(4);
+        (p, r.first())
+    } else {
+        (&mut args[..], None)
+    };
+    let dict = dict_slot
+        .map(TypvalRef::from_ref)
+        .filter(|v| !v.is_unknown())
+        .and_then(|tv| tv.as_raw().as_dict());
+    let (head, tail) = if prefix.len() >= 4 {
+        let (h, t) = prefix.split_at_mut(3);
+        (h, Some(&mut t[0]))
+    } else {
+        (prefix, None)
+    };
+    ret.set_number(i64::from(sign_place_from_dict(
+        head.first(),
+        head.get(1),
+        head.get(2),
+        tail,
+        dict,
+    )));
+}
+
+pub fn f_sign_placelist(args: &[Value], ret: &mut Value) {
+    map_dict_list(args, ret, |dict| {
+        sign_place_from_dict(None, None, None, None, dict)
+    });
+}
+
+pub fn f_sign_undefine(args: &[Value], ret: &mut Value) {
+    let Some(arg0) = args.first().map(TypvalRef::from_ref) else {
+        free_signs();
+        ret.set_number(0);
+        return;
+    };
+    let arg1 = args.get(1).map(TypvalRef::from_ref);
+    if arg0.kind() == TypvalKind::List && arg1.is_none_or(|v| v.is_unknown()) {
+        if let Some(list_out) = ValueMut::from_value(ret).alloc_list(-3) {
+            sign_undefine_multiple(arg0.as_raw().as_list(), list_out);
+        }
+        return;
+    }
+    ret.set_number(-1);
+    let mut name_buf = [0u8; 65];
+    if let Some(name) = get_cstr(arg0, &mut name_buf)
+        && sign_undefine_by_name(name) == 1
+    {
+        ret.set_number(0);
+    }
+}
+
+pub(crate) fn sign_unplace_from_dict(group_tv: Option<&Value>, dict: Option<&OwnedDict>) -> i32 {
+    let dict_ref = dict.map(|dict| DictRef::from_ref(dict));
+    let mut group_buf = [0u8; 65];
+    let group = group_tv
+        .map(TypvalRef::from_ref)
+        .or_else(|| dict_ref.as_ref().and_then(|d| d.find("group")))
+        .and_then(|tv| get_cstr(tv, &mut group_buf))
+        .filter(|s| !s.to_bytes().is_empty());
+
+    let mut buf = None;
+    let mut id = 0;
+    if let Some(d) = &dict_ref {
+        if let Some(tv) = d.find("buffer") {
+            buf = resolve_buffer(tv);
+            if buf.is_none() {
+                return -1;
+            }
+        }
+        if let Some(tv) = d.find("id") {
+            id = tv.get_number_checked().unwrap_or(0) as i32;
+            if id <= 0 {
+                report_plain_error(SignError::InvalidArgument);
+                return -1;
+            }
         }
     }
+    sign_unplace(buf, id, group, 0) - 1
+}
+
+pub fn f_sign_unplace(args: &[Value], ret: &mut Value) {
+    ret.set_number(-1);
+    if !check_str_arg(args, 0) || !optional_dict(args, 1) {
+        return;
+    }
+    let dict = args
+        .get(1)
+        .map(TypvalRef::from_ref)
+        .filter(|v| !v.is_unknown())
+        .and_then(|tv| tv.as_raw().as_dict());
+    ret.set_number(i64::from(sign_unplace_from_dict(args.first(), dict)));
+}
+
+pub fn f_sign_unplacelist(args: &[Value], ret: &mut Value) {
+    map_dict_list(args, ret, |dict| sign_unplace_from_dict(None, dict));
 }

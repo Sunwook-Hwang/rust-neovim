@@ -1,108 +1,86 @@
-//! Nested Ex line getters and loop storage retain callback reentry and ownership.
+//! The sources of command lines, and the lines a loop keeps to run them again.
 use super::ex_docmd_retired::line_native as native;
-use crate::{
-    allocation::reovim_xstrdup,
-    completion::boundary::reovim_getcmdline,
-    garray::{GArray, reovim_ga_append_via_ptr},
+use crate::value::execution_stack;
+use core::{
+    cell::{Cell, RefCell},
+    ffi::CStr,
 };
-use core::{ffi::c_void, ptr};
-pub type Getter = unsafe extern "C-unwind" fn(i32, *mut c_void, i32, bool) -> *mut u8;
-#[repr(C)]
-pub struct Cookie {
-    pub lines: *mut GArray,
-    pub current: i32,
-    pub repeating: i32,
-    pub getter: Option<Getter>,
-    pub cookie: *mut c_void,
-}
-#[repr(C)]
+use reovim_base::line_source::{LineSource, RunningBody, SourceKind, SourceLine};
+/// A line of a `:while` or `:for` loop, kept to run it again.
 pub struct StoredLine {
-    pub line: *mut u8,
+    text: Box<CStr>,
     pub number: i32,
 }
-unsafe fn source_line() -> *mut i32 {
-    unsafe {
-        let stack = native::stack();
-        (*stack)
-            .data
-            .add(((*stack).len - 1) as usize * native::STACK_ENTRY_SIZE + native::STACK_LINE_OFFSET)
-            .cast()
-    }
-}
-/// # Safety
-/// Getter identities and nested cookies follow Native get_loop_line contracts.
-pub unsafe extern "C" fn reovim_cmd_getline_cookie(
-    mut getter: *const c_void,
-    mut cookie: *mut c_void,
-) -> *mut c_void {
-    unsafe {
-        while getter == native::loop_getter() {
-            let c = cookie.cast::<Cookie>();
-            getter = (*c).getter.map_or(ptr::null(), |f| f as *const c_void);
-            cookie = (*c).cookie;
+impl StoredLine {
+    pub(super) fn new(text: &CStr, number: i32) -> Self {
+        Self {
+            text: text.into(),
+            number,
         }
-        cookie
+    }
+    pub(super) fn text(&self) -> &CStr {
+        &self.text
     }
 }
-/// # Safety
-/// Getter identities and nested cookies follow Native get_loop_line contracts.
-pub unsafe extern "C" fn reovim_cmd_getline_equal(
-    mut getter: *const c_void,
-    mut cookie: *mut c_void,
-    function: *const c_void,
-) -> bool {
-    unsafe {
-        while getter == native::loop_getter() {
-            let c = cookie.cast::<Cookie>();
-            getter = (*c).getter.map_or(ptr::null(), |f| f as *const c_void);
-            cookie = (*c).cookie;
+/// The number of the line that runs, after it became `number` when there is one.
+fn source_line(number: Option<i32>) -> i32 {
+    if let Some(number) = number {
+        execution_stack::set_line(number);
+    }
+    execution_stack::line()
+}
+/// The lines of a `:while` or `:for` loop: those kept so far, then those of the source the loop is in.
+pub(super) struct LoopSource<'a> {
+    pub lines: RefCell<Vec<StoredLine>>,
+    /// The index of the line that runs.
+    pub current: Cell<usize>,
+    /// The loop runs again: it ends at its last kept line.
+    pub repeating: Cell<bool>,
+    /// The keyboard when there is none.
+    inner: Option<&'a dyn LineSource>,
+}
+impl<'a> LoopSource<'a> {
+    pub fn new(inner: Option<&'a dyn LineSource>) -> Self {
+        Self {
+            lines: RefCell::default(),
+            current: Cell::new(0),
+            repeating: Cell::new(false),
+            inner,
         }
-        getter == function
     }
 }
-/// # Safety
-/// Array owns Native allocations; line is borrowed; execution stack remains live after allocation.
-pub unsafe extern "C" fn reovim_cmd_store_line(array: *mut GArray, line: *const u8) {
-    unsafe {
-        let p =
-            reovim_ga_append_via_ptr(native::array(), array, core::mem::size_of::<StoredLine>())
-                .cast::<StoredLine>();
-        (*p).line = reovim_xstrdup(line, native::allocation());
-        (*p).number = *source_line();
-    }
-}
-/// # Safety
-/// Cookie and borrowed array stay valid across getline callbacks; returned strings are Native-owned.
-pub unsafe extern "C-unwind" fn reovim_cmd_loop_line(
-    c: i32,
-    cookie: *mut c_void,
-    indent: i32,
-    concat: bool,
-) -> *mut u8 {
-    unsafe {
-        let cp = cookie.cast::<Cookie>();
-        if (*cp).current + 1 >= (*(*cp).lines).len {
-            if (*cp).repeating != 0 {
-                return ptr::null_mut();
-            }
-            let line = if let Some(getter) = (*cp).getter {
-                getter(c, (*cp).cookie, indent, concat)
-            } else {
-                reovim_getcmdline(c, 0, indent, native::command())
-            };
-            if !line.is_null() {
-                reovim_cmd_store_line((*cp).lines, line);
-                (*cp).current += 1;
-            }
-            return line;
+impl LineSource for LoopSource<'_> {
+    fn next_line(&self, prompt: i32, indent: i32, join: bool) -> Option<SourceLine> {
+        let next = self.current.get() + 1;
+        if let Some(stored) = self.lines.borrow().get(next) {
+            reovim_base::editor_globals::set_key_typed(false);
+            self.current.set(next);
+            source_line(Some(stored.number));
+            return Some(SourceLine::copy_of(stored.text().to_bytes()));
         }
-        *native::key_typed() = false;
-        (*cp).current += 1;
-        let p = (*(*cp).lines)
-            .data
-            .cast::<StoredLine>()
-            .add((*cp).current as usize);
-        *source_line() = (*p).number;
-        reovim_xstrdup((*p).line, native::allocation())
+        if self.repeating.get() {
+            return None;
+        }
+        let line = match self.inner {
+            Some(inner) => inner.next_line(prompt, indent, join),
+            None => reovim_features::completion::typed_line(prompt, indent),
+        }?;
+        let kept = StoredLine::new(&line, source_line(None));
+        self.lines.borrow_mut().push(kept);
+        self.current.set(next);
+        Some(line)
+    }
+    fn kind(&self) -> SourceKind {
+        self.inner.map_or(SourceKind::Other, LineSource::kind)
+    }
+    fn body(&self) -> Option<RunningBody<'_>> {
+        self.inner?.body()
+    }
+    fn set_script_encoding(&self, name: &core::ffi::CStr) -> bool {
+        self.inner
+            .is_some_and(|inner| inner.set_script_encoding(name))
+    }
+    fn function(&self) -> Option<&dyn core::any::Any> {
+        self.inner?.function()
     }
 }

@@ -1,479 +1,615 @@
 //! Ex address domains and count parsing borrow live Native state.
-use super::lookup::LookupHost;
 pub use crate::value::abi_types::Exarg;
-use crate::{
-    allocation::{reovim_xcalloc, reovim_xfree},
-    text::{reovim_text_skipdigits, reovim_text_skipwhite},
-    value::expression::text::{TextHost, reovim_getdigits_int32},
+use core::{
+    ffi::{CStr, c_void},
+    iter, mem, ptr, slice,
 };
-use core::{ffi::c_void, mem, ptr};
-#[repr(C)]
-pub struct RangeHost(pub u8);
-impl RangeHost {
-    #[inline(always)]
-    pub fn lookup(&self) -> *const LookupHost {
-        &raw const super::ex_docmd_retired::reovim_ex_lookup_host
-    }
-    #[inline(always)]
-    pub(crate) fn text(&self) -> *const TextHost {
-        &raw const crate::value::expression::text::retired::reovim_text_host
-    }
-    #[inline(always)]
-    pub(crate) fn offsets(&self) -> *const usize {
-        super::ex_docmd_retired::reovim_ex_range_offsets.as_ptr()
-    }
-    #[inline(always)]
-    pub(crate) fn first_buffer(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::firstbuf).cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn last_buffer(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::lastbuf).cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn buffer(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curbuf).cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn window(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curwin).cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn first_window(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::firstwin).cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn tab(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::curtab).cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn first_tab(&self) -> *mut *mut c_void {
-        (&raw mut crate::startup::globals_retired::first_tabpage).cast::<*mut c_void>()
-    }
-    #[inline(always)]
-    pub(crate) fn ids(&self) -> *const i32 {
-        super::ex_docmd_retired::reovim_ex_range_ids.as_ptr()
-    }
+use reovim_base::{arena::TabpageId, text::getdigits_i32_bytes};
+use reovim_features::ex_command::ExCommand;
+use reovim_state::typed_refs::{BufferTypeKind, LiveBuffer, LiveBufferMut, LiveWindow, win};
+
+#[inline(always)]
+pub(crate) fn cur_buffer() -> *mut c_void {
+    crate::value::window::host::curbuf_live().map_or(ptr::null_mut(), LiveBuffer::as_ptr)
 }
-const LINES: i32 = 0;
-const WINDOWS: i32 = 1;
-const ARGUMENTS: i32 = 2;
-const LOADED: i32 = 3;
-const BUFFERS: i32 = 4;
-const TABS: i32 = 5;
-const RELATIVE: i32 = 6;
-const VALID: i32 = 7;
-const QUICKFIX: i32 = 8;
-const UNSIGNED: i32 = 9;
-const OTHER: i32 = 10;
-const NONE: i32 = 11;
-pub(super) unsafe fn read<T: Copy>(p: *mut c_void, i: usize, h: &RangeHost) -> T {
-    unsafe { *p.cast::<u8>().add(*h.offsets().add(i)).cast::<T>() }
+/// The current buffer, for field reads.
+#[inline(always)]
+pub(crate) fn live_buffer<'a>() -> LiveBuffer<'a> {
+    crate::value::window::host::curbuf_live().expect("curbuf is non-null")
 }
-pub(super) unsafe fn lines(h: &RangeHost) -> i32 {
-    unsafe { read(*h.buffer(), 4, h) }
+/// The current buffer, for calls that load or change its lines.
+#[inline(always)]
+pub(crate) fn live_buffer_mut<'a>() -> LiveBufferMut<'a> {
+    crate::value::window::host::curbuf_live_mut().expect("curbuf is non-null")
 }
-unsafe fn arguments(h: &RangeHost) -> i32 {
-    unsafe { read(read(*h.window(), 8, h), 9, h) }
+/// The current window, for field reads.
+#[inline(always)]
+pub(crate) fn live_window<'a>() -> LiveWindow<'a> {
+    crate::value::window::host::curwin_live().expect("curwin is non-null")
 }
-unsafe fn loaded(p: *mut c_void, h: &RangeHost) -> bool {
-    unsafe { !read::<*mut c_void>(p, 2, h).is_null() }
+#[inline(always)]
+pub(crate) fn cur_window() -> *mut c_void {
+    crate::value::window::host::curwin_live().map_or(ptr::null_mut(), LiveWindow::as_ptr)
 }
-unsafe fn number(p: *mut c_void, h: &RangeHost) -> i32 {
-    unsafe { read(p, 3, h) }
+#[inline(always)]
+pub(crate) fn ids() -> &'static [i32] {
+    &super::ex_docmd_retired::reovim_ex_range_ids
 }
-/// # Safety
-/// Host globals and list links obey Native lifetime and address-domain contracts.
-pub unsafe extern "C" fn reovim_cmd_current_window(
-    win: *const c_void,
-    host: *const RangeHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let mut p = *h.first_window();
-        let mut nr = 0;
-        while !p.is_null() {
-            nr += 1;
-            if p == win.cast_mut() {
-                break;
-            }
-            p = read(p, 5, h);
+
+const EX_RANGE: u32 = 0x1;
+const EX_COUNT: u32 = 0x400;
+const EX_ZEROR: u32 = 0x1000;
+const EX_TRLBAR_WORD: u32 = 0x8000;
+
+/// Ex command address domain (`ADDR_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(i32)]
+pub(super) enum AddrDomain {
+    Lines = 0,
+    Windows = 1,
+    Arguments = 2,
+    Loaded = 3,
+    Buffers = 4,
+    Tabs = 5,
+    Relative = 6,
+    Valid = 7,
+    Quickfix = 8,
+    Unsigned = 9,
+    Other = 10,
+    None = 11,
+}
+
+impl AddrDomain {
+    pub(super) const fn from_raw(raw: i32) -> Option<Self> {
+        match raw {
+            0 => Some(Self::Lines),
+            1 => Some(Self::Windows),
+            2 => Some(Self::Arguments),
+            3 => Some(Self::Loaded),
+            4 => Some(Self::Buffers),
+            5 => Some(Self::Tabs),
+            6 => Some(Self::Relative),
+            7 => Some(Self::Valid),
+            8 => Some(Self::Quickfix),
+            9 => Some(Self::Unsigned),
+            10 => Some(Self::Other),
+            11 => Some(Self::None),
+            _ => None,
         }
-        nr
+    }
+
+    const fn as_raw(self) -> i32 {
+        self as i32
     }
 }
-/// # Safety
-/// Host globals and list links obey Native lifetime contracts.
-pub unsafe extern "C" fn reovim_cmd_current_tab(tab: *const c_void, host: *const RangeHost) -> i32 {
-    unsafe {
-        let h = &*host;
-        let mut p = *h.first_tab();
-        let mut nr = 0;
-        while !p.is_null() {
-            nr += 1;
-            if p == tab.cast_mut() {
-                break;
-            }
-            p = read(p, 10, h);
-        }
-        nr
-    }
+
+pub(super) fn lines() -> i32 {
+    crate::value::window::host::curbuf_live()
+        .expect("curbuf is non-null")
+        .line_count()
 }
-/// # Safety
-/// Buffer chain is nonempty and Native loaded/unloaded links remain valid.
-pub unsafe extern "C" fn reovim_cmd_buffer_count(
-    domain: i32,
-    line: i32,
-    offset: i32,
-    host: *const RangeHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let mut count = offset;
-        let mut b = *h.first_buffer();
-        while !read::<*mut c_void>(b, 0, h).is_null() && number(b, h) < line {
-            b = read(b, 0, h);
+
+/// Returns the argument list length (`w_alist->al_ga.ga_len`) for `win`.
+pub(super) fn win_arglist_len(win: *mut c_void) -> i32 {
+    LiveWindow::find(win).map_or(0, LiveWindow::arg_count)
+}
+
+pub(super) fn curwin_arglist_len() -> i32 {
+    crate::value::window::host::curwin_live().map_or(0, LiveWindow::arg_count)
+}
+
+pub(super) fn current_window_number() -> i32 {
+    let cur =
+        crate::value::window::host::curwin_live().map_or(ptr::null(), |w| w.as_ptr().cast_const());
+    reovim_cmd_current_window(cur)
+}
+
+pub(super) fn window_count() -> i32 {
+    crate::value::window::host::windows_live_iter().count() as i32
+}
+
+pub(super) fn current_tab_number() -> i32 {
+    current_tab_nr(reovim_base::live_state::current_tab())
+}
+
+pub(super) fn tab_count() -> i32 {
+    TabpageId::all().count() as i32
+}
+
+fn first_loaded_buffer<'a>() -> Option<LiveBuffer<'a>> {
+    iter::successors(crate::value::window::host::firstbuf_live(), |b| b.next())
+        .find(|b| b.is_loaded())
+}
+
+pub(super) fn last_loaded_buffer<'a>() -> Option<LiveBuffer<'a>> {
+    iter::successors(crate::value::window::host::lastbuf_live(), |b| b.prev())
+        .find(|b| b.is_loaded())
+}
+
+fn curbuf_is_quickfix() -> bool {
+    crate::value::window::host::curbuf_live().is_some_and(|b| b.has_type(BufferTypeKind::Quickfix))
+}
+
+pub(crate) extern "C" fn reovim_cmd_current_window(win: *const c_void) -> i32 {
+    let mut nr = 0;
+    for w in crate::value::window::host::windows_live_iter() {
+        nr += 1;
+        if w.as_ptr().cast_const() == win {
+            break;
         }
-        let direction = usize::from(offset < 0);
-        while count != 0 {
-            count += if count < 0 { 1 } else { -1 };
-            let next = read::<*mut c_void>(b, direction, h);
-            if next.is_null() {
-                break;
-            }
-            b = next;
-            if domain == LOADED {
-                while !loaded(b, h) {
-                    let next = read::<*mut c_void>(b, direction, h);
-                    if next.is_null() {
-                        break;
-                    }
-                    b = next;
-                }
-            }
+    }
+    nr
+}
+
+/// Number of the tab page, counted from 1. For `None` and for a tab page that is not listed it is the
+/// number of tab pages.
+pub(crate) fn current_tab_nr(tab: Option<TabpageId>) -> i32 {
+    let slot = tab.and_then(TabpageId::slot);
+    slot.map_or_else(reovim_base::tabpage_store::count, |slot| slot + 1) as i32
+}
+
+/// Computes the target buffer number for buffer-domain Ex ranges.
+pub fn reovim_cmd_buffer_count(domain: i32, line: i32, offset: i32) -> i32 {
+    let loaded_only = AddrDomain::from_raw(domain) == Some(AddrDomain::Loaded);
+    let mut count = offset;
+    let mut b = crate::value::window::host::firstbuf_live().expect("firstbuf is non-null");
+    while let Some(next_b) = b.next() {
+        if b.number() >= line {
+            break;
         }
-        if domain == LOADED {
-            let back = usize::from(offset >= 0);
-            while !loaded(b, h) {
-                let next = read::<*mut c_void>(b, back, h);
-                if next.is_null() {
+        b = next_b;
+    }
+    fn step_buf<'a>(b: LiveBuffer<'a>, backwards: bool) -> Option<LiveBuffer<'a>> {
+        if backwards { b.prev() } else { b.next() }
+    }
+    while count != 0 {
+        count += if count < 0 { 1 } else { -1 };
+        let Some(next_b) = step_buf(b, offset < 0) else {
+            break;
+        };
+        b = next_b;
+        if loaded_only {
+            while !b.is_loaded() {
+                let Some(next_b) = step_buf(b, offset < 0) else {
                     break;
-                }
-                b = next;
+                };
+                b = next_b;
             }
-        }
-        number(b, h)
-    }
-}
-/// # Safety
-/// Argument and exarg are valid; unrecognized commands leave the domain unchanged.
-pub unsafe extern "C" fn reovim_cmd_window_address(arg: *const u8, e: *mut Exarg) {
-    unsafe {
-        let domain = match *arg {
-            b'S' | 19 | b's' | 14 | b'n' | b'j' | 10 | b'k' | 11 | b'T' | 18 | b'r' | b'R'
-            | b'K' | b'J' | b'+' | b'-' | 31 | b'_' | b'|' | b']' | 29 | b'g' | 7 | 22 | b'v'
-            | b'h' | 8 | b'l' | 12 | b'H' | b'L' | b'>' | b'<' | b'}' | b'f' | b'F' | 6 | b'i'
-            | 9 | b'd' | 4 => OTHER,
-            30 | b'^' => BUFFERS,
-            17 | b'q' | 3 | b'c' | 15 | b'o' | 23 | b'w' | b'W' | b'x' | 24 => WINDOWS,
-            26 | b'z' | b'P' | b't' | 20 | b'b' | 2 | b'p' | 16 | b'=' | 13 => NONE,
-            _ => return,
-        };
-        (*e).addr_type = domain;
-    }
-}
-/// # Safety
-/// Exarg and command table are valid; callbacks retain Native reentry semantics.
-pub unsafe extern "C-unwind" fn reovim_cmd_set_address(
-    e: *mut Exarg,
-    p: *mut u8,
-    host: *const RangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        if (*e).cmdidx < 0 {
-            return;
-        }
-        let l = &*h.lookup();
-        (*e).addr_type = if (*e).cmdidx != l.count() {
-            (*l.commands().add((*e).cmdidx as usize)).address
-        } else {
-            LINES
-        };
-        if (*e).cmdidx == *h.ids() && !p.is_null() {
-            reovim_cmd_window_address(reovim_text_skipwhite(p), e);
-        }
-        if ((*e).cmdidx == *h.ids().add(1) || (*e).cmdidx == *h.ids().add(2))
-            && crate::storage::buffer::bt_quickfix(*h.buffer())
-        {
-            (*e).addr_type = OTHER;
         }
     }
-}
-/// # Safety
-/// Live Native window, buffer, tab and quickfix state are valid.
-pub unsafe extern "C" fn reovim_cmd_default_range(e: *mut Exarg, host: *const RangeHost) -> i32 {
-    unsafe {
-        let h = &*host;
-        match (*e).addr_type {
-            LINES | OTHER => read::<i32>(*h.window(), 6, h).min(lines(h)),
-            WINDOWS => reovim_cmd_current_window(*h.window(), host),
-            ARGUMENTS => (read::<i32>(*h.window(), 7, h) + 1).min(arguments(h)),
-            LOADED | BUFFERS => number(*h.buffer(), h),
-            TABS => reovim_cmd_current_tab(*h.tab(), host),
-            RELATIVE | UNSIGNED => 1,
-            QUICKFIX => super::ex_docmd_retired::qf_get_cur_idx(e) as i32,
-            VALID => super::ex_docmd_retired::qf_get_cur_valid_idx(e),
-            _ => 0,
+    if loaded_only {
+        while !b.is_loaded() {
+            let Some(next_b) = step_buf(b, offset >= 0) else {
+                break;
+            };
+            b = next_b;
         }
     }
+    b.number()
 }
-/// # Safety
-/// Exarg and Native address-domain storage obey the original DFLALL contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_all_range(e: *mut Exarg, host: *const RangeHost) {
-    unsafe {
-        let h = &*host;
-        (*e).line1 = 1;
-        match (*e).addr_type {
-            LINES | OTHER => (*e).line2 = lines(h),
-            LOADED => {
-                let mut b = *h.first_buffer();
-                while !read::<*mut c_void>(b, 0, h).is_null() && !loaded(b, h) {
-                    b = read(b, 0, h);
-                }
-                (*e).line1 = number(b, h);
-                b = *h.last_buffer();
-                while !read::<*mut c_void>(b, 1, h).is_null() && !loaded(b, h) {
-                    b = read(b, 1, h);
-                }
-                (*e).line2 = number(b, h);
-            }
-            BUFFERS => {
-                (*e).line1 = number(*h.first_buffer(), h);
-                (*e).line2 = number(*h.last_buffer(), h);
-            }
-            WINDOWS => (*e).line2 = reovim_cmd_current_window(ptr::null(), host),
-            TABS => (*e).line2 = reovim_cmd_current_tab(ptr::null(), host),
-            RELATIVE => (*e).line2 = 1,
-            ARGUMENTS => {
-                if arguments(h) == 0 {
-                    (*e).line1 = 0;
-                    (*e).line2 = 0;
-                } else {
-                    (*e).line2 = arguments(h);
-                }
-            }
-            VALID => {
-                (*e).line2 = super::ex_docmd_retired::qf_get_valid_size(e) as i32;
-                if (*e).line2 == 0 {
-                    (*e).line2 = 1;
-                }
-            }
-            NONE | UNSIGNED | QUICKFIX => {
-                super::ex_docmd_retired::reovim_ex_range_error(4);
-            }
-            _ => {}
+
+fn classify_window_cmd_domain(ch: u8) -> Option<AddrDomain> {
+    match ch {
+        b'S' | 19 | b's' | 14 | b'n' | b'j' | 10 | b'k' | 11 | b'T' | 18 | b'r' | b'R' | b'K'
+        | b'J' | b'+' | b'-' | 31 | b'_' | b'|' | b']' | 29 | b'g' | 7 | 22 | b'v' | b'h' | 8
+        | b'l' | 12 | b'H' | b'L' | b'>' | b'<' | b'}' | b'f' | b'F' | 6 | b'i' | 9 | b'd' | 4 => {
+            Some(AddrDomain::Other)
         }
+        30 | b'^' => Some(AddrDomain::Buffers),
+        17 | b'q' | 3 | b'c' | 15 | b'o' | 23 | b'w' | b'W' | b'x' | 24 => {
+            Some(AddrDomain::Windows)
+        }
+        26 | b'z' | b'P' | b't' | 20 | b'b' | 2 | b'p' | 16 | b'=' | 13 => Some(AddrDomain::None),
+        _ => None,
     }
 }
-/// # Safety
-/// Inputs satisfy Native linenr arithmetic preconditions; current buffer is live.
-pub unsafe extern "C" fn reovim_cmd_set_count(
-    e: *mut Exarg,
+
+/// Map a `:wincmd` subcommand byte to its Ex address domain, or `None` if unrecognized.
+pub(crate) fn window_cmd_addr_domain(ch: u8) -> Option<i32> {
+    classify_window_cmd_domain(ch).map(AddrDomain::as_raw)
+}
+
+/// Apply a command count to `(line1, line2, addr_count)` according to `addr_type`.
+pub(crate) fn apply_cmd_count(
+    addr_type: i32,
+    line1: &mut i32,
+    line2: &mut i32,
+    addr_count: &mut i32,
     count: i32,
     validate: bool,
-    host: *const RangeHost,
+    max_lines: i32,
 ) {
-    unsafe {
-        let h = &*host;
-        if (*e).addr_type != LINES {
-            (*e).line2 = count;
-            if (*e).addr_count == 0 {
-                (*e).addr_count = 1;
-            }
+    if AddrDomain::from_raw(addr_type) != Some(AddrDomain::Lines) {
+        *line2 = count;
+        if *addr_count == 0 {
+            *addr_count = 1;
+        }
+    } else {
+        *line1 = *line2;
+        let delta = count.wrapping_sub(1);
+        *line2 = if *line2 >= i32::MAX.wrapping_sub(delta) {
+            i32::MAX
         } else {
-            (*e).line1 = (*e).line2;
-            let delta = count.wrapping_sub(1);
-            (*e).line2 = if (*e).line2 >= i32::MAX.wrapping_sub(delta) {
-                i32::MAX
-            } else {
-                (*e).line2.wrapping_add(delta)
-            };
-            (*e).addr_count += 1;
-            if validate && (*e).line2 > lines(h) {
-                (*e).line2 = lines(h);
-            }
+            (*line2).wrapping_add(delta)
+        };
+        *addr_count += 1;
+        if validate && *line2 > max_lines {
+            *line2 = max_lines;
         }
     }
 }
-/// # Safety
-/// Nonempty argument arrays belong to Native allocation services; strings are borrowed.
-pub unsafe extern "C" fn reovim_cmd_shift_args(e: *mut Exarg, host: *const RangeHost) {
-    unsafe {
-        let h = &*host;
-        let allocation = (*(*h.lookup()).arguments()).allocation();
-        assert!(!(*e).args.is_null() && (*e).argc > 0);
-        let oldargs = (*e).args;
-        let oldlengths = (*e).arglens;
-        (*e).argc -= 1;
-        (*e).args = if (*e).argc > 0 {
-            reovim_xcalloc((*e).argc, mem::size_of::<*mut u8>(), allocation).cast()
-        } else {
-            ptr::null_mut()
-        };
-        (*e).arglens = if (*e).argc > 0 {
-            reovim_xcalloc((*e).argc, mem::size_of::<usize>(), allocation).cast()
-        } else {
-            ptr::null_mut()
-        };
-        // Each new array owns distinct storage; strings themselves remain borrowed.
-        // Preserve both allocation callbacks before copying and freeing the old arrays.
-        let count = (*e).argc;
-        if count != 0 {
-            ptr::copy_nonoverlapping(oldargs.add(1), (*e).args, count);
-            ptr::copy_nonoverlapping(oldlengths.add(1), (*e).arglens, count);
+
+/// Normalize a zero range endpoint to line 1 when `EX_ZEROR` (`0x1000`) is not set.
+pub(crate) fn correct_zero_range(argt: u32, line1: &mut i32, line2: &mut i32) {
+    if argt & EX_ZEROR == 0 {
+        if *line1 == 0 {
+            *line1 = 1;
         }
-        (*e).arg = if (*e).argc > 0 {
-            *(*e).args
-        } else {
-            (*oldargs).add(*oldlengths)
-        };
-        reovim_xfree(oldargs.cast(), allocation);
-        reovim_xfree(oldlengths.cast(), allocation);
+        if *line2 == 0 {
+            *line2 = 1;
+        }
     }
 }
-/// # Safety
-/// Writable exarg, Native argument arrays and optional error slot follow parser contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_parse_count(
-    e: *mut Exarg,
-    error: *mut *const u8,
-    validate: bool,
-    host: *const RangeHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        if (*e).argt & 0x400 == 0 || !(*(*e).arg).is_ascii_digit() {
-            return 1;
-        }
-        if (*e).argt & 0x8000 != 0 {
-            let tail = reovim_text_skipdigits((*e).arg.add(1));
-            if *tail != 0 && !matches!(*tail, b' ' | b'\t') {
-                return 1;
-            }
-        }
+
+/// Return `true` if `arg` begins with a parseable Ex count for command flags `argt`.
+pub(crate) fn is_count_token_valid(argt: u32, arg: &[u8]) -> bool {
+    if argt & EX_COUNT == 0 {
+        return false;
+    }
+    let Some(&first) = arg.first() else {
+        return false;
+    };
+    if !first.is_ascii_digit() {
+        return false;
+    }
+    if argt & EX_TRLBAR_WORD != 0 {
+        let tail = arg[1..].iter().copied().find(|b| !b.is_ascii_digit());
+        if let Some(b) = tail
+            && !matches!(b, b' ' | b'\t')
         {
-            let n = reovim_getdigits_int32(h.text(), &mut (*e).arg, false, i32::MAX);
-            (*e).arg = reovim_text_skipwhite((*e).arg);
-            if !(*e).args.is_null() {
-                assert!((*e).argc > 0 && (*e).arg >= *(*e).args);
-                if (*e).arg < (*(*e).args).add(*(*e).arglens) {
-                    *(*e).arglens -= (*e).arg.offset_from(*(*e).args) as usize;
-                    *(*e).args = (*e).arg;
-                } else {
-                    reovim_cmd_shift_args(e, host);
-                }
-            }
-            if n <= 0 && (*e).argt & 0x1000 == 0 {
-                if !error.is_null() {
-                    *error = super::ex_docmd_retired::reovim_ex_range_error(3);
-                }
-                return 0;
-            }
-            reovim_cmd_set_count(e, n, validate, host);
-        }
-        1
-    }
-}
-/// # Safety
-/// Exarg is writable and has Native range flags.
-pub unsafe extern "C" fn reovim_cmd_correct_range(e: *mut Exarg) {
-    unsafe {
-        if (*e).argt & 0x1000 == 0 {
-            if (*e).line1 == 0 {
-                (*e).line1 = 1;
-            }
-            if (*e).line2 == 0 {
-                (*e).line2 = 1;
-            }
+            return false;
         }
     }
+    true
 }
-/// # Safety
-/// Exarg and Native address-domain globals/callbacks retain original lifetime contracts.
-pub unsafe extern "C-unwind" fn reovim_cmd_invalid_range(
-    e: *mut Exarg,
-    host: *const RangeHost,
-) -> *mut u8 {
-    unsafe {
-        let h = &*host;
-        if (*e).line1 < 0 || (*e).line2 < 0 || (*e).line1 > (*e).line2 {
-            return super::ex_docmd_retired::reovim_ex_range_error(0);
+
+fn should_reject_zero_count(argt: u32, count: i32) -> bool {
+    count <= 0 && argt & EX_ZEROR == 0
+}
+
+fn first_nonwhite_byte(bytes: &[u8]) -> u8 {
+    bytes
+        .iter()
+        .copied()
+        .find(|b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(0)
+}
+
+/// What the addresses of command `cmdidx` count, `after` giving the text that follows its name, which
+/// only `:wincmd` asks for. `None` for a user command, which has its own.
+#[inline]
+pub fn reovim_cmd_address_domain<'a>(
+    cmdidx: i32,
+    after: impl FnOnce() -> Option<&'a [u8]>,
+) -> Option<i32> {
+    let index = usize::try_from(cmdidx).ok()?;
+    if (cmdidx == ids()[1] || cmdidx == ids()[2]) && curbuf_is_quickfix() {
+        return Some(AddrDomain::Other.as_raw());
+    }
+    if cmdidx == ids()[0]
+        && let Some(after) = after()
+        && let Some(domain) = classify_window_cmd_domain(first_nonwhite_byte(after))
+    {
+        return Some(domain.as_raw());
+    }
+    Some(if cmdidx == super::lookup::count() {
+        AddrDomain::Lines.as_raw()
+    } else {
+        super::ex_docmd_retired::CMDNAMES[index].address
+    })
+}
+
+/// The line that a command without a range works on, in the address domain of `e`.
+pub fn reovim_cmd_default_range(e: &Exarg) -> i32 {
+    match AddrDomain::from_raw(e.addr_type) {
+        Some(AddrDomain::Lines | AddrDomain::Other) => crate::value::window::host::curwin_live()
+            .expect("curwin is non-null")
+            .read(win::CURSOR)
+            .line
+            .min(lines()),
+        Some(AddrDomain::Windows) => current_window_number(),
+        Some(AddrDomain::Arguments) => (crate::value::window::host::curwin_live()
+            .expect("curwin is non-null")
+            .read(win::ARG_INDEX)
+            + 1)
+        .min(curwin_arglist_len()),
+        Some(AddrDomain::Loaded | AddrDomain::Buffers) => crate::value::window::host::curbuf_live()
+            .expect("curbuf is non-null")
+            .number(),
+        Some(AddrDomain::Tabs) => current_tab_number(),
+        Some(AddrDomain::Relative | AddrDomain::Unsigned) => 1,
+        Some(AddrDomain::Quickfix) => super::ex_docmd_retired::qf_get_cur_idx(e.cmdidx) as i32,
+        Some(AddrDomain::Valid) => super::ex_docmd_retired::qf_get_cur_valid_idx(e.cmdidx),
+        Some(AddrDomain::None) | None => 0,
+    }
+}
+
+/// Makes the range of `ex` everything there is in its address domain.
+/// The range that stands for all that the addresses of `ex` count.
+pub fn reovim_cmd_all_range(ex: &Exarg) -> (i32, i32) {
+    let (mut line1, mut line2) = (1, ex.line2);
+    match AddrDomain::from_raw(ex.addr_type) {
+        Some(AddrDomain::Lines | AddrDomain::Other) => line2 = lines(),
+        Some(AddrDomain::Loaded) => {
+            let first = first_loaded_buffer()
+                .or_else(crate::value::window::host::lastbuf_live)
+                .expect("lastbuf is non-null");
+            let last = last_loaded_buffer()
+                .or_else(crate::value::window::host::firstbuf_live)
+                .expect("firstbuf is non-null");
+            line1 = first.number();
+            line2 = last.number();
         }
-        if (*e).argt & 1 != 0 {
-            let invalid = match (*e).addr_type {
-                LINES => {
-                    let extra =
-                        i32::from((*e).cmdidx == *h.ids().add(3) || (*e).cmdidx == *h.ids().add(4));
-                    (*e).line2 > lines(h).wrapping_add(extra)
-                }
-                ARGUMENTS => {
-                    let count = arguments(h);
-                    (*e).line2 > count + i32::from(count == 0)
-                }
-                BUFFERS => {
-                    (*e).line1 < 1 || (*e).line2 > super::ex_docmd_retired::get_highest_fnum()
-                }
-                LOADED => {
-                    let mut b = *h.first_buffer();
-                    while !loaded(b, h) {
-                        let next = read::<*mut c_void>(b, 0, h);
-                        if next.is_null() {
-                            return super::ex_docmd_retired::reovim_ex_range_error(0);
-                        }
-                        b = next;
-                    }
-                    if (*e).line1 < number(b, h) {
-                        return super::ex_docmd_retired::reovim_ex_range_error(0);
-                    }
-                    b = *h.last_buffer();
-                    while !loaded(b, h) {
-                        let next = read::<*mut c_void>(b, 1, h);
-                        if next.is_null() {
-                            return super::ex_docmd_retired::reovim_ex_range_error(0);
-                        }
-                        b = next;
-                    }
-                    (*e).line2 > number(b, h)
-                }
-                WINDOWS => (*e).line2 > reovim_cmd_current_window(ptr::null(), host),
-                TABS => (*e).line2 > reovim_cmd_current_tab(ptr::null(), host),
-                QUICKFIX => {
-                    if (*e).line2 <= 0 {
-                        return super::ex_docmd_retired::reovim_ex_range_error(
-                            if (*e).addr_count == 0 { 1 } else { 0 },
-                        );
-                    }
-                    false
-                }
-                VALID => {
-                    ((*e).line2 != 1
-                        && (*e).line2 as usize > super::ex_docmd_retired::qf_get_valid_size(e))
-                        || (*e).line2 < 0
-                }
-                _ => false,
+        Some(AddrDomain::Buffers) => {
+            line1 = crate::value::window::host::firstbuf_live()
+                .expect("firstbuf non-null")
+                .number();
+            line2 = crate::value::window::host::lastbuf_live()
+                .expect("lastbuf non-null")
+                .number();
+        }
+        Some(AddrDomain::Windows) => line2 = window_count(),
+        Some(AddrDomain::Tabs) => line2 = tab_count(),
+        Some(AddrDomain::Relative) => line2 = 1,
+        Some(AddrDomain::Arguments) => {
+            let count = curwin_arglist_len();
+            if count == 0 {
+                line1 = 0;
+                line2 = 0;
+            } else {
+                line2 = count;
+            }
+        }
+        Some(AddrDomain::Valid) => {
+            line2 = match super::ex_docmd_retired::qf_get_valid_size(ex.cmdidx) as i32 {
+                0 => 1,
+                size => size,
             };
-            if invalid {
-                return super::ex_docmd_retired::reovim_ex_range_error(0);
-            }
         }
-        ptr::null_mut()
+        Some(AddrDomain::None | AddrDomain::Unsigned | AddrDomain::Quickfix) => {
+            crate::message::iemsg_cstr(
+                c"INTERNAL: Cannot use EX_DFLALL with ADDR_NONE, ADDR_UNSIGNED or ADDR_QUICKFIX",
+            );
+        }
+        None => {}
+    }
+    (line1, line2)
+}
+
+/// The first line, last line and number of addresses that `count` gives `e` in its address domain;
+/// `validate` keeps lines inside the buffer.
+fn counted_range(e: &Exarg, count: i32, validate: bool) -> (i32, i32, i32) {
+    let max_lines = if validate && AddrDomain::from_raw(e.addr_type) == Some(AddrDomain::Lines) {
+        lines()
+    } else {
+        0
+    };
+    let (mut line1, mut line2, mut addr_count) = (e.line1, e.line2, e.addr_count);
+    apply_cmd_count(
+        e.addr_type,
+        &mut line1,
+        &mut line2,
+        &mut addr_count,
+        count,
+        validate,
+        max_lines,
+    );
+    (line1, line2, addr_count)
+}
+
+/// Applies `count` to `e` according to its address domain, optionally clamping line ranges.
+pub fn reovim_cmd_set_count(e: &mut Exarg, count: i32, validate: bool) {
+    (e.line1, e.line2, e.addr_count) = counted_range(e, count, validate);
+}
+
+/// Takes the count at the start of the argument, for a command that has one. The error is what the
+/// user is told.
+pub(crate) fn reovim_cmd_parse_count(
+    e: &mut ExCommand<'_>,
+    validate: bool,
+) -> Result<(), &'static CStr> {
+    if e.argt & EX_COUNT == 0 {
+        return Ok(());
+    }
+    let arg = e.arg();
+    let digits = arg.iter().take_while(|byte| byte.is_ascii_digit()).count();
+    if !is_count_token_valid(e.argt, &arg[..arg.len().min(digits + 1)]) {
+        return Ok(());
+    }
+    let (count, length) = getdigits_i32_bytes(arg, false, i32::MAX);
+    let white = arg[length..]
+        .iter()
+        .take_while(|byte| matches!(byte, b' ' | b'\t'))
+        .count();
+    e.advance_arg_words(length + white);
+    if should_reject_zero_count(e.argt, count) {
+        return Err(reovim_base::errors::E_ZEROCOUNT);
+    }
+    let (line1, line2, addr_count) = counted_range(e, count, validate);
+    e.set_line1(line1);
+    e.set_line2(line2);
+    e.set_addr_count(addr_count);
+    Ok(())
+}
+
+/// Moves a range that starts at line zero to line one, unless the command takes line zero.
+pub fn reovim_cmd_correct_range(e: &mut ExCommand<'_>) {
+    let (mut line1, mut line2) = (e.line1, e.line2);
+    correct_zero_range(e.argt, &mut line1, &mut line2);
+    e.set_lines((line1, line2));
+}
+
+/// What is wrong with the range of `ex` when it does not fit what its addresses count.
+pub fn reovim_cmd_invalid_range(ex: &Exarg) -> Option<&'static CStr> {
+    if ex.line1 < 0 || ex.line2 < 0 || ex.line1 > ex.line2 {
+        return Some(reovim_base::errors::E_INVRANGE);
+    }
+    if ex.argt & EX_RANGE == 0 {
+        return None;
+    }
+    match AddrDomain::from_raw(ex.addr_type) {
+        Some(AddrDomain::Lines) => {
+            let extra = i32::from(ex.cmdidx == ids()[3] || ex.cmdidx == ids()[4]);
+            (ex.line2 > lines().wrapping_add(extra)).then_some(reovim_base::errors::E_INVRANGE)
+        }
+        Some(AddrDomain::Arguments) => {
+            let count = curwin_arglist_len();
+            (ex.line2 > count + i32::from(count == 0)).then_some(reovim_base::errors::E_INVRANGE)
+        }
+        Some(AddrDomain::Buffers) => (ex.line1 < 1
+            || ex.line2 > super::ex_docmd_retired::get_highest_fnum())
+        .then_some(reovim_base::errors::E_INVRANGE),
+        Some(AddrDomain::Loaded) => {
+            let (Some(first), Some(last)) = (first_loaded_buffer(), last_loaded_buffer()) else {
+                return Some(reovim_base::errors::E_INVRANGE);
+            };
+            (ex.line1 < first.number() || ex.line2 > last.number())
+                .then_some(reovim_base::errors::E_INVRANGE)
+        }
+        Some(AddrDomain::Windows) => {
+            (ex.line2 > window_count()).then_some(reovim_base::errors::E_INVRANGE)
+        }
+        Some(AddrDomain::Tabs) => {
+            (ex.line2 > tab_count()).then_some(reovim_base::errors::E_INVRANGE)
+        }
+        Some(AddrDomain::Quickfix) => (ex.line2 <= 0).then_some(if ex.addr_count == 0 {
+            reovim_base::errors::E_NO_ERRORS
+        } else {
+            reovim_base::errors::E_INVRANGE
+        }),
+        Some(AddrDomain::Valid) => ((ex.line2 != 1
+            && ex.line2 as usize > super::ex_docmd_retired::qf_get_valid_size(ex.cmdidx))
+            || ex.line2 < 0)
+            .then_some(reovim_base::errors::E_INVRANGE),
+        _ => None,
     }
 }
-/// # Safety
-/// Native error strings remain borrowed and valid.
-pub unsafe extern "C-unwind" fn reovim_cmd_addr_error(
-    domain: i32,
-    _host: *const RangeHost,
-) -> *const u8 {
-    unsafe { super::ex_docmd_retired::reovim_ex_range_error(if domain == NONE { 2 } else { 0 }) }
+
+/// The error for an address that `domain` does not have.
+pub(super) fn reovim_cmd_addr_error(domain: Option<AddrDomain>) -> &'static CStr {
+    if domain == Some(AddrDomain::None) {
+        reovim_base::errors::E_NORANGE
+    } else {
+        reovim_base::errors::E_INVRANGE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addr_domain_round_trips_valid_codes_and_rejects_unknown() {
+        for raw in 0..=11 {
+            let domain = AddrDomain::from_raw(raw).expect("valid domain code");
+            assert_eq!(domain.as_raw(), raw);
+        }
+        assert_eq!(AddrDomain::from_raw(-1), None);
+        assert_eq!(AddrDomain::from_raw(12), None);
+    }
+
+    #[test]
+    fn window_cmd_addr_domain_classifies_commands() {
+        assert_eq!(
+            window_cmd_addr_domain(b'j'),
+            Some(AddrDomain::Other.as_raw())
+        );
+        assert_eq!(
+            window_cmd_addr_domain(b'^'),
+            Some(AddrDomain::Buffers.as_raw())
+        );
+        assert_eq!(
+            window_cmd_addr_domain(b'q'),
+            Some(AddrDomain::Windows.as_raw())
+        );
+        assert_eq!(
+            window_cmd_addr_domain(b'='),
+            Some(AddrDomain::None.as_raw())
+        );
+        assert_eq!(window_cmd_addr_domain(b'?'), None);
+    }
+
+    #[test]
+    fn apply_cmd_count_handles_lines_non_lines_clamp_and_saturation() {
+        let (mut l1, mut l2, mut cnt) = (1, 10, 0);
+        apply_cmd_count(
+            AddrDomain::Lines.as_raw(),
+            &mut l1,
+            &mut l2,
+            &mut cnt,
+            5,
+            true,
+            12,
+        );
+        assert_eq!((l1, l2, cnt), (10, 12, 1));
+
+        let (mut l1, mut l2, mut cnt) = (1, i32::MAX - 2, 1);
+        apply_cmd_count(
+            AddrDomain::Lines.as_raw(),
+            &mut l1,
+            &mut l2,
+            &mut cnt,
+            10,
+            false,
+            0,
+        );
+        assert_eq!((l1, l2, cnt), (i32::MAX - 2, i32::MAX, 2));
+
+        let (mut l1, mut l2, mut cnt) = (1, 3, 0);
+        apply_cmd_count(
+            AddrDomain::Windows.as_raw(),
+            &mut l1,
+            &mut l2,
+            &mut cnt,
+            4,
+            true,
+            10,
+        );
+        assert_eq!((l1, l2, cnt), (1, 4, 1));
+    }
+
+    #[test]
+    fn correct_zero_range_respects_zero_flag() {
+        let (mut l1, mut l2) = (0, 0);
+        correct_zero_range(0, &mut l1, &mut l2);
+        assert_eq!((l1, l2), (1, 1));
+
+        let (mut l1, mut l2) = (0, 0);
+        correct_zero_range(EX_ZEROR, &mut l1, &mut l2);
+        assert_eq!((l1, l2), (0, 0));
+    }
+
+    #[test]
+    fn is_count_token_valid_checks_flags_and_word_boundary() {
+        assert!(!is_count_token_valid(0, b"12"));
+        assert!(!is_count_token_valid(EX_COUNT, b""));
+        assert!(!is_count_token_valid(EX_COUNT, b"abc"));
+        assert!(is_count_token_valid(EX_COUNT, b"12abc"));
+        assert!(!is_count_token_valid(EX_COUNT | EX_TRLBAR_WORD, b"12abc"));
+        assert!(is_count_token_valid(EX_COUNT | EX_TRLBAR_WORD, b"12 foo"));
+        assert!(is_count_token_valid(EX_COUNT | EX_TRLBAR_WORD, b"12\tbar"));
+        assert!(is_count_token_valid(EX_COUNT | EX_TRLBAR_WORD, b"12"));
+    }
+
+    #[test]
+    fn zero_count_rejection_and_first_nonwhite_byte_work() {
+        assert!(should_reject_zero_count(0, 0));
+        assert!(should_reject_zero_count(0, -3));
+        assert!(!should_reject_zero_count(EX_ZEROR, 0));
+        assert!(!should_reject_zero_count(0, 1));
+
+        assert_eq!(first_nonwhite_byte(b"  \t q"), b'q');
+        assert_eq!(first_nonwhite_byte(b"   \t"), 0);
+        assert_eq!(first_nonwhite_byte(b""), 0);
+    }
 }

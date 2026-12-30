@@ -4,3 +4,6 @@
 /upstream/
 /nvim.log
 __pycache__/
+
+# graphify knowledge-graph output (local only)
+graphify-out

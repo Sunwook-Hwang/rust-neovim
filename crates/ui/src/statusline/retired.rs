@@ -1,144 +1,332 @@
-//! Retired `statusline.c` (REOVIM_RUST_CORE): its C entry points, its file-scope state
-//! (`did_show_ext_ruler`, the busy flags, the ruler column, the item builder) and the
-//! `reovim_status_host` table now live here. Every scalar is the value of the original C
-//! initializer and every pointer names the same object or function (checked by
-//! `tests/display_retired_popupmenu_statusline_verify.py`).
+//! Retired `statusline.c` (REOVIM_RUST_CORE): its C entry points, thread-local state
+//! (`did_show_ext_ruler`, busy flags, ruler column, reusable Vec-backed item builder),
+//! and the `reovim_status_host` table.
 #![allow(non_upper_case_globals)]
-use super::{
-    BuilderState, ClickDefinition, ClickRecord, HighlightRecord, StatusColumn, StatusHost,
+use super::{ClickRecord, HighlightRecord, LineFormat, LineMarks, StatusColumn, StatusItem};
+use crate::decoration::ApiArray;
+use core::{
+    cell::Cell,
+    ffi::{CStr, c_void},
+    ptr,
 };
-use crate::{decoration::ApiArray, startup::globals_retired};
-use core::{ffi::c_void, ptr};
+use reovim_base::{click_table::ClickAction, cstr_arg::CStrArg};
+use reovim_state::typed_refs::LiveWindow;
+use std::rc::Rc;
 
-// File-scope state of the retired file.
-/// `static bool did_show_ext_ruler = false;`
-pub(super) static mut did_show_ext_ruler: bool = false;
-/// `static bool reovim_status_busy, reovim_winbar_busy, reovim_custom_status_busy;`
-pub(super) static mut STATUS_BUSY: bool = false;
-pub(super) static mut WINBAR_BUSY: bool = false;
-pub(super) static mut CUSTOM_STATUS_BUSY: bool = false;
-/// `static bool reovim_status_render_busy;`
-pub(super) static mut RENDER_BUSY: bool = false;
-/// `static int reovim_status_ruler_column = -1;`
-pub(super) static mut RULER_COLUMN: i32 = -1;
-/// `static ReovimBuilderState reovim_status_builder = { .capacity = 20 };`
-pub(super) static mut BUILDER: BuilderState = BuilderState {
-    capacity: 20,
-    items: ptr::null_mut(),
-    groups: ptr::null_mut(),
-    highlights: ptr::null_mut(),
-    clicks: ptr::null_mut(),
-    separators: ptr::null_mut(),
-    current: 0,
-};
+/// Reusable `Vec`-backed storage for statusline/tabline/statuscolumn formatting,
+/// replacing the five raw `xmalloc`/`xrealloc` buffers of `ReovimBuilderState`.
+pub(super) struct StatusBuilder {
+    pub(super) capacity: usize,
+    items: Vec<StatusItem>,
+    groups: Vec<i32>,
+    separators: Vec<usize>,
+    /// The memory of the names of the buffer.
+    pub(super) name: Option<Box<[u8; super::NAME_CAPACITY]>>,
+    pub(super) current: i32,
+}
 
+impl StatusBuilder {
+    const INITIAL_CAPACITY: usize = 20;
+
+    const fn new() -> Self {
+        Self {
+            capacity: Self::INITIAL_CAPACITY,
+            items: Vec::new(),
+            groups: Vec::new(),
+            separators: Vec::new(),
+            name: None,
+            current: 0,
+        }
+    }
+
+    pub(super) fn ensure_initialized(&mut self) {
+        if self.items.is_empty() {
+            self.resize_buffers(self.capacity);
+        }
+    }
+
+    pub(super) fn grow(&mut self) {
+        self.capacity = self.capacity * 3 / 2;
+        self.resize_buffers(self.capacity);
+    }
+
+    fn resize_buffers(&mut self, cap: usize) {
+        self.items.resize(
+            cap,
+            StatusItem {
+                start: 0,
+                command: None,
+                minimum: 0,
+                maximum: 0,
+                kind: 0,
+            },
+        );
+        self.groups.resize(cap, 0);
+    }
+
+    #[inline(always)]
+    pub(super) fn items_mut(&mut self) -> &mut [StatusItem] {
+        &mut self.items
+    }
+    /// The first `count` items and the list that takes their separators.
+    pub(super) fn items_and_separators(
+        &mut self,
+        count: usize,
+    ) -> (&mut [StatusItem], &mut Vec<usize>) {
+        (&mut self.items[..count], &mut self.separators)
+    }
+    #[inline(always)]
+    pub(super) fn groups_mut(&mut self) -> &mut [i32] {
+        &mut self.groups
+    }
+}
+
+// Thread-local state previously held in file-scope `static mut` globals.
+thread_local! {
+    static DID_SHOW_EXT_RULER: Cell<bool> = const { Cell::new(false) };
+    static STATUS_BUSY: Cell<bool> = const { Cell::new(false) };
+    static WINBAR_BUSY: Cell<bool> = const { Cell::new(false) };
+    static CUSTOM_STATUS_BUSY: Cell<bool> = const { Cell::new(false) };
+    static RENDER_BUSY: Cell<bool> = const { Cell::new(false) };
+    static RULER_COLUMN: Cell<i32> = const { Cell::new(-1) };
+    static BUILDER_SLOT: Cell<Option<Box<StatusBuilder>>> = const { Cell::new(None) };
+}
+
+/// The builder of one line, taken out of its slot. A line that an expression in the format builds
+/// (`nvim_eval_statusline()`) finds the slot empty and gets a builder of its own.
+pub(super) struct StatusBuilderGuard(Option<Box<StatusBuilder>>);
+
+impl StatusBuilderGuard {
+    pub(super) fn take() -> Self {
+        let mut builder = BUILDER_SLOT
+            .with(Cell::take)
+            .unwrap_or_else(|| Box::new(StatusBuilder::new()));
+        builder.ensure_initialized();
+        Self(Some(builder))
+    }
+
+    #[inline(always)]
+    pub(super) fn get_mut(&mut self) -> &mut StatusBuilder {
+        self.0
+            .as_deref_mut()
+            .expect("StatusBuilderGuard holds an active builder")
+    }
+}
+
+impl Drop for StatusBuilderGuard {
+    fn drop(&mut self) {
+        BUILDER_SLOT.with(|slot| slot.set(self.0.take()));
+    }
+}
+
+pub(super) fn did_show_ext_ruler() -> bool {
+    DID_SHOW_EXT_RULER.with(Cell::get)
+}
+pub(super) fn set_did_show_ext_ruler(v: bool) {
+    DID_SHOW_EXT_RULER.with(|c| c.set(v));
+}
+pub(super) fn status_busy() -> bool {
+    STATUS_BUSY.with(Cell::get)
+}
+pub(super) fn set_status_busy(v: bool) {
+    STATUS_BUSY.with(|c| c.set(v));
+}
+pub(super) fn winbar_busy() -> bool {
+    WINBAR_BUSY.with(Cell::get)
+}
+pub(super) fn set_winbar_busy(v: bool) {
+    WINBAR_BUSY.with(|c| c.set(v));
+}
+pub(super) fn custom_busy() -> bool {
+    CUSTOM_STATUS_BUSY.with(Cell::get)
+}
+pub(super) fn set_custom_busy(v: bool) {
+    CUSTOM_STATUS_BUSY.with(|c| c.set(v));
+}
+pub(super) fn render_busy() -> bool {
+    RENDER_BUSY.with(Cell::get)
+}
+pub(super) fn set_render_busy(v: bool) {
+    RENDER_BUSY.with(|c| c.set(v));
+}
+pub(super) fn ruler_column() -> i32 {
+    RULER_COLUMN.with(Cell::get)
+}
+pub(super) fn set_ruler_column(v: i32) {
+    RULER_COLUMN.with(|c| c.set(v));
+}
 /// `STL_ALL`: every 'statusline' item flag, in the order of the C compound literal.
 pub(super) static STL_ALL: [u8; 45] = *b"fFtcvVlLnkoObBrRhHyYwWmMqpPaNSCs{=<*#$TX@TX@\0";
 
-/// `N_("%" PRId64 ",")` for the target C library.
-#[cfg(all(
-    target_pointer_width = "64",
-    not(any(target_vendor = "apple", windows))
-))]
-pub(super) static LINE_NUMBER_FORMAT: &[u8] = b"%ld,\0";
-#[cfg(not(all(
-    target_pointer_width = "64",
-    not(any(target_vendor = "apple", windows))
-)))]
-pub(super) static LINE_NUMBER_FORMAT: &[u8] = b"%lld,\0";
-
 /// `0 | 1 (UNIX) | 2 (BACKSLASH_IN_FILENAME) | 4 (MSWIN)`.
-#[cfg(unix)]
-pub(super) const PATH_FLAGS: u32 = 1;
-#[cfg(windows)]
-pub(super) const PATH_FLAGS: u32 = 2 | 4;
-#[cfg(not(any(unix, windows)))]
-pub(super) const PATH_FLAGS: u32 = 0;
+pub(super) const PATH_FLAGS: u32 = crate::paths::HOST_PATH_FLAGS;
 
-// `static` C callbacks of the retired file, ported one to one. `_()` does not translate in
-// this build (`ENABLE_LIBINTL=OFF`).
-/// `(void)home_replace(buf, src, dst, size, one);`
-pub(super) unsafe extern "C" fn reovim_status_home_replace(
-    buf: *mut c_void,
-    src: *const u8,
-    dst: *mut u8,
-    size: usize,
-    one: bool,
-) {
-    unsafe {
-        crate::environment::home::home_replace_c(buf.cast_const(), src, dst, size, one);
-    }
-}
 /// `HL_ATTR(group)`
-pub(crate) unsafe extern "C" fn reovim_status_global_attribute(group: i32) -> i32 {
-    unsafe {
-        *(*(&raw const globals_retired::hl_attr_active).cast::<*const i32>()).offset(group as isize)
-    }
+pub(crate) fn reovim_status_global_attribute(group: i32) -> i32 {
+    reovim_base::group_attributes::active().get(group)
 }
 /// `ui_call_tabline_update((Tabpage)tab, tabs, (Buffer)buffer, buffers);`
-pub(super) unsafe extern "C" fn reovim_status_tabline_event(
+pub(super) fn reovim_status_tabline_event(
     tab: i64,
     tabs: ApiArray,
     buffer: i64,
     buffers: ApiArray,
 ) {
-    unsafe { crate::ui::retired::ui_call_tabline_update(tab as i32, tabs, buffer as i32, buffers) }
+    crate::ui::retired::ui_call_tabline_update(tab as i32, tabs, buffer as i32, buffers);
 }
-/// `local ? _(msg_loclist) : _(msg_qflist)`
-pub(super) unsafe extern "C" fn reovim_status_quickfix_name(local: bool) -> *mut u8 {
-    unsafe {
-        if local {
-            *(&raw const globals_retired::msg_loclist).cast::<*mut u8>()
-        } else {
-            *(&raw const globals_retired::msg_qflist).cast::<*mut u8>()
-        }
+
+/// `stl_hlrec_t`
+#[repr(C)]
+pub struct NativeHighlight {
+    start: *mut u8,
+    user_highlight: i32,
+    item: i32,
+}
+/// `StlClickRecord`: an `StlClickDefinition` and where it starts.
+#[repr(C)]
+pub struct NativeClick {
+    kind: i32,
+    tab: i32,
+    function: *const core::ffi::c_char,
+    start: *const u8,
+}
+/// The records of the last line that a C caller built. It reads them until it builds the next one.
+struct LentRecords {
+    highlights: Vec<NativeHighlight>,
+    clicks: Vec<NativeClick>,
+    functions: Vec<Rc<CStr>>,
+}
+thread_local! {
+    static LENT: Cell<LentRecords> = const {
+        Cell::new(LentRecords { highlights: Vec::new(), clicks: Vec::new(), functions: Vec::new() })
+    };
+}
+/// The records in the form of C, as addresses in the line at `out`, each list with a record behind it
+/// that has no start.
+fn lend_records(
+    out: *mut u8,
+    highlights: &[HighlightRecord],
+    clicks: Vec<ClickRecord>,
+) -> (*mut NativeHighlight, *mut NativeClick) {
+    let mut lent = LENT.replace(LentRecords {
+        highlights: Vec::new(),
+        clicks: Vec::new(),
+        functions: Vec::new(),
+    });
+    lent.highlights.clear();
+    lent.highlights
+        .extend(highlights.iter().map(|record| NativeHighlight {
+            start: out.wrapping_add(record.start),
+            user_highlight: record.user_highlight,
+            item: record.item,
+        }));
+    lent.highlights.push(NativeHighlight {
+        start: ptr::null_mut(),
+        user_highlight: 0,
+        item: 0,
+    });
+    lent.clicks.clear();
+    lent.functions.clear();
+    for record in clicks {
+        let start = out.wrapping_add(record.start).cast_const();
+        let (kind, tab, function) = match record.action {
+            ClickAction::None => (0, 0, ptr::null()),
+            ClickAction::SelectTab(tab) => (1, tab, ptr::null()),
+            ClickAction::CloseTab(tab) => (2, tab, ptr::null()),
+            ClickAction::Call { function, id } => {
+                let name = function.as_ptr();
+                lent.functions.push(function);
+                (3, id, name)
+            }
+        };
+        lent.clicks.push(NativeClick {
+            kind,
+            tab,
+            function,
+            start,
+        });
     }
+    lent.clicks.push(NativeClick {
+        kind: 0,
+        tab: 0,
+        function: ptr::null(),
+        start: ptr::null(),
+    });
+    let lists = (lent.highlights.as_mut_ptr(), lent.clicks.as_mut_ptr());
+    LENT.set(lent);
+    lists
 }
-/// `_(text)`
-pub(super) unsafe extern "C" fn reovim_status_translate_message(text: *const u8) -> *mut u8 {
-    text.cast_mut()
+
+// C entry points of the retired `statusline.c`, for plugins that call them.
+
+/// `buf` is C `char[MAXPATHL]`.
+#[unsafe(export_name = "build_statuscol_str")]
+pub extern "C" fn build_statuscol_str(
+    wp: *mut c_void,
+    lnum: i32,
+    relnum: i32,
+    buf: Option<&mut [u8; super::NAME_CAPACITY]>,
+    stcp: Option<&mut StatusColumn>,
+) -> i32 {
+    let (Some(win), Some(buf), Some(column)) = (LiveWindow::from_raw(wp), buf, stcp) else {
+        return 0;
+    };
+    let mut highlights = Vec::new();
+    let width = super::build_statuscol_str(win, (lnum, relnum), buf, &mut highlights, column);
+    column.c_records = lend_records(buf.as_mut_ptr(), &highlights, Vec::new()).0 as usize;
+    width
 }
 
-/// `reovim_status_host` of the retired `statusline.c`.
-pub static reovim_status_host: StatusHost = StatusHost(0);
-
-const HOST: *const StatusHost = &raw const reovim_status_host;
-
-// C entry points of the retired `statusline.c`, calling the Rust controllers directly.
-macro_rules! entry {($c:literal,$name:ident,($($arg:ident:$ty:ty),*)$(->$ret:ty)?,$body:expr)=>{
- /// # Safety
- /// Retains the C entry point of the retired `statusline.c`; Native editor state is live.
- #[unsafe(export_name = $c)] pub unsafe extern "C" fn $name($($arg:$ty),*)$(->$ret)?{unsafe{$body}}
-}}
-entry!("win_redr_status",win_redr_status,(wp:*mut c_void),super::reovim_win_redr_status(wp,HOST));
-entry!("get_trans_bufname",get_trans_bufname,(buf:*mut c_void),super::reovim_get_trans_bufname(buf,HOST));
-entry!("stl_connected",stl_connected,(wp:*mut c_void)->bool,super::reovim_stl_connected(wp,HOST));
-entry!("stl_clear_click_defs",stl_clear_click_defs,(click_defs:*mut ClickDefinition,click_defs_size:usize),
-    super::reovim_stl_clear_click_defs(click_defs,click_defs_size,HOST));
-entry!("stl_alloc_click_defs",stl_alloc_click_defs,(cdp:*mut ClickDefinition,width:i32,size:*mut usize)->*mut ClickDefinition,
-    super::reovim_stl_alloc_click_defs(cdp,width,size,HOST));
-entry!("stl_fill_click_defs",stl_fill_click_defs,(click_defs:*mut ClickDefinition,click_recs:*mut ClickRecord,buf:*const u8,width:i32,tabline:bool),
-    super::reovim_stl_fill_click_defs(click_defs,click_recs,buf,width,tabline,HOST));
-entry!("win_redr_winbar",win_redr_winbar,(wp:*mut c_void),super::reovim_win_redr_winbar(wp,HOST));
-entry!(
-    "redraw_ruler",
-    redraw_ruler,
-    (),
-    super::reovim_redraw_ruler(HOST)
-);
-entry!("fillchar_status",fillchar_status,(group:*mut i32,wp:*mut c_void)->u32,super::reovim_fillchar_status(group,wp,HOST));
-entry!("redraw_custom_statusline",redraw_custom_statusline,(wp:*mut c_void),super::reovim_redraw_custom_statusline(wp,HOST));
-entry!(
-    "draw_tabline",
-    draw_tabline,
-    (),
-    super::reovim_draw_tabline(HOST)
-);
-entry!("build_statuscol_str",build_statuscol_str,(wp:*mut c_void,lnum:i32,relnum:i32,buf:*mut u8,stcp:*mut StatusColumn)->i32,
-    super::reovim_build_statuscol_str(wp,lnum,relnum,buf,stcp,HOST));
 // `int build_stl_str_hl(win_T *wp, char *out, size_t outlen, char *fmt, OptIndex opt_idx,
 //   int opt_scope, schar_T fillchar, int maxwidth, stl_hlrec_t **hltab, size_t *hltab_len,
 //   StlClickRecord **tabtab, statuscol_T *stcp)`
-entry!("build_stl_str_hl",build_stl_str_hl,(wp:*mut c_void,out:*mut u8,outlen:usize,fmt:*mut u8,opt_idx:i32,opt_scope:i32,
-    fillchar:u32,maxwidth:i32,hltab:*mut *mut HighlightRecord,hltab_len:*mut usize,tabtab:*mut *mut ClickRecord,stcp:*mut StatusColumn)->i32,
-    super::reovim_build_stl_str_hl(wp,out,outlen,fmt,opt_idx,opt_scope,fillchar,maxwidth,hltab,hltab_len,tabtab,stcp,HOST));
+/// # Safety
+/// `out` has `outlen` writable bytes.
+#[unsafe(export_name = "build_stl_str_hl")]
+pub unsafe extern "C" fn build_stl_str_hl(
+    wp: *mut c_void,
+    out: *mut u8,
+    outlen: usize,
+    fmt: CStrArg<'_>,
+    opt_idx: i32,
+    opt_scope: i32,
+    fillchar: u32,
+    maxwidth: i32,
+    hltab: Option<&mut *mut NativeHighlight>,
+    hltab_len: Option<&mut usize>,
+    tabtab: Option<&mut *mut NativeClick>,
+    stcp: Option<&mut StatusColumn>,
+) -> i32 {
+    let Some(win) = LiveWindow::from_raw(wp) else {
+        return 0;
+    };
+    let format = fmt.text().to_owned();
+    // SAFETY: Caller supplies writable `out[..outlen]`.
+    let out_buf = unsafe { core::slice::from_raw_parts_mut(out, outlen) };
+    let source = LineFormat {
+        format: &format,
+        option: opt_idx,
+        scope: opt_scope,
+        fill: fillchar,
+        maximum: maxwidth,
+    };
+    let (mut highlights, mut clicks) = (Vec::new(), Vec::new());
+    let marks = LineMarks {
+        highlights: hltab.is_some().then_some(&mut highlights),
+        clicks: tabtab.is_some().then_some(&mut clicks),
+    };
+    let width = super::build_line(win, out_buf, &source, marks, stcp);
+    if let Some(length) = hltab_len {
+        *length = highlights.len();
+    }
+    if hltab.is_some() || tabtab.is_some() {
+        let (highlights, clicks) = lend_records(out, &highlights, clicks);
+        if let Some(table) = hltab {
+            *table = highlights;
+        }
+        if let Some(table) = tabtab {
+            *table = clicks;
+        }
+    }
+    width
+}

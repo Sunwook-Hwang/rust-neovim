@@ -1,731 +1,449 @@
 //! Direct Rust implementations of collapsed `WindowHost` callbacks.
 use super::*;
-use crate::runtime_rs::uv::error::UvError;
-use core::ffi::c_void;
 
 const K_UI_TABLINE: i32 = 2;
 const K_UI_MULTIGRID: i32 = 6;
 const HLF_E: i32 = 6;
-const SHM_FILEINFO: i32 = b'F' as i32;
-const SHM_MOD: i32 = b'm' as i32;
-const SHM_RO: i32 = b'r' as i32;
+
 const BCO_ENTER: i32 = 1;
 const BCO_NOHELP: i32 = 4;
 const OPT_LOCAL: i32 = 2;
-const K_OPT_SCOPE_BUF: i32 = 2;
+use crate::options::GivenValue;
 use crate::options::ids::{
     K_OPT_BUFHIDDEN, K_OPT_BUFTYPE, K_OPT_CMDHEIGHT, K_OPT_ICONSTRING, K_OPT_SWAPFILE,
     K_OPT_TITLESTRING, K_OPT_WINDOW,
 };
 const FIND_IDENT: i32 = 1;
-const FIND_ANY: i32 = 1;
-const FIND_DEFINE: i32 = 2;
-const ACTION_SPLIT: i32 = 3;
-const MAXLNUM: i32 = 0x7fff_ffff;
-const ETYPE_MODELINE: i32 = 4;
 const UV_FS_COPYFILE_FICLONE: i32 = 2;
 const RE_MAGIC: i32 = 1;
 
-#[inline]
-unsafe fn opt_host() -> *const crate::options::OptionHost {
-    crate::host_tables::option()
+/// Pure Safe Rust stable descending insertion sort by `i64` key.
+fn sort_descending_by_key<T>(slice: &mut [T], key_of: impl Fn(&T) -> i64) {
+    for i in 1..slice.len() {
+        let key = key_of(&slice[i]);
+        let mut j = i;
+        while j > 0 && key_of(&slice[j - 1]) < key {
+            slice.swap(j - 1, j);
+            j -= 1;
+        }
+    }
 }
 
-#[inline]
-unsafe fn msg_host() -> *const crate::message::Host {
-    &raw const super::reovim_message_core_host
+/// Pure Safe Rust classification of Unix FIFO/socket/`/dev/fd/N` paths.
+fn classify_fifo_perm(perm: i32, path_bytes: Option<&[u8]>) -> bool {
+    if perm < 0 {
+        return false;
+    }
+    let ftype = perm & 0o170000;
+    if ftype == 0o010000 || ftype == 0o140000 {
+        return true;
+    }
+    if ftype == 0o020000
+        && let Some(bytes) = path_bytes
+        && let Some(rest) = bytes.strip_prefix(b"/dev/fd/")
+        && !rest.is_empty()
+        && rest.iter().all(u8::is_ascii_digit)
+        && (rest.len() > 1 || !matches!(rest[0], b'0' | b'1' | b'2'))
+    {
+        return true;
+    }
+    false
 }
 
-#[inline]
-unsafe fn cstr_copy(dst: *mut u8, cap: usize, src: &[u8]) -> usize {
-    if cap == 0 {
+/// Pure Safe Rust formatter for relative position text (`All`/`Bot`/`Top`/`NN%`).
+fn format_relative_position_text(kind: i32, percentage: i32) -> String {
+    match kind {
+        0 => "All".to_string(),
+        1 => "Bot".to_string(),
+        2 => "Top".to_string(),
+        _ => format!("{:>3}", format!("{percentage}%")),
+    }
+}
+
+/// Pure Safe Rust formatter for argument list position text.
+fn format_arguments_text(invalid: bool, position: i32, count: i32) -> String {
+    if invalid {
+        format!(" (({position}) of {count})")
+    } else {
+        format!(" ({position} of {count})")
+    }
+}
+
+/// Pure Safe Rust formatter for fileinfo line/percentage text.
+fn fileinfo_lines_text(current: i64, count: i64, percent: i32, ruler: bool) -> String {
+    if ruler {
+        if count == 1 {
+            format!("{count} line --{percent}%--")
+        } else {
+            format!("{count} lines --{percent}%--")
+        }
+    } else {
+        format!("line {current} of {count} --{percent}%-- col ")
+    }
+}
+
+fn copy_cstr_into(dst: &mut [u8], src: &[u8]) -> usize {
+    if dst.is_empty() {
         return 0;
     }
-    let n = src.len().min(cap - 1);
-    unsafe {
-        ptr::copy_nonoverlapping(src.as_ptr(), dst, n);
-        *dst.add(n) = 0;
-    }
+    let n = src.len().min(dst.len() - 1);
+    dst[..n].copy_from_slice(&src[..n]);
+    dst[n] = 0;
     n
 }
 
 #[inline]
-unsafe fn emit_fmt_msg(msg: &str, is_err: bool) {
-    let bytes = msg.as_bytes();
-    let mut stack = [0u8; 512];
-    if bytes.len() < stack.len() {
-        stack[..bytes.len()].copy_from_slice(bytes);
-        stack[bytes.len()] = 0;
-        unsafe {
-            if is_err {
-                crate::message::emsg(stack.as_ptr());
-            } else {
-                crate::message::reovim_msg(stack.as_ptr(), 0, msg_host());
-            }
-        }
+fn emit_emsg(msg: &CStr) {
+    crate::message::emsg_cstr(msg);
+}
+
+#[inline]
+fn emit_msg(msg: &CStr, attr: i32) {
+    crate::message::msg_cstr(msg, attr);
+}
+
+#[inline]
+fn emit_fmt_msg(msg: impl AsRef<[u8]>, is_err: bool) {
+    if is_err {
+        crate::message::emsg_bytes(msg.as_ref());
     } else {
-        let mut owned = Vec::with_capacity(bytes.len() + 1);
-        owned.extend_from_slice(bytes);
-        owned.push(0);
-        unsafe {
-            if is_err {
-                crate::message::emsg(owned.as_ptr());
-            } else {
-                crate::message::reovim_msg(owned.as_ptr(), 0, msg_host());
-            }
-        }
+        crate::message::smsg_bytes(0, msg.as_ref());
     }
 }
 
-impl WindowHost {
+pub mod host_fns {
+    use super::*;
+    use crate::value::abi_types::AutoCommandSave;
+    use reovim_base::typed_refs::{LiveBuffer, LiveBufferMut, LiveWindowMut};
     // --- Window-internal circular callbacks ---
+    pub(crate) use super::frame::buf_hide as buffer_hide;
+    pub(crate) use super::frame::reovim_do_autochdir as autochdir;
     #[inline]
-    pub(crate) unsafe fn buffer_type(&self, b: *mut c_void, terminal: bool) -> bool {
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(
-                b,
-                if terminal { 3 } else { 2 },
-            )
-        }
+    pub(crate) fn new_buffer<'a>() -> Option<reovim_base::typed_refs::LiveBufferMut<'a>> {
+        super::frame::buflist_new(None, None, 1, super::LISTED_BUFFER_CREATION_FLAG)
     }
     #[inline]
-    pub(crate) unsafe fn prompt(&self, b: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_type(b, 4) }
+    pub(crate) fn goto_buffer(number: i32) {
+        super::frame::do_buffer_ext(
+            super::GOTO_BUFFER_ACTION,
+            super::BUFFER_FIRST_START,
+            super::BUFFER_FORWARD,
+            number,
+            0,
+        );
+    }
+    pub use super::frame::find_buffer;
+    #[inline]
+    pub(crate) fn edit_alternate(number: i32) {
+        super::frame::buflist_getfile(number, 0, super::GETFILE_ALT, 0);
     }
     #[inline]
-    pub(crate) unsafe fn autochdir(&self) {
-        unsafe { super::frame::reovim_do_autochdir(self) }
+    pub(crate) fn find_filename_buffer<'a>(
+        name: &CStr,
+    ) -> Option<reovim_base::typed_refs::LiveBuffer<'a>> {
+        super::frame::buflist_findname_exp(Some(name))
     }
-    #[inline]
-    pub(crate) unsafe fn buffer_hide(&self, b: *mut c_void) -> bool {
-        unsafe { super::frame::reovim_buf_hide(b, self) }
-    }
-    #[inline]
-    pub(crate) unsafe fn new_buffer(&self) -> *mut c_void {
-        unsafe {
-            super::frame::reovim_buflist_new(
-                ptr::null_mut(),
-                ptr::null_mut(),
-                1,
-                super::LISTED_BUFFER_CREATION_FLAG,
-                self,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn goto_buffer(&self, number: i32) {
-        unsafe {
-            super::frame::reovim_do_buffer_ext(
-                super::GOTO_BUFFER_ACTION,
-                super::BUFFER_FIRST_START,
-                super::BUFFER_FORWARD,
-                number,
-                0,
-                self,
-            );
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn find_buffer(&self, number: i32) -> *mut c_void {
-        unsafe { super::frame::reovim_buflist_findnr(number, self) }
-    }
-    #[inline]
-    pub(crate) unsafe fn edit_alternate(&self, number: i32) {
-        unsafe {
-            super::frame::reovim_buflist_getfile(number, 0, super::GETFILE_ALT, 0, self);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn find_filename_buffer(&self, name: *const u8) -> *mut c_void {
-        unsafe { super::frame::reovim_buflist_findname_exp(name.cast_mut(), self) }
-    }
-    #[inline]
-    pub(crate) unsafe fn sort_floats(&self, items: *mut *mut c_void, count: usize) {
-        unsafe { super::frame::reovim_window_sort_floats(items, count) }
-    }
-    #[inline]
-    pub(crate) unsafe fn init_changedtick(&self, b: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick(b) }
-    }
-    #[inline]
-    pub(crate) unsafe fn reset_title(&self) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title() }
-    }
+    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_init_tick as init_changedtick;
+    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_reset_title as reset_title;
 
     // --- Pure Rust / Filesystem / Paths / SHA256 / Environment / Time / Allocation ---
     #[inline]
-    pub(crate) unsafe fn dirname(&self, buf: *mut u8, capacity: usize) -> i32 {
-        unsafe { crate::filesystem::operations::reovim_os_dirname(buf, capacity) }
+    pub(crate) fn chdir(path: &CStr) -> bool {
+        crate::filesystem::executable::reovim_os_chdir(path, 0).is_ok()
+    }
+    pub(crate) use crate::paths::native::same_name;
+    #[inline]
+    pub(crate) fn full_name(name: &CStr) -> Option<std::ffi::CString> {
+        Some(crate::paths::native::full_name_text(name, cfg!(unix)))
     }
     #[inline]
-    pub(crate) unsafe fn chdir(&self, path: *const u8) -> i32 {
-        unsafe { crate::filesystem::executable::reovim_os_chdir(path, 0) }
+    pub(crate) fn with_aucmd_buf<R>(
+        buf: reovim_base::typed_refs::LiveBuffer<'_>,
+        f: impl FnOnce() -> R,
+    ) -> R {
+        struct Prepared(AutoCommandSave);
+        impl Drop for Prepared {
+            fn drop(&mut self) {
+                crate::autocmd::context::aucmd_restbuf(&mut self.0);
+            }
+        }
+        let mut prepared = Prepared(AutoCommandSave::default());
+        crate::autocmd::context::aucmd_prepbuf(&mut prepared.0, buf);
+        f()
     }
     #[inline]
-    pub(crate) unsafe fn file_id(&self, name: *mut u8, id: *mut c_void) -> bool {
-        unsafe { crate::filesystem::reovim_os_fileid(name, id.cast()) }
+    pub(crate) fn replace_string_option<Tag>(
+        target: &mut reovim_base::typed_refs::LiveRefMut<'_, Tag>,
+        field: reovim_base::typed_refs::StringField<Tag>,
+        value: Option<&[u8]>,
+    ) {
+        use reovim_base::option_text::OptionText;
+        let value = value.map_or_else(OptionText::unset, OptionText::copy_of);
+        target.set_text(field, Some(value));
     }
     #[inline]
-    pub(crate) unsafe fn compare_filename(&self, a: *const u8, b: *const u8) -> i32 {
-        unsafe { crate::paths::native_paths().fnamecmp(a, b) }
-    }
-    #[inline]
-    pub(crate) unsafe fn full_name(&self, name: *mut u8) -> *mut u8 {
-        unsafe { crate::paths::full_name_save(name, cfg!(unix)) }
-    }
-    #[inline]
-    pub(crate) unsafe fn slash_adjust(&self, name: *mut u8) {
+    pub(crate) fn slash_adjust_buf(buf: reovim_base::typed_refs::LiveBuffer<'_>) {
         #[cfg(windows)]
-        unsafe {
-            crate::paths::native_paths().slash_adjust(name);
+        {
+            use reovim_base::option_text::OptionText;
+            use reovim_base::typed_refs::buf as bf;
+            for field in [bf::FULL_NAME, bf::SFNAME] {
+                if let Some(current) = buf.read_cstr(field) {
+                    let mut bytes = current.to_bytes().to_vec();
+                    crate::paths::native::adjust_slashes_bytes(&mut bytes);
+                    if bytes != current.to_bytes() {
+                        buf.to_mut()
+                            .set_text(field, Some(OptionText::copy_of(&bytes)));
+                    }
+                }
+            }
         }
         #[cfg(not(windows))]
         {
-            let _ = name;
+            let _ = buf;
         }
     }
     #[inline]
-    pub(crate) unsafe fn after_path_separator(&self, start: *mut u8, end: *mut u8) -> bool {
-        unsafe { crate::paths::after_pathsep(start, end) }
+    pub(crate) fn copy_file(name: &CStr, backup: &CStr) -> i32 {
+        crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::copyfile(
+            name,
+            backup,
+            UV_FS_COPYFILE_FICLONE,
+        ))
     }
     #[inline]
-    pub(crate) unsafe fn title_path_tail(&self, path: *const u8) -> *mut u8 {
-        unsafe { crate::paths::path_tail(path) }
+    pub(crate) fn set_file_owner(name: &CStr, owner: u64, group: u64) -> i32 {
+        crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::chown(
+            name, owner as _, group as _,
+        ))
     }
     #[inline]
-    pub(crate) unsafe fn buffer_home_replace(
-        &self,
-        buffer: *mut c_void,
-        name: *mut u8,
-        output: *mut u8,
-        size: usize,
-    ) {
-        // SAFETY: Caller passes a valid buffer pointer (or null) and writable `output` of `size` bytes.
-        unsafe {
-            crate::environment::home::home_replace_c(buffer.cast_const(), name, output, size, true);
-        }
+    pub(crate) fn set_descriptor_owner(fd: i32, owner: u64, group: u64) -> i32 {
+        crate::runtime_rs::uv::error::UvError::status(crate::runtime_rs::uv::fs::fchown(
+            fd, owner as _, group as _,
+        ))
     }
     #[inline]
-    pub(crate) unsafe fn node_type(&self, name: *mut u8) -> i32 {
-        unsafe { crate::filesystem::executable::reovim_os_nodetype(name) }
+    pub(crate) fn file_is_writable(name: &CStr) -> bool {
+        crate::runtime_rs::uv::fs::access(name, 2).is_ok()
     }
     #[inline]
-    pub(crate) unsafe fn get_permissions(&self, path: *const u8) -> i32 {
-        unsafe { crate::filesystem::reovim_os_getperm(path) }
+    pub(crate) fn mkdir_backup(
+        path: &CStr,
+    ) -> Result<(), crate::filesystem::operations::MkdirError> {
+        crate::filesystem::operations::mkdir_recurse(path, 0o755).map(|_| ())
+    }
+    pub(crate) use crate::codec::sha256::reovim_sha256_finish as write_hash_finish;
+    pub(crate) use crate::codec::sha256::reovim_sha256_start as write_hash_start;
+    pub(crate) use crate::codec::sha256::reovim_sha256_update as write_hash_update;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version as vim_version;
+    #[inline]
+    pub(crate) fn no_name() -> &'static CStr {
+        c"[No Name]"
     }
     #[inline]
-    pub(crate) unsafe fn is_directory(&self, path: *const u8) -> bool {
-        unsafe { crate::filesystem::reovim_os_isdir(path) }
-    }
-    #[inline]
-    pub(crate) unsafe fn file_info(&self, name: *mut u8, info: *mut c_void) -> bool {
-        unsafe { crate::filesystem::reovim_os_fileinfo(name, info.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn file_hardlinks(&self, info: *mut c_void) -> u64 {
-        unsafe { crate::filesystem::reovim_os_fileinfo_hardlinks(info.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn file_info_link(&self, name: *mut u8, info: *mut c_void) -> bool {
-        unsafe { crate::filesystem::reovim_os_fileinfo_link(name, info.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn file_info_same(&self, first: *mut c_void, second: *mut c_void) -> bool {
-        unsafe { crate::filesystem::reovim_os_fileinfo_id_equal(first.cast(), second.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn open_file(&self, name: *mut u8, flags: i32, mode: i32) -> i32 {
-        unsafe { crate::filesystem::descriptors::reovim_os_open(name, flags, mode) }
-    }
-    #[inline]
-    pub(crate) unsafe fn close_file(&self, fd: i32) -> i32 {
-        unsafe { crate::filesystem::descriptors::reovim_os_close(fd) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_close_descriptor(&self, fd: i32) -> i32 {
-        unsafe { crate::filesystem::descriptors::reovim_os_close(fd) }
-    }
-    #[inline]
-    pub(crate) unsafe fn remove_file(&self, name: *mut u8) -> i32 {
-        unsafe { crate::filesystem::operations::reovim_os_remove(name) }
-    }
-    #[inline]
-    pub(crate) unsafe fn file_exists(&self, name: *mut u8) -> bool {
-        unsafe { crate::filesystem::reovim_os_path_exists(name) }
-    }
-    #[inline]
-    pub(crate) unsafe fn copy_file(&self, name: *mut u8, backup: *mut u8) -> i32 {
-        unsafe {
-            crate::filesystem::operations::reovim_os_copy(name, backup, UV_FS_COPYFILE_FICLONE)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_permissions(&self, name: *mut u8, mode: i32) -> i32 {
-        unsafe { crate::filesystem::operations::reovim_os_setperm(name, mode) }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_file_owner(&self, name: *mut u8, owner: u64, group: u64) -> i32 {
-        unsafe { crate::filesystem::operations::reovim_os_chown(name, owner as _, group as _) }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_descriptor_owner(&self, fd: i32, owner: u64, group: u64) -> i32 {
-        unsafe { crate::filesystem::operations::reovim_os_fchown(fd, owner as _, group as _) }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_file_times(&self, name: *mut u8, access: f64, modified: f64) -> i32 {
-        unsafe { crate::filesystem::operations::reovim_os_file_settime(name, access, modified) }
-    }
-    #[inline]
-    pub(crate) unsafe fn set_file_acl(&self, name: *mut u8, acl: *mut c_void) {
-        crate::filesystem::attributes::reovim_os_set_acl(name, acl)
-    }
-    #[inline]
-    pub(crate) unsafe fn write_get_acl(&self, name: *mut u8) -> *mut c_void {
-        crate::filesystem::attributes::reovim_os_get_acl(name)
-    }
-    #[inline]
-    pub(crate) unsafe fn write_free_acl(&self, acl: *mut c_void) {
-        crate::filesystem::attributes::reovim_os_free_acl(acl)
-    }
-    #[inline]
-    pub(crate) unsafe fn file_is_writable(&self, name: *mut u8) -> bool {
-        unsafe { crate::filesystem::reovim_os_file_is_writable(name) != 0 }
-    }
-    #[inline]
-    pub(crate) unsafe fn mkdir_backup(&self, path: *mut u8, failed: *mut *mut u8) -> i32 {
-        unsafe {
-            crate::filesystem::operations::reovim_os_mkdir_recurse(
-                path,
-                0o755,
-                failed,
-                ptr::null_mut(),
-                b'/',
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_hash_start(&self, context: *mut c_void) {
-        unsafe { crate::codec::sha256::reovim_sha256_start(context.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_hash_update(
-        &self,
-        context: *mut c_void,
-        bytes: *mut u8,
-        len: usize,
-    ) {
-        unsafe { crate::codec::sha256::reovim_sha256_update(context.cast(), bytes, len) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_hash_finish(&self, context: *mut c_void, hash: *mut u8) {
-        unsafe { crate::codec::sha256::reovim_sha256_finish(context.cast(), hash) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_try_malloc(&self, size: usize) -> *mut u8 {
-        unsafe {
-            crate::allocation::reovim_verbose_try_malloc(
-                size,
-                &raw const super::reovim_allocation_host,
-            )
-            .cast()
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn vim_version(&self) -> i32 {
-        // SAFETY: pure constant version query via L4 link-time upcall.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_min_vim_version() }
-    }
-    #[inline]
-    pub(crate) unsafe fn list_text_width(&self, text: *mut u8) -> i32 {
-        unsafe { crate::text::vim_strsize(text) }
-    }
-    #[inline]
-    pub(crate) unsafe fn digits_int(&self, s: *mut *const u8) -> i32 {
-        // SAFETY: link-time L4 eval text upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_t_getdigits_int(s.cast(), true, 0) }
-    }
-    #[inline]
-    pub(crate) unsafe fn no_name(&self) -> *mut u8 {
-        c"[No Name]".as_ptr().cast_mut().cast()
-    }
-    #[inline]
-    pub(crate) unsafe fn buffer_label(&self, label: i32) -> *mut u8 {
-        let s = match label {
+    pub(crate) fn buffer_label(label: i32) -> &'static CStr {
+        match label {
             0 => c"[Quickfix List]",
             1 => c"[Location List]",
             2 => c"[Command Line]",
             3 => c"[Prompt]",
             _ => c"[Scratch]",
-        };
-        s.as_ptr().cast_mut().cast()
+        }
     }
     #[inline]
-    pub(crate) unsafe fn write_error_message(&self, kind: i32) -> *mut u8 {
-        let s = if kind == 0 {
-            c"is not a file or writable device"
+    pub(crate) fn write_error_message(kind: i32) -> &'static str {
+        if kind == 0 {
+            "is not a file or writable device"
         } else {
-            c"is a directory"
-        };
-        s.as_ptr().cast_mut().cast()
+            "is a directory"
+        }
     }
     #[inline]
-    pub(crate) unsafe fn format_relative_position(
-        &self,
-        out: *mut u8,
-        size: usize,
-        kind: i32,
-        percentage: i32,
-    ) -> i32 {
-        let text = match kind {
-            0 => "All".to_string(),
-            1 => "Bot".to_string(),
-            2 => "Top".to_string(),
-            _ => format!("{:>3}", format!("{percentage}%")),
-        };
-        unsafe { cstr_copy(out, size, text.as_bytes()) as i32 }
+    pub(crate) fn format_relative_position(out: &mut [u8], kind: i32, percentage: i32) -> i32 {
+        let text = format_relative_position_text(kind, percentage);
+        copy_cstr_into(out, text.as_bytes()) as i32
     }
     #[inline]
-    pub(crate) unsafe fn format_arguments(
-        &self,
-        out: *mut u8,
-        size: usize,
+    pub(crate) fn format_arguments(
+        out: &mut [u8],
         invalid: bool,
         position: i32,
         count: i32,
     ) -> i32 {
-        let text = if invalid {
-            format!(" (({position}) of {count})")
-        } else {
-            format!(" ({position} of {count})")
-        };
-        unsafe { cstr_copy(out, size, text.as_bytes()) as i32 }
+        let text = format_arguments_text(invalid, position, count);
+        copy_cstr_into(out, text.as_bytes()) as i32
     }
     #[inline]
-    pub(crate) unsafe fn fileinfo_lines(
-        &self,
-        output: *mut u8,
-        size: usize,
+    pub(crate) fn fileinfo_lines(
+        output: &mut [u8],
         current: i64,
         count: i64,
         percent: i32,
         ruler: bool,
     ) -> usize {
-        let text = if ruler {
-            if count == 1 {
-                format!("{count} line --{percent}%--")
-            } else {
-                format!("{count} lines --{percent}%--")
-            }
-        } else {
-            format!("line {current} of {count} --{percent}%-- col ")
-        };
-        unsafe { cstr_copy(output, size, text.as_bytes()) }
+        let text = fileinfo_lines_text(current, count, percent, ruler);
+        copy_cstr_into(output, text.as_bytes())
     }
     #[inline]
     #[allow(clippy::too_many_arguments)]
-    pub(crate) unsafe fn list_format_entry(
-        &self,
-        text: *mut u8,
-        size: usize,
+    pub(crate) fn list_format_entry(
+        text: &mut [u8],
         number: i32,
         listed: i32,
         selected: i32,
         active: i32,
         readonly: i32,
         changed: i32,
-        name: *mut u8,
+        name: &[u8],
     ) -> usize {
-        let name_str = if name.is_null() {
-            ""
-        } else {
-            unsafe { CStr::from_ptr(name.cast()) }
-                .to_str()
-                .unwrap_or("")
-        };
-        let formatted = format!(
-            "{number:3}{}{}{}{}{} \"{name_str}\"",
+        let mut formatted = format!(
+            "{number:3}{}{}{}{}{} \"",
             listed as u8 as char,
             selected as u8 as char,
             active as u8 as char,
             readonly as u8 as char,
             changed as u8 as char,
-        );
-        unsafe { cstr_copy(text, size, formatted.as_bytes()) }
+        )
+        .into_bytes();
+        formatted.extend_from_slice(name);
+        formatted.push(b'"');
+        copy_cstr_into(text, &formatted)
     }
     #[inline]
-    pub(crate) unsafe fn list_format_line(&self, text: *mut u8, size: usize, line: i64) {
+    pub(crate) fn list_format_line(text: &mut [u8], line: i64) {
         let formatted = format!("line {line}");
-        unsafe {
-            cstr_copy(text, size, formatted.as_bytes());
-        }
+        copy_cstr_into(text, formatted.as_bytes());
     }
     #[inline]
-    pub(crate) unsafe fn write_message_conversion_line(&self, line: i32) {
-        let existing = unsafe { CStr::from_ptr(super::IO_BUFFER.cast()) }
-            .to_bytes()
-            .len();
+    pub(crate) fn write_message_conversion_line(io_buf: &mut [u8], line: i32) {
+        let existing = io_buf.iter().position(|&b| b == 0).unwrap_or(io_buf.len());
         let added = format!(" in line {line};");
-        if existing < 1024 {
-            unsafe {
-                cstr_copy(
-                    super::IO_BUFFER.add(existing),
-                    1024 - existing,
-                    added.as_bytes(),
-                );
-            }
+        if existing < io_buf.len() {
+            copy_cstr_into(&mut io_buf[existing..], added.as_bytes());
         }
     }
 
     // --- Messages & Errors ---
     #[inline]
-    pub(crate) unsafe fn error(&self, kind: i32, text: *const u8) {
-        unsafe {
-            match kind {
-                0 => {
-                    let s = if text.is_null() {
-                        ""
-                    } else {
-                        CStr::from_ptr(text.cast()).to_str().unwrap_or("")
-                    };
-                    emit_fmt_msg(&format!("E15: Invalid expression: \"{s}\""), true);
-                }
-                1 => {
-                    crate::message::emsg(
-                        c"E1308: Cannot resize a window in another tab page"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                2 => {
-                    crate::message::emsg(c"E957: Invalid window number".as_ptr().cast());
-                }
-                3 => {
-                    crate::message::emsg(
-                        c"E855: Autocommands caused command to abort"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                4 => {
-                    crate::message::emsg(
-                        c"E1513: Cannot switch buffer. 'winfixbuf' is enabled"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                _ => {
-                    crate::message::emsg(c"E36: Not enough room".as_ptr().cast());
-                }
+    pub(crate) fn invalid_expression_error(text: &[u8]) {
+        emit_fmt_msg([b"E15: Invalid expression: \"", text, b"\""].concat(), true);
+    }
+    #[inline]
+    pub(crate) fn error(kind: i32) {
+        match kind {
+            1 => emit_emsg(c"E1308: Cannot resize a window in another tab page"),
+            2 => emit_emsg(c"E957: Invalid window number"),
+            3 => emit_emsg(c"E855: Autocommands caused command to abort"),
+            4 => emit_emsg(c"E1513: Cannot switch buffer. 'winfixbuf' is enabled"),
+            _ => emit_emsg(c"E36: Not enough room"),
+        }
+    }
+    #[inline]
+    pub(crate) fn winfixbuf_error() {
+        emit_emsg(c"E1513: Cannot switch buffer. 'winfixbuf' is enabled");
+    }
+    #[inline]
+    pub(crate) fn clear_keep_msg() {
+        crate::message::clear_keep_msg();
+    }
+    #[inline]
+    pub(crate) fn cmdwin_error() {
+        emit_emsg(c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits");
+    }
+    pub(crate) use crate::message::reovim_msg_ui_flush as message_flush;
+    #[inline]
+    pub(crate) fn move_error(kind: i32) {
+        match kind {
+            0 => emit_emsg(c"E5602: Cannot exchange or rotate float"),
+            1 => emit_emsg(c"E443: Cannot rotate when another window is split"),
+            2 => {
+                crate::message::iemsg_cstr(c"INTERNAL: trying to move a window into another frame");
+            }
+            _ => emit_emsg(c"E442: Can't split topleft and botright at the same time"),
+        }
+    }
+    #[inline]
+    pub(crate) fn close_others_message(kind: i32) {
+        match kind {
+            0 => emit_emsg(c"E5601: Cannot close window, only floating window would remain"),
+            1 => emit_msg(c"Already only one window", 0),
+            _ => emit_emsg(c"E445: Other window contains changes"),
+        }
+    }
+    #[inline]
+    pub(crate) fn close_error(kind: i32) {
+        match kind {
+            0 => emit_emsg(c"E444: Cannot close last window"),
+            1 => emit_emsg(c"E813: Cannot close autocmd window"),
+            2 => emit_emsg(c"E814: Cannot close window, only autocmd window would remain"),
+            3 => emit_emsg(c"E5601: Cannot close window, only floating window would remain"),
+            _ => {
+                crate::message::iemsg_cstr(c"win_close_othertab()");
             }
         }
     }
     #[inline]
-    pub(crate) unsafe fn clear_keep_msg(&self) {
-        unsafe { crate::message::reovim_set_keep_msg(ptr::null(), 0, msg_host()) }
+    pub(crate) fn window_command_error(kind: i32, number: i32) {
+        match kind {
+            0 => emit_emsg(c"E23: No alternate file"),
+            1 => emit_fmt_msg(format!("E92: Buffer {number} not found"), true),
+            _ => emit_emsg(c"E441: There is no preview window"),
+        }
     }
     #[inline]
-    pub(crate) unsafe fn cmdwin_error(&self) {
-        unsafe {
-            crate::message::emsg(
-                c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits"
-                    .as_ptr()
-                    .cast(),
+    pub(crate) fn buffer_write_error() {
+        emit_emsg(c"E382: Cannot write, 'buftype' option is set");
+    }
+    #[inline]
+    pub(crate) fn modified_buffer_error(running: bool, number: Option<i32>) {
+        if running {
+            emit_emsg(c"E948: Job still running (add ! to end the job)");
+        } else if let Some(number) = number {
+            emit_fmt_msg(
+                format!("E89: No write since last change for buffer {number} (add ! to override)"),
+                true,
             );
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn message_flush(&self) {
-        unsafe { crate::message::reovim_msg_ui_flush(msg_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn move_error(&self, kind: i32) {
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(c"E5602: Cannot exchange or rotate float".as_ptr().cast());
-                }
-                1 => {
-                    crate::message::emsg(
-                        c"E443: Cannot rotate when another window is split"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                2 => {
-                    crate::message::reovim_iemsg(
-                        c"INTERNAL: trying to move a window into another frame"
-                            .as_ptr()
-                            .cast(),
-                        msg_host(),
-                    );
-                }
-                _ => {
-                    crate::message::emsg(
-                        c"E442: Can't split topleft and botright at the same time"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn close_others_message(&self, kind: i32) {
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(
-                        c"E5601: Cannot close window, only floating window would remain"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                1 => {
-                    crate::message::reovim_msg(
-                        c"Already only one window".as_ptr().cast(),
-                        0,
-                        msg_host(),
-                    );
-                }
-                _ => {
-                    crate::message::emsg(c"E445: Other window contains changes".as_ptr().cast());
-                }
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn close_error(&self, kind: i32) {
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(c"E444: Cannot close last window".as_ptr().cast());
-                }
-                1 => {
-                    crate::message::emsg(c"E813: Cannot close autocmd window".as_ptr().cast());
-                }
-                2 => {
-                    crate::message::emsg(
-                        c"E814: Cannot close window, only autocmd window would remain"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                3 => {
-                    crate::message::emsg(
-                        c"E5601: Cannot close window, only floating window would remain"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                _ => {
-                    crate::message::reovim_internal_error(
-                        c"win_close_othertab()".as_ptr().cast(),
-                        msg_host(),
-                    );
-                }
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn window_command_error(&self, kind: i32, number: i32) {
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(c"E23: No alternate file".as_ptr().cast());
-                }
-                1 => {
-                    emit_fmt_msg(&format!("E92: Buffer {number} not found"), true);
-                }
-                _ => {
-                    crate::message::emsg(c"E441: There is no preview window".as_ptr().cast());
-                }
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn buffer_write_error(&self) {
-        unsafe {
-            crate::message::emsg(
-                c"E382: Cannot write, 'buftype' option is set"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn modified_buffer_error(&self, running: bool, number: i32) {
-        unsafe {
-            if running {
-                crate::message::emsg(
-                    c"E948: Job still running (add ! to end the job)"
-                        .as_ptr()
-                        .cast(),
-                );
-            } else {
-                emit_fmt_msg(
-                    &format!(
-                        "E89: No write since last change for buffer {number} (add ! to override)"
-                    ),
-                    true,
-                );
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_changed_warning(&self) {
-        unsafe {
-            crate::message::reovim_msg(
-                c"WARNING: The file has been changed since reading it!!!"
-                    .as_ptr()
-                    .cast(),
-                HLF_E,
-                msg_host(),
-            );
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn pattern_error(&self, match_kind: i32, pattern: *const u8) {
-        let p = if pattern.is_null() {
-            ""
         } else {
-            unsafe { CStr::from_ptr(pattern.cast()) }
-                .to_str()
-                .unwrap_or("")
-        };
-        let msg = if match_kind == -2 {
-            format!("E93: More than one match for {p}")
+            emit_emsg(c"E37: No write since last change (add ! to override)");
+        }
+    }
+    #[inline]
+    pub(crate) fn write_changed_warning() {
+        emit_msg(
+            c"WARNING: The file has been changed since reading it!!!",
+            HLF_E,
+        );
+    }
+    #[inline]
+    pub(crate) fn pattern_error(match_kind: i32, argument: &[u8]) {
+        let msg: &[u8] = if match_kind == -2 {
+            b"E93: More than one match for "
         } else {
-            format!("E94: No matching buffer for {p}")
+            b"E94: No matching buffer for "
         };
-        unsafe { emit_fmt_msg(&msg, true) };
+        emit_fmt_msg([msg, argument].concat(), true);
     }
     #[inline]
-    pub(crate) unsafe fn empty_buffer_error(&self) {
-        unsafe {
-            crate::message::emsg(c"E90: Cannot unload last buffer".as_ptr().cast());
-        }
+    pub(crate) fn empty_buffer_error() {
+        emit_emsg(c"E90: Cannot unload last buffer");
     }
     #[inline]
-    pub(crate) unsafe fn duplicate_buffer_name_error(&self) {
-        unsafe {
-            crate::message::emsg(c"E95: Buffer with this name already exists".as_ptr().cast());
-        }
+    pub(crate) fn duplicate_buffer_name_error() {
+        emit_emsg(c"E95: Buffer with this name already exists");
     }
     #[inline]
-    pub(crate) unsafe fn buffer_delete_error(&self, action: i32) {
-        let msg: &[u8] = if action == super::UNLOAD_BUFFER_ACTION {
-            b"E515: No buffers were unloaded"
+    pub(crate) fn buffer_delete_error(action: i32) -> &'static CStr {
+        if action == super::UNLOAD_BUFFER_ACTION {
+            c"E515: No buffers were unloaded"
         } else if action == super::DELETE_BUFFER_ACTION {
-            b"E516: No buffers were deleted"
+            c"E516: No buffers were deleted"
         } else {
-            b"E517: No buffers were wiped out"
-        };
-        unsafe {
-            cstr_copy(super::IO_BUFFER, 1024, msg);
+            c"E517: No buffers were wiped out"
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_delete_report(&self, action: i32, count: i32) {
+    pub(crate) fn buffer_delete_report(action: i32, count: i32) {
         let verb = if action == super::UNLOAD_BUFFER_ACTION {
             "unloaded"
         } else if action == super::DELETE_BUFFER_ACTION {
@@ -734,879 +452,492 @@ impl WindowHost {
             "wiped out"
         };
         let noun = if count == 1 { "buffer" } else { "buffers" };
-        unsafe { emit_fmt_msg(&format!("{count} {noun} {verb}"), false) };
+        emit_fmt_msg(format!("{count} {noun} {verb}"), false);
     }
     #[inline]
-    pub(crate) unsafe fn buffer_autocommand_abort(&self) {
-        unsafe {
-            crate::message::emsg(
-                c"E855: Autocommands caused command to abort"
-                    .as_ptr()
-                    .cast(),
-            );
-        }
+    pub(crate) fn buffer_autocommand_abort() {
+        emit_emsg(c"E855: Autocommands caused command to abort");
     }
     #[inline]
-    pub(crate) unsafe fn fileinfo_message(&self, text: *mut u8) {
-        unsafe {
-            crate::message::reovim_msg(text, 0, msg_host());
-        }
+    pub(crate) fn fileinfo_message(text: &CStr) {
+        emit_msg(text, 0);
     }
     #[inline]
-    pub(crate) unsafe fn fileinfo_truncate(&self, text: *mut u8) -> *mut u8 {
-        unsafe { crate::message::reovim_msg_trunc(text, false, 0, msg_host()) }
+    pub(crate) fn fileinfo_truncate(buf: &mut [u8]) -> Option<&CStr> {
+        crate::message::msg_trunc_buf(buf, false, 0)
     }
     #[inline]
-    pub(crate) unsafe fn fileinfo_keep_message(&self, text: *mut u8) {
-        unsafe { crate::message::reovim_set_keep_msg(text, 0, msg_host()) }
+    pub(crate) fn fileinfo_keep_message(text: &CStr) {
+        crate::message::set_keep_msg_cstr(text, 0);
     }
     #[inline]
-    pub(crate) unsafe fn list_message_kind(&self) {
-        unsafe { crate::message::reovim_msg_ext_set_kind(c"list_cmd".as_ptr().cast(), msg_host()) }
+    pub(crate) fn list_message_kind() {
+        crate::message::reovim_msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
     }
     #[inline]
-    pub(crate) unsafe fn list_message_newline(&self) {
-        unsafe { crate::message::msg_putchar(b'\n' as i32) }
+    pub(crate) fn list_message_newline() {
+        crate::message::msg_putchar_safe(b'\n' as i32);
     }
     #[inline]
-    pub(crate) unsafe fn list_message_output(&self, text: *mut u8) {
-        unsafe {
-            crate::message::reovim_msg_outtrans(text, 0, false, msg_host());
-        }
+    pub(crate) fn list_message_output(text: &[u8]) {
+        crate::message::msg_outtrans_bytes(text, 0, false);
     }
     #[inline]
-    pub(crate) unsafe fn switch_buffer_error(&self, kind: i32, count: i32, buffer: *mut c_void) {
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(c"E84: No modified buffer found".as_ptr().cast());
-                }
-                1 => {
-                    crate::message::emsg(c"E85: There is no listed buffer".as_ptr().cast());
-                }
-                2 => {
-                    emit_fmt_msg(&format!("E86: Buffer {count} does not exist"), true);
-                }
-                3 => {
-                    crate::message::emsg(c"E87: Cannot go beyond last buffer".as_ptr().cast());
-                }
-                4 => {
-                    crate::message::emsg(c"E88: Cannot go before first buffer".as_ptr().cast());
-                }
-                5 => {
-                    let fnum = load::<i32>(buffer, crate::value::window::BUF_NUMBER);
-                    emit_fmt_msg(
-                        &format!(
-                            "E89: No write since last change for buffer {fnum} (add ! to override)"
-                        ),
-                        true,
-                    );
-                }
-                6 => {
-                    let fname = load::<*const u8>(buffer, crate::value::window::BUF_FNAME);
-                    let s = if fname.is_null() {
-                        ""
-                    } else {
-                        CStr::from_ptr(fname.cast()).to_str().unwrap_or("")
-                    };
-                    emit_fmt_msg(
-                        &format!("E89: {s} will be killed (add ! to override)"),
-                        true,
-                    );
-                }
-                7 => {
-                    crate::message::emsg(
-                        c"E1546: Cannot switch to a closing buffer".as_ptr().cast(),
-                    );
-                }
-                _ => {}
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_initial_error(&self, longname: bool) {
-        unsafe {
-            if longname {
-                crate::message::emsg(c"E75: Name too long".as_ptr().cast());
-            } else {
-                crate::message::emsg(c"E749: Empty buffer".as_ptr().cast());
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_interrupt_message(&self) {
-        unsafe {
-            crate::message::reovim_msg(c"Interrupted".as_ptr().cast(), 0, msg_host());
-            crate::upcalls_l6_ui::reovim_upcall_l6u_flush();
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_message_success(&self) -> *mut u8 {
-        unsafe {
-            crate::message::reovim_msg_progress(
-                super::IO_BUFFER,
-                c"bufwrite".as_ptr().cast(),
-                c"success".as_ptr().cast(),
-                0,
+    pub(crate) fn switch_buffer_error(kind: i32, count: i32, fnum: i32) {
+        match kind {
+            0 => emit_emsg(c"E84: No modified buffer found"),
+            1 => emit_emsg(c"E85: There is no listed buffer"),
+            2 => emit_fmt_msg(format!("E86: Buffer {count} does not exist"), true),
+            3 => emit_emsg(c"E87: Cannot go beyond last buffer"),
+            4 => emit_emsg(c"E88: Cannot go before first buffer"),
+            5 => emit_fmt_msg(
+                format!("E89: No write since last change for buffer {fnum} (add ! to override)"),
                 true,
-                true,
-                msg_host(),
-            )
+            ),
+            7 => emit_emsg(c"E1546: Cannot switch to a closing buffer"),
+            _ => {}
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_damage_warning(&self) {
-        unsafe {
-            crate::message::reovim_msg_puts_hl(
-                c"\nWARNING: Original file may be lost or damaged\n"
-                    .as_ptr()
-                    .cast(),
-                HLF_E,
-                true,
-                msg_host(),
-            );
-            crate::message::reovim_msg_puts_hl(
-                c"don't quit the editor until the file is successfully written!"
-                    .as_ptr()
-                    .cast(),
-                HLF_E,
-                true,
-                msg_host(),
-            );
+    pub(crate) fn buffer_job_killed_error(fname: Option<&CStr>) {
+        let name = fname.map_or(b"[NULL]".as_slice(), CStr::to_bytes);
+        emit_fmt_msg(
+            [b"E89: ", name, b" will be killed (add ! to override)"].concat(),
+            true,
+        );
+    }
+    #[inline]
+    pub(crate) fn write_initial_error(longname: bool) {
+        if longname {
+            emit_emsg(c"E75: Name too long");
+        } else {
+            emit_emsg(c"E749: Empty buffer");
         }
     }
     #[inline]
-    pub(crate) unsafe fn confirm_changed_write(&self) -> i32 {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno(
-                c"Do you really want to write to it".as_ptr().cast(),
-            )
-        }
+    pub(crate) fn write_interrupt_message() {
+        crate::message::msg_cstr(c"Interrupted", 0);
+        crate::message::host::ui_flush();
+    }
+    #[inline]
+    pub(crate) fn write_message_success(buf: &mut [u8]) -> &CStr {
+        crate::message::msg_progress_buf(buf, c"bufwrite", c"success", 0, true, true)
+    }
+    #[inline]
+    pub(crate) fn write_damage_warning() {
+        crate::message::msg_puts_hl_bytes(
+            b"\nWARNING: Original file may be lost or damaged\n",
+            HLF_E,
+            true,
+        );
+        crate::message::msg_puts_hl_bytes(
+            b"don't quit the editor until the file is successfully written!",
+            HLF_E,
+            true,
+        );
+    }
+    #[inline]
+    pub(crate) fn confirm_changed_write() -> i32 {
+        crate::upcalls_l5_input::reovim_upcall_l5i_prompt_ask_yesno(
+            c"Do you really want to write to it",
+        )
     }
 
     // --- Autocmds ---
     #[inline]
-    pub(crate) unsafe fn autocmd(&self, event: i32) {
-        unsafe {
-            crate::autocmd::apply_autocmds(
-                event,
-                ptr::null(),
-                ptr::null(),
-                false,
-                *self.current_buf(),
-            );
-        }
+    pub(crate) fn autocmd(event: i32) {
+        autocmd_named(event, None, super::host::curbuf_live());
     }
     #[inline]
-    pub(crate) unsafe fn autocmd_null(&self, event: i32) {
-        unsafe {
-            crate::autocmd::apply_autocmds(event, ptr::null(), ptr::null(), false, ptr::null_mut());
-        }
+    pub(crate) fn autocmd_null(event: i32) {
+        autocmd_named(event, None, None);
     }
     #[inline]
-    pub(crate) unsafe fn autocmd_named(&self, event: i32, name: *const u8, b: *mut c_void) {
-        unsafe {
-            crate::autocmd::apply_autocmds(event, name, name, false, b);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn stdin_post(&self, status: *mut i32) {
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply_retval(
-                107, // EVENT_STDINREADPOST
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                *self.current_buf(),
-                status,
-                &raw const super::reovim_autocmd_dispatch_host,
-            );
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn buffer_event_retval(
-        &self,
+    pub(crate) fn autocmd_named(
         event: i32,
-        buffer: *mut c_void,
-        status: *mut i32,
+        name: Option<&CStr>,
+        b: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
     ) {
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply_retval(
+        crate::autocmd::fire(
+            crate::autocmd::AutoEvent::new(
                 event,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                false,
-                buffer,
-                status,
-                &raw const super::reovim_autocmd_dispatch_host,
-            );
-        }
+                reovim_base::buffer_store::BufferNumber::of_opt(b),
+            )
+            .named(name)
+            .file(name),
+        );
     }
     #[inline]
-    pub(crate) unsafe fn write_event(
-        &self,
+    fn apply_autocmd_retval(
         event: i32,
-        name: *mut u8,
-        io: *mut u8,
-        buffer: *mut c_void,
-        args: *mut c_void,
-    ) -> bool {
-        unsafe {
-            crate::autocmd::dispatch::reovim_autocmd_apply_exarg(
+        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+        status: &mut i32,
+    ) {
+        crate::autocmd::fire_status(
+            crate::autocmd::AutoEvent::new(
                 event,
-                name,
-                io,
-                false,
-                buffer,
-                args,
-                &raw const super::reovim_autocmd_dispatch_host,
+                reovim_base::buffer_store::BufferNumber::of_opt(buffer),
+            ),
+            status,
+        );
+    }
+    #[inline]
+    pub(crate) fn stdin_post(status: &mut i32) {
+        apply_autocmd_retval(107, super::host::curbuf_live(), status);
+    }
+    #[inline]
+    pub(crate) fn buffer_event_retval(
+        event: i32,
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+        status: &mut i32,
+    ) {
+        apply_autocmd_retval(event, Some(buffer), status);
+    }
+    #[inline]
+    pub(crate) fn write_event(
+        event: i32,
+        name: Option<&CStr>,
+        io: Option<&CStr>,
+        buffer: Option<reovim_base::typed_refs::LiveBuffer<'_>>,
+        args: Option<&crate::value::abi_types::Exarg>,
+    ) -> bool {
+        crate::autocmd::fire_command(
+            crate::autocmd::AutoEvent::new(
+                event,
+                reovim_base::buffer_store::BufferNumber::of_opt(buffer),
             )
-        }
+            .named(name)
+            .file(io),
+            args,
+        )
     }
 
     // --- UI / Screen / Compositor / Grid ---
     #[inline]
-    pub(crate) unsafe fn ui_tabline(&self) -> bool {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(K_UI_TABLINE) }
+    fn ui_has(ext: i32) -> bool {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_has(ext)
     }
     #[inline]
-    pub(crate) unsafe fn multigrid(&self) -> bool {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_has(K_UI_MULTIGRID) }
+    pub(crate) fn ui_tabline() -> bool {
+        ui_has(K_UI_TABLINE)
     }
     #[inline]
-    pub(crate) unsafe fn check_cursor_grid(&self, grid: i32) {
-        unsafe { crate::upcalls_l6_ui::reovim_upcall_l6u_check_cursor_grid(grid) }
+    pub(crate) fn multigrid() -> bool {
+        ui_has(K_UI_MULTIGRID)
     }
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_check_cursor_grid as check_cursor_grid;
     #[inline]
-    pub(crate) unsafe fn redraw(&self, w: *mut c_void) {
-        unsafe {
-            if !w.is_null() {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
-                    w,
-                    crate::value::window::UPDATE_INVALID,
-                );
-            } else {
-                crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
-                    crate::value::window::UPDATE_INVALID,
-                );
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn comp_col(&self) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col() }
-    }
-    #[inline]
-    pub(crate) unsafe fn showmode(&self) -> i32 {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_showmode() }
-    }
-    #[inline]
-    pub(crate) unsafe fn must_redraw(&self, kind: i32) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw(kind) }
-    }
-    #[inline]
-    pub(crate) unsafe fn remove_grid(&self, grid: *mut c_void) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid(grid.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn adjust_layers(&self, index: usize, raise: bool) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_layers_adjust(index, raise) }
-    }
-    #[inline]
-    pub(crate) unsafe fn put_grid(
-        &self,
-        g: *mut c_void,
-        row: i32,
-        col: i32,
-        height: i32,
-        width: i32,
-        valid: bool,
-    ) {
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid(
-                g.cast(),
-                row,
-                col,
-                height,
-                width,
-                valid,
-                false,
+    pub fn redraw_live(w: Option<reovim_base::typed_refs::LiveWindow<'_>>) {
+        if let Some(win) = w {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_later(
+                win,
+                crate::value::window::UPDATE_INVALID,
+            );
+        } else {
+            crate::upcalls_l6_screen::reovim_upcall_l6s_redraw_all_later(
+                crate::value::window::UPDATE_INVALID,
             );
         }
     }
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_layers_adjust as adjust_layers;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_put_grid as put_grid;
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_ui_comp_remove_grid as remove_grid;
     #[inline]
-    pub(crate) unsafe fn adjust_grid(
-        &self,
-        g: *mut c_void,
-        r: *mut i32,
-        c: *mut i32,
-    ) -> *mut c_void {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_grid_adjust(g.cast(), r, c).cast() }
+    pub(crate) fn comp_col() {
+        crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col()
     }
-
+    pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_set_must_redraw as must_redraw;
+    pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_showmode as showmode;
     // --- Options ---
     #[inline]
-    pub(crate) unsafe fn set_ch(&self, n: i64) {
-        unsafe {
-            crate::options::reovim_set_option_value(
-                K_OPT_CMDHEIGHT,
-                crate::options::OptionValue {
-                    kind: 1, // kOptValTypeNumber
-                    data: crate::options::OptionData { number: n },
-                },
-                0,
-                opt_host(),
-            );
+    pub(crate) fn set_ch(n: i64) {
+        // An error is dropped, as C does.
+        let _ = crate::options::set_value(K_OPT_CMDHEIGHT, GivenValue::Number(n), 0);
+    }
+    #[inline]
+    pub(crate) fn preview_buffer_wipe(b: reovim_base::typed_refs::LiveBuffer<'_>) {
+        crate::options::set_direct_in_buffer(
+            b,
+            K_OPT_BUFHIDDEN,
+            GivenValue::Text(c"wipe"),
+            OPT_LOCAL,
+            0,
+        );
+    }
+    #[inline]
+    pub(crate) fn scratch_options() {
+        for (option, value) in [
+            (K_OPT_BUFHIDDEN, GivenValue::Text(c"hide")),
+            (K_OPT_BUFTYPE, GivenValue::Text(c"nofile")),
+            (K_OPT_SWAPFILE, GivenValue::Boolean(false)),
+        ] {
+            crate::options::set_value_or_report(option, value, OPT_LOCAL);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn preview_buffer_wipe(&self, b: *mut c_void) {
-        unsafe {
-            crate::options::reovim_set_option_direct_for(
-                K_OPT_BUFHIDDEN,
-                crate::options::OptionValue {
-                    kind: 2, // kOptValTypeString
-                    data: crate::options::OptionData {
-                        string: crate::options::OptionString {
-                            data: c"wipe".as_ptr().cast_mut().cast(),
-                            size: 4,
-                        },
-                    },
-                },
-                OPT_LOCAL,
-                0,
-                K_OPT_SCOPE_BUF,
-                b,
-                opt_host(),
-            );
+    pub(crate) use crate::options::didset_window_options;
+    /// `target` gets both records of options of `source`.
+    pub(crate) fn copy_win_options(
+        source: reovim_base::typed_refs::LiveWindow<'_>,
+        target: &mut reovim_base::typed_refs::LiveWindowMut<'_>,
+    ) {
+        use reovim_base::window_options::OptionRecord;
+        for record in [OptionRecord::Window, OptionRecord::NewWindows] {
+            target.set_options(record, source.options(record));
         }
+        didset_window_options(target, true);
     }
     #[inline]
-    pub(crate) unsafe fn scratch_options(&self) {
-        unsafe {
-            crate::options::reovim_set_option_value_give_err(
-                K_OPT_BUFHIDDEN,
-                crate::options::OptionValue {
-                    kind: 2,
-                    data: crate::options::OptionData {
-                        string: crate::options::OptionString {
-                            data: c"hide".as_ptr().cast_mut().cast(),
-                            size: 4,
-                        },
-                    },
-                },
-                OPT_LOCAL,
-                opt_host(),
-            );
-            crate::options::reovim_set_option_value_give_err(
-                K_OPT_BUFTYPE,
-                crate::options::OptionValue {
-                    kind: 2,
-                    data: crate::options::OptionData {
-                        string: crate::options::OptionString {
-                            data: c"nofile".as_ptr().cast_mut().cast(),
-                            size: 6,
-                        },
-                    },
-                },
-                OPT_LOCAL,
-                opt_host(),
-            );
-            crate::options::reovim_set_option_value_give_err(
-                K_OPT_SWAPFILE,
-                crate::options::OptionValue {
-                    kind: 0, // kOptValTypeBoolean
-                    data: crate::options::OptionData { boolean: 0 },
-                },
-                OPT_LOCAL,
-                opt_host(),
-            );
-        }
+    pub(crate) fn window_was_set() -> bool {
+        crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW)
     }
     #[inline]
-    pub(crate) unsafe fn scrolloff(&self, w: *mut c_void) -> i64 {
-        unsafe { crate::options::reovim_get_scrolloff_value(w, opt_host()) }
+    pub(crate) fn copy_buffer_options(b: reovim_base::typed_refs::LiveBuffer<'_>) {
+        crate::options::reovim_buf_copy_options(&mut b.to_mut(), BCO_ENTER | BCO_NOHELP);
+    }
+    pub(crate) use crate::options::reovim_buf_copy_options as copy_buffer_options_flags;
+
+    #[inline]
+    pub(crate) fn fileinfo_silent() -> bool {
+        reovim_base::option_values::shortmess(b'F')
     }
     #[inline]
-    pub(crate) unsafe fn clear_options(&self, o: *mut c_void) {
-        unsafe { crate::options::reovim_clear_winopt(o, opt_host()) }
+    pub(crate) fn shortmessage_modified() -> bool {
+        reovim_base::option_values::shortmess(b'm')
     }
     #[inline]
-    pub(crate) unsafe fn copy_options_raw(&self, source: *mut c_void, target: *mut c_void) {
-        unsafe { crate::options::reovim_copy_winopt(source, target, opt_host()) }
+    pub(crate) fn shortmessage_readonly() -> bool {
+        reovim_base::option_values::shortmess(b'r')
     }
-    #[inline]
-    pub(crate) unsafe fn copy_win_options(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::options::lifecycle::reovim_win_copy_options(old, new) }
-    }
-    #[inline]
-    pub(crate) unsafe fn window_was_set(&self) -> bool {
-        unsafe { crate::options::lifecycle::reovim_option_was_set(K_OPT_WINDOW) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_get_backup_options(&self, buffer: *mut c_void) -> u32 {
-        unsafe { crate::options::lifecycle::reovim_get_bkc_flags(buffer) }
-    }
-    #[inline]
-    pub(crate) unsafe fn copy_buffer_options(&self, b: *mut c_void) {
-        unsafe { crate::options::reovim_buf_copy_options(b, BCO_ENTER | BCO_NOHELP, opt_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn copy_buffer_options_flags(&self, b: *mut c_void, flags: i32) {
-        unsafe { crate::options::reovim_buf_copy_options(b, flags, opt_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn fileinfo_silent(&self) -> bool {
-        unsafe { crate::options::reovim_shortmess(SHM_FILEINFO, opt_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn shortmessage_modified(&self) -> bool {
-        unsafe { crate::options::reovim_shortmess(SHM_MOD, opt_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn shortmessage_readonly(&self) -> bool {
-        unsafe { crate::options::reovim_shortmess(SHM_RO, opt_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_shortmessage(&self, flag: i32) -> bool {
-        unsafe { crate::options::reovim_shortmess(flag, opt_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn modeline_do_set(&self, arg: *mut u8, flags: i32) -> i32 {
-        unsafe { crate::options::reovim_do_set(arg, flags, opt_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn backup_option_part(&self, dirs: *mut *mut u8, out: *mut u8) -> usize {
-        unsafe {
-            crate::options::reovim_copy_option_part(
-                dirs,
-                out,
-                1024,
-                c",".as_ptr().cast_mut().cast(),
-                opt_host(),
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_file_format(&self, buffer: *mut c_void, args: *mut c_void) -> i32 {
-        unsafe { crate::options::reovim_get_fileformat_force(buffer, args, opt_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn parse_highlights(&self, w: *mut c_void) {
-        unsafe {
-            crate::options::reovim_parse_winhl_opt(ptr::null(), w, opt_host());
-        }
-    }
+
+    pub(crate) use crate::options::read_winhighlight;
 
     // --- Marks (via self.marks_host — ZERO extern statics!) ---
+    /// C `setpcmark()`: record the cursor as the previous context. The command that called
+    /// it undoes this in `checkpcmark()` when the cursor did not move.
     #[inline]
-    pub(crate) unsafe fn set_jumpmark(&self) {
-        unsafe {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
-        }
+    pub(crate) fn set_previous_context_mark() {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setpcmark();
+    }
+    /// C `setmark('\'')`: like `m'`, the mark stays even when the cursor does not move.
+    #[inline]
+    pub(crate) fn set_quote_mark() {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_setmark(b'\'' as i32);
     }
     #[inline]
-    pub(crate) unsafe fn copy_jumps(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_copy_jumplist(old, new) }
+    pub(crate) fn restore_mark_view(position: reovim_base::Position, view: reovim_base::MarkView) {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(Some(
+            &crate::value::abi_types::Mark {
+                position,
+                number: 0,
+                timestamp: 0,
+                view,
+                additional: ptr::null_mut(),
+            },
+        ))
     }
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_fmarks_check_names as check_mark_names;
     #[inline]
-    pub(crate) unsafe fn free_jumps(&self, w: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_free_jumplist(w) }
+    pub(crate) fn clear_all_buffer_marks(b: reovim_base::typed_refs::LiveBuffer<'_>) {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_clrallmarks(b, 0)
     }
-    #[inline]
-    pub(crate) unsafe fn restore_mark_view(&self, m: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_view_restore(m.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn check_mark_names(&self, b: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_fmarks_check_names(b) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_buffer_mark(&self, m: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clear_fmark(m.cast(), 0) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_all_buffer_marks(&self, b: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_clrallmarks(b, 0) }
-    }
-    #[inline]
-    pub(crate) unsafe fn buffer_set_last_cursor(&self, w: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor(w) }
-    }
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_m_set_last_cursor as buffer_set_last_cursor;
 
     // --- Diff ---
-    #[inline]
-    pub(crate) unsafe fn buffer_diffmode(&self, buffer: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_diff_mode_buf(buffer) }
-    }
-    #[inline]
-    pub(crate) unsafe fn add_buffer_diff(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_diff_buf_add(buffer);
-        }
-    }
+    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_diff_mode_buf as buffer_diffmode;
+    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_diff_buf_add as add_buffer_diff;
 
     // --- Fold ---
-    #[inline]
-    pub(crate) unsafe fn deepest_nesting(&self, w: *mut c_void) -> i32 {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_deepest_window(w) }
+    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_deepest_window as deepest_nesting;
+    /// The window has no folds, and none to compute (`clearFolding()`).
+    pub(crate) fn clear_folds(mut window: reovim_base::typed_refs::LiveWindowMut<'_>) {
+        window
+            .as_ref()
+            .with_folds(reovim_base::folds::FoldList::clear);
+        window.write(reovim_base::typed_refs::win::FOLDINVALID, false);
     }
-    #[inline]
-    pub(crate) unsafe fn delete_folds(&self, b: *mut c_void, folds: *mut c_void) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_delete_tree(b, folds.cast()) }
+    /// `target` gets a copy of the folds of `source`.
+    pub(crate) fn copy_folds(
+        source: reovim_base::typed_refs::LiveWindow<'_>,
+        target: reovim_base::typed_refs::LiveWindow<'_>,
+    ) {
+        let copy = source.with_folds(|folds| folds.clone());
+        target.with_folds(|folds| *folds = copy);
     }
-    #[inline]
-    pub(crate) unsafe fn copy_folding(&self, old: *mut c_void, new: *mut c_void) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_copy_state(old, new) }
-    }
-    #[inline]
-    pub(crate) unsafe fn init_folds(&self, w: *mut c_void) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_init(w) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_folds(&self, w: *mut c_void) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_clear(w) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clone_folds(&self, source: *mut c_void, target: *mut c_void) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_clone(source.cast(), target.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn update_all_folds(&self, w: *mut c_void) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_fold_update_all(w) }
-    }
+    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_fold_update_all as update_all_folds;
 
     // --- Storage: Memline, Change, Undo, Updates ---
     #[inline]
-    pub(crate) unsafe fn delete_first_line(&self) {
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(1, 0);
-        }
+    pub(crate) fn delete_first_line() {
+        delete_buffer_line(1);
     }
     #[inline]
-    pub(crate) unsafe fn delete_buffer_line(&self, line: i32) {
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(line, 0);
-        }
+    pub(crate) fn delete_buffer_line(line: i32) {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_ml_delete_current(line, 0);
     }
     #[inline]
-    pub(crate) unsafe fn deleted_lines(&self, count: i32) {
-        // SAFETY: caller upholds current-buffer state preconditions of `change_line_marks`.
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_line_marks(1, count, true) }
+    pub(crate) fn deleted_lines(count: i32) {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_change_line_marks(1, count, true)
     }
     #[inline]
-    pub(crate) unsafe fn unchanged_buffer(&self, buffer: *mut c_void) {
-        // SAFETY: caller upholds non-null buffer pointer preconditions of `change_unchanged`.
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_unchanged(buffer, true, true) }
+    pub(crate) fn unchanged_buffer(buffer: LiveBuffer<'_>) {
+        reovim_storage::change::reovim_change_unchanged(buffer, true, true)
+    }
+    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_change_modified as mark_buffer_changed;
+    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format as buffer_save_ff;
+    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_name as memline_setname;
+    pub(crate) use reovim_storage::change::reovim_change_unchanged as unchanged_buffer_full;
+    #[inline]
+    pub(crate) fn close_memline(buffer: &mut LiveBufferMut<'_>) {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_storage_close(buffer, true)
     }
     #[inline]
-    pub(crate) unsafe fn unchanged_buffer_full(&self, buffer: *mut c_void, ff: bool, always: bool) {
-        // SAFETY: caller upholds non-null buffer pointer preconditions of `change_unchanged`.
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_unchanged(buffer, ff, always) }
+    pub(crate) fn memline_timestamp(buffer: &mut LiveBufferMut<'_>) {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_storage_update_header(buffer, 0)
     }
     #[inline]
-    pub(crate) unsafe fn mark_buffer_changed(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_modified(buffer) }
+    pub(crate) fn sync_undo() {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(false)
+    }
+    pub(crate) use reovim_storage::undo::reovim_undo_clear_and_free as clear_buffer_undo;
+    pub(crate) use reovim_storage::undo::reovim_undo_save_number as write_undo_save_number;
+    pub(crate) use reovim_storage::undo::reovim_undo_unchanged as write_undo_unchanged;
+    #[inline]
+    pub(crate) fn write_undo(buffer: reovim_base::typed_refs::LiveBuffer<'_>, hash: &[u8; 32]) {
+        reovim_storage::undo::file::reovim_undo_write_file(None, false, buffer, hash)
     }
     #[inline]
-    pub(crate) unsafe fn buffer_save_ff(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_change_save_format(buffer) }
+    pub(crate) fn notify_buffer_unload(buffer: &mut LiveBufferMut<'_>) {
+        crate::upcalls_l2_storage::reovim_upcall_l2s_update_unload(buffer, false)
     }
-    #[inline]
-    pub(crate) unsafe fn memline_setname(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_set_name(buffer) }
-    }
-    #[inline]
-    pub(crate) unsafe fn close_memline(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_close(buffer, 1) }
-    }
-    #[inline]
-    pub(crate) unsafe fn memline_timestamp(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_update_header(buffer, 0) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_preserve(&self, buffer: *mut c_void, sync: bool) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_preserve(buffer, sync) }
-    }
-    #[inline]
-    pub(crate) unsafe fn percent_swap_name(
-        &self,
-        dir: *mut u8,
-        end: *mut u8,
-        name: *const u8,
-    ) -> *mut u8 {
-        // SAFETY: caller upholds valid C buffer and path pointer preconditions of `storage_percent_name`.
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_storage_percent_name(dir, end, name) }
-    }
-    #[inline]
-    pub(crate) unsafe fn file_in_directory(&self, fname: *mut u8, dname: *mut u8) -> *mut u8 {
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_storage_file_in_directory(fname, dname)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn sync_undo(&self) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_sync(false) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_buffer_undo(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_clear_and_free(buffer) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_undo_unchanged(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_unchanged(buffer) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_undo_save_number(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_undo_save_number(buffer) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_undo(&self, buffer: *mut c_void, hash: *mut u8) {
-        unsafe {
-            crate::upcalls_l2_storage::reovim_upcall_l2s_undo_write_file(
-                ptr::null(),
-                false,
-                buffer,
-                hash,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn notify_buffer_unload(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_update_unload(buffer, false) }
-    }
-    #[inline]
-    pub(crate) unsafe fn free_buffer_callbacks(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_update_free(buffer) }
-    }
+    pub(crate) use crate::upcalls_l2_storage::reovim_upcall_l2s_update_free as free_buffer_callbacks;
 
     // --- Completion / Input / Normal mode / Motion ---
+    pub(crate) use crate::upcalls_features::reovim_upcall_feat_cmp_compute_cmdrow as compute_cmdrow;
+    pub(crate) use crate::upcalls_features::reovim_upcall_feat_cmp_curbuf_locked as current_buffer_locked;
+    pub use crate::upcalls_features::reovim_upcall_feat_cmp_text_locked as text_locked;
     #[inline]
-    pub(crate) unsafe fn locked(&self) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_text_or_buf_locked() }
-    }
-    #[inline]
-    pub unsafe fn text_locked(&self) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_text_locked() }
-    }
-    #[inline]
-    pub(crate) unsafe fn compute_cmdrow(&self) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_compute_cmdrow() }
-    }
-    #[inline]
-    pub(crate) unsafe fn current_buffer_locked(&self) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_curbuf_locked() }
-    }
-    #[inline]
-    pub(crate) unsafe fn completion_fuzzy(&self, pattern: *mut u8) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmdline_fuzzy_complete(pattern) }
-    }
-    #[inline]
-    pub(crate) unsafe fn text_or_buffer_locked(&self) -> bool {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_text_or_curbuf_locked(
-                ptr::null_mut(),
-            )
+    pub(crate) fn check_text_locked_msg() -> bool {
+        if crate::upcalls_features::reovim_upcall_feat_cmp_text_locked() {
+            super::eval_retired::text_locked_msg();
+            return true;
         }
+        false
     }
     #[inline]
-    pub(crate) unsafe fn identify(&self, first: i32, second: i32) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_nv_ident(first, second) }
+    pub(crate) fn buf_beep_flush() {
+        crate::upcalls_l5_input::reovim_upcall_l5i_buf_beep_flush();
     }
     #[inline]
-    pub(crate) unsafe fn find_identifier(&self, text: *mut *mut u8) -> usize {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_nm_find_ident_under_cursor(
-                text.cast(),
-                FIND_IDENT,
-                ptr::null_mut(),
-            )
-        }
+    pub(crate) fn reset_visual_and_resel() {
+        super::eval_retired::reset_VIsual_and_resel();
     }
     #[inline]
-    pub(crate) unsafe fn show_command_key(&self, key: i32) {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_nm_add_to_showcmd(key);
-        }
+    pub(crate) fn window_redraw_line_live(win: reovim_base::typed_refs::LiveWindow<'_>, lnum: i32) {
+        super::eval_retired::reovim_window_redraw_line(win, lnum);
     }
     #[inline]
-    pub(crate) unsafe fn real_state(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state() }
+    pub(crate) fn validate_botline_win_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_validate_botline_win(win);
     }
     #[inline]
-    pub(crate) unsafe fn read_key(&self) -> i32 {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc() }
+    pub(crate) fn invalidate_botline_win_live(win: reovim_base::typed_refs::LiveWindow<'_>) {
+        crate::upcalls_l5_cursor::reovim_upcall_l5c_invalidate_botline_win(win);
     }
     #[inline]
-    pub(crate) unsafe fn buffer_read_key(&self) {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc();
-        }
+    pub(crate) fn locked() -> bool {
+        crate::upcalls_features::reovim_upcall_feat_cmp_text_or_buf_locked()
     }
     #[inline]
-    pub(crate) unsafe fn list_poll(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck() }
+    pub(crate) fn text_or_buffer_locked() -> bool {
+        crate::upcalls_l5_input::reovim_upcall_l5i_nm_check_text_or_curbuf_locked(None)
+    }
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_do_nv_ident as identify;
+    /// A copy of the identifier under or after the cursor.
+    pub(crate) fn find_identifier() -> Option<Vec<u8>> {
+        crate::upcalls_l5_input::reovim_upcall_l5i_nm_ident_under_cursor(FIND_IDENT)
+            .map(|(text, _)| text)
+    }
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_plain_vgetc as read_key;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_buf_vgetc as buffer_read_key;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_nm_add_to_showcmd as show_command_key;
+    pub(crate) use crate::upcalls_l5_input::reovim_upcall_l5i_os_line_breakcheck as list_poll;
+    #[inline]
+    pub(crate) fn real_state() -> i32 {
+        crate::upcalls_l5_input::reovim_upcall_l5i_st_get_real_state()
     }
     #[inline]
-    pub(crate) unsafe fn cursor_down(&self, w: *mut c_void, n: i32) {
-        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_cursor_down_inner(w, n, false) }
+    pub(crate) fn cursor_down(w: &mut LiveWindowMut<'_>, n: i32) {
+        crate::upcalls_l5_input::reovim_upcall_l5i_edit_cursor_down_inner(w, n, false)
     }
     #[inline]
-    pub(crate) unsafe fn cursor_up(&self, w: *mut c_void, n: i32) {
-        // SAFETY: link-time L5 input upcall; caller satisfies editor invariants.
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_cursor_up_inner(w, n, false) }
+    pub(crate) fn cursor_up(w: &mut LiveWindowMut<'_>, n: i32) {
+        crate::upcalls_l5_input::reovim_upcall_l5i_edit_cursor_up_inner(w, n, false)
     }
     #[inline]
-    pub(crate) unsafe fn begin_start_line(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1 | 2) }
+    pub(crate) fn begin_start_line() {
+        crate::upcalls_l5_input::reovim_upcall_l5i_edit_beginline(1 | 2)
     }
 
     // --- Syntax, Regex, Extmark, Statusline, Command, ExEval, Runtime, Event, Search ---
+    pub(crate) use crate::upcalls_l3::reovim_upcall_l3_reset_synblock as reset_syntax;
+    pub(crate) use crate::upcalls_l6_ui::reovim_upcall_l6u_syn_forget as clear_buffer_syntax;
     #[inline]
-    pub(crate) unsafe fn reset_syntax(&self, w: *mut c_void) {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_reset_synblock(w) }
+    pub(crate) fn regex_compile(
+        pattern: &CStr,
+    ) -> Option<Box<dyn reovim_storage::upcalls::PathPattern>> {
+        let magic = crate::options::reovim_magic_isset();
+        reovim_storage::upcalls::reovim_upcall_l2_path_pattern(
+            pattern,
+            if magic { RE_MAGIC } else { 0 },
+        )
     }
+    pub(crate) use crate::upcalls_l2::reovim_upcall_l2_extmark_free_all as free_extmarks;
     #[inline]
-    pub(crate) unsafe fn clear_buffer_syntax(&self, buffer: *mut c_void) {
-        unsafe {
-            let syn = field::<c_void>(buffer, super::BUF_SYNTAX);
-            crate::upcalls_l3::reovim_upcall_l3_syntax_clear(syn)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn regex_compile(&self, pattern: *mut u8) -> *mut c_void {
-        unsafe {
-            let magic = crate::options::reovim_magic_isset(opt_host());
-            crate::upcalls_l3::reovim_upcall_l3_vim_regcomp(
-                pattern,
-                if magic { RE_MAGIC } else { 0 },
-            )
-            .cast()
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn regex_execute(&self, matched: *mut c_void, name: *mut u8) -> bool {
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_vim_regexec_string(matched.cast(), name, 0, false)
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn free_extmarks(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_extmark_free_all(buffer) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_click(&self, p: *mut c_void, n: usize) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_stl_clear_click_defs(p.cast(), n) }
-    }
-    #[inline]
-    pub(crate) unsafe fn build_title(
-        &self,
-        window: *mut c_void,
-        output: *mut u8,
-        size: usize,
-        format: *mut u8,
+    pub(crate) fn build_title(
+        window: reovim_base::typed_refs::LiveWindow<'_>,
+        output: &mut [u8],
+        format: &CStr,
         icon: bool,
         width: i32,
     ) {
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_stl_build_stl_str_hl(
-                window,
-                output,
-                size,
-                format,
-                if icon {
-                    K_OPT_ICONSTRING
-                } else {
-                    K_OPT_TITLESTRING
-                },
-                0,
-                0,
-                width,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            );
-        }
+        let option = if icon {
+            K_OPT_ICONSTRING
+        } else {
+            K_OPT_TITLESTRING
+        };
+        crate::upcalls_l6_grid::reovim_upcall_l6g_stl_build_title(
+            window, output, format, option, width,
+        );
+    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd as command;
+    #[inline]
+    pub(crate) fn buffer_trailing_error(argument: &CStr) -> std::borrow::Cow<'static, CStr> {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
+            c"E488: Trailing characters: %s",
+            Some(argument),
+        )
+    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_with_cleanup as with_cleanup;
+    #[inline]
+    pub(crate) fn modeline_push(line: i32) {
+        use crate::value::execution_stack::{Kind, Name, push};
+        push(Kind::Modeline, Some(Name::Fixed(c"modelines")), line);
     }
     #[inline]
-    pub(crate) unsafe fn command(&self, cmd: *const u8) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_cmdline_cmd(cmd);
-        }
+    pub(crate) fn modeline_pop() {
+        crate::value::execution_stack::pop()
     }
     #[inline]
-    pub(crate) unsafe fn buffer_trailing_error(&self, argument: *mut u8) -> *mut u8 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_errmsg(
-                c"E488: Trailing characters: %s".as_ptr().cast(),
-                argument,
-            )
-        }
+    pub(crate) fn exit_editor() {
+        crate::event::lifecycle::leave::getout(0)
     }
+    pub use crate::event::channel::reovim_channel_job_running_native as job_running;
+    pub(crate) use crate::upcalls_l3::reovim_upcall_l3_find_path_pattern as find_path_pattern;
     #[inline]
-    pub(crate) unsafe fn cleanup_enter(&self, context: *mut c_void) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_enter_cleanup(context) }
-    }
-    #[inline]
-    pub(crate) unsafe fn cleanup_leave(&self, context: *mut c_void) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_leave_cleanup(context) }
-    }
-    #[inline]
-    pub(crate) unsafe fn modeline_push(&self, line: i32) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_estack_push(
-                ETYPE_MODELINE,
-                c"modelines".as_ptr().cast_mut().cast(),
-                line,
-            );
-            0
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn modeline_pop(&self, _length: i32) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_estack_pop() }
-    }
-    #[inline]
-    pub(crate) unsafe fn exit_editor(&self) {
-        unsafe { crate::event::lifecycle::leave::getout(0) }
-    }
-    #[inline]
-    pub unsafe fn job_running(&self, id: u64) -> bool {
-        unsafe { crate::event::channel::reovim_channel_job_running_native(id) }
-    }
-    #[inline]
-    pub(crate) unsafe fn find_path_pattern(
-        &self,
-        text: *mut u8,
-        len: usize,
-        first: bool,
-        any: bool,
-        count: i32,
-    ) {
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_find_pattern_in_path(
-                text,
-                0,
-                len,
-                true,
-                first,
-                if any { FIND_ANY } else { FIND_DEFINE },
-                count,
-                ACTION_SPLIT,
-                1,
-                MAXLNUM,
-                false,
-                false,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_user_id(&self) -> u64 {
+    pub(crate) fn write_user_id() -> u64 {
         #[cfg(unix)]
-        unsafe {
-            super::getuid() as u64
+        {
+            u64::from(crate::runtime_rs::uv::os::getuid())
         }
         #[cfg(not(unix))]
         {
@@ -1614,10 +945,10 @@ impl WindowHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_group_id(&self) -> u64 {
+    pub(crate) fn write_group_id() -> u64 {
         #[cfg(unix)]
-        unsafe {
-            super::getgid() as u64
+        {
+            u64::from(crate::runtime_rs::uv::os::getgid())
         }
         #[cfg(not(unix))]
         {
@@ -1627,509 +958,198 @@ impl WindowHost {
 
     // --- Wave 3 additions ---
     #[inline]
-    pub(crate) unsafe fn free_string_option(&self, value: *mut u8) {
-        unsafe { crate::options::strings::reovim_free_string_option(value) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_bytes_native(&self, fd: i32, buf: *mut u8, len: usize) -> i32 {
-        unsafe { crate::filesystem::descriptors::write_eintr(fd, buf, len) as i32 }
-    }
-    #[inline]
-    pub(crate) unsafe fn delete_buffer_diff(&self, buffer: *mut c_void) {
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_diff_buf_delete(
-                buffer,
-                (&raw mut super::need_diff_redraw).cast(),
-                super::UPDATE_VALID,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn show_api_error(&self, p: *mut c_void) {
-        unsafe {
-            let e = p.cast::<ApiError>();
-            if !(*e).message.is_null() {
-                crate::message::emsg((*e).message);
-                crate::allocation::xfree((*e).message.cast());
-                (*e).message = ptr::null_mut();
+    pub(crate) fn write_bytes_native(fd: i32, buf: &[u8]) -> i32 {
+        let mut written = 0usize;
+        while written < buf.len() {
+            match crate::runtime_rs::uv::fs::write(fd, &buf[written..], -1) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => written += n,
             }
-            (*e).kind = super::ERROR_NONE;
+        }
+        written as i32
+    }
+    #[inline]
+    pub(crate) fn delete_buffer_diff(buffer: reovim_base::typed_refs::LiveBuffer<'_>) {
+        crate::upcalls_l2::reovim_upcall_l2_diff_buf_delete(buffer, super::UPDATE_VALID)
+    }
+    #[inline]
+    pub(crate) fn show_api_error_ref(e: &mut ApiError) {
+        if let Some(msg) = crate::script::api_own::take_error_cstr(e) {
+            crate::message::emsg_cstr(&msg);
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_readonly_message(&self, cpoption: bool) -> *mut u8 {
-        let s = if cpoption {
-            c"is read-only (cannot override: \"W\" in 'cpoptions')"
+    pub(crate) fn write_readonly_message(cpoption: bool) -> &'static str {
+        if cpoption {
+            "is read-only (cannot override: \"W\" in 'cpoptions')"
         } else {
-            c"is read-only (add ! to override)"
-        };
-        s.as_ptr().cast_mut().cast()
+            "is read-only (add ! to override)"
+        }
     }
     #[inline]
-    pub(crate) unsafe fn write_error_text(&self, kind: i32) -> *const u8 {
-        let s = match kind {
-            0 => c"Interrupted",
+    pub(crate) fn write_error_text(kind: i32) -> &'static CStr {
+        match kind {
             1 => c"E667: Fsync failed: %s",
             2 => c"E513: Write error, conversion failed (make 'fenc' empty to override)",
             _ => c"E514: Write error (file system full?)",
-        };
-        s.as_ptr().cast()
-    }
-    #[inline]
-    pub(crate) unsafe fn write_event_error(&self, kind: i32) {
-        unsafe {
-            match kind {
-                0 => {
-                    let bt = load::<*const u8>(
-                        *self.current_buf(),
-                        crate::value::window::CLEANUP_B_P_BT,
-                    );
-                    let s = if bt.is_null() {
-                        ""
-                    } else {
-                        CStr::from_ptr(bt.cast()).to_str().unwrap_or("")
-                    };
-                    emit_fmt_msg(
-                        &format!("E676: No matching autocommands for buftype={s} buffer"),
-                        true,
-                    );
-                }
-                1 => {
-                    crate::message::emsg(
-                        c"E203: Autocommands deleted or unloaded buffer to be written"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                _ => {
-                    crate::message::emsg(
-                        c"E204: Autocommand changed number of lines in unexpected way"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-            }
         }
     }
     #[inline]
-    pub(crate) unsafe fn write_patch_error(&self, kind: i32) {
-        unsafe {
-            match kind {
-                0 => {
-                    crate::message::emsg(
-                        c"E205: Patchmode: can't save original file".as_ptr().cast(),
-                    );
-                }
-                1 => {
-                    crate::message::emsg(
-                        c"E206: Patchmode: can't touch empty original file"
-                            .as_ptr()
-                            .cast(),
-                    );
-                }
-                _ => {
-                    crate::message::emsg(c"E207: Can't delete backup file".as_ptr().cast());
-                }
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_conversion_error_line(&self, message: *mut u8, line: i32) {
-        let text = format!(
-            "E513: Write error, conversion failed in line {line} (make 'fenc' empty to override)"
+    pub(crate) fn write_nofile_error(buftype: &[u8]) {
+        emit_fmt_msg(
+            [
+                b"E676: No matching autocommands for buftype=",
+                buftype,
+                b" buffer",
+            ]
+            .concat(),
+            true,
         );
-        unsafe {
-            cstr_copy(message, 300, text.as_bytes());
+    }
+    #[inline]
+    pub(crate) fn write_event_error(kind: i32) {
+        match kind {
+            1 => emit_emsg(c"E203: Autocommands deleted or unloaded buffer to be written"),
+            _ => emit_emsg(c"E204: Autocommand changed number of lines in unexpected way"),
         }
+    }
+    #[inline]
+    pub(crate) fn write_patch_error(kind: i32) {
+        match kind {
+            0 => emit_emsg(c"E205: Patchmode: can't save original file"),
+            1 => emit_emsg(c"E206: Patchmode: can't touch empty original file"),
+            _ => emit_emsg(c"E207: Can't delete backup file"),
+        }
+    }
+    #[inline]
+    pub(crate) fn write_conversion_error_line(line: i32) -> String {
+        format!(
+            "E513: Write error, conversion failed in line {line} (make 'fenc' empty to override)"
+        )
     }
 
     // --- Pass-2 collapsed callbacks ---
     #[inline]
-    pub(crate) unsafe fn check_dict(&self, args: *const Value, idx: i32) -> i32 {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_e_tv_check_nonnull_dict(args, idx) }
+    pub(crate) fn conceal_line(w: reovim_base::typed_refs::LiveWindow<'_>, line: i32) -> bool {
+        crate::upcalls_l4_display::reovim_upcall_l4d_decor_conceal_line(w, line, false)
     }
     #[inline]
-    pub(crate) unsafe fn conceal_line(&self, w: *mut c_void, line: i32) -> bool {
-        // SAFETY: caller upholds window pointer and line index preconditions of `decor_conceal_line`.
-        unsafe { crate::upcalls_l2::reovim_upcall_l2_decor_conceal_line(w, line, false) }
+    pub(crate) fn destroy_grid(handle: i32) {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());
     }
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_pum_ui_flush as popup_flush;
     #[inline]
-    pub(crate) unsafe fn vars_clear(&self, ht: *mut HashTable) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_clear(ht);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn unref_var_dict(&self, dict: *mut Dict) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_unref_dict(dict);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn destroy_grid(&self, handle: i32) {
-        unsafe {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_c_grid_destroy(handle.into());
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn free_grid(&self, g: *mut c_void) {
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_free(g.cast());
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn popup_flush(&self) {
-        unsafe { crate::upcalls_l6_grid::reovim_upcall_l6g_pum_ui_flush() }
-    }
-    #[inline]
-    pub(crate) unsafe fn layout_error(&self, err: *mut c_void, kind: i32) {
+    pub(crate) fn layout_error_ref(api_err: &mut ApiError, kind: i32) {
         let text: &'static core::ffi::CStr = match kind {
             0 => c"E1159: Cannot split a window when closing the buffer",
             1 => c"E1312: Not allowed to change the window layout in this autocmd",
             2 => c"E242: Can't split a window while closing another",
             _ => c"E11: Invalid in command-line window; <CR> executes, CTRL-C quits",
         };
-        unsafe {
-            let api_err = err.cast::<ApiError>();
-            if (*api_err).kind == -1 {
-                (*api_err).kind = 0; // kErrorTypeException
-                (*api_err).message = crate::allocation::xstrdup(text.as_ptr().cast());
-            }
+        if api_err.kind == -1 {
+            api_err.kind = 0; // kErrorTypeException
+            api_err.message = Some(reovim_base::c_memory::CText::copy_of(text.to_bytes()));
         }
     }
+    pub(crate) use crate::upcalls_features::reovim_upcall_feat_ex_aborting as script_aborting;
+    pub(crate) use crate::upcalls_l3::reovim_upcall_l3_match_clear_matches as clear_matches;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon as can_abandon;
     #[inline]
-    pub(crate) unsafe fn close_current_tab(&self) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_close_tab(1);
-        }
+    pub(crate) fn dialog_changed(b: reovim_base::typed_refs::LiveBuffer<'_>) {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_dialog_changed(b, false);
     }
     #[inline]
-    pub(crate) unsafe fn clear_virttext(&self, p: *mut c_void) {
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_clear_virttext(p);
-        }
+    pub(crate) fn close_grid(grid: i32) {
+        crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_close(grid.into());
     }
+    pub(crate) use crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc as alloc_window_grid;
+    pub use crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all as status_redraw_all;
     #[inline]
-    pub(crate) unsafe fn assign_grid(&self, g: *mut c_void) {
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_grid_assign_handle(g.cast());
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn init_vars(&self, d: *mut Dict, v: *mut c_void) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_init_var_dict(d, v.cast(), 1);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_matches(&self, p: *mut c_void) {
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_match_clear_matches(p);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn script_aborting(&self) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_aborting() }
-    }
-    #[inline]
-    pub(crate) unsafe fn can_abandon(&self, b: *mut c_void, force: bool) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_can_abandon(b, force) }
-    }
-    #[inline]
-    pub(crate) unsafe fn dialog_changed(&self, b: *mut c_void) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_dialog_changed(b, false);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn get_event(&self, s: *mut c_void) -> *mut Dict {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_p_get_v_event(s.cast()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn restore_event(&self, event: *mut Dict, s: *mut c_void) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_p_restore_v_event(event, s.cast());
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn close_grid(&self, grid: i32) {
-        unsafe {
-            crate::upcalls_l6_ui::reovim_upcall_l6u_c_win_close(grid.into());
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn alloc_window_grid(&self, w: *mut c_void) {
-        unsafe {
-            crate::upcalls_l6_grid::reovim_upcall_l6g_win_grid_alloc(w);
-        }
-    }
-    #[inline]
-    pub unsafe fn status_redraw_all(&self) {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_status_redraw_all() }
-    }
-    #[inline]
-    pub(crate) unsafe fn edit_filename(&self, name: *const u8) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
-                0,
-                name.cast_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                0,
-                0x01,
-                ptr::null_mut(),
-            )
-        }
-    }
-    #[inline]
-    pub unsafe fn buffer_empty(&self, b: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_empty(b) }
-    }
-    #[inline]
-    pub(crate) unsafe fn buffer_in_use_error(&self, name: *mut u8) {
-        unsafe {
-            let s = if name.is_null() {
-                "[No Name]"
-            } else {
-                CStr::from_ptr(name.cast()).to_str().unwrap_or("")
-            };
-            emit_fmt_msg(
-                &format!("E937: Attempt to delete a buffer that is in use: {s}"),
-                true,
-            );
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn edit_scratch(&self, number: i32) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
-                number,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                1,
-                0x01,
-                ptr::null_mut(),
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_keymap(&self, ga: *mut c_void) {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_dig_keymap_ga_clear(ga.cast());
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn free_regex(&self, regex: *mut c_void) {
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_regex_free_program(regex.cast());
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn free_callback(&self, cb: *mut c_void) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_e_cb_free(cb.cast());
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_complete_callbacks(&self, cb: *mut c_void, count: i32) {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_compl_clear_cpt(cb, count);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_user_commands(&self, commands: *mut c_void) {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear(commands) }
-    }
-    #[inline]
-    pub(crate) unsafe fn clear_buffer_mappings(&self, buffer: *mut c_void, abbrev: bool) {
-        unsafe {
-            crate::upcalls_l5_input::reovim_upcall_l5i_map_clear_mode(buffer, 0xff, true, abbrev);
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn new_tab_command(&self) {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_ex_new_tab();
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn get_file(&self, number: i32, mark: i32, line: i32, force: i32) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(
-                number,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                mark != 0,
-                line,
-                force != 0,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn adjust_cleared_marks(&self, buffer: *mut c_void, count: i32) {
-        unsafe {
-            crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_buf(
-                buffer, 1, count, MAXLNUM, -count, false, 0, 2,
-            );
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn empty_edit(&self, force: i32, window: *mut c_void) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(
-                0,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-                1,
-                if force != 0 { 0x08 } else { 0 },
-                window,
-            )
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn in_indent(&self, extra: i32) -> bool {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_i_inindent(extra) }
-    }
-    #[inline]
-    pub(crate) unsafe fn read_comparison_file(
-        &self,
-        full: *mut u8,
-        shortname: *mut u8,
-        args: *mut c_void,
+    fn do_ecmd_typed(
+        number: i32,
+        name: Option<&CStr>,
+        lnum: i32,
+        flags: i32,
+        window: Option<reovim_base::typed_refs::LiveWindow<'_>>,
     ) -> i32 {
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_readfile(
-                full,
-                shortname,
-                0,
-                0,
-                MAXLNUM,
-                args.cast(),
-                0x01 | 0x10,
-                false,
-            )
-        }
+        crate::upcalls_l4_eval::reovim_upcall_l4e_do_ecmd(number, name, lnum, flags, window)
     }
     #[inline]
-    pub unsafe fn buffer_poll(&self) {
-        unsafe { crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck() }
+    pub(crate) fn edit_filename(name: &CStr) -> i32 {
+        do_ecmd_typed(0, Some(name), 0, 0x01, None)
+    }
+    pub use crate::upcalls_l2_storage::reovim_upcall_l2s_buffer_empty as buffer_empty;
+    #[inline]
+    pub(crate) fn buffer_in_use_error(name: &[u8]) {
+        emit_fmt_msg(
+            [b"E937: Attempt to delete a buffer that is in use: ", name].concat(),
+            true,
+        );
     }
     #[inline]
-    pub(crate) unsafe fn read_open_file(
-        &self,
-        full: *mut u8,
-        name: *mut u8,
-        args: *mut c_void,
+    pub(crate) fn edit_scratch(number: i32) -> i32 {
+        do_ecmd_typed(number, None, 1, 0x01, None)
+    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_uc_clear as clear_user_commands;
+    #[inline]
+    pub(crate) fn clear_buffer_mappings(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+        abbrev: bool,
+    ) {
+        crate::upcalls_l5_input::reovim_upcall_l5i_map_clear_buffer(buffer, abbrev);
+    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_ex_new_tab as new_tab_command;
+    #[inline]
+    pub(crate) fn get_file(number: i32, mark: i32, line: i32, force: i32) -> i32 {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_getfile(number, None, mark != 0, line, force != 0)
+    }
+    #[inline]
+    pub(crate) fn adjust_cleared_marks(
+        buffer: reovim_base::typed_refs::LiveBuffer<'_>,
+        count: i32,
+    ) {
+        crate::upcalls_l5_edit::reovim_upcall_l5e_m_adjust_cleared(buffer, count);
+    }
+    #[inline]
+    pub(crate) fn empty_edit(force: i32, window: reovim_base::typed_refs::LiveWindow<'_>) -> i32 {
+        do_ecmd_typed(0, None, 1, if force != 0 { 0x08 } else { 0 }, Some(window))
+    }
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_i_inindent as in_indent;
+    #[inline]
+    pub fn read_comparison_file(
+        full: Option<&CStr>,
+        shortname: Option<&CStr>,
+        args: Option<&crate::value::abi_types::Exarg>,
+    ) -> i32 {
+        read_open_file(full, shortname, args, 0x01 | 0x10, false)
+    }
+    pub use crate::upcalls_l5_input::reovim_upcall_l5i_os_breakcheck as buffer_poll;
+    #[inline]
+    pub(crate) fn read_open_file(
+        full: Option<&CStr>,
+        name: Option<&CStr>,
+        args: Option<&crate::value::abi_types::Exarg>,
         flags: i32,
         silent: bool,
     ) -> i32 {
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_readfile(
-                full,
-                name,
-                0,
-                0,
-                MAXLNUM,
-                args.cast(),
-                flags,
-                silent,
-            )
-        }
+        let lines = crate::value::abi_types::LinesToRead::all(0);
+        crate::upcalls_l2::reovim_upcall_l2_readfile(full, name, lines, args, flags, silent)
     }
+    pub use crate::message::filtered_cstr as list_message_filtered;
+    pub(crate) use crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino as buffer_parse_cino;
+    pub(crate) use crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing as title_redrawing;
     #[inline]
-    pub(crate) unsafe fn buffer_parse_cino(&self, buffer: *mut c_void) {
-        unsafe { crate::upcalls_l5_edit::reovim_upcall_l5e_ci_parse_cino(buffer) }
+    pub(crate) fn sort_buffer_list(buffers: &mut [reovim_base::typed_refs::LiveBuffer<'_>]) {
+        sort_descending_by_key(buffers, |item| {
+            item.read(reovim_base::typed_refs::buf::LAST_USED)
+        });
     }
+    pub(crate) use crate::upcalls_l4_display::reovim_upcall_l4d_fuzzy_score as completion_fuzzy_score;
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal as close_terminal_dialog;
     #[inline]
-    pub(crate) unsafe fn title_redrawing(&self) -> bool {
-        unsafe { crate::upcalls_l6_screen::reovim_upcall_l6s_redrawing() }
-    }
-    #[inline]
-    pub unsafe fn list_message_filtered(&self, name: *mut u8) -> bool {
-        unsafe { crate::message::reovim_message_filtered(name, msg_host()) }
-    }
-    #[inline]
-    pub(crate) unsafe fn sort_buffer_list(&self, buffers: *mut *mut c_void, count: usize) {
-        if count <= 1 || buffers.is_null() {
-            return;
-        }
-        unsafe {
-            let slice = core::slice::from_raw_parts_mut(buffers, count);
-            let off = crate::value::window::BUFFER_LAST_USED;
-            // Stable descending insertion sort over the buffer list; avoids monomorphizing
-            // `alloc::slice::sort_by` for this small cold list.
-            for i in 1..slice.len() {
-                let item = slice[i];
-                let key = load::<i64>(item, off);
-                let mut j = i;
-                while j > 0 && load::<i64>(slice[j - 1], off) < key {
-                    slice[j] = slice[j - 1];
-                    j -= 1;
-                }
-                slice[j] = item;
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn close_terminal_dialog(&self, buffer: *mut c_void) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_cmd_close_terminal(buffer) }
-    }
-    #[inline]
-    pub(crate) unsafe fn completion_fuzzy_match(&self, name: *mut u8, pattern: *mut u8) -> i32 {
-        unsafe { crate::upcalls_l3::reovim_upcall_l3_fuzzy_match_str(name, pattern) }
-    }
-    #[inline]
-    pub(crate) unsafe fn completion_fuzzy_strings(
-        &self,
-        matches: *mut c_void,
-        strings: *mut *mut *mut u8,
-        count: i32,
-    ) {
-        unsafe {
-            crate::upcalls_l3::reovim_upcall_l3_fuzzymatches_to_strmatches(
-                matches.cast(),
-                strings,
-                count,
-                false,
-            );
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn sort_buffer_completions(&self, matches: *mut c_void, count: usize) {
-        if count <= 1 || matches.is_null() {
-            return;
-        }
-        #[repr(C)]
-        struct Entry {
-            buffer: *mut c_void,
-            name: *mut u8,
-        }
-        unsafe {
-            let slice = core::slice::from_raw_parts_mut(matches.cast::<Entry>(), count);
-            let off = crate::value::window::BUFFER_LAST_USED;
-            // Stable descending insertion sort over buffer completions.
-            for i in 1..slice.len() {
-                let item = Entry {
-                    buffer: slice[i].buffer,
-                    name: slice[i].name,
-                };
-                let key = load::<i64>(item.buffer, off);
-                let mut j = i;
-                while j > 0 && load::<i64>(slice[j - 1].buffer, off) < key {
-                    slice[j].buffer = slice[j - 1].buffer;
-                    slice[j].name = slice[j - 1].name;
-                    j -= 1;
-                }
-                slice[j] = item;
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn copy_file_xattr(&self, name: *mut u8, backup: *mut u8) {
+    pub(crate) fn copy_file_xattr(name: &CStr, backup: &CStr) {
         #[cfg(target_os = "linux")]
-        unsafe {
+        {
             crate::filesystem::attributes::os_copy_xattr(name, backup);
         }
         #[cfg(not(target_os = "linux"))]
@@ -2137,68 +1157,56 @@ impl WindowHost {
             let _ = (name, backup);
         }
     }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure as write_check_secure;
     #[inline]
-    pub(crate) unsafe fn write_check_secure(&self) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_write_secure() }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_skip_file(
-        &self,
-        list: *mut u8,
-        sfname: *mut u8,
-        ffname: *mut u8,
+    pub(crate) fn write_skip_file(
+        list: &CStr,
+        sfname: Option<&CStr>,
+        ffname: Option<&CStr>,
     ) -> bool {
-        let mut buf = [0u8; 4096];
-        unsafe {
-            crate::upcalls_l2::reovim_upcall_l2_match_file_pat_list(
-                list,
-                sfname,
-                ffname,
-                buf.as_mut_ptr(),
-                buf.len(),
-            )
+        crate::upcalls_l2::reovim_upcall_l2_match_file_list(list, sfname, ffname)
+    }
+    pub(crate) use crate::filesystem::operations::os_fsync as write_fsync;
+    #[inline]
+    pub(crate) fn write_character_convert(encoding: &CStr, temp: &CStr, name: &CStr) -> bool {
+        crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(c"utf-8", encoding, temp, name)
+    }
+    pub(crate) use crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort as write_should_abort;
+    #[inline]
+    pub(crate) fn split_clear_message() {
+        let rows = super::host::rows_val();
+        reovim_base::editor_globals::set_msg_col(reovim_base::editor_globals::sc_col());
+        reovim_base::editor_globals::set_msg_row(rows - 1);
+        crate::message::clear_eos();
+        super::host::comp_col();
+        reovim_base::editor_globals::set_msg_row(rows - 1);
+        reovim_base::editor_globals::set_msg_col(0);
+    }
+
+    pub(crate) struct RedrawingDisabledGuard;
+
+    impl RedrawingDisabledGuard {
+        #[inline]
+        fn adjust(delta: i32) {
+            reovim_base::editor_globals::adjust_redrawing_disabled(delta);
         }
     }
-    #[inline]
-    pub(crate) unsafe fn write_fsync(&self, fd: i32) -> i32 {
-        unsafe { crate::filesystem::operations::os_fsync(fd) }
-    }
-    #[inline]
-    pub(crate) unsafe fn write_character_convert(
-        &self,
-        encoding: *mut u8,
-        temp: *mut u8,
-        name: *mut u8,
-    ) -> i32 {
-        unsafe {
-            crate::upcalls_l4_eval::reovim_upcall_l4e_v_charconvert(
-                c"utf-8".as_ptr().cast(),
-                encoding,
-                temp,
-                name,
-            )
+
+    impl Drop for RedrawingDisabledGuard {
+        #[inline]
+        fn drop(&mut self) {
+            Self::adjust(-1);
         }
     }
+
     #[inline]
-    pub(crate) unsafe fn write_should_abort(&self, retcode: i32) -> bool {
-        unsafe { crate::upcalls_l4_eval::reovim_upcall_l4e_should_abort(retcode) }
+    pub(crate) fn disable_redrawing() -> RedrawingDisabledGuard {
+        RedrawingDisabledGuard::adjust(1);
+        RedrawingDisabledGuard
     }
     #[inline]
-    pub(crate) unsafe fn split_clear_message(&self) {
-        unsafe {
-            let m = msg_host();
-            let rows = *self.rows();
-            *(*m).message_row() = rows - 1;
-            *(*m).column() = *(*m).ruler_column();
-            crate::message::reovim_msg_clr_eos_force(m);
-            crate::upcalls_l6_screen::reovim_upcall_l6s_comp_col();
-            *(*m).message_row() = rows - 1;
-            *(*m).column() = 0;
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn default_fmark(&self) -> *mut c_void {
-        static mut DEFAULT_FMARK: crate::value::abi_types::Mark = crate::value::abi_types::Mark {
+    pub(crate) const fn default_fmark_value() -> crate::value::abi_types::Mark {
+        crate::value::abi_types::Mark {
             position: crate::value::mbyte::Position {
                 line: 1,
                 col: 0,
@@ -2206,102 +1214,60 @@ impl WindowHost {
             },
             number: 0,
             timestamp: 0,
-            view: crate::value::abi_types::MarkView {
-                top_offset: 0,
-                skipcol: 0,
-            },
+            view: crate::value::abi_types::MarkView::NONE,
             additional: ptr::null_mut(),
-        };
-        (&raw mut DEFAULT_FMARK).cast()
+        }
     }
     #[inline]
-    pub(crate) unsafe fn emit_write_error(
-        &self,
+    pub(crate) fn emit_write_error(
         kind: i32,
-        num: *const u8,
-        message: *mut u8,
-        error: i32,
+        num: &str,
+        message: &str,
+        io_buf: &[u8],
+        err_msg: &str,
     ) {
-        unsafe {
-            let msg_s = if message.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(message.cast()).to_str().unwrap_or("")
-            };
-            let num_s = if num.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(num.cast()).to_str().unwrap_or("")
-            };
-            let io_s = if super::IO_BUFFER.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(super::IO_BUFFER.cast())
-                    .to_str()
-                    .unwrap_or("")
-            };
-            let err_ptr = UvError(error).message_ptr();
-            let err_s = if err_ptr.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
-            };
-            match kind {
-                0 => emit_fmt_msg(&format!("{num_s}: {io_s}{msg_s}: {err_s}"), true),
-                1 => emit_fmt_msg(&format!("{num_s}: {io_s}{msg_s}"), true),
-                2 => {
-                    let formatted = msg_s.replacen("%s", err_s, 1);
-                    emit_fmt_msg(&formatted, true);
-                }
-                _ => {
-                    crate::message::emsg(message);
-                }
-            }
-        }
-    }
-    #[inline]
-    pub(crate) unsafe fn mkdir_backup_error(&self, failed: *mut u8, error: i32) {
-        unsafe {
-            let f_s = if failed.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(failed.cast()).to_str().unwrap_or("")
-            };
-            let err_ptr = UvError(error).message_ptr();
-            let err_s = if err_ptr.is_null() {
-                ""
-            } else {
-                CStr::from_ptr(err_ptr.cast()).to_str().unwrap_or("")
-            };
-            emit_fmt_msg(
-                &format!("E303: Unable to create directory \"{f_s}\" for backup file: {err_s}"),
+        let num = format!("{num}: ");
+        match kind {
+            0 => emit_fmt_msg(
+                [
+                    num.as_bytes(),
+                    io_buf,
+                    message.as_bytes(),
+                    b": ",
+                    err_msg.as_bytes(),
+                ]
+                .concat(),
                 true,
-            );
+            ),
+            1 => emit_fmt_msg([num.as_bytes(), io_buf, message.as_bytes()].concat(), true),
+            2 => {
+                let formatted = message.replacen("%s", err_msg, 1);
+                emit_fmt_msg(formatted, true);
+            }
+            _ => emit_fmt_msg(message, true),
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_is_fifo(&self, name: *mut u8) -> bool {
+    pub(crate) fn mkdir_backup_error(failed: &[u8], err_msg: &str) {
+        emit_fmt_msg(
+            [
+                b"E303: Unable to create directory \"",
+                failed,
+                b"\" for backup file: ",
+                err_msg.as_bytes(),
+            ]
+            .concat(),
+            true,
+        );
+    }
+    #[inline]
+    pub(crate) fn buffer_is_fifo(name: Option<&CStr>) -> bool {
         #[cfg(unix)]
-        unsafe {
-            let perm = crate::filesystem::os_getperm(name);
-            if perm < 0 {
-                return false;
-            }
-            let ftype = perm & 0o170000;
-            if ftype == 0o010000 || ftype == 0o140000 {
-                return true;
-            }
-            if ftype == 0o020000 && !name.is_null() {
-                let bytes = CStr::from_ptr(name.cast()).to_bytes();
-                if let Some(rest) = bytes.strip_prefix(b"/dev/fd/")
-                    && !rest.is_empty()
-                    && rest.iter().all(u8::is_ascii_digit)
-                    && (rest.len() > 1 || !matches!(rest[0], b'0' | b'1' | b'2'))
-                {
-                    return true;
-                }
-            }
-            false
+        {
+            let perm = name.map_or(-1, |path| {
+                crate::runtime_rs::uv::fs::stat(path).map_or(-1, |s| s.mode as i32)
+            });
+            classify_fifo_perm(perm, name.map(CStr::to_bytes))
         }
         #[cfg(not(unix))]
         {
@@ -2310,13 +1276,107 @@ impl WindowHost {
         }
     }
     #[inline]
-    pub(crate) unsafe fn buffer_number_overflow(&self) {
-        unsafe {
-            let m = msg_host();
-            crate::message::emsg(c"W14: Warning: List of file names overflow".as_ptr().cast());
-            if *(*m).error_silent() == 0 && !*(*m).assert_fails() {
-                crate::message::reovim_msg_delay(3001, true, m);
-            }
+    pub(crate) fn buffer_number_overflow() {
+        crate::message::emsg_cstr(c"W14: Warning: List of file names overflow");
+        let should_delay = reovim_base::editor_globals::emsg_silent() == 0
+            && !reovim_base::editor_globals::in_assert_fails();
+        if should_delay {
+            crate::message::msg_delay(3001, true);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{classify_fifo_perm, copy_cstr_into, sort_descending_by_key};
+
+    #[test]
+    fn copy_cstr_into_truncates_and_nul_terminates_safely() {
+        let mut empty = [];
+        assert_eq!(copy_cstr_into(&mut empty, b"abc"), 0);
+
+        let mut tiny = [0xAAu8; 1];
+        assert_eq!(copy_cstr_into(&mut tiny, b"abc"), 0);
+        assert_eq!(tiny, [0]);
+
+        let mut buf = [0xAAu8; 5];
+        assert_eq!(copy_cstr_into(&mut buf, b"abcdef"), 4);
+        assert_eq!(&buf, b"abcd\0");
+
+        let mut exact = [0xAAu8; 4];
+        assert_eq!(copy_cstr_into(&mut exact, b"hi"), 2);
+        assert_eq!(&exact[..3], b"hi\0");
+    }
+
+    #[test]
+    fn sort_descending_by_key_is_stable() {
+        let mut items = [("a", 10), ("b", 30), ("c", 20), ("d", 30), ("e", 10)];
+        sort_descending_by_key(&mut items, |&(_, k)| k);
+        assert_eq!(
+            items,
+            [("b", 30), ("d", 30), ("c", 20), ("a", 10), ("e", 10)]
+        );
+    }
+
+    #[test]
+    fn classify_fifo_perm_handles_fifo_socket_and_dev_fd() {
+        assert!(!classify_fifo_perm(-1, None));
+        assert!(classify_fifo_perm(0o010644, None));
+        assert!(classify_fifo_perm(0o140755, None));
+        assert!(!classify_fifo_perm(0o100644, Some(b"/dev/fd/3")));
+        assert!(!classify_fifo_perm(0o020666, Some(b"/dev/fd/0")));
+        assert!(!classify_fifo_perm(0o020666, Some(b"/dev/fd/2")));
+        assert!(classify_fifo_perm(0o020666, Some(b"/dev/fd/3")));
+        assert!(classify_fifo_perm(0o020666, Some(b"/dev/fd/12")));
+        assert!(!classify_fifo_perm(0o020666, Some(b"/dev/null")));
+    }
+
+    #[test]
+    fn direct_text_formatters_cover_all_variants() {
+        use super::{fileinfo_lines_text, format_arguments_text, format_relative_position_text};
+        assert_eq!(format_relative_position_text(0, 50), "All");
+        assert_eq!(format_relative_position_text(1, 50), "Bot");
+        assert_eq!(format_relative_position_text(2, 50), "Top");
+        assert_eq!(format_relative_position_text(3, 5), " 5%");
+        assert_eq!(format_relative_position_text(3, 42), "42%");
+
+        assert_eq!(format_arguments_text(false, 2, 5), " (2 of 5)");
+        assert_eq!(format_arguments_text(true, 2, 5), " ((2) of 5)");
+
+        assert_eq!(fileinfo_lines_text(1, 1, 100, true), "1 line --100%--");
+        assert_eq!(fileinfo_lines_text(1, 10, 50, true), "10 lines --50%--");
+        assert_eq!(
+            fileinfo_lines_text(3, 10, 30, false),
+            "line 3 of 10 --30%-- col "
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn write_bytes_native_writes_slice_and_handles_empty_or_bad_fd() {
+        use std::io::{Read, Seek};
+        use std::os::unix::io::AsRawFd;
+
+        let path =
+            std::env::temp_dir().join(format!("rvim_direct_write_test_{}.tmp", std::process::id()));
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .read(true)
+            .write(true)
+            .open(&path)
+            .expect("create temp test file");
+        let fd = file.as_raw_fd();
+
+        assert_eq!(super::host_fns::write_bytes_native(fd, b""), 0);
+        assert_eq!(super::host_fns::write_bytes_native(fd, b"hello world"), 11);
+        assert_eq!(super::host_fns::write_bytes_native(-1, b"fail"), 0);
+
+        file.rewind().expect("rewind temp test file");
+        let mut content = Vec::new();
+        file.read_to_end(&mut content).expect("read temp test file");
+        assert_eq!(content, b"hello world");
+        drop(file);
+        let _ = std::fs::remove_file(&path);
     }
 }

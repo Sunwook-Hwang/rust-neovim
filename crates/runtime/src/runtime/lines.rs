@@ -1,136 +1,89 @@
-//! File and string source cookies, line continuations and nested Ex line getters.
-use super::{StackEntry, exestack};
-use crate::{
-    allocation::xmemdupz,
-    garray::{GArray, ga_append_via_ptr, ga_concat_len, ga_init, ga_set_growsize},
-    options::{field, load},
-    text::reovim_text_skipwhite_len,
-    upcalls_l4_eval::{
-        Getter, reovim_upcall_l4e_cmd_getline_cookie as reovim_cmd_getline_cookie,
-        reovim_upcall_l4e_cmd_getline_equal as reovim_cmd_getline_equal,
-        reovim_upcall_l4e_cmd_source_getter as source_getter,
-    },
-    value::abi_types::Exarg,
-};
-use core::{
-    ffi::{CStr, c_void},
-    ptr,
-};
-#[repr(C)]
-pub(super) struct Layout {
-    pub(super) line: usize,
-    pub(super) finished: usize,
-    pub(super) from_buffer: usize,
-    pub(super) buf_line: usize,
-    pub(super) lines: usize,
-    pub(super) breakpoint: usize,
-    pub(super) tick: usize,
-    pub(super) level: usize,
+//! The lines of a text, and which of them continue the one before.
+use core::ffi::CStr;
+use std::ffi::CString;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LineContinuation<'a> {
+    Comment,
+    Continued(&'a [u8]),
+    NotContinued,
 }
-pub unsafe extern "C" fn reovim_source_breakpoint(cookie: *mut c_void) -> *mut i32 {
-    unsafe { field(cookie, super::retired::cookie().breakpoint) }
-}
-pub unsafe extern "C" fn reovim_source_dbg_tick(cookie: *mut c_void) -> *mut i32 {
-    unsafe { field(cookie, super::retired::cookie().tick) }
-}
-pub unsafe extern "C" fn reovim_source_level(cookie: *mut c_void) -> i32 {
-    unsafe { load(cookie, super::retired::cookie().level) }
-}
-pub(super) unsafe extern "C" fn reovim_get_sourced_lnum(
-    getter: Option<Getter>,
-    cookie: *mut c_void,
-) -> i32 {
-    unsafe {
-        if getter.is_some_and(|g| core::ptr::eq(g as *const c_void, source_getter())) {
-            load(cookie, super::retired::cookie().line)
-        } else {
-            (*exestack
-                .data
-                .cast::<StackEntry>()
-                .add(exestack.len as usize - 1))
-            .line
-        }
-    }
-}
-unsafe fn is_source(getter: *const c_void, cookie: *mut c_void) -> bool {
-    unsafe { reovim_cmd_getline_equal(getter, cookie, source_getter()) }
-}
-pub(super) unsafe extern "C" fn reovim_sourcing_a_script(e: *mut Exarg) -> i32 {
-    unsafe { i32::from(is_source((*e).ea_getline, (*e).cookie)) }
-}
-pub unsafe extern "C" fn reovim_source_finished(
-    getter: Option<Getter>,
-    cookie: *mut c_void,
-) -> bool {
-    let func = getter.map_or(ptr::null(), |f| f as *const c_void);
-    unsafe {
-        is_source(func, cookie)
-            && load(
-                reovim_cmd_getline_cookie(func, cookie),
-                super::retired::cookie().finished,
-            )
-    }
-}
-pub(super) unsafe extern "C" fn reovim_concat_continued_line(
-    arr: *mut GArray,
-    initial: i32,
-    p: *const u8,
-    len: usize,
-) -> bool {
-    unsafe {
-        let s = reovim_text_skipwhite_len(p, len);
-        let bytes = core::slice::from_raw_parts(s, len - s.offset_from(p) as usize);
-        if bytes.starts_with(b"\"\\ ") {
-            return true;
-        }
-        let Some(rest) = bytes.strip_prefix(b"\\") else {
-            return false;
-        };
-        if (*arr).len > initial {
-            ga_set_growsize(arr, (*arr).len.min(8000));
-        }
-        ga_concat_len(arr, rest.as_ptr(), rest.len());
-        true
-    }
-}
-pub(super) unsafe extern "C" fn reovim_do_source_str_init(cookie: *mut c_void, text: *const u8) {
-    unsafe {
-        let h = super::retired::cookie();
-        let arr = field::<GArray>(cookie, h.lines);
-        ga_init(arr, size_of::<*mut u8>() as i32, 100);
-        let mut rest = CStr::from_ptr(text.cast()).to_bytes();
-        while !rest.is_empty() {
-            let end = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
-            let line = xmemdupz(rest.as_ptr().cast(), end);
-            ga_append_via_ptr(arr, size_of::<*mut u8>())
-                .cast::<*mut u8>()
-                .write(line);
-            rest = &rest[(end + usize::from(end < rest.len()))..];
-        }
-        field::<i32>(cookie, h.buf_line).write(0);
-        field::<bool>(cookie, h.from_buffer).write(true);
+
+pub(super) fn classify_continued_line(line: &[u8]) -> LineContinuation<'_> {
+    let start = line
+        .iter()
+        .position(|&b| !matches!(b, b' ' | b'\t'))
+        .unwrap_or(line.len());
+    let trimmed = &line[start..];
+    if trimmed.starts_with(b"\"\\ ") {
+        LineContinuation::Comment
+    } else if let Some(rest) = trimmed.strip_prefix(b"\\") {
+        LineContinuation::Continued(rest)
+    } else {
+        LineContinuation::NotContinued
     }
 }
 
-pub(super) unsafe fn cookie(e: *mut Exarg) -> *mut c_void {
-    unsafe { reovim_cmd_getline_cookie((*e).ea_getline, (*e).cookie) }
+fn split_source_lines(mut rest: &[u8]) -> impl Iterator<Item = &[u8]> {
+    core::iter::from_fn(move || {
+        if rest.is_empty() {
+            return None;
+        }
+        let end = rest.iter().position(|&c| c == b'\n').unwrap_or(rest.len());
+        let line = &rest[..end];
+        rest = &rest[(end + usize::from(end < rest.len()))..];
+        Some(line)
+    })
 }
 
-pub(super) unsafe fn buffer_lines(cookie: *mut c_void) -> *mut GArray {
-    unsafe { field(cookie, super::retired::cookie().lines) }
+/// The lines of a script that is a string.
+pub(super) fn text_lines(text: &CStr) -> Vec<CString> {
+    split_source_lines(text.to_bytes())
+        .map(|line| CString::new(line).expect("a part of a C string"))
+        .collect()
 }
 
-pub(super) unsafe fn start_buffer(cookie: *mut c_void, first: i32) {
-    unsafe {
-        let h = super::retired::cookie();
-        field::<i32>(cookie, h.buf_line).write(0);
-        field::<bool>(cookie, h.from_buffer).write(true);
-        field::<i32>(cookie, h.line).write(first);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classify_continued_line_distinguishes_comment_continuation_and_plain() {
+        assert_eq!(
+            classify_continued_line(b"  \t\"\\ comment"),
+            LineContinuation::Comment
+        );
+        assert_eq!(
+            classify_continued_line(b"\t \\ + 1"),
+            LineContinuation::Continued(b" + 1")
+        );
+        assert_eq!(
+            classify_continued_line(b"\\"),
+            LineContinuation::Continued(b"")
+        );
+        assert_eq!(
+            classify_continued_line(b"  \"\\no-space"),
+            LineContinuation::NotContinued
+        );
+        assert_eq!(
+            classify_continued_line(b"let x = 1"),
+            LineContinuation::NotContinued
+        );
+        assert_eq!(classify_continued_line(b""), LineContinuation::NotContinued);
     }
-}
 
-pub(super) unsafe fn set_finished(cookie: *mut c_void, value: bool) {
-    unsafe {
-        field::<bool>(cookie, super::retired::cookie().finished).write(value);
+    #[test]
+    fn split_source_lines_matches_vim_source_str_splitting() {
+        fn collect(s: &[u8]) -> Vec<&[u8]> {
+            split_source_lines(s).collect()
+        }
+        assert_eq!(collect(b""), Vec::<&[u8]>::new());
+        assert_eq!(collect(b"echo 1"), vec![b"echo 1".as_slice()]);
+        assert_eq!(collect(b"echo 1\n"), vec![b"echo 1".as_slice()]);
+        assert_eq!(
+            collect(b"a\nb\nc"),
+            vec![b"a".as_slice(), b"b".as_slice(), b"c".as_slice()]
+        );
+        assert_eq!(collect(b"\n\n"), vec![b"".as_slice(), b"".as_slice()]);
     }
 }

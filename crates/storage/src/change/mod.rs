@@ -1,814 +1,534 @@
 //! Text mutation and file-format state share Rust line storage and header controllers.
-use crate::{
-    memline::{self, Host as MemlineHost, Lines},
-    undo::UndoHost,
-};
+use crate::memline;
 use core::{
     ffi::{CStr, c_void},
+    ops::Range,
     ptr,
 };
+use reovim_base::option_text::OptionText;
 use reovim_base::{
     Position,
-    allocation::{self, AllocationHost},
-    garray::string_len,
+    typed_refs::{LiveBuffer, LiveBufferMut, LiveWindow, LiveWindowMut, buf, win},
+    window_cursor,
 };
-
-#[repr(C)]
-pub struct BufferHost(pub u8);
-#[repr(C)]
-pub struct LifecycleHost(pub u8);
-#[repr(C)]
-pub struct WindowHost(pub u8);
-#[repr(C)]
-pub struct MbyteHost(pub u8);
-
-impl LifecycleHost {
-    #[inline(always)]
-    pub fn silent(&self) -> *const i32 {
-        // SAFETY: `global_ptr(8)` returns `&raw mut msg_silent`.
-        unsafe { retired::global_ptr(8) }
-    }
-    #[inline(always)]
-    pub fn need_wait(&self) -> *mut bool {
-        // SAFETY: `global_ptr(20)` returns `&raw mut need_wait_return`.
-        unsafe { retired::global_ptr(20) }
-    }
-    #[inline(always)]
-    pub fn command_flags(&self) -> *const i32 {
-        // SAFETY: `global_ptr(27)` returns `&raw mut cmdmod`.
-        unsafe { retired::global_ptr(27) }
-    }
-}
-
-impl WindowHost {
-    #[inline(always)]
-    pub fn current_win(&self) -> *mut *mut c_void {
-        unsafe { crate::upcalls::reovim_upcall_l2_undo_curwin_ptr() }
-    }
-    #[inline(always)]
-    pub fn first_win(&self) -> *mut *mut c_void {
-        // SAFETY: the host upcall returns the address of the process-lifetime firstwin global; no dereference happens here.
-        unsafe { crate::upcalls::reovim_upcall_l2_undo_firstwin_ptr() }
-    }
-    #[inline(always)]
-    pub fn first_tab(&self) -> *mut *mut c_void {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(21) }
-    }
-    #[inline(always)]
-    pub fn current_tab(&self) -> *mut *mut c_void {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(22) }
-    }
-    #[inline(always)]
-    pub fn visual_active(&self) -> *mut bool {
-        // SAFETY: index 12 of the undo global table is the host VIsual_active bool, a process-lifetime global; only its address is returned.
-        unsafe { crate::upcalls::reovim_upcall_l2_undo_global_ptr(12).cast() }
-    }
-    #[inline(always)]
-    pub const fn win_cursor(&self) -> usize {
-        136
-    }
-}
-
-pub(super) mod buffer {
-    use super::BufferHost;
-    use core::ffi::c_void;
-    pub unsafe fn reovim_buffer_increment_tick(buf: *mut c_void, _h: *const BufferHost) {
-        unsafe { crate::upcalls::reovim_upcall_l2_chg_buffer_increment_tick(buf) }
-    }
-    pub unsafe fn reovim_buffer_type(buf: *mut c_void, kind: i32, _h: *const BufferHost) -> bool {
-        unsafe { crate::upcalls::reovim_upcall_l2_undo_buffer_type(buf, kind) }
-    }
-}
-
-pub(super) mod lifecycle {
-    use super::LifecycleHost;
-    use core::ffi::c_void;
-    pub const B_MAY_SWAP: usize = 11168;
-    pub const B_P_RO: usize = 10616;
-    pub const B_CHANGED: usize = 208;
-    pub const B_FLAGS: usize = 140;
-    pub const B_P_FENC: usize = 10400;
-    pub unsafe fn reovim_storage_set_flags(buf: *mut c_void, _h: *const LifecycleHost) {
-        unsafe { crate::upcalls::reovim_upcall_l2_chg_storage_set_flags(buf) }
-    }
-    pub unsafe fn reovim_storage_open_file(buf: *mut c_void, _h: *const LifecycleHost) {
-        unsafe { crate::upcalls::reovim_upcall_l2_chg_storage_open_file(buf) }
-    }
-}
-
-pub(super) mod mbyte {
-    use super::MbyteHost;
-    pub unsafe fn reovim_utf_head_off(base: *const u8, p: *const u8, _h: *const MbyteHost) -> i32 {
-        unsafe { crate::upcalls::reovim_upcall_l2_chg_utf_head_off(base, p) }
-    }
-}
-
-pub(super) mod window {
-    use super::WindowHost;
-    use core::ffi::c_void;
-    pub const WIN_BUFFER: usize = 8;
-    pub const WIN_NEXT: usize = 112;
-    pub const WIN_TOPLINE: usize = 364;
-    pub const WIN_SKIPCOL: usize = 388;
-    pub const WIN_BOTLINE: usize = 608;
-    pub const WIN_LINES_VALID: usize = 620;
-    pub const WIN_LINES: usize = 624;
-    pub const WIN_REDRAW_TYPE: usize = 684;
-    pub const WIN_DIFF: usize = 824;
-    pub const WIN_RELATIVENUMBER: usize = 956;
-    pub const WIN_CURSORLINE: usize = 1044;
-    pub const WIN_WRAP: usize = 1108;
-    pub const TAB_NEXT: usize = 8;
-    pub const TAB_FIRST: usize = 40;
-    pub unsafe fn reovim_bt_dontwrite(buf: *mut c_void, _h: *const WindowHost) -> bool {
-        unsafe { crate::upcalls::reovim_upcall_l2_undo_bt_dontwrite(buf) }
-    }
-}
 
 pub(super) mod abi_types {
     pub use reovim_base::{Mark, MarkView};
-    pub const B_P_AI: usize = 10108;
-    pub const B_P_LISP: usize = 10544;
-    pub const B_P_PI: usize = 10600;
-    pub const B_P_TS: usize = 10696;
-    pub const B_P_VTS_ARRAY: usize = 10784;
 }
 
-// `buf_T` / `win_T` field offsets and editing mode flags.
-pub(super) const B_P_COM: usize = 10224;
-const B_CHANGED_INVALID: usize = 212;
-const B_P_FF: usize = 10408;
-const B_P_EOF: usize = 10376;
-const B_P_BOMB: usize = 10140;
-const B_START_FF: usize = 11112;
-const B_START_EOF: usize = 11104;
-const B_START_EOL: usize = 11108;
-const B_START_BOMB: usize = 11132;
-const B_START_FENC: usize = 11120;
+// Editing mode flags.
 const VE_ONEMORE: u32 = 8;
-const W_P_LIST: usize = 948;
 pub(super) const MODE_REPLACE_FLAG: i32 = 256;
 pub(super) const MODE_VREPLACE_FLAG: i32 = 512;
 pub(super) const MODE_INSERT: i32 = 16;
 
-#[repr(C)]
-pub struct ChangeHost(pub u8);
+use reovim_base::live_state::{CurrentView, current_buffer_ptr as current};
 
-// The sub-hosts are stateless 1-byte `repr(C)` markers like this one, so each accessor
-// hands out this host's own address instead of a singleton static per sub-host.
-impl ChangeHost {
-    #[inline(always)]
-    pub fn views(&self) -> *const views::ViewHost {
-        (&raw const *self).cast()
-    }
-    #[inline(always)]
-    pub fn options(&self) -> *const c_void {
-        core::ptr::null()
-    }
-    #[inline(always)]
-    pub fn memline(&self) -> *const MemlineHost {
-        (&raw const *self).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn lifecycle(&self) -> *const LifecycleHost {
-        (&raw const *self).cast()
-    }
-    #[inline(always)]
-    pub fn buffer(&self) -> *const BufferHost {
-        (&raw const *self).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn window(&self) -> *const WindowHost {
-        (&raw const *self).cast()
-    }
-    #[inline(always)]
-    pub fn mbyte(&self) -> *const MbyteHost {
-        (&raw const *self).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn allocation(&self) -> *const AllocationHost {
-        &raw const reovim_base::memory_retired::reovim_allocation_host
-    }
-    #[inline(always)]
-    pub(crate) fn redraw_tab(&self) -> *mut bool {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(0) }
-    }
-    #[inline(always)]
-    pub(crate) fn title(&self) -> *mut bool {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(1) }
-    }
-    #[inline(always)]
-    pub(crate) fn splice_pending(&self) -> *const i32 {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(2) }
-    }
-    #[inline(always)]
-    pub fn delcombine(&self) -> *const i32 {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(3) }
-    }
-    #[inline(always)]
-    pub(crate) fn restart(&self) -> *const i32 {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(4) }
-    }
-    #[inline(always)]
-    pub fn undo(&self) -> *const UndoHost {
-        (&raw const *self).cast()
-    }
-    #[inline(always)]
-    pub(crate) fn state(&self) -> *const i32 {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(5) }
-    }
-    #[inline(always)]
-    pub(crate) fn showmatch(&self) -> *const i32 {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(6) }
-    }
-    #[inline(always)]
-    pub(crate) fn rightleft(&self) -> *const i32 {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(7) }
-    }
-    #[inline(always)]
-    pub(crate) fn silent(&self) -> *const i32 {
-        // SAFETY: global_ptr returns the address of a process-lifetime host global whose type matches this index; only the pointer is returned here.
-        unsafe { retired::global_ptr(8) }
-    }
-    #[inline(always)]
-    pub(crate) fn cpo(&self) -> *const *const u8 {
-        // SAFETY: index 9 is the host p_cpo global, a *const u8 that lives for the whole process; only its address is returned.
-        unsafe { retired::global_ptr(9) }
+/// The current window; every caller runs after startup created one.
+pub(crate) fn curwin<'a>() -> LiveWindow<'a> {
+    reovim_base::live_state::current_window().expect("curwin must be live")
+}
+
+/// The current buffer; every caller runs after startup created one.
+fn curbuf<'a>() -> LiveBuffer<'a> {
+    reovim_base::live_state::current_buffer().expect("curbuf must be live")
+}
+
+fn curwin_mut<'a>() -> LiveWindowMut<'a> {
+    reovim_base::live_state::current_window_mut().expect("curwin must be live")
+}
+
+fn curbuf_mut<'a>() -> LiveBufferMut<'a> {
+    reovim_base::live_state::current_buffer_mut().expect("curbuf must be live")
+}
+
+/// Puts spaces up to a cursor that is behind the end of the line, or inside a <Tab>.
+fn visual() {
+    if window_cursor::cursor().extra > 0
+        && let Some(win) = reovim_base::live_state::current_window()
+        && retired::virtual_active(win)
+    {
+        retired::coladvance_force(retired::getviscol());
     }
 }
-unsafe fn field<T>(b: *mut c_void, o: usize) -> *mut T {
-    unsafe { b.cast::<u8>().add(o).cast() }
-}
-unsafe fn current(h: &ChangeHost) -> *mut c_void {
-    unsafe { *(*h.memline()).current() }
-}
-unsafe fn cursor(h: &ChangeHost) -> *mut Position {
-    unsafe {
-        let w = &*h.window();
-        field(*w.current_win(), w.win_cursor())
-    }
-}
-unsafe fn lines(b: *mut c_void, _h: &ChangeHost) -> *mut Lines {
-    unsafe { field(b, memline::LINES_OFFSET) }
-}
-unsafe fn differing(a: *const u8, b: *const u8) -> bool {
-    unsafe { CStr::from_ptr(a.cast()) != CStr::from_ptr(b.cast()) }
-}
-unsafe fn visual(h: &ChangeHost) {
-    unsafe {
-        if crate::upcalls::reovim_upcall_l2_undo_virtual_active(*(*h.window()).current_win())
-            && (*cursor(h)).extra > 0
-        {
-            retired::coladvance_force(retired::getviscol());
-        }
-    }
-}
-/// # Safety
-/// Buffer and saved/current options are initialized; owned saved encoding is replaced only when different.
-pub unsafe extern "C" fn reovim_change_save_format(b: *mut c_void, host: *const ChangeHost) {
-    unsafe {
-        let h = &*host;
-        *field::<i32>(b, B_START_FF) = i32::from(**field::<*const u8>(b, B_P_FF));
-        *field::<i32>(b, B_START_EOF) = *field::<i32>(b, B_P_EOF);
-        *field::<i32>(b, B_START_EOL) = *field::<i32>(b, memline::B_P_EOL);
-        *field::<i32>(b, B_START_BOMB) = *field::<i32>(b, B_P_BOMB);
-        let old = field::<*mut u8>(b, B_START_FENC);
-        let encoding = *field::<*const u8>(b, lifecycle::B_P_FENC);
-        if (*old).is_null() || differing(*old, encoding) {
-            allocation::reovim_xfree((*old).cast(), h.allocation());
-            *old = allocation::reovim_xstrdup(encoding, h.allocation());
-        }
-    }
-}
-/// # Safety
-/// Never-loaded flags are checked before options; empty-buffer access may flush its cached line.
-pub unsafe extern "C-unwind" fn reovim_change_format_differs(
-    b: *mut c_void,
-    ignore_empty: bool,
-    host: *const ChangeHost,
+
+/// Pure format-comparison predicate for `reovim_change_format_differs`.
+#[allow(clippy::too_many_arguments)]
+fn format_differs_pure(
+    start_ffc: i32,
+    current_ffc: u8,
+    binary: bool,
+    fixeol: bool,
+    start_eof: i32,
+    eof: i32,
+    start_eol: i32,
+    eol: i32,
+    start_bom: i32,
+    bom: i32,
+    start_encoding: Option<&[u8]>,
+    encoding: &[u8],
 ) -> bool {
-    unsafe {
-        let h = &*host;
-        let flags = *field::<i32>(b, lifecycle::B_FLAGS);
-        if flags & 4 != 0 {
-            return false;
-        }
-        if ignore_empty
-            && flags & 16 != 0
-            && (*lines(b, h)).count == 1
-            && *memline::reovim_ml_get_impl(b, 1, false, h.memline()) == 0
-        {
-            return false;
-        }
-        if *field::<i32>(b, B_START_FF) != i32::from(**field::<*const u8>(b, B_P_FF)) {
-            return true;
-        }
-        let binary = *field::<i32>(b, memline::B_P_BIN) != 0;
-        if (binary || *field::<i32>(b, memline::B_P_FIXEOL) == 0)
-            && (*field::<i32>(b, B_START_EOF) != *field::<i32>(b, B_P_EOF)
-                || *field::<i32>(b, B_START_EOL) != *field::<i32>(b, memline::B_P_EOL))
-        {
-            return true;
-        }
-        if !binary && *field::<i32>(b, B_START_BOMB) != *field::<i32>(b, B_P_BOMB) {
-            return true;
-        }
-        let old = *field::<*const u8>(b, B_START_FENC);
-        let encoding = *field::<*const u8>(b, lifecycle::B_P_FENC);
-        if old.is_null() {
-            *encoding != 0
-        } else {
-            differing(old, encoding)
-        }
+    if start_ffc != i32::from(current_ffc) {
+        return true;
+    }
+    if (binary || !fixeol) && (start_eof != eof || start_eol != eol) {
+        return true;
+    }
+    if !binary && start_bom != bom {
+        return true;
+    }
+    match start_encoding {
+        None => !encoding.is_empty(),
+        Some(old) => old != encoding,
     }
 }
-/// # Safety
+
+/// How many of the `count` bytes to delete at `col` a line of `old_len` bytes has, and whether that
+/// is all of its rest.
+fn compute_delete_plan(old_len: i32, col: i32, count: i32) -> (i32, bool) {
+    let rest = old_len - col;
+    (count.min(rest), count >= rest)
+}
+
+/// The byte offset of cursor column `col` in a line of `len` bytes: the end of the line when the
+/// column lies past it. In Virtual Replace mode auto-format joins the last lines and then moves on
+/// to a line that is gone (E315, E322), so the column was computed on text this line does not have.
+pub(super) fn column_in(len: usize, col: i32) -> usize {
+    (col.max(0) as usize).min(len)
+}
+
+/// Remembers the format and the encoding of `buffer`, against which changes of them count.
+pub fn change_save_format(buffer: &mut LiveBufferMut<'_>) {
+    let format = buffer.as_ref().first_byte(buf::FORMAT);
+    buffer.write(buf::START_FFC, i32::from(format));
+    buffer.write(buf::START_EOF, buffer.read(buf::EOF));
+    buffer.write(buf::START_EOL, buffer.read(buf::EOL));
+    buffer.write(buf::START_BOM, buffer.read(buf::BOM));
+    let encoding = buffer.read_cstr_bytes(buf::FILEENCODING);
+    let known = buffer.read_cstr(buf::START_ENCODING);
+    if known.is_none_or(|known| *known.to_bytes() != *encoding) {
+        buffer.set_text(buf::START_ENCODING, Some(OptionText::copy_of(&encoding)));
+    }
+}
+
+/// Never-loaded flags are checked before options; empty-buffer access may flush its cached line.
+pub extern "C-unwind" fn reovim_change_format_differs(b: *mut c_void, ignore_empty: bool) -> bool {
+    let Some(buf_ref) = LiveBuffer::find(b) else {
+        return false;
+    };
+    let flags = buf_ref.read(buf::FLAGS);
+    if flags & 4 != 0 {
+        return false;
+    }
+    if ignore_empty
+        && flags & 16 != 0
+        && buf_ref.line_count() == 1
+        && memline::with_buf_line(buf_ref, 1, <[u8]>::is_empty)
+    {
+        return false;
+    }
+    let start_encoding = buf_ref.read_cstr(buf::START_ENCODING);
+    let current_encoding = buf_ref.read_cstr_bytes(buf::FILEENCODING);
+    format_differs_pure(
+        buf_ref.read(buf::START_FFC),
+        buf_ref.first_byte(buf::FORMAT),
+        buf_ref.read(buf::BINARY) != 0,
+        buf_ref.read(buf::FIXEOL) != 0,
+        buf_ref.read(buf::START_EOF),
+        buf_ref.read(buf::EOF),
+        buf_ref.read(buf::START_EOL),
+        buf_ref.read(buf::EOL),
+        buf_ref.read(buf::START_BOM),
+        buf_ref.read(buf::BOM),
+        start_encoding.as_deref().map(CStr::to_bytes),
+        &current_encoding,
+    )
+}
+
 /// Buffer modification/UI scheduling fields are live; header flags retain Rust swap synchronization ordering.
-pub unsafe extern "C-unwind" fn reovim_change_internal(b: *mut c_void, host: *const ChangeHost) {
-    unsafe {
-        let h = &*host;
-        *field::<i32>(b, lifecycle::B_CHANGED) = 1;
-        *field::<bool>(b, B_CHANGED_INVALID) = true;
-        lifecycle::reovim_storage_set_flags(b, h.lifecycle());
-        self::retired::redraw_buf_status_later(b);
-        *h.redraw_tab() = true;
-        *h.title() = true;
+pub extern "C-unwind" fn reovim_change_internal(b: *mut c_void) {
+    if let Some(buffer) = LiveBuffer::find(b) {
+        change_internal(buffer);
     }
 }
-/// # Safety
+
+/// Marks `buffer` as modified.
+fn change_internal(buffer: LiveBuffer<'_>) {
+    let mut buf_ref = buffer.to_mut();
+    buf_ref.write(buf::CHANGED, 1);
+    buf_ref.write(buf::CHANGED_INVALID, true);
+    retired::storage_set_flags(&mut buf_ref);
+    retired::redraw_buf_status_later(buffer);
+    reovim_base::editor_globals::set_redraw_tabline(true);
+    reovim_base::editor_globals::set_need_maketitle(1);
+}
+
 /// Buffer and format snapshots are live; changedtick callback runs after state/header/UI updates.
-pub unsafe extern "C-unwind" fn reovim_change_unchanged(
-    b: *mut c_void,
-    format: bool,
-    always: bool,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        if *field::<i32>(b, lifecycle::B_CHANGED) != 0
-            || (format && reovim_change_format_differs(b, false, h))
-        {
-            *field::<i32>(b, lifecycle::B_CHANGED) = 0;
-            *field::<bool>(b, B_CHANGED_INVALID) = true;
-            lifecycle::reovim_storage_set_flags(b, h.lifecycle());
-            if format {
-                reovim_change_save_format(b, h);
-            }
-            self::retired::redraw_buf_status_later(b);
-            *h.redraw_tab() = true;
-            *h.title() = true;
-            buffer::reovim_buffer_increment_tick(b, h.buffer());
-        } else if always {
-            buffer::reovim_buffer_increment_tick(b, h.buffer());
+pub fn reovim_change_unchanged(buffer: LiveBuffer<'_>, format: bool, always: bool) {
+    let b = buffer.as_ptr();
+    let mut buf_ref = buffer.to_mut();
+    if buf_ref.read(buf::CHANGED) != 0 || (format && reovim_change_format_differs(b, false)) {
+        buf_ref.write(buf::CHANGED, 0);
+        buf_ref.write(buf::CHANGED_INVALID, true);
+        retired::storage_set_flags(&mut buf_ref);
+        if format {
+            change_save_format(&mut buf_ref);
         }
+        retired::redraw_buf_status_later(buffer);
+        reovim_base::editor_globals::set_redraw_tabline(true);
+        reovim_base::editor_globals::set_need_maketitle(1);
+        retired::buffer_increment_tick(buffer);
+    } else if always {
+        retired::buffer_increment_tick(buffer);
     }
 }
-/// # Safety
-/// Current buffer and extmark notification state survive the Native change callback.
-pub unsafe extern "C-unwind" fn reovim_change_inserted(
-    line: i32,
-    col: i32,
-    old: i32,
-    new: i32,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        if *h.splice_pending() == 0 {
-            retired::extmark_splice_cols(current(h), line - 1, col, old, new, 1);
-        }
-        views::reovim_change_bytes(line, col, h.views());
+
+/// Tells marks, extmarks, windows and listeners that `new` bytes took the place of `old` bytes at
+/// column `col` of line `line` of the current buffer.
+pub fn inserted_bytes(line: i32, col: i32, old: i32, new: i32) {
+    let view = CurrentView::get();
+    if reovim_base::editor_globals::curbuf_splice_pending() == 0 {
+        retired::extmark_splice_cols(&mut view.buffer.to_mut(), line - 1, col, old, new, 1);
     }
+    views::changed_bytes(view.again(), line, col);
 }
-/// # Safety
+
 /// Buffer line ranges satisfy Native changed_lines arithmetic and ownership contracts.
-pub unsafe extern "C-unwind" fn reovim_change_appended(
-    b: *mut c_void,
-    line: i32,
-    count: i32,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        views::reovim_change_lines(b, line + 1, 0, line + 1, count, true, h.views());
-    }
+pub extern "C-unwind" fn reovim_change_appended(b: *mut c_void, line: i32, count: i32) {
+    views::reovim_change_lines(b, line + 1, 0, line + 1, count, true);
 }
-/// # Safety
+
 /// Buffer line ranges satisfy Native changed_lines arithmetic and ownership contracts.
-pub unsafe extern "C-unwind" fn reovim_change_deleted(
-    b: *mut c_void,
-    line: i32,
-    count: i32,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        views::reovim_change_lines(b, line, 0, line + count, -count, true, h.views());
-    }
+pub extern "C-unwind" fn reovim_change_deleted(b: *mut c_void, line: i32, count: i32) {
+    views::reovim_change_lines(b, line, 0, line + count, -count, true);
 }
-/// # Safety
+
 /// Current buffer is live through mark/extmark and line notification callbacks.
-pub unsafe extern "C-unwind" fn reovim_change_line_marks(
-    line: i32,
-    count: i32,
-    delete: bool,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        if delete {
-            let empty = count > 0 && (*lines(current(h), h)).flags & 1 != 0;
-            retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
-            retired::extmark_adjust(
-                current(h),
-                line,
-                line + count - 1,
-                i32::MAX,
-                -count + i32::from(empty),
-                1,
-            );
-            reovim_change_deleted(current(h), line, count, h);
-        } else {
-            retired::mark_adjust(line + 1, i32::MAX, count, 0, 1);
-            reovim_change_appended(current(h), line, count, h);
-        }
-    }
-}
-/// # Safety
-/// Input includes length readable bytes; insertion callbacks may throw but do not retain the stack state.
-pub unsafe extern "C-unwind" fn reovim_change_insert_bytes(
-    text: *mut u8,
-    len: usize,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        let mut i = 0;
-        while i < len {
-            let n = crate::grapheme::reovim_utfc_ptr2len_len(
-                text.add(i),
-                (len - i) as i32,
-                retired::utf_composinglike,
-            ) as usize;
-            reovim_change_insert_character_bytes(text.add(i), n, h);
-            i += n;
-        }
-    }
-}
-/// Length `string_len` reports for a freshly spliced line `head ++ text ++ tail`.
-/// `head` and `tail` come from a cached memline line, which holds no NUL before its
-/// terminator (NUL is stored as NL), so only the inserted `text` needs scanning.
-/// This replaces a full-line `string_len` in the per-key insert paths.
-fn spliced_len(head: usize, text: &[u8], tail: usize) -> usize {
-    match text.iter().position(|&c| c == 0) {
-        Some(k) => head + k,
-        None => head + text.len() + tail,
-    }
-}
-/// # Safety
-/// Input is a terminated string valid across the ordered character insertion callbacks.
-pub unsafe extern "C-unwind" fn reovim_change_insert_string_bytes(
-    text: *mut u8,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        reovim_change_insert_bytes(text, string_len(text), host);
-    }
-}
-/// # Safety
-/// Character follows Native UTF encoding rules; insertion consumes the local encoded byte array synchronously.
-pub unsafe extern "C-unwind" fn reovim_change_insert_character(
-    character: i32,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let mut text = [0u8; 7];
-        let len = crate::unicode::reovim_utf_char2bytes(character, text.as_mut_ptr()) as usize;
-        if text[0] == 0 {
-            text[0] = b'\n';
-        }
-        reovim_change_insert_character_bytes(text.as_mut_ptr(), len, host);
-    }
-}
-/// # Safety
-/// Input span survives allocation/virtual-column expansion and the current buffer owns inserted text thereafter.
-pub unsafe extern "C-unwind" fn reovim_change_insert_string(
-    text: *mut u8,
-    len: usize,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        let line = (*cursor(h)).line;
-        visual(h);
-        let col = (*cursor(h)).col;
-        let (old, old_len) = memline::ml_get_with_length(current(h), line, h.memline());
-        let new =
-            allocation::reovim_xmalloc(old_len as usize + len + 1, h.allocation()).cast::<u8>();
-        if col > 0 {
-            ptr::copy_nonoverlapping(old, new, col as usize);
-        }
-        ptr::copy(text, new.add(col as usize), len);
-        let bytes = old_len - col + 1;
-        assert!(bytes >= 0);
-        ptr::copy(
-            old.add(col as usize),
-            new.add(col as usize + len),
-            bytes as usize,
+pub extern "C-unwind" fn reovim_change_line_marks(line: i32, count: i32, delete: bool) {
+    if delete {
+        let empty = count > 0 && curbuf().has_no_lines();
+        retired::mark_adjust(line, line + count - 1, i32::MAX, -count, 0);
+        retired::extmark_adjust(
+            &mut curbuf_mut(),
+            line,
+            line + count - 1,
+            i32::MAX,
+            -count + i32::from(empty),
+            1,
         );
-        // SAFETY: `text` was just copied from for `len` bytes above, so it is valid for
-        // reads of `len` bytes, and nothing writes to it while the slice lives.
-        let inserted = core::slice::from_raw_parts(text, len);
-        let new_len = spliced_len(col as usize, inserted, (bytes as usize).saturating_sub(1));
-        debug_assert_eq!(new_len, string_len(new));
-        memline::reovim_ml_replace_current_len(line, new, new_len, false, h.memline());
-        reovim_change_inserted(line, col, 0, len as i32, h);
-        (*cursor(h)).col += len as i32;
+        reovim_change_deleted(current(), line, count);
+    } else {
+        retired::mark_adjust(line + 1, i32::MAX, count, 0, 1);
+        reovim_change_appended(current(), line, count);
     }
 }
-/// # Safety
-/// Current cached line and byte count satisfy Native deletion bounds; callback reentry sees completed replacement.
-pub unsafe extern "C-unwind" fn reovim_change_delete_bytes(
-    mut count: i32,
-    fix: bool,
-    combine: bool,
-    host: *const ChangeHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        let line = (*cursor(h)).line;
-        let mut col = (*cursor(h)).col;
-        let mut fix = fix;
-        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline());
-        let old_len = memline::reovim_ml_get_length(current(h), line, h.memline());
-        if col >= old_len {
-            return 0;
+
+/// Length in bytes of the character at the start of `text`, with its composing characters.
+fn cluster_len(text: &[u8]) -> usize {
+    reovim_base::mbyte::cluster_len(text)
+}
+
+/// Whether the character behind the one at byte `at` of `line` composes with it.
+pub fn next_composes(line: &[u8], at: usize) -> bool {
+    let next = at + crate::utf8::decode_with_length_slice(line.get(at..).unwrap_or_default()).0;
+    next < line.len() && composes(line, at, next, &mut 0)
+}
+
+/// Whether the character at byte `next` of `line` composes with the one at byte `at`.
+fn composes(line: &[u8], at: usize, next: usize, state: &mut i32) -> bool {
+    line.get(next).is_some_and(|&byte| byte >= 128)
+        && reovim_base::grapheme::composes_with(
+            crate::utf8::decode_with_length_slice(&line[at..]).1,
+            crate::utf8::decode_with_length_slice(&line[next..]).1,
+            state,
+            reovim_base::live_state::arabic_shaping(),
+            |a, b, state| reovim_base::utf8proc::grapheme_break_stateful(a, b, Some(state)),
+        )
+}
+
+/// Puts `with` and `padding` spaces in place of the bytes `range` of line `line`. The line ends at a
+/// NUL in `with`, as every line does.
+fn put_in_line(line: i32, range: Range<usize>, with: &[u8], padding: usize) {
+    let mut buffer = curbuf_mut();
+    if let Some(end) = with.iter().position(|&byte| byte == 0) {
+        memline::splice_line(&mut buffer, line, range.start..usize::MAX, &with[..end]);
+    } else if padding == 0 {
+        memline::splice_line(&mut buffer, line, range, with);
+    } else {
+        let mut padded = with.to_vec();
+        padded.resize(with.len() + padding, b' ');
+        memline::splice_line(&mut buffer, line, range, &padded);
+    }
+}
+
+/// Types `text` in front of the cursor, one character after the other: Replace mode overwrites with
+/// them (`ins_bytes_len()`).
+pub fn insert_bytes(text: &[u8]) {
+    let mut rest = text;
+    while !rest.is_empty() {
+        let len = reovim_base::mbyte::cluster_len_within(rest);
+        let (character, behind) = rest.split_at(len.max(1));
+        insert_char_bytes(character);
+        rest = behind;
+    }
+}
+
+/// Types the character `character` in front of the cursor (`ins_char()`).
+pub fn insert_char(character: i32) {
+    let mut text = [0u8; 7];
+    let len = crate::unicode::char2bytes_slice(character, &mut text);
+    if text[0] == 0 {
+        text[0] = b'\n';
+    }
+    insert_char_bytes(&text[..len]);
+}
+
+/// Inserts `text` in front of the cursor in every mode and moves the cursor behind it
+/// (`ins_str()`). Bound: that of [`memline::splice_line`].
+pub fn insert_text(text: &[u8]) {
+    let line = window_cursor::cursor().line;
+    visual();
+    let col = window_cursor::cursor().col;
+    let len = memline::buf_line_len(curbuf_mut().as_ref(), line) as usize;
+    let at = column_in(len, col);
+    put_in_line(line, at..at, text, 0);
+    inserted_bytes(line, col, 0, text.len() as i32);
+    window_cursor::update_cursor(|pos| pos.col += text.len() as i32);
+}
+
+/// Deletes `count` bytes under and behind the cursor (`del_bytes()`). At the end of the line the
+/// cursor moves back onto the last character when `fix` is set. With 'delcombine' and `combine`
+/// only the last composing character goes away. False when the cursor is behind the line, or `count`
+/// is negative. Bound: that of [`memline::replace_in_line`].
+pub fn delete_bytes(count: i32, fix: bool, combine: bool) -> bool {
+    let Position { line, col, .. } = window_cursor::cursor();
+    let mut buffer = curbuf_mut();
+    let deleted = memline::with_stored_line(buffer.as_ref(), line, |old| {
+        if col >= old.len() as i32 {
+            return Err(false);
         }
         if count == 0 {
-            return 1;
+            return Err(true);
         }
         if count < 1 {
-            retired::invalid_count(count);
-            return 0;
+            let msg = format!("E292: Invalid count for del_bytes(): {}", i64::from(count));
+            reovim_base::upcalls::siemsg(msg.as_bytes());
+            return Err(false);
         }
-        if *h.delcombine() != 0
-            && combine
-            && crate::grapheme::reovim_utfc_ptr2len(
-                old.add(col as usize),
-                retired::utf_composinglike,
-            ) >= count
-        {
-            let first = old.add(col as usize);
-            let mut state = 0;
-            if retired::utf_composinglike(
-                first,
-                first.add(crate::utf8::reovim_utf_ptr2len(first) as usize),
-                &mut state,
-            ) {
-                let mut n = col;
-                loop {
-                    col = n;
-                    count = crate::utf8::reovim_utf_ptr2len(old.add(n as usize));
-                    n += count;
-                    if !retired::utf_composinglike(
-                        old.add(col as usize),
-                        old.add(n as usize),
-                        &mut state,
-                    ) {
-                        break;
-                    }
+        Ok(begin_delete(old, col, count, fix, combine))
+    });
+    let (col, count) = match deleted {
+        Ok(bytes) => bytes,
+        Err(done) => return done,
+    };
+    let range = col as usize..(col + count) as usize;
+    if memline::count_edited_line(&mut buffer) {
+        memline::replace_in_line(&mut buffer, line, range, b"");
+    } else {
+        memline::splice_line(&mut buffer, line, range, b"");
+    }
+    inserted_bytes(line, col, count, 0);
+    true
+}
+
+/// The column and the number of the bytes that [`delete_bytes`] deletes of the line `old`; moves the
+/// cursor to where it is afterwards.
+fn begin_delete(
+    old: &[u8],
+    mut col: i32,
+    mut count: i32,
+    mut fix: bool,
+    combine: bool,
+) -> (i32, i32) {
+    let old_len = old.len() as i32;
+    let char_len = |at: usize| crate::utf8::decode_with_length_slice(&old[at..]).0;
+    let first = col as usize;
+    if reovim_base::live_state::delcombine()
+        && combine
+        && cluster_len(&old[first..]) as i32 >= count
+    {
+        let mut state = 0;
+        if composes(old, first, first + char_len(first), &mut state) {
+            // The first pair is asked about a second time, with the state it left: as in nvim, that
+            // decides which character of a flag or of a joined emoji goes away.
+            let mut next = first;
+            loop {
+                let last = next;
+                next += char_len(last);
+                col = last as i32;
+                count = (next - last) as i32;
+                if !composes(old, last, next, &mut state) {
+                    break;
                 }
-                fix = false;
             }
+            fix = false;
         }
-        let mut moved = old_len - col - count + 1;
-        if moved <= 1 {
-            if col > 0
-                && fix
-                && *h.restart() == 0
-                && retired::get_ve_flags(*(*h.window()).current_win()) & VE_ONEMORE == 0
-            {
-                (*cursor(h)).col -= 1;
-                (*cursor(h)).extra = 0;
-                (*cursor(h)).col -=
-                    mbyte::reovim_utf_head_off(old, old.add((*cursor(h)).col as usize), h.mbyte());
-            }
-            count = old_len - col;
-            moved = 1;
-        }
-        let new_len = old_len - count;
-        let allocate = memline::reovim_ml_allocated(h.memline()) == 0;
-        let new;
-        if !allocate {
-            memline::reovim_ml_current_deleted(
-                (*lines(current(h), h)).text,
-                old_len as isize,
-                h.memline(),
-            );
-            new = old;
-        } else {
-            new = allocation::reovim_xmallocz(new_len as usize, h.allocation()).cast::<u8>();
-            ptr::copy_nonoverlapping(old, new, col as usize);
-        }
-        ptr::copy(
-            old.add((col + count) as usize),
-            new.add(col as usize),
-            moved as usize,
-        );
-        if allocate {
-            memline::reovim_ml_replace_current(line, new, false, h.memline());
-        } else {
-            (*lines(current(h), h)).text_length = new_len + 1;
-        }
-        reovim_change_inserted(line, col, count, 0, h);
-        1
     }
+    let (count, reached_eol) = compute_delete_plan(old_len, col, count);
+    if reached_eol
+        && col > 0
+        && fix
+        && reovim_base::editor_globals::restart_edit() == 0
+        && window_cursor::current().virtual_edit_flags() & VE_ONEMORE == 0
+    {
+        window_cursor::update_cursor(|pos| {
+            pos.col -= 1;
+            pos.extra = 0;
+            pos.col -= reovim_base::mbyte::head_off(old, pos.col as usize) as i32;
+        });
+    }
+    (col, count)
 }
-/// # Safety
-/// Current cursor points to a valid cluster or terminated end of line.
-pub unsafe extern "C-unwind" fn reovim_change_delete_characters(
-    count: i32,
-    fix: i32,
-    host: *const ChangeHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
+
+/// Deletes `count` characters under and behind the cursor (`del_chars()`), as [`delete_bytes`].
+pub fn delete_characters(count: i32, fix: bool) -> bool {
+    let Position { line, col, .. } = window_cursor::cursor();
+    let bytes = memline::with_buf_line(curbuf_mut().as_ref(), line, |text| {
+        let mut rest = text.get(col as usize..).unwrap_or_default();
         let mut bytes = 0;
-        let mut text = memline::reovim_ml_position(cursor(h), h.memline());
-        let mut i = 0;
-        while i < count && *text != 0 {
-            let len = crate::grapheme::reovim_utfc_ptr2len(text, retired::utf_composinglike);
+        for _ in 0..count {
+            if rest.is_empty() {
+                break;
+            }
+            let len = cluster_len(rest);
             bytes += len;
-            text = text.add(len as usize);
-            i += 1;
+            rest = &rest[len..];
         }
-        reovim_change_delete_bytes(bytes, fix != 0, true, h)
-    }
+        bytes
+    });
+    delete_bytes(bytes as i32, fix, true)
 }
-/// # Safety
-/// Native multibyte adjustment and current cursor state are live.
-pub unsafe extern "C-unwind" fn reovim_change_delete_character(
-    fix: bool,
-    host: *const ChangeHost,
-) -> i32 {
-    unsafe {
-        let h = &*host;
-        self::retired::mb_adjust_cursor();
-        if *memline::reovim_ml_position(cursor(h), h.memline()) == 0 {
-            0
-        } else {
-            reovim_change_delete_characters(1, i32::from(fix), h)
-        }
-    }
+
+/// Deletes the character under the cursor (`del_char()`). False at the end of the line.
+pub fn delete_character(fix: bool) -> bool {
+    retired::mb_adjust_cursor();
+    let Position { line, col, .. } = window_cursor::cursor();
+    // A NUL in the line ends the text: bytes that a conversion dropped are behind it.
+    let under_cursor = memline::with_buf_line(curbuf_mut().as_ref(), line, |text| {
+        text.get(col as usize).copied()
+    });
+    under_cursor.is_some_and(|byte| byte != 0) && delete_characters(1, fix)
 }
-/// # Safety
-/// Current cursor column is valid; replacement transfers the newly allocated line to memline ownership.
-pub unsafe extern "C-unwind" fn reovim_change_truncate(fix: i32, host: *const ChangeHost) {
-    unsafe {
-        let h = &*host;
-        let line = (*cursor(h)).line;
-        let col = (*cursor(h)).col;
-        let old = memline::reovim_ml_get_impl(current(h), line, false, h.memline());
-        let new = if col == 0 {
-            allocation::reovim_xstrdup(c"".as_ptr().cast(), h.allocation())
-        } else {
-            allocation::reovim_xstrnsave(old, col as usize, h.allocation())
-        };
-        let deleted = memline::reovim_ml_get_length(current(h), line, h.memline()) - col;
-        memline::reovim_ml_replace_current(line, new, false, h.memline());
-        reovim_change_inserted(line, (*cursor(h)).col, deleted, 0, h);
-        if fix != 0 && (*cursor(h)).col > 0 {
-            (*cursor(h)).col -= 1;
-        }
-    }
-}
-/// # Safety
-/// Undo/save and deletion callbacks retain Native buffer lifetime; cursor is corrected before marks notify Lua.
-pub unsafe extern "C-unwind" fn reovim_change_delete_lines(
-    count: i32,
-    undo: bool,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        let first = (*cursor(h)).line;
-        if count <= 0 {
-            return;
-        }
-        if undo && crate::undo::reovim_undo_save_range(first, count, 2, h.undo()) == 0 {
-            return;
-        }
-        let n = memline::reovim_ml_delete_range(current(h), first, count, 1, h.memline());
-        (*cursor(h)).col = 0;
-        self::retired::check_cursor_lnum(*(*h.window()).current_win());
-        reovim_change_line_marks(first, n, true, h);
+
+/// Deletes the text under and behind the cursor (`truncate_line()`); `fix` moves the cursor back
+/// onto the text.
+pub fn truncate_line(fix: bool) {
+    let Position { line, col, .. } = window_cursor::cursor();
+    let mut buffer = curbuf_mut();
+    let (deleted, end) = memline::with_stored_line(buffer.as_ref(), line, |text| {
+        // What is kept ends at its first NUL.
+        let kept = memchr::memchr(0, &text[..text.len().min(col as usize)]);
+        (text.len() as i32 - col, kept.unwrap_or(col as usize))
+    });
+    memline::splice_line(&mut buffer, line, end..usize::MAX, b"");
+    inserted_bytes(line, col, deleted, 0);
+    if fix {
+        window_cursor::update_cursor(|pos| {
+            if pos.col > 0 {
+                pos.col -= 1;
+            }
+        });
     }
 }
 
-/// # Safety
-/// Insert/replace text and current window/buffer stay live; ownership transfers to memline before notifications.
-pub unsafe extern "C-unwind" fn reovim_change_insert_character_bytes(
-    text: *mut u8,
-    char_len: usize,
-    host: *const ChangeHost,
-) {
-    unsafe {
-        let h = &*host;
-        let w = &*h.window();
-        visual(h);
-        let col = (*cursor(h)).col as usize;
-        let line = (*cursor(h)).line;
-        let (old, line_len) = memline::ml_get_with_length(current(h), line, h.memline());
-        let line_len = line_len as usize + 1;
-        let mut old_len = 0usize;
-        let mut new_len = char_len;
-        if *h.state() & MODE_REPLACE_FLAG != 0 {
-            if *h.state() & MODE_VREPLACE_FLAG != 0 {
-                let old_list = *field::<i32>(*w.current_win(), W_P_LIST);
-                if old_list != 0 && !CStr::from_ptr((*h.cpo()).cast()).to_bytes().contains(&b'L') {
-                    *field::<i32>(*w.current_win(), W_P_LIST) = 0;
-                }
-                let mut column = 0;
-                retired::getvcol(
-                    *w.current_win(),
-                    cursor(h),
-                    ptr::null_mut(),
-                    &mut column,
-                    ptr::null_mut(),
-                );
-                let target =
-                    column + self::retired::win_chartabsize(*w.current_win(), text, column);
-                while *old.add(col + old_len) != 0 && column < target {
-                    column += self::retired::win_chartabsize(
-                        *w.current_win(),
-                        old.add(col + old_len),
-                        column,
-                    );
-                    if column > target && *old.add(col + old_len) == b'\t' {
-                        break;
-                    }
-                    old_len += crate::grapheme::reovim_utfc_ptr2len(
-                        old.add(col + old_len),
-                        retired::utf_composinglike,
-                    ) as usize;
-                    if column > target {
-                        new_len += (column - target) as usize;
-                    }
-                }
-                *field::<i32>(*w.current_win(), W_P_LIST) = old_list;
-            } else if *old.add(col) != 0 {
-                old_len =
-                    crate::grapheme::reovim_utfc_ptr2len(old.add(col), retired::utf_composinglike)
-                        as usize;
-            }
-            retired::replace_push_nul();
-            retired::replace_push(old.add(col), old_len);
+/// Deletes `count` lines from the cursor line on (`del_lines()`), and saves them for undo first when
+/// `undo` is set.
+pub fn delete_lines(count: i32, undo: bool) {
+    let first = window_cursor::cursor().line;
+    if count <= 0 {
+        return;
+    }
+    if undo && crate::undo::reovim_undo_save_range(first, count, 2) == 0 {
+        return;
+    }
+    let n = memline::ml_delete_range_live(&mut curbuf_mut(), first, count, 1);
+    window_cursor::set_cursor_col(0);
+    retired::check_cursor_lnum(curwin());
+    reovim_change_line_marks(first, n, true);
+}
+
+/// Screen cells of the character at the start of `text`, at column `column`.
+fn cells_at(text: &[u8], column: i32) -> i32 {
+    retired::win_chartabsize(curwin(), text, column)
+}
+
+/// What `text`, typed in Virtual Replace mode, replaces from byte `at` of the cursor line on: the
+/// number of bytes, and of the spaces that fill the rest of their screen cells.
+fn virtually_replaced(at: usize, text: &[u8]) -> (usize, usize) {
+    let mut window = curwin_mut();
+    let old_list = window.read(win::LIST);
+    if old_list != 0 && !reovim_base::option_values::CPOPTIONS.has_flag(b'L') {
+        window.write(win::LIST, 0);
+    }
+    let mut column = 0;
+    let mut pos = window_cursor::cursor();
+    retired::getvcol(curwin(), &mut pos, None, Some(&mut column), None);
+    let target = column + cells_at(text, column);
+    let (mut bytes, mut padding) = (0, 0);
+    let mut buffer = curbuf_mut();
+    let line = memline::ml_line_again(&mut buffer, pos.line);
+    let tail = &line.with_nul()[at..];
+    while bytes + 1 < tail.len() && column < target {
+        let rest = &tail[bytes..];
+        column += cells_at(rest, column);
+        if rest[0] == 0 {
+            break;
         }
-        let new =
-            allocation::reovim_xmalloc(line_len + new_len - old_len, h.allocation()).cast::<u8>();
-        if col > 0 {
-            ptr::copy_nonoverlapping(old, new, col);
+        // A <Tab> that reaches further than the new character stays.
+        if column > target && rest[0] == b'\t' {
+            break;
         }
-        let p = new.add(col);
-        if line_len > col + old_len {
-            ptr::copy(
-                old.add(col + old_len),
-                p.add(new_len),
-                line_len - col - old_len,
-            );
+        bytes += cluster_len(rest);
+        if column > target {
+            padding += (column - target) as usize;
         }
-        ptr::copy(text, p, char_len);
-        for i in char_len..new_len {
-            *p.add(i) = b' ';
+    }
+    curwin_mut().write(win::LIST, old_list);
+    (bytes, padding)
+}
+
+/// Keeps the bytes that a character replaces on the replace stack, for <BS>.
+fn save_replaced(bytes: &[u8]) {
+    retired::replace_push_nul();
+    retired::replace_push(bytes);
+}
+
+/// Types `text`, one character with its composing characters, in front of the cursor: Replace mode
+/// overwrites what is there and keeps that for <BS> (`ins_char_bytes()`). Bound: that of
+/// [`memline::splice_line`].
+pub fn insert_char_bytes(text: &[u8]) {
+    visual();
+    let mode = reovim_base::live_state::mode_state();
+    let Position { line, col, .. } = window_cursor::cursor();
+    let mut buffer = curbuf_mut();
+    let len = memline::buf_line_len(buffer.as_ref(), line) as usize;
+    let at = column_in(len, col);
+    let (mut replaced, mut padding) = (0, 0);
+    if mode & MODE_REPLACE_FLAG != 0 {
+        if mode & MODE_VREPLACE_FLAG != 0 {
+            (replaced, padding) = virtually_replaced(at, text);
         }
-        // Spaces padding the character are part of the NUL-free tail.
-        let tail = new_len - char_len + line_len.saturating_sub(col + old_len + 1);
-        // SAFETY: `text` was just copied from for `char_len` bytes above, so it is valid
-        // for reads of `char_len` bytes, and nothing writes to it while the slice lives.
-        let spliced = spliced_len(col, core::slice::from_raw_parts(text, char_len), tail);
-        debug_assert_eq!(spliced, string_len(new));
-        memline::reovim_ml_replace_current_len(line, new, spliced, false, h.memline());
-        reovim_change_inserted(line, col as i32, old_len as i32, new_len as i32, h);
-        if *h.showmatch() != 0
-            && *h.state() & MODE_INSERT != 0
-            && *h.silent() == 0
-            && !self::retired::ins_compl_active()
-        {
-            retired::showmatch(crate::utf8::reovim_utf_ptr2char(text));
+        let old_line = memline::ml_line_again(&mut buffer, line);
+        let old = &old_line.with_nul()[at..];
+        if mode & MODE_VREPLACE_FLAG == 0 {
+            replaced = cluster_len(old);
         }
-        if *h.rightleft() == 0 || *h.state() & MODE_REPLACE_FLAG != 0 {
-            (*cursor(h)).col += char_len as i32;
-        }
+        save_replaced(&old[..replaced]);
+    }
+    put_in_line(line, at..at + replaced, text, padding);
+    inserted_bytes(line, col, replaced as i32, (text.len() + padding) as i32);
+    if reovim_base::live_state::showmatch()
+        && reovim_base::live_state::mode_state() & MODE_INSERT != 0
+        && reovim_base::editor_globals::msg_silent() == 0
+        && !retired::ins_compl_active()
+    {
+        let (_, character) = crate::utf8::decode_with_length_slice(text);
+        retired::showmatch(character);
+    }
+    if !reovim_base::live_state::revins()
+        || reovim_base::live_state::mode_state() & MODE_REPLACE_FLAG != 0
+    {
+        window_cursor::update_cursor(|pos| pos.col += text.len() as i32);
     }
 }
 
@@ -824,70 +544,100 @@ pub mod open;
 
 mod retired;
 
-pub unsafe fn appended_lines_buf(b: *mut c_void, line: i32, count: i32) {
-    unsafe {
-        reovim_change_appended(
-            b,
-            line,
-            count,
-            &raw const retired::reovim_storage_change_host,
-        )
-    }
-}
+pub use reovim_change_appended as appended_lines_buf;
 
-pub unsafe fn deleted_lines_buf(b: *mut c_void, line: i32, count: i32) {
-    unsafe {
-        reovim_change_deleted(
-            b,
-            line,
-            count,
-            &raw const retired::reovim_storage_change_host,
-        )
-    }
-}
+pub use reovim_change_deleted as deleted_lines_buf;
 
 #[cfg(test)]
 mod tests {
-    use super::spliced_len;
-    use core::ffi::CStr;
+    use super::{cluster_len, column_in, composes, compute_delete_plan, format_differs_pure};
 
-    /// Builds `head ++ text ++ tail ++ NUL` the way the insert paths do and checks that
-    /// `spliced_len` equals the `string_len` it replaces. `string_len` is
-    /// `CStr::from_ptr(..).count_bytes()`; the safe `from_bytes_until_nul` gives the same
-    /// count on this owned, NUL-terminated buffer.
-    fn check(head: &[u8], text: &[u8], tail: &[u8]) {
-        let mut line = Vec::new();
-        line.extend_from_slice(head);
-        line.extend_from_slice(text);
-        line.extend_from_slice(tail);
-        line.push(0);
-        let got = spliced_len(head.len(), text, tail.len());
-        let want = CStr::from_bytes_until_nul(&line).unwrap().count_bytes();
-        assert_eq!(got, want, "head={head:?} text={text:?} tail={tail:?}");
+    #[test]
+    fn column_in_stays_inside_the_line() {
+        assert_eq!(column_in(4, 2), 2);
+        assert_eq!(column_in(4, 4), 4);
+        assert_eq!(column_in(3, 5), 3);
+        assert_eq!(column_in(0, 1), 0);
     }
 
     #[test]
-    fn spliced_len_matches_string_len() {
-        let long_1k = vec![b'a'; 1_000];
-        let long_10k = "日本語x".repeat(2_500).into_bytes();
-        let heads: [&[u8]; 4] = [b"", b"ab", &long_1k, &long_10k];
-        let texts: [&[u8]; 8] = [
+    fn format_differs_checks_ffc_eol_bom_and_encoding() {
+        assert!(!format_differs_pure(
+            b'u' as i32,
+            b'u',
+            false,
+            true,
+            0,
+            1,
+            0,
+            1,
+            0,
+            0,
+            Some(b"utf-8"),
+            b"utf-8",
+        ));
+        assert!(format_differs_pure(
+            b'u' as i32,
+            b'd',
+            false,
+            true,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            Some(b"utf-8"),
+            b"utf-8",
+        ));
+        assert!(format_differs_pure(
+            b'u' as i32,
+            b'u',
+            false,
+            true,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            None,
             b"",
-            b"x",
-            "é".as_bytes(),
-            "😀".as_bytes(),
-            b"\t",
-            b"\0",
-            b"ab\0cd",
-            b"abc\0",
-        ];
-        let tails: [&[u8]; 4] = [b"", b"  ", b"tail", &long_1k];
-        for head in heads {
-            for text in texts {
-                for tail in tails {
-                    check(head, text, tail);
-                }
-            }
-        }
+        ));
+        assert!(format_differs_pure(
+            b'u' as i32,
+            b'u',
+            false,
+            true,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            None,
+            b"latin1",
+        ));
+    }
+
+    #[test]
+    fn a_delete_stops_at_the_end_of_the_line() {
+        assert_eq!(compute_delete_plan(10, 2, 3), (3, false));
+        assert_eq!(compute_delete_plan(10, 7, 2), (2, false));
+        assert_eq!(compute_delete_plan(10, 7, 3), (3, true));
+        assert_eq!(compute_delete_plan(10, 8, 5), (2, true));
+        assert_eq!(compute_delete_plan(10, 0, i32::MAX), (10, true));
+    }
+
+    #[test]
+    fn composing_characters_belong_to_the_one_in_front() {
+        let line = "e\u{0301}\u{0302}x\0".as_bytes();
+        assert_eq!(cluster_len(line), 5);
+        assert_eq!(cluster_len(&line[5..]), 1);
+        assert_eq!(cluster_len(b"\0"), 0);
+        let mut state = 0;
+        assert!(composes(line, 0, 1, &mut state));
+        assert!(composes(line, 1, 3, &mut state));
+        assert!(!composes(line, 3, 5, &mut state));
     }
 }

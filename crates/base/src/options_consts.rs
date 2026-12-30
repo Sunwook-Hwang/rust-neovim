@@ -1,51 +1,196 @@
 //! Compile-time values of the former `OptionHost` offset and scalar fields (Phase 3B Wave 2).
 //! Each was filled with the literal below by the `reovim_option_host` initializer; the doc comment
 //! names the C expression it equals (`tests/options_window_offset_const_verify.py`).
-use core::ffi::c_void;
+use core::cell::Cell;
+use core::ffi::CStr;
+use std::borrow::Cow;
+use std::ffi::CString;
+use std::rc::Rc;
 
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct OptionString {
-    pub data: *mut u8,
-    pub size: usize,
-}
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub union OptionData {
-    pub boolean: i32,
-    pub number: i64,
-    pub string: OptionString,
-}
-#[repr(C)]
-pub struct OptionSet {
-    pub variable: *mut c_void,
+use crate::typed_refs::{LiveBufferMut, LiveWindowMut};
+
+use crate::char_options::GlyphRun;
+use crate::option_slot::OptionSlot;
+use crate::option_table::OptionKind;
+use crate::option_values::{BoolOption, NumberOption, StringOption};
+
+/// What the callback of an option gets when the option is set.
+pub struct OptionSet<'a> {
+    /// The value that was set; it holds the new value already.
+    pub variable: OptionSlot<'a>,
     pub index: i32,
     pub flags: i32,
-    pub old: OptionData,
-    pub new: OptionData,
+    pub old: OldValue<'a>,
     pub value_checked: bool,
     pub value_changed: bool,
     pub restore_chartab: bool,
-    pub error: *mut u8,
-    pub error_capacity: usize,
-    pub window: *mut c_void,
-    pub buffer: *mut c_void,
+    /// For the message of a callback that builds one.
+    pub error: ErrorRoom,
+    pub window: LiveWindowMut<'a>,
+    pub buffer: LiveBufferMut<'a>,
 }
-#[repr(C)]
+impl<'a> OptionSet<'a> {
+    /// The value that was set, in the callback of a text option.
+    pub fn text(&self) -> &'a StringOption {
+        let OptionSlot::Text(text) = self.variable else {
+            unreachable!("the option is not a text");
+        };
+        text
+    }
+
+    /// The value that was set, in the callback of a number option.
+    pub fn number(&self) -> &'a NumberOption {
+        let OptionSlot::Number(number) = self.variable else {
+            unreachable!("the option is not a number");
+        };
+        number
+    }
+
+    /// The value that was set, in the callback of a boolean option.
+    pub fn boolean(&self) -> &'a BoolOption {
+        let OptionSlot::Boolean(boolean) = self.variable else {
+            unreachable!("the option is not a boolean");
+        };
+        boolean
+    }
+}
+/// The value that an option had before it was set.
 #[derive(Clone, Copy)]
-pub struct OptionValue {
-    pub kind: i32,
-    pub data: OptionData,
+pub enum OldValue<'a> {
+    /// No value, or a text without an allocation.
+    Unset,
+    Boolean(i32),
+    Number(i64),
+    Text(&'a [u8]),
 }
-#[repr(C)]
-pub struct CharEntry {
-    pub character: *mut u32,
-    pub name: OptionString,
-    pub default: *const u8,
-    pub fallback: *const u8,
+impl<'a> OldValue<'a> {
+    /// The value of a boolean option: -1 when a local value was not set.
+    pub fn boolean(self) -> i32 {
+        match self {
+            Self::Boolean(value) => value,
+            _ => unreachable!("the option is not a boolean"),
+        }
+    }
+
+    pub fn number(self) -> i64 {
+        match self {
+            Self::Number(value) => value,
+            _ => unreachable!("the option is not a number"),
+        }
+    }
+
+    pub fn text(self) -> &'a [u8] {
+        match self {
+            Self::Text(text) => text,
+            Self::Unset => b"",
+            _ => unreachable!("the option is not a text"),
+        }
+    }
 }
-#[repr(C)]
+/// Why a value was refused: a fixed text, or one that the callback made for its room.
+pub type OptionError = Cow<'static, CStr>;
+/// How long a message that a callback makes may be, with its NUL: 0 when nobody reads the message.
 #[derive(Clone, Copy)]
+pub struct ErrorRoom(usize);
+impl ErrorRoom {
+    pub const fn new(size: usize) -> Self {
+        Self(size)
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    /// `format` with `argument` in the place of its `%s` or `%c`, cut to the room.
+    pub fn write(self, format: &CStr, argument: &[u8]) -> OptionError {
+        let format = format.to_bytes();
+        let text = match format.iter().position(|&byte| byte == b'%') {
+            Some(at) => {
+                let after = format.get(at + 2..).unwrap_or_default();
+                [&format[..at], argument, after].concat()
+            }
+            None => format.to_vec(),
+        };
+        self.cut(text)
+    }
+
+    /// `text` cut to the room, and at its first NUL.
+    pub fn cut(self, mut text: Vec<u8>) -> OptionError {
+        let end = text.iter().position(|&byte| byte == 0);
+        text.truncate(end.unwrap_or(text.len()).min(self.0.saturating_sub(1)));
+        Cow::Owned(CString::new(text).expect("the text ends before its first NUL"))
+    }
+}
+/// A value that is given to an option. The text is lent: the option keeps a copy of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GivenValue<'a> {
+    /// The local value goes back to the global one.
+    Unset,
+    Boolean(bool),
+    Number(i64),
+    Text(&'a CStr),
+}
+impl<'a> GivenValue<'a> {
+    /// A text that can be missing, which is the empty text for an option.
+    pub fn text_or_empty(text: Option<&'a CStr>) -> Self {
+        Self::Text(text.unwrap_or(c""))
+    }
+}
+/// A value of an option with its own text: a reader of an option gets one, and an option that is set
+/// takes one over.
+#[derive(Clone, Debug)]
+pub enum HeldValue {
+    /// No value. For an option that is set: the local value goes back to the global one.
+    Unset,
+    /// 1, 0 or -1 for a local value that is not set.
+    Boolean(i32),
+    Number(i64),
+    Text(crate::option_text::SizedText),
+}
+impl HeldValue {
+    /// The option kind of this value, or `None` for [`HeldValue::Unset`].
+    pub const fn kind(&self) -> Option<OptionKind> {
+        match self {
+            Self::Unset => None,
+            Self::Boolean(_) => Some(OptionKind::Boolean),
+            Self::Number(_) => Some(OptionKind::Number),
+            Self::Text(_) => Some(OptionKind::String),
+        }
+    }
+
+    /// Matches C `optval_equal`: compares kinds, values, and for strings declared lengths plus
+    /// bytes up to the first NUL.
+    pub fn same_value(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Unset, Self::Unset) => true,
+            (Self::Boolean(a), Self::Boolean(b)) => a == b,
+            (Self::Number(a), Self::Number(b)) => a == b,
+            (Self::Text(a), Self::Text(b)) => a.len() == b.len() && a.as_cstr() == b.as_cstr(),
+            _ => false,
+        }
+    }
+}
+/// Whose value of an option is read or set.
+#[derive(Clone, Copy)]
+pub enum OptionPlace<'a> {
+    /// The global value, or the one of the current window or buffer.
+    Global,
+    Window(crate::typed_refs::LiveWindow<'a>),
+    Buffer(crate::typed_refs::LiveBuffer<'a>),
+}
+impl OptionPlace<'_> {
+    pub const fn scope(self) -> crate::option_table::OptionScope {
+        use crate::option_table::OptionScope;
+        match self {
+            Self::Global => OptionScope::Global,
+            Self::Window(_) => OptionScope::Window,
+            Self::Buffer(_) => OptionScope::Buffer,
+        }
+    }
+}
+/// The characters of 'listchars' that a window draws. 0 stands for a field that is not set.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ListChars {
     pub eol: u32,
     pub extends: u32,
@@ -60,8 +205,8 @@ pub struct ListChars {
     pub leadtab3: u32,
     pub lead: u32,
     pub trail: u32,
-    pub multispace: *mut u32,
-    pub leadmultispace: *mut u32,
+    pub multispace: Option<&'static GlyphRun>,
+    pub leadmultispace: Option<&'static GlyphRun>,
     pub conceal: u32,
 }
 #[repr(C)]
@@ -69,28 +214,38 @@ pub struct ListChars {
 pub struct FillChars {
     pub characters: [u32; 21],
 }
-pub type OptionGetter = unsafe extern "C" fn(*mut c_void, i32) -> *mut u8;
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct OptionContext {
     pub id: i32,
     pub sequence: i32,
     pub line: i32,
     pub channel: u64,
 }
-#[repr(C)]
+/// What the completion of a `:set` argument knows about its option.
 pub struct OptionCompletionState {
-    pub index: *mut i32,
-    pub start_column: *mut i32,
-    pub flags: *mut i32,
-    pub append: *mut bool,
-    pub name: *mut u8,
+    /// Index of the option, -1 for one without an index: a terminal key.
+    pub index: Cell<i32>,
+    /// Where the value starts in the command.
+    pub start_column: Cell<i32>,
+    pub flags: Cell<i32>,
+    pub append: Cell<bool>,
+    /// The name of a terminal key, `t_xx`.
+    pub name: Cell<[u8; 4]>,
 }
-// SAFETY: `OptionCompletionState` is only accessed on the main editor thread.
-unsafe impl Sync for OptionCompletionState {}
+thread_local! {
+    static OPTION_COMPLETION: Rc<OptionCompletionState> = Rc::new(OptionCompletionState {
+        index: Cell::new(-1),
+        start_column: Cell::new(0),
+        flags: Cell::new(0),
+        append: Cell::new(false),
+        name: Cell::new(*b"t_\0\0"),
+    });
+}
+pub fn option_completion_state() -> Rc<OptionCompletionState> {
+    OPTION_COMPLETION.with(Rc::clone)
+}
 
-/// `offsetof(vimoption_T, var)`
-pub const OPTION_VAR: usize = 32;
 /// `offsetof(buf_T, b_p_script_ctx)`
 pub const BUFFER_SCRIPT_CONTEXTS: usize = 7896;
 /// `sizeof(reovim_status_option_error)`
@@ -111,14 +266,6 @@ pub const SESSION_INDEX: i32 = 253;
 pub const FILEFORMATS_INDEX: i32 = 95;
 /// `kOptFileformat`
 pub const FILEFORMAT_INDEX: i32 = 94;
-/// `offsetof(vimoption_T,flags)`
-pub const OPTION_FLAGS: usize = 16;
-/// `offsetof(vimoption_T,flags_var)`
-pub const OPTION_FLAGS_VAR: usize = 40;
-/// `offsetof(vimoption_T,values)`
-pub const OPTION_VALUES: usize = 80;
-/// `offsetof(vimoption_T,values_len)`
-pub const OPTION_VALUES_LEN: usize = 88;
 /// `ARRAY_SIZE(reovim_string_option_indices)`
 pub const STRING_OPTION_COUNT: usize = 17;
 /// `kOptAmbiwidth`
@@ -139,10 +286,6 @@ pub const WINDOW_CURSORLINE_OPTION: usize = 1048;
 pub const WINDOW_SHOWBREAK: usize = 1064;
 /// `offsetof(buf_T,terminal)`
 pub const BUFFER_TERMINAL: usize = 12480;
-/// `offsetof(exarg_T,force_ff)`
-pub const COMMAND_FORCE_FORMAT: usize = 144;
-/// `offsetof(exarg_T,force_bin)`
-pub const COMMAND_FORCE_BINARY: usize = 132;
 /// `offsetof(win_T,w_p_so)`
 pub const WINDOW_SCROLLOFF: usize = 1160;
 /// `offsetof(buf_T,b_p_bkc)`
@@ -165,10 +308,6 @@ pub const WINDOW_VIRTUAL_FLAGS: usize = 968;
 pub const WINDOW_VIRTUAL_COLUMN: usize = 596;
 /// `offsetof(synblock_T,b_p_spo_flags)`
 pub const SYNTAX_SPELL_FLAGS: usize = 1120;
-/// `offsetof(vimoption_T,type)`
-pub const OPTION_TYPE: usize = 20;
-/// `offsetof(vimoption_T,scope_flags)`
-pub const OPTION_SCOPES: usize = 24;
 /// `offsetof(buf_T,b_changed)`
 pub const BUFFER_CHANGED: usize = 208;
 /// `K_KENTER`
@@ -185,6 +324,8 @@ pub const BUFFER_WARNED: usize = 11169;
 pub const BUFFER_SHIFTWIDTH: usize = 10624;
 /// `offsetof(buf_T,b_p_swf)`
 pub const BUFFER_SWAPFILE: usize = 10672;
+/// `offsetof(buf_T,b_p_smc)`
+pub const BUFFER_SYNMAXCOL: usize = 10680;
 /// `offsetof(buf_T,b_p_ul)`
 pub const BUFFER_UNDOLEVELS: usize = 10928;
 /// `offsetof(buf_T,b_help)`
@@ -211,14 +352,6 @@ pub const FILL_CHAR_TABLE_COUNT: usize = 21;
 pub const WINDOW_LIST_CHAR_STATE: usize = 200;
 /// `offsetof(win_T,w_p_fcs_chars)`
 pub const WINDOW_FILL_CHAR_STATE: usize = 280;
-/// `ARRAY_SIZE(reovim_buffer_strings_before_cino)`
-pub const BUFFER_STRINGS_BEFORE_CINO_COUNT: usize = 29;
-/// `ARRAY_SIZE(reovim_buffer_strings_after_cino)`
-pub const BUFFER_STRINGS_AFTER_CINO_COUNT: usize = 28;
-/// `offsetof(vimoption_T,immutable)`
-pub const OPTION_IMMUTABLE: usize = 72;
-/// `offsetof(vimoption_T,def_val)`
-pub const OPTION_DEFAULT: usize = 112;
 /// `MAXPATHL`
 pub const PATH_CAPACITY: usize = 4096;
 /// `kOptModeline`
@@ -243,40 +376,16 @@ pub const BUFFER_INSERT_MODE: usize = 7840;
 pub const BUFFER_SEARCH_MODE: usize = 7848;
 /// `offsetof(buf_T,b_p_bt)`
 pub const BUFFER_TYPE: usize = 10152;
-/// `offsetof(buf_T,b_prompt_start)`
-pub const BUFFER_PROMPT_MARK: usize = 11224;
 /// `offsetof(win_T,w_p_winhl)`
 pub const WINDOW_HIGHLIGHT: usize = 1168;
-/// `offsetof(fmark_T,mark.lnum)`
-pub const MARK_LINE: usize = 0;
-/// `offsetof(fmark_T,mark.col)`
-pub const MARK_COLUMN: usize = 4;
-/// `offsetof(fmark_T,mark.coladd)`
-pub const MARK_COLUMN_ADD: usize = 8;
-/// `offsetof(fmark_T,fnum)`
-pub const MARK_NUMBER: usize = 12;
-/// `offsetof(fmark_T,timestamp)`
-pub const MARK_TIMESTAMP: usize = 16;
-/// `offsetof(fmark_T,view.topline_offset)`
-pub const MARK_VIEW_TOP: usize = 24;
-/// `offsetof(fmark_T,view.skipcol)`
-pub const MARK_VIEW_SKIP: usize = 28;
-/// `offsetof(fmark_T,additional_data)`
-pub const MARK_ADDITIONAL: usize = 32;
 /// `MAXLNUM`
 pub const MAX_LINE: i32 = 2147483647;
 /// `kOptComments`
 pub const COMMENTS_INDEX: i32 = 48;
 /// `IOSIZE`
 pub const IO_CAPACITY: usize = 1025;
-/// `ARRAY_SIZE(opt_dip_algorithm_values)-1`
-pub const DIFF_ALGORITHM_VALUES_COUNT: usize = 4;
-/// `ARRAY_SIZE(opt_dip_inline_values)-1`
-pub const DIFF_INLINE_VALUES_COUNT: usize = 4;
 /// `kOptStatusline`
 pub const STATUSLINE_INDEX: i32 = 294;
-/// `sizeof(vimoption_T)`
-pub const OPTION_SIZE: usize = 160;
 /// `kOptCount`
 pub const OPTION_COUNT: usize = 374;
 /// `sizeof(winopt_T)`
@@ -287,8 +396,6 @@ pub const BUFFER_WRAPMARGIN: usize = 10728;
 pub const WRAP_INDEX: i32 = 367;
 /// `offsetof(win_T,w_p_diff)`
 pub const WINDOW_DIFF: usize = 824;
-/// `offsetof(win_T,w_grid_alloc.blending)`
-pub const WINDOW_GRID_BLENDING: usize = 10378;
 /// `offsetof(buf_T,b_p_vsts)`
 pub const BUFFER_SOFT_TABSTOP_TEXT: usize = 10752;
 /// `offsetof(buf_T,b_p_vts)`
@@ -313,14 +420,6 @@ pub const SCROLL_INDEX: i32 = 243;
 pub const MIN_COLUMNS: i32 = 12;
 /// `K_ZERO`
 pub const ZERO_KEY: i32 = -22783;
-/// `offsetof(vimoption_T,fullname)`
-pub const OPTION_NAME: usize = 0;
-/// `offsetof(vimoption_T,opt_did_set_cb)`
-pub const OPTION_SET_CALLBACK: usize = 96;
-/// `offsetof(vimoption_T,script_ctx)`
-pub const OPTION_CONTEXT: usize = 136;
-/// `offsetof(vimoption_T,scope_idx)`
-pub const OPTION_SCOPE_INDICES: usize = 48;
 /// `offsetof(buf_T,b_p_syn)`
 pub const BUFFER_SYNTAX_OPTION: usize = 10688;
 /// `offsetof(buf_T,b_p_ft)`
@@ -329,6 +428,10 @@ pub const BUFFER_FILETYPE: usize = 10416;
 pub const BUFFER_FORMATLIST: usize = 10432;
 /// `offsetof(buf_T,b_flags)`
 pub const BUFFER_FLAGS: usize = 140;
+/// How many options a buffer has.
+pub const BUFFER_OPTION_COUNT: usize = 92;
+/// How many options a window has.
+pub const WINDOW_OPTION_COUNT: usize = 51;
 /// `offsetof(win_T,w_p_script_ctx)`
 pub const WINDOW_SCRIPT_CONTEXTS: usize = 1224;
 /// `offsetof(win_T,w_allbuf_opt.wo_script_ctx)`
@@ -355,68 +458,30 @@ pub const OPTION_COMMAND_VAR: i32 = 66;
 pub const OPTION_OLD_LOCAL_VAR: i32 = 64;
 /// `VV_OPTION_OLDGLOBAL`
 pub const OPTION_OLD_GLOBAL_VAR: i32 = 65;
-/// `ARRAY_SIZE(reovim_window_option_copy_fields)`
-pub const WINDOW_COPY_COUNT: usize = 61;
-/// `ARRAY_SIZE(reovim_window_option_string_fields)`
-pub const WINDOW_STRING_COUNT: usize = 23;
-/// `offsetof(winopt_T,wo_diff_saved)`
-pub const WINDOW_OPTION_DIFF_SAVED: usize = 292;
 /// `offsetof(buf_T,b_p_udf)`
 pub const BUFFER_UNDO_FILE: usize = 10936;
 /// `kOptWindow`
 pub const WINDOW_INDEX: i32 = 358;
 /// `STATUS_HEIGHT`
 pub const STATUS_HEIGHT: i32 = 1;
-/// `offsetof(vimoption_T,shortname)`
-pub const OPTION_SHORTNAME: usize = 8;
-/// `offsetof(vimoption_T,opt_expand_cb)`
-pub const OPTION_EXPAND_CALLBACK: usize = 104;
-/// `offsetof(expand_T,xp_line)`
-pub const EXPAND_LINE: usize = 112;
-/// `offsetof(expand_T,xp_shell)`
-pub const EXPAND_SHELL: usize = 76;
 /// `kOptWopFlagFuzzy`
 pub const WILDOPTION_FUZZY: u32 = 1;
 /// `sizeof(reovim_fuzzy_blocked_contexts)/sizeof(int)`
 pub const FUZZY_BLOCKED_COUNT: usize = 25;
-/// `offsetof(expand_T,xp_backslash)`
-pub const EXPAND_BACKSLASH: usize = 72;
-/// `offsetof(expand_T,xp_files)`
-pub const EXPAND_FILES: usize = 104;
-/// `offsetof(expand_T,xp_numfiles)`
-pub const EXPAND_FILE_COUNT: usize = 80;
-/// `offsetof(expand_T,xp_orig)`
-pub const EXPAND_ORIGINAL: usize = 96;
 /// `offsetof(win_T,w_p_arab)`
 pub const ARABIC_WINDOW: usize = 808;
 /// `kOptKeymap`
 pub const KEYMAP_INDEX: i32 = 158;
 /// `offsetof(buf_T,b_p_vsts_nopaste)`
 pub const BUFFER_SOFT_TABSTOP_SAVED: usize = 10768;
-/// `offsetof(CmdlineInfo,last_colors.colors)`
-pub const CMDLINE_COLOR_VECTOR: usize = 120;
 /// `MODE_CMDLINE`
 pub const COMMAND_MODE: i32 = 8;
-/// `offsetof(expand_T,xp_arg)`
-pub const EXPAND_ARGUMENT: usize = 32;
 /// `EXPAND_UNSUCCESSFUL`
 pub const EXPAND_UNSUCCESSFUL: i32 = -2;
-/// `offsetof(expand_T,xp_prefix)`
-pub const EXPAND_PREFIX: usize = 24;
-/// `offsetof(exarg_T,cmdidx)`
-pub const EX_COMMAND_INDEX: usize = 64;
 /// `CMD_setlocal`
 pub const SETLOCAL_COMMAND: i32 = 402;
 /// `CMD_setglobal`
 pub const SETGLOBAL_COMMAND: i32 = 401;
-/// `offsetof(expand_T,xp_selected)`
-pub const EXPAND_SELECTED: usize = 88;
-/// `offsetof(expand_T,xp_pattern_len)`
-pub const EXPAND_PATTERN_LENGTH: usize = 16;
-/// `offsetof(expand_T,xp_search_dir)`
-pub const EXPAND_SEARCH_DIRECTION: usize = 376;
-/// `offsetof(expand_T,xp_col)`
-pub const EXPAND_COLUMN: usize = 84;
 /// `K_KENTER`
 pub const MENU_KEY_ENTER: i32 = -16715;
 /// `CMD_bang`
@@ -425,8 +490,6 @@ pub const BANG_COMMAND: i32 = 548;
 pub const TERMINAL_COMMAND: i32 = 471;
 /// `sizeof(reovim_star_literal_contexts)/sizeof(int)`
 pub const STAR_LITERAL_COUNT: usize = 12;
-/// `offsetof(expand_T,xp_script_ctx)`
-pub const EXPAND_SCRIPT_CONTEXT: usize = 48;
 /// `EXPAND_FINDFUNC`
 pub const COMPLETION_FIND_CONTEXT: i32 = 58;
 /// `kOptWopFlagExacttext`
@@ -441,28 +504,22 @@ pub const COMPLETION_TITLE_HIGHLIGHT: i32 = 23;
 pub const SEARCH_VALID_CURSOR: usize = 544;
 /// `EXPAND_SIGN`
 pub const COMPLETION_SIGN_TYPE: i32 = 34;
-/// `offsetof(exarg_T,ea_getline)`
-pub const SCRIPT_GETLINE: usize = 168;
-/// `offsetof(exarg_T,skip)`
-pub const SCRIPT_SKIP: usize = 72;
 /// `REMAP_NONE`
 pub const CMDLINE_REMAP_NONE: i32 = -1;
 /// `offsetof(buf_T,b_p_ep)`
 pub const BUFFER_EQUAL_PROGRAM: usize = 10832;
 /// `offsetof(buf_T,b_p_ffu)`
 pub const BUFFER_FIND_FUNCTION: usize = 10352;
-/// `sizeof(((buf_T *)0)->b_p_script_ctx)`
-pub const BUFFER_CONTEXT_BYTES: usize = 2208;
 /// `offsetof(buf_T,b_p_bh)`
 pub const BUFFER_HIDDEN: usize = 10144;
-/// `offsetof(buf_T,b_p_script_ctx[kBufOptSwapfile])`
-pub const BUFFER_SWAP_CONTEXT: usize = 9744;
 /// `CMOD_NOSWAPFILE`
 pub const BUFFER_NO_SWAP: i32 = 8192;
 /// `offsetof(buf_T,b_p_ts)`
 pub const BUFFER_TABSTOP_VALUE: usize = 10696;
 /// `offsetof(buf_T,b_p_isk)`
-pub const BUFFER_KEYWORD_OPTION: usize = 10448;
+pub const BUFFER_ISKEYWORD: usize = 10448;
+/// `offsetof(buf_T,b_p_kp)`
+pub const BUFFER_KEYWORD_PROGRAM: usize = 10536;
 /// `K_WILD`
 pub const COMMAND_WILD_KEY: i32 = -27901;
 /// `EVENT_CURSORMOVEDC`
@@ -473,8 +530,6 @@ pub const COMMAND_CHANGED_EVENT: i32 = 25;
 pub const COMMAND_ERROR_HIGHLIGHT: i32 = 6;
 /// `EXPAND_COMMANDS`
 pub const COMPLETION_COMMAND_CONTEXT: i32 = 1;
-/// `offsetof(expand_T,xp_pre_incsearch_pos)`
-pub const COMPLETION_PRESEARCH_OFFSET: usize = 380;
 /// `offsetof(buf_T,handle)`
 pub const CMDPREVIEW_BUFFER_HANDLE: usize = 0;
 /// `offsetof(buf_T,b_p_tw)`
@@ -490,33 +545,19 @@ pub const CMDPREVIEW_FIRST_BUFFER: i32 = 1;
 /// `CMOD_NOSWAPFILE`
 pub const CMDPREVIEW_NO_SWAP: i32 = 8192;
 /// `offsetof(u_header_T,uh_next.ptr)`
-pub const CMDPREVIEW_UNDO_NEXT: usize = 0;
 /// `kOptInccommand`
 pub const CMDPREVIEW_OPTION_INDEX: i32 = 144;
 /// `EX_PREVIEW`
 pub const CMDPREVIEW_PREVIEW_FLAG: u32 = 134217728;
 /// `EX_RANGE`
 pub const CMDPREVIEW_RANGE_FLAG: u32 = 1;
-/// `sizeof(CmdlineInfo)`
-pub const CMDLINE_STRUCTURE_SIZE: usize = 184;
-/// `offsetof(ColoredCmdline,colors)`
-pub const CMDLINE_COLORED_VECTOR: usize = 16;
 /// `kExprFlagsDisallowEOC`
 pub const CMDLINE_EXPRESSION_FLAGS: i32 = 2;
-/// `offsetof(ColoredCmdline,prompt_id)`
-pub const CMDLINE_COLOR_CACHE_PROMPT: usize = 0;
-/// `offsetof(ColoredCmdline,cmdbuff)`
-pub const CMDLINE_COLOR_CACHE_TEXT: usize = 8;
-/// `offsetof(exarg_T,argt)`
-pub const COMPLETION_EX_ARGUMENT_FLAGS: usize = 68;
 /// `MB_MAXBYTES`
 pub const COMPLETION_MAX_CHARACTER_BYTES: usize = 21;
 /// `HLF_WM`
 pub const COMPLETION_SELECTED_HIGHLIGHT: i32 = 27;
 /// `offsetof(scriptitem_T,sn_name)`
-pub const COMPLETION_SCRIPT_NAME_OFFSET: usize = 8;
-/// `CMD_SIZE`
-pub const COMPLETION_CONTEXT_RULE_COUNT: usize = 557;
 /// `kOptWopFlagTagfile`
 pub const COMPLETION_TAGFILE_FLAG: u32 = 2;
 /// `ABBR_OFF`
@@ -539,19 +580,43 @@ pub const BUFFER_BINARY: usize = 10136;
 pub const WINDOW_SCROLLBIND_POS: usize = 4120;
 /// `SID_NONE`
 pub const NO_SCRIPT_ID: i32 = -6;
-/// `offsetof(expand_T,xp_pattern)`
-pub const EXPAND_PATTERN: usize = 0;
 /// `kOptFoldmethod`
 pub const FOLDMETHOD_INDEX: i32 = 109;
-/// `offsetof(expand_T,xp_context)`
-pub const EXPAND_CONTEXT: usize = 8;
 /// `offsetof(win_T,w_p_rl)`
 pub const RIGHTLEFT_WINDOW: usize = 1008;
 /// `offsetof(buf_T,b_ro_locked)`
 pub const BUFFER_READ_LOCK: usize = 152;
-/// `offsetof(exarg_T,forceit)`
-pub const EX_FORCE: usize = 76;
-/// `offsetof(exarg_T,cmd)`
-pub const COMPLETION_EX_COMMAND: usize = 40;
-/// `offsetof(buf_T,b_p_fenc)`
-pub const BUFFER_ENCODING: usize = 10400;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn message(size: usize, format: &CStr, argument: &[u8]) -> Vec<u8> {
+        ErrorRoom::new(size)
+            .write(format, argument)
+            .to_bytes()
+            .to_vec()
+    }
+
+    #[test]
+    fn an_option_error_is_cut_to_its_buffer() {
+        assert_eq!(message(8, c"a<%s>", b"xy"), b"a<xy>");
+        assert_eq!(message(6, c"a<%s>", b"xy"), b"a<xy>");
+        assert_eq!(message(4, c"a<%s>", b"xy"), b"a<x");
+        assert_eq!(message(1, c"a<%c>", b"x"), b"");
+        assert_eq!(message(0, c"a<%c>", b"x"), b"");
+        assert_eq!(message(4, c"ab", b"x"), b"ab");
+    }
+
+    #[test]
+    fn held_value_same_value_handles_embedded_nul_and_length() {
+        use crate::option_text::SizedText;
+        let a = HeldValue::Text(SizedText::copy_of(b"a\0x"));
+        let b = HeldValue::Text(SizedText::copy_of(b"a\0y"));
+        let c = HeldValue::Text(SizedText::copy_of(b"a"));
+        assert!(a.same_value(&b));
+        assert!(!a.same_value(&c));
+        assert!(HeldValue::Unset.same_value(&HeldValue::Unset));
+        assert!(!HeldValue::Boolean(1).same_value(&HeldValue::Number(1)));
+    }
+}

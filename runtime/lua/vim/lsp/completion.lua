@@ -374,198 +374,117 @@ function M._lsp_to_complete_items(
     return {}
   end
 
-  local is_fuzzy = has_completeopt('fuzzy')
-  local is_nosort = has_completeopt('nosort')
-  local ignore_case = vim.o.ignorecase and (not vim.o.smartcase or not prefix:find('%u'))
-  local prefix_lower = ignore_case and prefix:lower() or prefix
-  local has_word_prefix = prefix:find('%w') ~= nil
-  local rvim = vim.rvim
+  ---@type fun(item: lsp.CompletionItem):boolean
+  local matches
+  if not prefix:find('%w') then
+    matches = function(_)
+      return true
+    end
+  else
+    ---@param item lsp.CompletionItem
+    matches = function(item)
+      if item.filterText then
+        return match_item_by_value(item.filterText, prefix)
+      end
+
+      if item.textEdit and not item.textEdit.newText then
+        -- server took care of filtering
+        return true
+      end
+
+      return match_item_by_value(item.label, prefix)
+    end
+  end
 
   local candidates = {}
   local bufnr = api.nvim_get_current_buf()
   local user_convert = vim.tbl_get(buf_handles, bufnr, 'convert')
   local user_cmp = vim.tbl_get(buf_handles, bufnr, 'cmp')
-  local kind_map = protocol.CompletionItemKind
-  local color_kind = kind_map.Color
-  local dep_tag = protocol.CompletionTag.Deprecated
+  for _, item in ipairs(items) do
+    local match, score = matches(item)
+    if match then
+      local word = get_completion_word(item, prefix, match_item_by_value)
 
-  local function push_candidate(item, score)
-    local word = get_completion_word(item, prefix, match_item_by_value)
+      if server_start_boundary and line and lnum and encoding and item.textEdit then
+        --- @type integer?
+        local item_start_char
+        if item.textEdit.range and item.textEdit.range.start.line == lnum then
+          item_start_char = item.textEdit.range.start.character
+        elseif item.textEdit.insert and item.textEdit.insert.start.line == lnum then
+          item_start_char = item.textEdit.insert.start.character
+        end
 
-    if server_start_boundary and line and lnum and encoding and type(item.textEdit) == 'table' then
-      --- @type integer?
-      local item_start_char
-      if type(item.textEdit.range) == 'table' and item.textEdit.range.start.line == lnum then
-        item_start_char = item.textEdit.range.start.character
-      elseif type(item.textEdit.insert) == 'table' and item.textEdit.insert.start.line == lnum then
-        item_start_char = item.textEdit.insert.start.character
-      end
-
-      if item_start_char then
-        local item_start_byte = vim.str_byteindex(line, encoding, item_start_char, false)
-        if item_start_byte > server_start_boundary then
-          local missing_prefix = line:sub(server_start_boundary + 1, item_start_byte)
-          word = missing_prefix .. word
+        if item_start_char then
+          local item_start_byte = vim.str_byteindex(line, encoding, item_start_char, false)
+          if item_start_byte > server_start_boundary then
+            local missing_prefix = line:sub(server_start_boundary + 1, item_start_byte)
+            word = missing_prefix .. word
+          end
         end
       end
-    end
 
-    local hl_group = ''
-    if item.deprecated then
-      hl_group = 'DiagnosticDeprecated'
-    elseif type(item.tags) == 'table' then
-      local tags = item.tags
-      for ti = 1, #tags do
-        if tags[ti] == dep_tag then
-          hl_group = 'DiagnosticDeprecated'
-          break
-        end
+      local hl_group = ''
+      if
+        item.deprecated
+        or vim.list_contains((item.tags or {}), protocol.CompletionTag.Deprecated)
+      then
+        hl_group = 'DiagnosticDeprecated'
       end
-    end
-
-    local kind, kind_hlgroup
-    local item_kind = item.kind
-    if not item_kind or not kind_map[item_kind] then
-      kind = 'Unknown'
-    elseif item_kind ~= color_kind then
-      kind = kind_map[item_kind]
-    else
-      kind, kind_hlgroup = generate_kind(item)
-    end
-
-    local ld = type(item.labelDetails) == 'table' and item.labelDetails or nil
-    local ld_det = ld and ld.detail or nil
-    local ld_desc = ld and ld.description or nil
-    local doc = item.documentation
-    local info
-    if doc == nil or doc == '' then
-      info = ''
-    elseif type(doc) == 'string' then
-      info = doc
-    elseif type(doc) == 'table' and type(doc.value) == 'string' then
-      info = doc.value
-    else
-      info = get_doc(item)
-    end
-
-    local completion_item = {
-      word = word,
-      abbr = ld_det
-          and (type(ld_det) == 'string' and (item.label .. ld_det) or ('%s%s'):format(
-            item.label,
-            ld_det
-          ))
-        or item.label,
-      kind = kind,
-      menu = ld_desc or item.detail or '',
-      info = info,
-      icase = 1,
-      dup = 1,
-      empty = 1,
-      abbr_hlgroup = hl_group,
-      kind_hlgroup = kind_hlgroup,
-      user_data = {
-        nvim = {
-          lsp = {
-            completion_item = item,
-            client_id = client_id,
+      local kind, kind_hlgroup = generate_kind(item)
+      local completion_item = {
+        word = word,
+        abbr = ('%s%s'):format(item.label, vim.tbl_get(item, 'labelDetails', 'detail') or ''),
+        kind = kind,
+        menu = vim.tbl_get(item, 'labelDetails', 'description') or item.detail or '',
+        info = get_doc(item),
+        icase = 1,
+        dup = 1,
+        empty = 1,
+        abbr_hlgroup = hl_group,
+        kind_hlgroup = kind_hlgroup,
+        user_data = {
+          nvim = {
+            lsp = {
+              completion_item = item,
+              client_id = client_id,
+            },
           },
         },
-      },
-      _fuzzy_score = score,
-    }
-    if user_convert then
-      completion_item = vim.tbl_extend('keep', user_convert(item), completion_item)
-    end
-    candidates[#candidates + 1] = completion_item
-  end
-
-  if not has_word_prefix then
-    for i = 1, #items do
-      push_candidate(items[i], nil)
-    end
-  elseif is_fuzzy and rvim and rvim.fuzzy_score_lsp_items then
-    local matched_idx, matched_scores = rvim.fuzzy_score_lsp_items(items, prefix)
-    if matched_idx then
-      for k = 1, #matched_idx do
-        local sc = matched_scores[k]
-        push_candidate(items[matched_idx[k]], sc ~= false and sc or nil)
+        _fuzzy_score = score,
+      }
+      if user_convert then
+        completion_item = vim.tbl_extend('keep', user_convert(item), completion_item)
       end
-    else
-      for i = 1, #items do
-        local item = items[i]
-        local match, score
-        if item.filterText then
-          match, score = match_item_by_value(item.filterText, prefix)
-        elseif item.textEdit and not item.textEdit.newText then
-          match, score = true, nil
-        else
-          match, score = match_item_by_value(item.label, prefix)
-        end
-        if match then
-          push_candidate(item, score)
-        end
-      end
-    end
-  else
-    for i = 1, #items do
-      local item = items[i]
-      local match, score
-      if item.filterText then
-        if is_fuzzy then
-          match, score = match_item_by_value(item.filterText, prefix)
-        elseif ignore_case then
-          match = vim.startswith(item.filterText:lower(), prefix_lower)
-        else
-          match = vim.startswith(item.filterText, prefix)
-        end
-      elseif item.textEdit and not item.textEdit.newText then
-        match = true
-      else
-        if is_fuzzy then
-          match, score = match_item_by_value(item.label, prefix)
-        elseif ignore_case then
-          match = vim.startswith(item.label:lower(), prefix_lower)
-        else
-          match = vim.startswith(item.label, prefix)
-        end
-      end
-      if match then
-        push_candidate(item, score)
-      end
+      table.insert(candidates, completion_item)
     end
   end
 
-  if not user_cmp and #candidates > 1 then
-    for i = 1, #candidates do
-      local c = candidates[i]
-      local ci = c.user_data.nvim.lsp.completion_item
-      c._sort_key = ci.sortText or ci.label
+  if not user_cmp then
+    local compare_by_sortText_and_label = function(a, b)
+      ---@type lsp.CompletionItem
+      local itema = a.user_data.nvim.lsp.completion_item
+      ---@type lsp.CompletionItem
+      local itemb = b.user_data.nvim.lsp.completion_item
+      return (itema.sortText or itema.label) < (itemb.sortText or itemb.label)
     end
 
-    local use_fuzzy_sort = is_fuzzy
-      and not is_nosort
+    local use_fuzzy_sort = has_completeopt('fuzzy')
+      and not has_completeopt('nosort')
       and not result.isIncomplete
       and #prefix > 0
 
-    if use_fuzzy_sort then
-      table.sort(candidates, function(a, b)
-        local score_a = a._fuzzy_score or 0
-        local score_b = b._fuzzy_score or 0
-        if score_a ~= score_b then
-          return score_a > score_b
+    local compare_fn = use_fuzzy_sort
+        and function(a, b)
+          local score_a = a._fuzzy_score or 0
+          local score_b = b._fuzzy_score or 0
+          if score_a ~= score_b then
+            return score_a > score_b
+          end
+          return compare_by_sortText_and_label(a, b)
         end
-        return a._sort_key < b._sort_key
-      end)
-    else
-      table.sort(candidates, function(a, b)
-        return a._sort_key < b._sort_key
-      end)
-    end
+      or compare_by_sortText_and_label
 
-    for i = 1, #candidates do
-      candidates[i]._sort_key = nil
-    end
+    table.sort(candidates, compare_fn)
   end
   return candidates
 end

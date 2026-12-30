@@ -1,146 +1,132 @@
 //! Vimscript queries over global, local and shared argument lists.
-use super::{ArgList, Entry, Host, current_list, list_of, reovim_arglist_name};
-use crate::allocation::{reovim_xmalloc, reovim_xstrdup};
-use crate::options::load;
-use crate::value::{
-    Value, reovim_tv_get_number_chk, reovim_tv_list_alloc_ret, reovim_tv_list_append_string,
-    window::{reovim_find_tabwin, reovim_find_win_by_nr_or_id},
+use super::current_args;
+use crate::value::window::{
+    find_tabpage, find_win_by_nr_live_view, find_win_by_nr_or_id_live, host,
 };
-use core::ptr;
+use crate::value::{EvalArgs, NUMBER, Value, ValueMut, ValueRef};
+use reovim_base::arglist::{ArgList, Args};
+use reovim_state::typed_refs::{LiveWindow, win};
 
-unsafe fn selected_list(window: *mut Value, h: &Host) -> *mut ArgList {
-    unsafe {
-        match (*window).kind {
-            0 => current_list(h),
-            1 if (*window).data.number == -1 => h.global,
-            _ => {
-                let win = reovim_find_win_by_nr_or_id(window, h.windows);
-                if win.is_null() {
-                    ptr::null_mut()
-                } else {
-                    list_of(win, h)
-                }
+/// Pure Safe Rust formatter joining argument-list file names with spaces and escaping
+/// spaces, backticks, and (on Unix) backslashes.
+pub(crate) fn format_arglist_escaped(names: &[&[u8]], escape_backslash: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    for &name in names {
+        if !out.is_empty() {
+            out.push(b' ');
+        }
+        for &byte in name {
+            if matches!(byte, b' ' | b'`') || (escape_backslash && byte == b'\\') {
+                out.push(b'\\');
+            }
+            out.push(byte);
+        }
+    }
+    out
+}
+
+/// The list that a window argument names: that of the current window without one, the global one for -1.
+fn selected_args(window: Option<ValueRef<'_>>) -> Option<Args> {
+    match window {
+        None => current_args(),
+        Some(window) if window.kind() == NUMBER && window.number_or_zero() == -1 => {
+            Some(Args::global())
+        }
+        window => find_win_by_nr_or_id_live(window)?.args(),
+    }
+}
+
+/// argc()
+pub fn f_argc(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let count = selected_args(args.get(0)).map_or(-1, |args| args.len());
+    ret.set_number(i64::from(count));
+}
+
+/// argidx()
+pub fn f_argidx(ret: &mut Value) {
+    let index = host::curwin_live().map_or(0, |window| window.read(win::ARG_INDEX));
+    ret.set_number(i64::from(index));
+}
+
+/// The window for the arguments `{winnr}` and `{tabnr}`.
+fn window_of_tab<'a>(args: EvalArgs<'_>) -> Option<LiveWindow<'a>> {
+    let Some(window) = args.get(0) else {
+        return host::curwin_live();
+    };
+    let tab = match args.get(1) {
+        Some(tab) => Some(find_tabpage(tab.number_or_zero() as i32)?),
+        None => None,
+    };
+    find_win_by_nr_live_view(window.number_or_minus_one() as i32, tab)
+}
+
+/// arglistid()
+pub fn f_arglistid(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let id = window_of_tab(args)
+        .and_then(LiveWindow::args)
+        .map_or(-1, |args| args.id());
+    ret.set_number(i64::from(id));
+}
+
+fn return_names(list: Option<&ArgList>, ret: &mut ValueMut<'_>) {
+    let Some(names) = ret.alloc_list(list.map_or(0, ArgList::len) as isize) else {
+        return;
+    };
+    if let Some(list) = list {
+        for argument in list.arguments().iter() {
+            names.append_bytes(argument.shown_name().to_bytes());
+        }
+    }
+}
+
+/// argv()
+pub fn f_argv(args: EvalArgs<'_>, ret: &mut ValueMut<'_>) {
+    let Some(which) = args.get(0) else {
+        return return_names(current_args().as_deref(), ret);
+    };
+    let list = selected_args(args.get(1));
+    ret.set_empty_string();
+    match which.number_or_minus_one() as i32 {
+        -1 => return_names(list.as_deref(), ret),
+        index => {
+            if let Some(list) = list {
+                list.at(index, |argument| {
+                    ret.set_bytes(argument.shown_name().to_bytes());
+                });
             }
         }
     }
 }
 
-pub(super) unsafe fn reovim_arglist_argc(args: *mut Value, result: *mut Value, h: &Host) {
-    unsafe {
-        let list = selected_list(args, h);
-        (*result).data.number = if list.is_null() {
-            -1
-        } else {
-            i64::from((*list).entries.len)
-        };
-    }
+/// The names of the argument list as `##` gives them.
+pub(crate) fn all_arguments() -> Vec<u8> {
+    let formatted = current_args().map(|args| {
+        let arguments = args.arguments();
+        let shown: Vec<_> = arguments
+            .iter()
+            .map(|argument| argument.shown_name())
+            .collect();
+        let names: Vec<&[u8]> = shown.iter().map(|name| name.to_bytes()).collect();
+        format_arglist_escaped(&names, cfg!(not(windows)))
+    });
+    formatted.unwrap_or_default()
 }
 
-pub(super) unsafe fn reovim_arglist_argidx(result: *mut Value, h: &Host) {
-    unsafe {
-        let w = &*h.windows;
-        (*result).data.number = i64::from(load::<i32>(
-            *w.current_win(),
-            crate::value::window::WIN_ARG_INDEX,
-        ));
-    }
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-pub(super) unsafe fn reovim_arglist_id(args: *mut Value, result: *mut Value, h: &Host) {
-    unsafe {
-        (*result).data.number = -1;
-        let win = reovim_find_tabwin(args, args.add(1), h.windows);
-        if !win.is_null() {
-            (*result).data.number = i64::from((*list_of(win, h)).id);
-        }
-    }
-}
-
-unsafe extern "C" fn reovim_arglist_as_list(
-    items: *mut Entry,
-    count: i32,
-    result: *mut Value,
-    h: &Host,
-) {
-    unsafe {
-        let v = (*h.windows).values();
-        let list = reovim_tv_list_alloc_ret(v, result, count as isize);
-        if !items.is_null() {
-            for i in 0..count {
-                reovim_tv_list_append_string(
-                    v,
-                    list,
-                    reovim_arglist_name(items.add(i as usize), h),
-                    -1,
-                );
-            }
-        }
-    }
-}
-
-pub(super) unsafe fn reovim_arglist_argv(args: *mut Value, result: *mut Value, h: &Host) {
-    unsafe {
-        if (*args).kind == 0 {
-            let list = current_list(h);
-            reovim_arglist_as_list((*list).entries.data.cast(), (*list).entries.len, result, h);
-            return;
-        }
-        let list = selected_list(args.add(1), h);
-        let (items, count) = if list.is_null() {
-            (ptr::null_mut(), -1)
-        } else {
-            ((*list).entries.data.cast::<Entry>(), (*list).entries.len)
-        };
-        (*result).kind = 2;
-        (*result).data.string = ptr::null_mut();
-        let index = reovim_tv_get_number_chk((*h.windows).values(), args, ptr::null_mut()) as i32;
-        if !items.is_null() && (0..count).contains(&index) {
-            let name = reovim_arglist_name(items.add(index as usize), h);
-            (*result).data.string = reovim_xstrdup(name, h.allocation);
-        } else if index == -1 {
-            reovim_arglist_as_list(items, count, result, h);
-        }
-    }
-}
-
-pub(super) unsafe fn reovim_arglist_all(h: &Host) -> *mut u8 {
-    unsafe {
-        let mut out = ptr::null_mut::<u8>();
-        loop {
-            let mut len = 0;
-            let list = current_list(h);
-            for idx in 0..(*list).entries.len {
-                let mut name = reovim_arglist_name(super::entry(list, idx), h);
-                if name.is_null() {
-                    continue;
-                }
-                if len != 0 {
-                    if !out.is_null() {
-                        *out.add(len) = b' ';
-                    }
-                    len += 1;
-                }
-                while *name != 0 {
-                    let byte = *name;
-                    if matches!(byte, b' ' | b'`') || (h.adjust_slashes.is_none() && byte == b'\\')
-                    {
-                        if !out.is_null() {
-                            *out.add(len) = b'\\';
-                        }
-                        len += 1;
-                    }
-                    if !out.is_null() {
-                        *out.add(len) = byte;
-                    }
-                    len += 1;
-                    name = name.add(1);
-                }
-            }
-            if !out.is_null() {
-                *out.add(len) = 0;
-                return out;
-            }
-            out = reovim_xmalloc(len + 1, h.allocation).cast();
-        }
+    #[test]
+    fn format_arglist_escaped_handles_spaces_backticks_and_backslashes() {
+        assert_eq!(format_arglist_escaped(&[], true), b"");
+        assert_eq!(
+            format_arglist_escaped(&[b"a.rs", b"my file.rs", b"x`y\\z"], true),
+            b"a.rs my\\ file.rs x\\`y\\\\z"
+        );
+        // Windows mode (escape_backslash = false) keeps backslashes unescaped.
+        assert_eq!(
+            format_arglist_escaped(&[b"C:\\dir\\a b.rs"], false),
+            b"C:\\dir\\a\\ b.rs"
+        );
     }
 }
