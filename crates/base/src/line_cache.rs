@@ -557,15 +557,16 @@ impl Lines {
     /// Line `number` is `text`, which ends in its NUL, from now on. The cache is the only place that
     /// has it, until it is flushed. Another edited line was flushed before.
     ///
+    /// A line that is longer than C can count ends the editor as a failed allocation does.
+    ///
     /// # Panics
-    /// If the line is longer than C can count, or another edited line would be lost.
+    /// If another edited line would be lost.
     pub fn own(&self, number: i32, text: Page) {
         assert!(
             !self.is_edited() || self.number() == number,
             "an edited line is flushed before another one is edited"
         );
-        let len = i32::try_from(text.len()).expect("a line of C's length");
-        self.stored.set(len);
+        self.stored.set(crate::allocation::int_length(text.len()));
         self.set_number(number);
         self.show_page(Arc::clone(&text));
         self.edited.set(Some(text));
