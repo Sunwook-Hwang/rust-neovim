@@ -101,6 +101,8 @@ BY_HAND = [
     ["Aa", "Ab", "undo", "Ac", "earlier 1", "later 2", "undo!", "earlier 1", "later 1"],
 ]
 
+ENTRY, HEADER = 0xF518, 0x5FD0
+
 
 def parse(data: bytes) -> list[tuple[str, int, int]]:
     """(name, offset, width) of every field."""
