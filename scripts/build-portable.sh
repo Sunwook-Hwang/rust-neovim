@@ -123,6 +123,3 @@ PY_SMOKE
 mkdir -p build/artifacts
 tar -czf "build/artifacts/rust-neovim-$platform.tar.gz" -C build "rust-neovim-$platform"
 test -s "build/artifacts/rust-neovim-$platform-debug.tar.gz"
-if [ "$platform" = linux-x86_64 ]; then
-  cp scripts/replace-linux-package.sh build/artifacts/replace-linux-package.sh
-fi

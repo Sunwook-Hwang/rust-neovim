@@ -16,7 +16,7 @@ Prevents stale staging files or legacy `experimental` metadata from leaking into
    - Fails if stale staging/backup files (`*.bak`, `*.orig`, `*.tmp`, `*.old`, `*.swp`, `*~`, `.DS_Store`, `RELEASE.json.*`, `RELEASE.*.json`) are present.
    - Fails if `RELEASE.json` mtime is older than the `HEAD` commit timestamp (unless `--allow-older-than-head`), or exceeds `--max-age-seconds`.
 
-7. **No retired Linux image** (`retired_asset_refs()`): Linux ships `rust-neovim-linux-x86_64.tar.gz` (plus `replace-linux-package.sh`) only. The AppImage was dropped after v0.3.4; a `.AppImage` artifact is an unsupported type, and `tests/verify_release_metadata_test.py` fails if any AppImage, `AppRun`, squashfs or type2-runtime reference returns to the release workflows, `scripts/build-portable.sh`, `scripts/package-portable.py`, `scripts/replace-linux-package.sh`, this verifier, or `tests/portable_config_verify.py`.
+7. **No retired Linux image** (`retired_asset_refs()`): Linux ships `rust-neovim-linux-x86_64.tar.gz` only. The AppImage was dropped after v0.3.4; a `.AppImage` artifact is an unsupported type, and `tests/verify_release_metadata_test.py` fails if any AppImage, `AppRun`, squashfs or type2-runtime reference returns to the release workflows, `scripts/build-portable.sh`, `scripts/package-portable.py`, `scripts/replace-linux-package.sh`, this verifier, or `tests/portable_config_verify.py`.
 
 ## Usage
 

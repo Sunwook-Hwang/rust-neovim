@@ -30,9 +30,6 @@ The old command `rvi` is deprecated. It is still a symlink to `rvim` and will be
 Linux packages are built in `manylinux_2_28_x86_64` and tested in AlmaLinux 8 (glibc 2.28). A package that
 needs symbols newer than `GLIBC_2.28` is rejected. The host provides glibc and its loader.
 
-To replace an installed package, put `replace-linux-package.sh` and the new tarball beside the old
-directory and run `sh replace-linux-package.sh`.
-
 ## Building from source
 
 ### Prerequisites
@@ -145,8 +142,7 @@ package. `RELEASE_TAG` names the version and must be set.
       sh scripts/build-portable.sh linux-x86_64
       cp -a build/artifacts/* /out/
     '
-  # Outputs in build/artifacts/: rust-neovim-linux-x86_64.tar.gz,
-  # replace-linux-package.sh
+  # Output: build/artifacts/rust-neovim-linux-x86_64.tar.gz
   ```
   - **`--privileged`:** the build records which pages the editor reads at startup and relinks `bin/nvim` in
     that order ([notes](notes/linux-startup-order.md)). For this, `scripts/linux_startup_order.py` has to set

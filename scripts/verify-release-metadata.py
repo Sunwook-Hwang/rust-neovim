@@ -62,7 +62,7 @@ LAUNCHER = "rvim"
 LAUNCHER_LINKS = {"rvim": "usr/bin/nvim", "rvi": "rvim"}  # rvi: deprecated alias, one release
 
 
-# Linux ships the tar.gz (plus replace-linux-package.sh) only. The retired
+# Linux ships the tar.gz only. The retired
 # single-file image format must not come back through any release pipeline file.
 # The pattern is spelled with character classes so this file does not match itself.
 RETIRED_ASSET_PATTERN = re.compile(r"app[i]mage|app[r]un|squash[f]s|type2-[r]untime", re.IGNORECASE)

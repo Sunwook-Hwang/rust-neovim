@@ -197,4 +197,4 @@ Other measurements:
 
 ## Files of this release
 
-`SHA256SUMS` has the checksums, and `RELEASE.json` in each package has the source revision. The files with `debug` in their name contain debug symbols; you do not need them to use the editor. `replace-linux-package.sh` replaces a Linux package that is unpacked in the same directory as the archive. It can end running editors on a network drive, so save your work first.
+`SHA256SUMS` has the checksums, and `RELEASE.json` in each package has the source revision. The files with `debug` in their name contain debug symbols; you do not need them to use the editor.
