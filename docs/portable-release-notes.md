@@ -2,10 +2,10 @@
 
 rust-neovim is a fork of Neovim 0.12.6 whose core has been ported from C to Rust. It is faster than Neovim, also on a single CPU core, for these reasons:
 
-- **Plain text does not go through the regular expression engine.** It is found with SIMD instructions, which compare many bytes at once. `:%s` in 300,000 lines takes 8.35 ms, in Neovim 61.1 ms.
-- **A large file is not copied into memory.** From 16 MiB on, the editor only notes where the lines are and loads the text that it needs. A file of 50 MB opens in 18.7 ms, in Neovim in 131 ms.
-- **Completion handles all entries together.** Neovim scores each entry of a language server on its own. A list of 3,000 entries takes 3.54 ms, in Neovim 9.55 ms.
-- **With more CPU cores, it uses them.** Neovim searches and parses on the one thread that also handles your keys. rust-neovim divides a long search among several threads and parses several files at the same time. Six files of 60,000 lines are highlighted after 0.25 s, in Neovim after 0.81 s. Rust's compiler checks that threads share data safely.
+- **Searching for a plain word takes less work.** Neovim runs its regular expression engine, which is made for patterns such as `a.*b`, for every search. rust-neovim skips it when you look for ordinary text, and compares many letters at once. Replacing a word in 300,000 lines with `:%s` takes 8.35 ms; Neovim takes 61.1 ms.
+- **Large files are not copied into memory.** For a file of 16 MiB or more, rust-neovim only remembers where the lines are, and loads the text when it needs it. A file of 50 MB opens in 18.7 ms; Neovim takes 131 ms.
+- **Completion sorts the whole list in one step.** Neovim rates each suggestion of a language server separately. A list of 3,000 suggestions takes 3.54 ms; Neovim takes 9.55 ms.
+- **It uses several CPU cores.** Neovim searches and highlights code on the same thread that handles your keys. rust-neovim shares a long search among several cores, and highlights several files at the same time. Six files of 60,000 lines are highlighted after 0.25 s; Neovim takes 0.81 s. Rust's compiler checks that the threads share data safely.
 
 The first three reasons do not need several cores. With a single CPU and without a configuration, `:%s` in 300,000 lines takes 7.78 ms (Neovim 36.1 ms), and a file of 50 MB opens in 19.3 ms (Neovim 33.2 ms). The [README](https://github.com/Sunwook-Hwang/rust-neovim#performance) has the whole table.
 
