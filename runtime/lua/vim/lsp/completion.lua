@@ -249,10 +249,10 @@ end
 local function get_items(result)
   if result.items then
     -- When we have a list, apply the defaults and return an array of items.
-    if result.itemDefaults or type(result.items) ~= 'table' then for _, item in ipairs(result.items) do
+    if result.itemDefaults or type(result.items) ~= 'table' then for _, item in ipairs(result.items) do -- rvim
       ---@diagnostic disable-next-line: param-type-mismatch
       apply_defaults(item, result.itemDefaults)
-    end end
+    end end -- rvim
     return result.items
   else
     -- Else just return the items as they are.
@@ -370,8 +370,8 @@ function M._lsp_to_complete_items(
   encoding
 )
   local items = get_items(result)
-  if vim.tbl_isempty(items) then return {} end
-  local fast = quick.to_complete_items(result, items, prefix, client_id, server_start_boundary, line, lnum, encoding, buf_handles); if fast then return fast end
+  if vim.tbl_isempty(items) then return {} end -- rvim
+  local fast = quick.to_complete_items(result, items, prefix, client_id, server_start_boundary, line, lnum, encoding, buf_handles); if fast then return fast end -- rvim
   -- rvim: fast path above; original nvim fallback below
 
   ---@type fun(item: lsp.CompletionItem):boolean
@@ -1026,7 +1026,7 @@ local function trigger(bufnr, clients, ctx)
         )
 
         server_start_boundary = tmp_server_start_boundary or server_start_boundary
-        if #matches == 0 then matches = client_matches else vim.list_extend(matches, client_matches) end
+        if #matches == 0 then matches = client_matches else vim.list_extend(matches, client_matches) end -- rvim
       end
     end
 
@@ -1042,7 +1042,7 @@ local function trigger(bufnr, clients, ctx)
       return vim.tbl_get(prev_match, 'match')
     end, prev_matches)
 
-    if #prev_matches > 0 then matches = vim.list_extend(prev_matches, matches) end
+    if #prev_matches > 0 then matches = vim.list_extend(prev_matches, matches) end -- rvim
     local user_cmp = vim.tbl_get(buf_handles, bufnr, 'cmp')
     if user_cmp then
       table.sort(matches, user_cmp)
