@@ -486,9 +486,6 @@ local diag_ns_keys = {} --- @type table<integer,table<integer,integer>>
 --- and the copy in the native store only draws, as long as it has the same values (`is_drawn_native()`).
 local diag_sources = {} --- @type table<integer,table<integer,vim.diagnostic.Source>>
 local SOURCE_VALS = 6
---- How often a list was set or removed. A `__gc` can do that whenever a table is made, so also between the
---- native store and `diag_sources`, which have to be about the same list.
-local n_changes = 0
 --- @class vim.diagnostic.Shown
 --- @field bufnr integer
 --- @field namespace integer
@@ -513,7 +510,6 @@ local function visit_buffer(bufnr)
       buf = bufnr,
       callback = function()
         keep_shown_list(bufnr, nil)
-        n_changes = n_changes + 1
         diag_sources[bufnr] = nil
         diag_ns_keys[bufnr] = nil
         if rvim_diag then
@@ -557,9 +553,9 @@ end
 --- @param bufnr integer
 --- @param namespace integer
 --- @param list vim.Diagnostic[]
---- @param change integer `n_changes` when the store had this list
---- @return vim.diagnostic.Source? : nil: another list may be in the store now, so nothing is remembered
-local function add_source(bufnr, namespace, list, change)
+--- @param id integer the id that the store gave to its copy
+--- @return vim.diagnostic.Source? : nil: another list is in the store now, so nothing is remembered
+local function add_source(bufnr, namespace, list, id)
   local n = #list
   local vals = table_new(n * SOURCE_VALS, 0)
   local last = 0
@@ -583,11 +579,19 @@ local function add_source(bufnr, namespace, list, change)
     vals = vals,
   }
   local sources = diag_sources[bufnr] or {}
-  if n_changes ~= change then
-    return nil
-  end
   diag_sources[bufnr] = sources
   sources[namespace] = src
+  -- A `__gc` can set another list up to here: LuaJIT runs it when a table is made, and wherever compiled code
+  -- goes back to the interpreter, also just before one of the two lines above. So the store is asked last.
+  if rvim_diag.diag_list_id(bufnr, namespace) ~= id then
+    if sources[namespace] == src then
+      sources[namespace] = nil
+    end
+    if next(sources) == nil and diag_sources[bufnr] == sources then
+      diag_sources[bufnr] = nil
+    end
+    return nil
+  end
   return src
 end
 
@@ -680,12 +684,11 @@ local function get_source(bufnr, namespace)
   local sources = diag_sources[bufnr]
   local src = sources and sources[namespace]
   while not src and rvim_diag do
-    local change = n_changes
-    local list = rvim_diag.diag_list(bufnr, namespace)
+    local list, id = rvim_diag.diag_list(bufnr, namespace)
     if not list then
       return nil
     end
-    src = add_source(bufnr, namespace, list, change)
+    src = add_source(bufnr, namespace, list, id)
     if not src then
       sources = diag_sources[bufnr]
       src = sources and sources[namespace]
@@ -723,7 +726,6 @@ end
 --- Everything that goes with a new list, once it is stored and before anything that may raise.
 local function mark_diag_ns(bufnr, namespace, is_empty)
   local keys = visit_buffer(bufnr)
-  n_changes = n_changes + 1
   if is_empty then
     keys[namespace] = nil
   else
@@ -2070,15 +2072,20 @@ local function set_native(namespace, bufnr, diagnostics)
   end
   local is_empty = next(diagnostics) == nil
   while true do
-    local ok, extmarks_placed = rvim_diag.diag_set(bufnr, namespace, location_ns, diagnostics)
+    local ok, extmarks_placed, id = rvim_diag.diag_set(bufnr, namespace, location_ns, diagnostics)
     if not ok then
       return false
     end
-    local change = n_changes + 1
     drop_lua_list(bufnr, namespace)
     mark_diag_ns(bufnr, namespace, is_empty)
     -- Again if a `__gc` has set another list meanwhile: this one is the last.
-    if is_empty or add_source(bufnr, namespace, diagnostics, change) then
+    local is_last --- @type boolean
+    if is_empty then
+      is_last = rvim_diag.diag_list_id(bufnr, namespace) == id
+    else
+      is_last = add_source(bufnr, namespace, diagnostics, id) ~= nil
+    end
+    if is_last then
       return true, extmarks_placed
     end
   end
@@ -3582,10 +3589,13 @@ function M.reset(namespace, bufnr)
     local namespaces = namespace and { namespace } or vim.tbl_keys(visit_buffer(iter_bufnr))
     for _, iter_namespace in ipairs(namespaces) do
       keep_shown_list(iter_bufnr, iter_namespace)
-      mark_diag_ns(iter_bufnr, iter_namespace, true)
-      if rvim_diag then
-        rvim_diag.diag_clear(iter_bufnr, iter_namespace)
-      end
+      repeat
+        if rvim_diag then
+          rvim_diag.diag_clear(iter_bufnr, iter_namespace)
+        end
+        mark_diag_ns(iter_bufnr, iter_namespace, true)
+        -- Again if a `__gc` has set a list meanwhile, see `add_source()`.
+      until not rvim_diag or rvim_diag.diag_list_id(iter_bufnr, iter_namespace) == 0
       drop_lua_list(iter_bufnr, iter_namespace)
       M.hide(iter_namespace, iter_bufnr)
     end
@@ -3597,7 +3607,6 @@ function M.reset(namespace, bufnr)
         data = { diagnostics = {} },
       })
     else
-      n_changes = n_changes + 1
       diag_sources[iter_bufnr] = nil
       diag_ns_keys[iter_bufnr] = nil
       if rvim_diag then
