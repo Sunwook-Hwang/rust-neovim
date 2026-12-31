@@ -57,6 +57,8 @@ struct PumRuntimeState {
     drawn: Cell<bool>,
     external: Cell<bool>,
     invalid: Cell<bool>,
+    /// A UI attached that has not got the external menu yet.
+    unsent: Cell<bool>,
 }
 
 impl PumRuntimeState {
@@ -85,6 +87,7 @@ impl PumRuntimeState {
             drawn: Cell::new(false),
             external: Cell::new(false),
             invalid: Cell::new(false),
+            unsent: Cell::new(false),
         }
     }
 
@@ -98,6 +101,10 @@ impl PumRuntimeState {
 
     fn invalidate(&self) {
         self.invalid.set(true);
+    }
+
+    fn set_unsent(&self) {
+        self.unsent.set(self.visible.get() && self.external.get());
     }
 }
 
@@ -1317,11 +1324,6 @@ const fn pum_wants_external(ext_popupmenu: bool, ext_wildmenu: bool, in_cmdline:
     ext_popupmenu || (in_cmdline && ext_wildmenu)
 }
 
-#[inline]
-const fn pum_should_resend_external(changed: bool, invalidated: bool) -> bool {
-    changed || invalidated
-}
-
 /// Shows `items`, or another line of them when they did not change.
 pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, start: i32) {
     let size = items.items.len() as i32;
@@ -1332,6 +1334,7 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
             crate::ui::reovim_ui_has(3),
             in_cmdline,
         );
+        let mut is_unsent = state.unsent.take() && state.visible.get();
         if !state.visible.get() {
             state.external.set(wants_external);
         } else if state.invalid.get() && state.external.get() != wants_external {
@@ -1344,6 +1347,7 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                 popup_grid().free_cells();
             }
             state.external.set(wants_external);
+            is_unsent = true;
         }
         state.rightleft.set(
             reovim_base::live_state::mode_state() & COMMAND_MODE == 0
@@ -1426,7 +1430,7 @@ pub fn reovim_pum_display(items: Rc<MenuItems>, selected: i32, changed: bool, st
                 }
             }
             if state.external.get() {
-                if pum_should_resend_external(changed, state.invalid.replace(false)) {
+                if changed || is_unsent {
                     // A UI callback can add matches to the text: it is shown from a copy.
                     let text = items.text.read().to_vec();
                     let views = items.items.iter().map(|item| PumItemView::new(item, &text));
@@ -2773,6 +2777,16 @@ pub fn reovim_pum_drawn() -> bool {
     pum_state(PumRuntimeState::is_drawn_internal)
 }
 
+/// Whether a new screen size has to display the menu again: UIs that draw it themselves have it, unless one is new.
+pub(crate) fn is_to_display_again() -> bool {
+    pum_state(|s| s.is_drawn_internal() || s.unsent.get())
+}
+
+/// A UI attached: an external menu that is open is sent again.
+pub(crate) fn ui_attached() {
+    pum_state(PumRuntimeState::set_unsent);
+}
+
 pub fn reovim_pum_invalidate() {
     pum_state(PumRuntimeState::invalidate);
 }
@@ -3178,9 +3192,17 @@ mod tests {
         assert!(pum_wants_external(true, false, false));
         assert!(!pum_wants_external(false, true, false));
         assert!(pum_wants_external(false, true, true));
-        assert!(!pum_should_resend_external(false, false));
-        assert!(pum_should_resend_external(true, false));
-        assert!(pum_should_resend_external(false, true));
+        let s = PumRuntimeState::new();
+        s.set_unsent();
+        assert!(!s.unsent.get(), "no menu is open");
+        s.visible.set(true);
+        s.set_unsent();
+        assert!(!s.unsent.get(), "a menu of the editor is drawn");
+        s.external.set(true);
+        s.invalidate();
+        assert!(!s.unsent.get(), "a new size sends nothing");
+        s.set_unsent();
+        assert!(s.unsent.get());
         reovim_pum_clear();
         reovim_pum_invalidate();
         // Bounds/null-safe item accessor when no array is active.

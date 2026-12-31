@@ -976,6 +976,7 @@ pub fn reovim_ui_attach_impl(
     if !sent {
         crate::api::ui::send_all_highlights(&mut attached.borrow_mut());
     }
+    crate::popupmenu::ui_attached();
     refresh_impl(Some(&attached));
     retired::do_autocmd_uienter(channel, true);
     Ok(())

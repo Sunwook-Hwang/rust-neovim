@@ -1255,14 +1255,14 @@ pub fn reovim_screen_resize(width: i32, height: i32) {
                 SCREEN_FLAGS.with(|f| f.redraw_popupmenu.set(false));
                 reovim_update_screen();
                 crate::completion::reovim_redrawcmdline();
-                if crate::popupmenu::reovim_pum_visible() {
+                if crate::popupmenu::is_to_display_again() {
                     crate::completion::reovim_cmdline_pum_display(false);
                 }
             } else {
                 if let Some(curwin) = host::curwin_live() {
                     crate::cursor::viewport::scroll::update_topline(curwin);
                 }
-                if crate::popupmenu::reovim_pum_visible() {
+                if crate::popupmenu::is_to_display_again() {
                     SCREEN_FLAGS.with(|f| f.redraw_popupmenu.set(false));
                     crate::input::complete::reovim_ins_compl_show_pum();
                 }
