@@ -1129,9 +1129,6 @@ pub fn reovim_ui_line(
 /// Flushes pending UI state, cursor, mode, and message updates to attached UIs.
 pub fn reovim_ui_flush() {
     if with_ui_state(|s| s.attached_count()) == 0 {
-        if reovim_base::redraw_coalesce::finish_flush(false) {
-            crate::event::loop_state::stop_redraw_timer();
-        }
         return;
     }
     if reovim_base::editor_globals::exiting() {
@@ -1155,14 +1152,11 @@ pub fn reovim_ui_flush() {
         crate::message::reovim_msg_ext_ui_flush();
     }
     crate::message::reovim_msg_scroll_flush();
-    let mut extra_dirty = false;
     if let Some((grid, row, col)) = with_ui_state(UiRuntimeState::take_pending_cursor) {
-        extra_dirty = true;
         retired::reovim_ui_cursor_event(grid, row, col);
         crate::value::window::reovim_win_ui_flush(false);
     }
     if with_ui_state(UiRuntimeState::take_pending_mode_info) {
-        extra_dirty = true;
         crate::api::helpers::with_scratch_arena(|arena| {
             retired::ui_call_mode_info_set(
                 reovim_base::option_values::GUICURSOR.first_byte() != 0,
@@ -1173,7 +1167,6 @@ pub fn reovim_ui_flush() {
     let obscured = reovim_ui_cursor_is_behind_floatwin();
     let starting = reovim_base::editor_globals::starting() != 0;
     if let Some(index) = with_ui_state(|s| s.take_flush_mode_change(obscured, starting)) {
-        extra_dirty = true;
         let name_str = usize::try_from(index)
             .ok()
             .and_then(crate::cursor::shape::mode_shape)
@@ -1188,9 +1181,6 @@ pub fn reovim_ui_flush() {
         }
     }
     retired::ui_call_flush();
-    if reovim_base::redraw_coalesce::finish_flush(extra_dirty) {
-        crate::event::loop_state::stop_redraw_timer();
-    }
     crate::key_trace::record_ui_flush(trace_t0);
     let wd = reovim_base::option_values::WRITEDELAY.get();
     if wd != 0 && reovim_base::editor_globals::RDB_FLAGS.intersects(OPT_RDB_FLAG_FLUSH) {

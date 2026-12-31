@@ -524,14 +524,6 @@ fn may_clear_sb_text() {
 
 fn normal_redraw() {
     update_normal_cursor();
-    if reovim_base::redraw_coalesce::is_deferred_turn() {
-        crate::event::loop_state::schedule_deferred_redraw();
-        return;
-    }
-    draw();
-}
-
-fn draw() {
     screen_show_cursor_info_later(false);
     if reovim_base::editor_globals::must_redraw() != 0 {
         screen_update();
@@ -636,10 +628,6 @@ impl InputMode for NormalState {
 
     fn execute(&mut self, key: i32) -> i32 {
         commands::normal_execute_state(self, key)
-    }
-
-    fn draw(&mut self) {
-        draw();
     }
 }
 

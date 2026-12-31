@@ -50,39 +50,8 @@ fn wait_for_input(typeahead_change: i32) {
     super::os::reovim_input_get(&mut [], -1, typeahead_change, main_events(), None);
 }
 
-fn can_defer_event_redraw() -> bool {
-    !reovim_base::editor_globals::exiting()
-        && reovim_base::editor_globals::starting() == 0
-        && !reovim_base::editor_globals::need_wait_return()
-        && !reovim_base::editor_globals::emsg_on_display()
-        && reovim_base::editor_globals::did_emsg() == 0
-        && reovim_base::editor_globals::msg_scrolled() == 0
-        && !reovim_base::editor_globals::need_fileinfo()
-        && !reovim_base::editor_globals::do_redraw()
-        && (mode_state() & 0x08) == 0
-        && reovim_base::option_values::WRITEDELAY.get() == 0
-}
-
-struct RedrawTurnGuard;
-
-impl Drop for RedrawTurnGuard {
-    fn drop(&mut self) {
-        reovim_base::redraw_coalesce::end_turn();
-    }
-}
-
-/// A key finds the screen that it would find without the frames: one that starts a command line does not draw the
-/// windows, and neither does one that waits for another key.
-fn draw_before_key(mode: &mut dyn InputMode) {
-    if crate::event::loop_state::notify_user_key_for_redraw() {
-        mode.draw();
-    }
-}
-
 /// Gives `mode` one key after the other until it ends.
 pub fn reovim_state_enter(mode: &mut dyn InputMode) {
-    reovim_base::redraw_coalesce::end_turn();
-    let _turn_guard = RedrawTurnGuard;
     'check: loop {
         let check = mode.check();
         if check == 0 {
@@ -93,12 +62,6 @@ pub fn reovim_state_enter(mode: &mut dyn InputMode) {
         }
         loop {
             let key = loop {
-                // To look at a key finds its mapping, and runs the expression of an <expr> one.
-                if reovim_base::redraw_coalesce::has_deferred()
-                    && super::buffer::reovim_char_avail()
-                {
-                    draw_before_key(mode);
-                }
                 // vpeekc() moves a typed key into the typeahead buffer and returns NUL while it
                 // only partially matches a mapping; read the globals after it so safe_vgetc()
                 // runs the 'timeoutlen' wait (and 'showcmd') instead of blocking for a new key.
@@ -107,54 +70,32 @@ pub fn reovim_state_enter(mode: &mut dyn InputMode) {
                     (!keys.typeahead.is_empty(), keys.typeahead.change_count())
                 });
                 if peeked != 0 || waiting {
-                    reovim_base::redraw_coalesce::end_turn();
-                    // To get it can wait for the rest of a mapping.
-                    draw_before_key(mode);
                     break super::buffer::safe_get_after_peek(polled);
                 }
                 if !main_queue_empty() {
-                    if !reovim_base::redraw_coalesce::is_deferred_turn() {
-                        flush_ui();
-                    }
+                    flush_ui();
                     break EVENT_KEY;
                 }
-                if reovim_base::redraw_coalesce::is_deferred_turn() {
-                    if reovim_base::editor_globals::must_redraw() != 0
-                        || reovim_base::editor_globals::redraw_cmdline()
-                        || reovim_base::editor_globals::clear_cmdline()
-                        || reovim_base::editor_globals::redraw_mode()
-                    {
-                        crate::event::loop_state::schedule_deferred_redraw();
-                    }
-                    reovim_base::redraw_coalesce::end_turn();
-                } else {
-                    if reovim_base::editor_globals::must_redraw() != 0
-                        && !reovim_base::editor_globals::need_wait_return()
-                        && mode_state() & 0x08 == 0
-                    {
-                        redraw_and_flush_screen();
-                    }
-                    flush_ui();
+                if reovim_base::editor_globals::must_redraw() != 0
+                    && !reovim_base::editor_globals::need_wait_return()
+                    && mode_state() & 0x08 == 0
+                {
+                    redraw_and_flush_screen();
                 }
+                flush_ui();
                 wait_for_input(change);
                 if super::os::reovim_input_available() == 0 && !main_queue_empty() {
                     break EVENT_KEY;
                 }
             };
             if key == EVENT_KEY {
-                reovim_base::redraw_coalesce::end_turn();
                 super::buffer::reovim_check_end_reg_executing(true);
                 super::buffer::reovim_may_sync_undo();
-            } else {
-                draw_before_key(mode);
             }
             log_key(key);
             let result = mode.execute(key);
             if result == 0 {
                 break 'check;
-            }
-            if key == EVENT_KEY {
-                reovim_base::redraw_coalesce::begin_event_turn(can_defer_event_redraw());
             }
             if result != -1 {
                 continue 'check;

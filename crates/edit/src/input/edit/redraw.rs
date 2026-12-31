@@ -101,14 +101,6 @@ pub fn reovim_ins_redraw(ready: bool) {
             && !crate::input::complete::host::popup_visible(),
     );
     clear_popup();
-    if reovim_base::redraw_coalesce::is_deferred_turn() {
-        crate::event::loop_state::schedule_deferred_redraw();
-        return;
-    }
-    draw();
-}
-
-pub(super) fn draw() {
     cursor_info(false);
     if reovim_base::editor_globals::must_redraw() != 0 {
         screen();

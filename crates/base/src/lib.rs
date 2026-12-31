@@ -122,7 +122,6 @@ pub mod own_work;
 pub mod paths;
 mod place_index;
 pub mod records;
-pub mod redraw_coalesce;
 pub mod registers;
 pub mod render;
 pub mod screen_grid;

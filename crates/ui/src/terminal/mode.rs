@@ -278,10 +278,6 @@ impl InputMode for Mode {
     fn execute(&mut self, key: i32) -> i32 {
         i32::from(execute(self, key))
     }
-
-    fn draw(&mut self) {
-        draw(self);
-    }
 }
 /// Before each key: refreshes, runs the pending events and redraws. False ends terminal mode.
 fn check(s: &mut Mode) -> bool {
@@ -305,14 +301,6 @@ fn check(s: &mut Mode) -> bool {
         return false;
     }
     check_current_cursor();
-    if reovim_base::redraw_coalesce::is_deferred_turn() {
-        crate::event::loop_state::schedule_deferred_redraw();
-    } else {
-        draw(s);
-    }
-    true
-}
-fn draw(s: &mut Mode) {
     show_cursor_info_later(false);
     if reovim_base::editor_globals::must_redraw() != 0 {
         update_screen();
@@ -328,6 +316,7 @@ fn draw(s: &mut Mode) {
     setcursor();
     refresh::reovim_terminal_refresh_cursor(&s.term, &mut s.visible);
     ui_flush();
+    true
 }
 fn check_current_cursor() {
     if let Some(term) = current() {
