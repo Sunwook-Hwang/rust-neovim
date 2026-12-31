@@ -1,4 +1,5 @@
-//! The worker threads that all background work of the editor shares, and the data-parallel map.
+//! The worker threads that all background work of the editor shares, and work that is done ahead of its use
+//! ([`Pieces`]).
 //!
 //! A worker gets data that it owns and touches no state of the editor. Its result goes to the closure `done`, which
 //! runs in the worker: it stores the result, or it hands it to the main loop and wakes that (`base` knows no loop).
@@ -15,21 +16,21 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, Instant},
+    time::Duration,
 };
+
+mod pieces;
+pub use pieces::Pieces;
 
 /// More threads than this do not make a search faster (`parallel_search` had the same limit).
 const MAX_THREADS: usize = 8;
 
-/// As much as the main thread has: the work of `map` can recurse as deep as in place. Only what is used of it
-/// takes memory.
-const MAP_STACK_BYTES: usize = 8 << 20;
-
-/// How long `map` works in place before it starts threads: several times what their start costs.
-const THREADS_PAY_AFTER: Duration = Duration::from_micros(200);
+/// As much as the main thread has: a regular expression can recurse as deep in a worker. Only what is used of
+/// it takes memory.
+const STACK_BYTES: usize = 8 << 20;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lane {
@@ -82,15 +83,6 @@ pub struct WorkerPool {
     state: Mutex<State>,
     job_came: Condvar,
     worker_ended: Condvar,
-}
-
-/// Why `WorkerPool::map` has no results.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unfinished {
-    /// `keep_going` said no.
-    Stopped,
-    /// The work for an item panicked.
-    Panicked,
 }
 
 static POOL: OnceLock<WorkerPool> = OnceLock::new();
@@ -201,82 +193,8 @@ impl WorkerPool {
         }
     }
 
-    /// Calls `work` for each item, in several threads if there is more than one CPU and enough to do, and returns
-    /// the results in the order of the items. This thread works too, and it alone calls `keep_going`, before each of
-    /// its items: a no ends the whole map.
-    ///
-    /// The items are begun in their order. Each should take well below a millisecond, and has all it needs with it:
-    /// `work` runs in other threads, with their own `thread_local!`s.
-    pub fn map<I: Sync, R: Send>(
-        &self,
-        items: &[I],
-        mut keep_going: impl FnMut() -> bool,
-        work: impl Fn(&I) -> R + Sync,
-    ) -> Result<Vec<R>, Unfinished> {
-        let next = AtomicUsize::new(0);
-        let is_stopped = AtomicBool::new(false);
-        let has_panicked = AtomicBool::new(false);
-        let work_off = |keep_going: &mut dyn FnMut() -> bool, until: Option<Instant>| {
-            let mut results = Vec::new();
-            while !is_stopped.load(Ordering::Relaxed) {
-                let index = next.fetch_add(1, Ordering::Relaxed);
-                let Some(item) = items.get(index) else {
-                    break;
-                };
-                if !keep_going() {
-                    is_stopped.store(true, Ordering::Relaxed);
-                    break;
-                }
-                match catch_unwind(AssertUnwindSafe(|| work(item))) {
-                    Ok(result) => results.push((index, result)),
-                    Err(_) => {
-                        has_panicked.store(true, Ordering::Relaxed);
-                        is_stopped.store(true, Ordering::Relaxed);
-                    }
-                }
-                if until.is_some_and(|until| Instant::now() >= until) {
-                    break;
-                }
-            }
-            results
-        };
-
-        let threads_from = (self.cpus > 1).then(|| Instant::now() + THREADS_PAY_AFTER);
-        let mut results = work_off(&mut keep_going, threads_from);
-        let left = items.len().saturating_sub(next.load(Ordering::Relaxed));
-        if left > 0 && !is_stopped.load(Ordering::Relaxed) {
-            thread::scope(|scope| {
-                let helpers: Vec<_> = (1..self.cpus.min(left))
-                    // Without a thread the others do its share.
-                    .map_while(|_| {
-                        thread::Builder::new()
-                            .name("rvim-map".into())
-                            .stack_size(MAP_STACK_BYTES)
-                            .spawn_scoped(scope, || work_off(&mut || true, None))
-                            .ok()
-                    })
-                    .collect();
-                results.extend(work_off(&mut keep_going, None));
-                for helper in helpers {
-                    match helper.join() {
-                        Ok(more) => results.extend(more),
-                        Err(_) => has_panicked.store(true, Ordering::Relaxed),
-                    }
-                }
-            });
-        }
-        if has_panicked.into_inner() {
-            return Err(Unfinished::Panicked);
-        }
-        if is_stopped.into_inner() {
-            return Err(Unfinished::Stopped);
-        }
-        results.sort_unstable_by_key(|&(index, _)| index);
-        Ok(results.into_iter().map(|(_, result)| result).collect())
-    }
-
-    /// How many threads `map` uses at most, with the one that calls it.
-    pub fn map_threads(&self) -> usize {
+    /// How many threads work at once on one thing, with the one that wants the results.
+    pub fn threads(&self) -> usize {
         self.cpus
     }
 
@@ -325,6 +243,7 @@ impl WorkerPool {
             && state.workers < self.max_workers
             && thread::Builder::new()
                 .name("rvim-worker".into())
+                .stack_size(STACK_BYTES)
                 .spawn(|| self.work())
                 .is_ok()
         {

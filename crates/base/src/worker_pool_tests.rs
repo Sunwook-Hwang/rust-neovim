@@ -2,17 +2,18 @@ use super::*;
 use std::{
     process::{Command, Stdio},
     sync::mpsc::{Receiver, Sender, channel},
+    time::Instant,
 };
 
 /// No test waits longer than this for something that has to come.
-const LONG: Duration = Duration::from_secs(20);
+pub(super) const LONG: Duration = Duration::from_secs(20);
 
-fn pool_of(cpus: usize) -> &'static WorkerPool {
+pub(super) fn pool_of(cpus: usize) -> &'static WorkerPool {
     Box::leak(Box::new(WorkerPool::new(cpus)))
 }
 
 /// Waits until `is_so`, for what no channel tells.
-fn wait_until(pool: &WorkerPool, is_so: impl Fn(&State) -> bool) {
+pub(super) fn wait_until(pool: &WorkerPool, is_so: impl Fn(&State) -> bool) {
     let start = Instant::now();
     while !is_so(&pool.state()) {
         assert!(start.elapsed() < LONG, "it does not come");
@@ -21,7 +22,11 @@ fn wait_until(pool: &WorkerPool, is_so: impl Fn(&State) -> bool) {
 }
 
 /// A job that tells that it runs, and runs until the sender it returns is used or dropped.
-fn submit_blocked(pool: &'static WorkerPool, lane: Lane, started: &Sender<()>) -> Sender<()> {
+pub(super) fn submit_blocked(
+    pool: &'static WorkerPool,
+    lane: Lane,
+    started: &Sender<()>,
+) -> Sender<()> {
     let (release, wait) = channel::<()>();
     let started = started.clone();
     pool.submit(
@@ -242,96 +247,6 @@ fn without_threads_the_jobs_run_in_place() {
     );
     drop(done);
     assert_eq!(all(&results), [(1, caller), (2, caller)]);
-}
-
-/// Works for about `duration` and tells the thread.
-fn busy(duration: Duration) -> thread::ThreadId {
-    let start = Instant::now();
-    while start.elapsed() < duration {
-        std::hint::spin_loop();
-    }
-    thread::current().id()
-}
-
-#[test]
-fn map_keeps_the_order_of_the_items() {
-    for cpus in [1, 2, 4] {
-        for count in [0, 1, 2, 1000] {
-            let items: Vec<usize> = (0..count).collect();
-            let results = WorkerPool::new(cpus).map(
-                &items,
-                || true,
-                |&item| {
-                    busy(Duration::from_micros(3));
-                    item * 2
-                },
-            );
-            let expected: Vec<usize> = items.iter().map(|item| item * 2).collect();
-            assert_eq!(results, Ok(expected), "{cpus} cpus, {count} items");
-        }
-    }
-}
-
-#[test]
-fn map_uses_threads_only_with_more_cpus_and_more_items() {
-    let caller = thread::current().id();
-    let others = |cpus: usize, items: usize, each: Duration| {
-        let mut ids = WorkerPool::new(cpus)
-            .map(&vec![(); items], || true, |()| busy(each))
-            .unwrap();
-        assert!(ids.contains(&caller), "the caller works too");
-        ids.retain(|id| *id != caller);
-        ids.sort_by_key(|id| format!("{id:?}"));
-        ids.dedup();
-        ids.len()
-    };
-    assert_eq!(others(1, 20, Duration::from_millis(1)), 0);
-    assert_eq!(others(4, 1, Duration::from_millis(5)), 0);
-    let threads = others(4, 400, Duration::from_millis(1));
-    assert!((1..=3).contains(&threads), "{threads}");
-}
-
-#[test]
-fn map_ends_when_the_caller_says_so() {
-    for cpus in [1, 4] {
-        let begun = AtomicUsize::new(0);
-        let mut asked = 0;
-        let caller = thread::current().id();
-        let result = WorkerPool::new(cpus).map(
-            &[(); 10_000],
-            || {
-                assert_eq!(thread::current().id(), caller);
-                asked += 1;
-                asked < 10
-            },
-            |()| {
-                begun.fetch_add(1, Ordering::Relaxed);
-                busy(Duration::from_micros(100));
-            },
-        );
-        assert_eq!(result, Err(Unfinished::Stopped));
-        assert!(begun.into_inner() < 10_000);
-    }
-}
-
-#[test]
-fn map_tells_a_panic_of_any_thread_and_works_again() {
-    for cpus in [1, 4] {
-        let pool = WorkerPool::new(cpus);
-        let items: Vec<u32> = (0..100).collect();
-        for bad in [0, 99] {
-            let result = pool.map(
-                &items,
-                || true,
-                |&item| {
-                    busy(Duration::from_micros(100));
-                    assert_ne!(item, bad, "a test panic, in map");
-                },
-            );
-            assert_eq!(result, Err(Unfinished::Panicked));
-        }
-        assert_eq!(pool.map(&items, || true, |&item| item), Ok(items.clone()));
-    }
 }
 
 #[test]

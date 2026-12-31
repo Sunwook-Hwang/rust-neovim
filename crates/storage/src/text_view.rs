@@ -19,6 +19,7 @@ use crate::memfile::{BlockNr, Page, TextTree};
 use crate::memline::{
     Entry, LineText, Lines, flushing, line_text, lines_of, pointer_entries, text_blocks::BlockView,
 };
+use core::cell::Cell;
 use reovim_base::{
     text::FileFormat,
     typed_refs::{LiveBuffer, buf, buffer_file_format},
@@ -96,15 +97,30 @@ impl BufferSnapshot {
 
     /// [`Self::line`] with what `++bad=drop` left behind the text.
     pub fn stored_line(&self, n: i32) -> Option<&[u8]> {
+        self.stored_line_near(n, &Cell::new(0))
+    }
+
+    /// [`Self::stored_line`] for one who goes from line to line. `near` is the block that the last line was in,
+    /// which saves the search for the block.
+    pub fn stored_line_near(&self, n: i32, near: &Cell<usize>) -> Option<&[u8]> {
         let HeldText { blocks, edited } = &self.text;
         if let Some((edited, text)) = edited
             && *edited == n
         {
             return Some(text);
         }
-        let index = blocks.partition_point(|block| block.last < n);
+        let first_in = |index: usize| 1 + index.checked_sub(1).map_or(0, |i| blocks[i].last);
+        let is_in = |&index: &usize| {
+            (blocks.get(index)).is_some_and(|block| n <= block.last && n >= first_in(index))
+        };
+        let near_ones = [near.get(), near.get() + 1, near.get().saturating_sub(1)];
+        let index = near_ones
+            .into_iter()
+            .find(is_in)
+            .unwrap_or_else(|| blocks.partition_point(|block| block.last < n));
         let block = blocks.get(index).filter(|_| n >= 1)?;
-        let first = 1 + index.checked_sub(1).map_or(0, |i| blocks[i].last);
+        near.set(index);
+        let first = first_in(index);
         Some(BlockView::new(&block.page, first..=block.last, &(n..=n))?.stored_line(n))
     }
 
