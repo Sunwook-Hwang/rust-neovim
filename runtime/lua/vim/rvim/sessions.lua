@@ -329,9 +329,10 @@ local function set_session(project, session)
   local known = current[project.root]
   local before = known.session
   local is_other = not before or is_same(before, session) == false
-  -- Two looks can overlap: what the older one saw does not come back.
-  if not is_other and session.where == 'terminal' and (session.turn or 0) < (before.turn or 0) then
-    session = before
+  -- Two looks can overlap: the state that the older one saw does not come back. The rest can be what the user decided.
+  local is_old = not is_other and session.where == 'terminal' and (session.turn or 0) < (before.turn or 0)
+  if is_old then
+    session = vim.tbl_extend('force', session, { state = before.state, turn = before.turn })
   end
   known.session = session
   if is_other or before.state ~= session.state then
@@ -340,7 +341,8 @@ local function set_session(project, session)
   if not is_other and before.state ~= session.state then
     tell(before.state, session, known.queued)
   end
-  if known.stop and (is_other or known.watched ~= session.state) then
+  -- A new watch begins with a look.
+  if known.stop and (is_other or is_old or known.watched ~= session.state) then
     known.stop()
     known.stop = nil
   end

@@ -561,6 +561,37 @@ def cleared(world: World) -> None:
     check("another conversation", got, [ask, ask, "queued unknown", "sent", "the next one", "sent"])
 
 
+def cleared_while_sending(world: World) -> None:
+    """The user says that the other conversation is the right one, and the agent works, or is done, before the sending ends."""
+    for is_quick, place in ((False, world), (True, World(world.dir.with_name("cleared_and_done"), with_herdr=False))):
+        (place.dir / "early").touch()
+        got = place.lua(ORDER + r"""
+          local function reaches(state)
+            vim.wait(10000, function() return sessions.status().session.state == state end, 5)
+          end
+          get('start', 'claude', nil)
+          reaches 'waiting'
+          order 'clear'
+          reaches 'unknown'
+          if vim.env.QUICK == '1' then
+            vim.api.nvim_create_autocmd('User', { pattern = 'RvimSession', callback = function(a)
+              if a.data.session.state == 'working' then order 'stop' return true end
+            end })
+          end
+          answers = { 1 }
+          show(send(1), sessions.status().session.conversation)
+          if vim.env.QUICK ~= '1' then
+            reaches 'working'
+            order 'stop'
+          end
+          reaches 'waiting'
+          show(sessions.status().session.state, send(2))
+        """, QUICK="1" if is_quick else "0")
+        got[0][0] = re.sub(r' ".*" ', " ", got[0][0])
+        ask = ["claude (terminal 2): this may be another conversation. Send now?", ASK[1]]
+        check(f"accepted while sending, done at once: {is_quick}", got, [ask, "sent", "the next one", "waiting", "sent"])
+
+
 def terminal_of_the_user(world: World) -> None:
     """One that the user started in a shell: nothing tells its state, and it has to be in the foreground."""
     got = world.lua(ORDER + r"""
@@ -635,7 +666,9 @@ def removing(world: World) -> None:
 
 
 CASES = [not_loaded, states, refusal, end_while_sending, once, other_session, versions, finding, text, starting, terminal,
-         told_while_sending, cleared, terminal_of_the_user, codex, input_goes_on, removing]
+         told_while_sending, cleared, cleared_while_sending, terminal_of_the_user, codex, input_goes_on, removing]
+
+WITHOUT_HERDR = (terminal, told_while_sending, cleared, cleared_while_sending, terminal_of_the_user)
 
 
 def main() -> None:
@@ -643,7 +676,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="rvim-sessions-") as directory:
         for case in CASES:
             if not only or case.__name__ in only:
-                case(World(Path(directory) / case.__name__, with_herdr=case not in (terminal, told_while_sending, cleared, terminal_of_the_user)))
+                case(World(Path(directory) / case.__name__, with_herdr=case not in WITHOUT_HERDR))
                 print(f"ok {case.__name__}", flush=True)
 
 
