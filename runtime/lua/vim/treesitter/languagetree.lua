@@ -231,6 +231,7 @@ local TSCallbackNames = {
 ---@field private _rvim_bg_jobs table<integer, vim.treesitter.BackgroundParse>? By region.
 ---@field private _rvim_ahead vim.treesitter.LanguageTree? The trees around the screen, see `_look_ahead()`.
 ---@field private _rvim_is_ahead boolean? This is such a tree.
+---@field private _rvim_untold { [1]: Range6[], [2]: TSTree }[]? What the 'changedtree' callbacks have to hear yet.
 ---@field private _rvim_known table<string, table<string, TSTree>>? By language and region: trees that need no parse.
 ---@field private _rvim_inside_tick integer? The changedtick of the last parse of the root, if one was inside of a change that may go on.
 ---@field private _logger? fun(logtype: string, msg: string)
@@ -396,6 +397,7 @@ function LanguageTree:invalidate(reload)
 
   -- buffer was reloaded, reparse all trees
   if reload then
+    self._rvim_untold = nil
     self._rvim_inside_tick = nil
     for _, t in pairs(self._trees) do
       self:_do_callback('changedtree', t:included_ranges(true), t)
@@ -787,6 +789,20 @@ function LanguageTree:_settle_text()
   end
 end
 
+--- Tells of the trees that came at the end of a time slice.
+---
+--- @private
+function LanguageTree:_tell_changes()
+  local untold = self._rvim_untold
+  self._rvim_untold = nil
+  for _, change in ipairs(untold or {}) do
+    self:_do_callback('changedtree', change[1], change[2])
+  end
+  for _, child in pairs(self._children) do
+    child:_tell_changes()
+  end
+end
+
 --- @private
 --- @param range boolean|Range|Range[]?
 --- @param thread_state ParserThreadState
@@ -825,7 +841,13 @@ function LanguageTree:_parse_regions(range, thread_state)
           break
         end
 
-        self:_do_callback('changedtree', tree_changes, tree)
+        -- nvim tells of a tree after it waited. Who asked for the parse registers its callbacks while it waits.
+        if thread_state.timeout and parse_time >= thread_state.timeout then
+          self._rvim_untold = self._rvim_untold or {}
+          table.insert(self._rvim_untold, { tree_changes, tree })
+        else
+          self:_do_callback('changedtree', tree_changes, tree)
+        end
         self:_note_parse_inside_change(self._trees[i])
         self._trees[i] = tree
         self._rvim_tree_gen = self._rvim_tree_gen + 1
@@ -1103,6 +1125,9 @@ function LanguageTree:_async_parse(range, on_parse)
   local function step()
     total_parse_time = total_parse_time + (thread_state.background_time or 0)
     thread_state.background_time = nil
+    if not is_buffer_parser or vim.api.nvim_buf_is_loaded(source --[[@as integer]]) then
+      self:_tell_changes()
+    end
     if is_buffer_parser then
       if
         not vim.api.nvim_buf_is_valid(source --[[@as number]])
@@ -1143,6 +1168,7 @@ function LanguageTree:_async_parse(range, on_parse)
       self:_run_async_callbacks(range, nil, trees)
       return trees
     elseif total_parse_time + (thread_state.background_time or 0) > redrawtime then
+      self:_tell_changes()
       self:_run_async_callbacks(range, 'TIMEOUT', nil)
       return nil
     elseif job and job.status == 0 then
@@ -2007,6 +2033,7 @@ function LanguageTree:_on_bytes(
     new_byte
   )
 
+  self:_tell_changes() -- the lines are still those of the changes
   if old_row >= 64 or new_row >= 64 then
     self._rvim_large_edit = true
   end
