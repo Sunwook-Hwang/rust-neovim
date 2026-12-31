@@ -1,7 +1,7 @@
 # rust-neovim
 
-rust-neovim is a fork of Neovim 0.12.6 whose core has been ported from C to Rust. It is faster than Neovim, also on a
-single CPU core, for these reasons:
+rust-neovim is a fork of Neovim 0.12.6 whose core has been ported from C to Rust. **It runs your `init.lua` as it is**
+([where to put it](#configuration)). It is faster than Neovim, also on a single CPU core, for these reasons:
 
 - **Searching for a plain word takes less work.** Neovim runs its regular expression engine, which is made for
   patterns such as `a.*b`, for every search. rust-neovim skips it when you look for ordinary text, and compares many
