@@ -521,11 +521,13 @@ pub fn schedule_deferred_redraw() {
     }
 }
 
-/// Cancels any pending non-key redraw deferral so a real user key answers immediately.
-pub fn notify_user_key_for_redraw() {
+/// A key of the user ends the frame. Whether a redraw was put off that has to be done before the key.
+pub fn notify_user_key_for_redraw() -> bool {
+    let is_put_off = reovim_base::redraw_coalesce::has_deferred();
     if reovim_base::redraw_coalesce::on_user_key() {
         stop_redraw_timer();
     }
+    is_put_off
 }
 
 fn handle_redraw_timer() {

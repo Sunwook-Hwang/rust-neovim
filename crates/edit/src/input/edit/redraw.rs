@@ -105,6 +105,10 @@ pub fn reovim_ins_redraw(ready: bool) {
         crate::event::loop_state::schedule_deferred_redraw();
         return;
     }
+    draw();
+}
+
+pub(super) fn draw() {
     cursor_info(false);
     if reovim_base::editor_globals::must_redraw() != 0 {
         screen();

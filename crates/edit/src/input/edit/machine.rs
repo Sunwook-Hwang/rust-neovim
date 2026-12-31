@@ -172,6 +172,10 @@ impl InputMode for InsertState {
         1
     }
 
+    fn draw(&mut self) {
+        super::redraw::draw();
+    }
+
     fn execute(&mut self, key: i32) -> i32 {
         let _script = (!only_changes_text(key)).then(Script::runs);
         if reovim_base::editor_globals::stop_insert_mode() {

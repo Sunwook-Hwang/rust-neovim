@@ -71,6 +71,14 @@ impl Drop for RedrawTurnGuard {
     }
 }
 
+/// A key finds the screen that it would find without the frames: one that starts a command line does not draw the
+/// windows, and neither does one that waits for another key.
+fn draw_before_key(mode: &mut dyn InputMode) {
+    if crate::event::loop_state::notify_user_key_for_redraw() {
+        mode.draw();
+    }
+}
+
 /// Gives `mode` one key after the other until it ends.
 pub fn reovim_state_enter(mode: &mut dyn InputMode) {
     reovim_base::redraw_coalesce::end_turn();
@@ -85,6 +93,12 @@ pub fn reovim_state_enter(mode: &mut dyn InputMode) {
         }
         loop {
             let key = loop {
+                // To look at a key finds its mapping, and runs the expression of an <expr> one.
+                if reovim_base::redraw_coalesce::has_deferred()
+                    && super::buffer::reovim_char_avail()
+                {
+                    draw_before_key(mode);
+                }
                 // vpeekc() moves a typed key into the typeahead buffer and returns NUL while it
                 // only partially matches a mapping; read the globals after it so safe_vgetc()
                 // runs the 'timeoutlen' wait (and 'showcmd') instead of blocking for a new key.
@@ -94,6 +108,8 @@ pub fn reovim_state_enter(mode: &mut dyn InputMode) {
                 });
                 if peeked != 0 || waiting {
                     reovim_base::redraw_coalesce::end_turn();
+                    // To get it can wait for the rest of a mapping.
+                    draw_before_key(mode);
                     break super::buffer::safe_get_after_peek(polled);
                 }
                 if !main_queue_empty() {
@@ -130,7 +146,7 @@ pub fn reovim_state_enter(mode: &mut dyn InputMode) {
                 super::buffer::reovim_check_end_reg_executing(true);
                 super::buffer::reovim_may_sync_undo();
             } else {
-                crate::event::loop_state::notify_user_key_for_redraw();
+                draw_before_key(mode);
             }
             log_key(key);
             let result = mode.execute(key);
