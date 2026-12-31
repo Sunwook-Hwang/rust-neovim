@@ -1,11 +1,11 @@
-*rvim.txt*	rvim: Neovim-compatible editor with a Rust core
+*rvim.txt*	rust-neovim: Neovim-compatible editor with a Rust core
 
 				RVIM REFERENCE				*rvim*
 
-rvim is a Neovim 0.12 compatible editor with a Rust core.  It reads the same
-`init.lua`, Lua plugins and LuaJIT `ffi` code as Neovim.  This file
-describes what rvim adds on top of Neovim.  Everything else in these help
-files applies unchanged.
+rust-neovim is an editor compatible with Neovim 0.12.6, with a Rust core.  The
+command that starts it is `rvim`.  It reads the same `init.lua`, Lua plugins
+and LuaJIT `ffi` code as Neovim.  This file describes what it adds to Neovim.
+Everything else in these help files applies unchanged.
 
 Plugin-facing identity is unchanged: `has('nvim')` is 1, and |vim.version()|,
 |api-metadata| and |v:version| report Neovim 0.12.
@@ -13,10 +13,37 @@ Plugin-facing identity is unchanged: `has('nvim')` is 1, and |vim.version()|,
                                       Type |gO| to see the table of contents.
 
 ==============================================================================
+Names and files                                                   *rvim-names*
+
+The other help pages are those of Neovim 0.12.6 and use its names.  The
+command of rust-neovim is `rvim`, and these directories end in "rvim" where
+the help says "nvim":
+
+	Configuration	~/.config/rvim/init.lua or ~/.config/rvim/init.vim
+	Data, plugins	~/.local/share/rvim
+	State, log	~/.local/state/rvim
+	Cache		~/.cache/rvim
+
+`:echo stdpath('config')` shows the directory in use.  With |$NVIM_APPNAME| set
+to "nvim" it uses the directories of Neovim, so its configuration and its
+installed plugins.
+
+                                                                  *rvim-vimrc*
+"~/.vimrc" is not read on its own.  To use a Vim configuration, put this in
+~/.config/rvim/init.vim: >vim
+
+    set runtimepath^=~/.vim runtimepath+=~/.vim/after
+    let &packpath = &runtimepath
+    source ~/.vimrc
+<
+As in Neovim, |Vim9script| and options that Neovim removed do not work, see
+|nvim-from-vim|.
+
+==============================================================================
 Lua Git primitives                                                 *lua-rvim-git*
 
-The Lua functions below are available in rvim and in |uv.new_work()| workers.
-Use vim.rvim and vim.rvim.git to detect support on Neovim. No Git
+The Lua functions below are available in the editor and in |uv.new_work()|
+workers.  Use vim.rvim and vim.rvim.git to detect support on Neovim. No Git
 commands or editor events are installed by these functions.
 
                                             *vim.rvim.git.marks()*
@@ -277,22 +304,30 @@ Clipboard                                                     *rvim-clipboard*
 Every yank without a register, and every selection made by dragging the mouse,
 goes to the clipboard of the screen where a key was pressed last.  Other
 registers, |d|, |x| and |c| leave the clipboard alone.  |p|, |P|, |gp|, |gP|
-and |]p| put what was copied last, inside rvim or outside: the own register
+and |]p| put what was copied last, in the editor or outside: the own register
 unless something was copied outside after the last yank, delete, change or
 |setreg()| to the unnamed register (with no answer in 200 ms or an empty
 clipboard, the own register is used).  Scripts, |""|p, |:put|, |i_CTRL-R|,
 |getreg()| and |:normal| stay as in Neovim; mappings ending in |p| count as
-typed and |.| repeats the same put.  "+p always reads the clipboard.  No
-external program and no option is needed; 'clipboard' has no effect.
+typed and |.| repeats the same put.  "+p asks for the clipboard; if the
+terminal does not answer, it puts the last yank and says so.  No external
+program and no option is needed; 'clipboard' has no effect.
 
 With SSH, or in a pane of herdr, the terminal gets the text (OSC 52).  In tmux
 that needs "set -g set-clipboard on".  When a text is too large for the
-terminal rvim says so and sends nothing.
+terminal the editor says so and sends nothing.
 
 All of this is off, and the clipboard is the one of |provider-clipboard|, when
 |g:clipboard| or another provider is set, and with |--clean| and "-u NONE".  A
 |TextYankPost| autocommand that writes OSC 52 with |nvim_ui_send()| goes first:
-rvim does not send the text again.
+the editor does not send the text again.
+
+With 'clipboard' set to "unnamedplus", Nvim also copies the text of |d|, |x|
+and |c|; this editor does not.  To get the behavior of Nvim, with 'clipboard'
+as you set it, name one of its clipboard programs: >lua
+
+	vim.g.clipboard = 'pbcopy'  -- or 'wl-copy', 'xclip', 'xsel', 'osc52'
+<
 
 					*rvim-ui-clipboard*
 A |ui| with the option "rvim_clipboard" gets these events:
@@ -305,8 +340,8 @@ The answer to "clipboard_get" is >
 	nvim_ui_term_event("clipboard", [id, text, nil])
 	nvim_ui_term_event("clipboard", [id, nil, reason])
 With the id 0, `[0, nil, "changed"]` notifies the editor that this screen's
-clipboard changed outside rvim (send before the next key); any other reason is
-a message for the user.
+clipboard changed outside the editor (send before the next key); any other
+reason is a message for the user.
 
 ==============================================================================
 Explorer primitives                    *lua-rvim-explorer* *vim.rvim.explorer*
@@ -415,7 +450,7 @@ vim.rvim.whichkey.close_popup({win})
 ==============================================================================
 Worker threads                                          *$RVIM_SEARCH_THREADS*
 
-rvim uses a shared background worker pool for parallel buffer search and
+The editor uses a shared background worker pool for parallel buffer search and
 background parsing. The environment variable `$RVIM_SEARCH_THREADS` sets the
 thread count when it is a positive integer, clamped to at most 8. When unset
 or not a positive integer, the available CPU count (clamped to 8) is used.

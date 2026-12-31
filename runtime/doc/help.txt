@@ -6,6 +6,10 @@ Nvim documentation
 If you are new to Nvim, see |nvim-intro|. (To go to a help link, move the
 cursor to it and hit CTRL-], or ctrl-click with mouse. Try it here: |bars|.)
 
+This is rust-neovim, compatible with Nvim 0.12.6.  These are the help pages of
+Nvim.  |rvim| describes what is added, and |rvim-names| where its files are.
+(rust-neovim: changed from upstream (pointers to rvim.txt added).)
+
 ------------------------------------------------------------------------------
 About Nvim						*reference_toc* *Q_ct*
 

@@ -1,13 +1,14 @@
-*rvim_sessions.txt*	rvim: sessions of AI agents
+*rvim_sessions.txt*	rust-neovim: sessions of AI agents
 
 				RVIM REFERENCE
 
 Sessions of AI agents			*rvim-sessions* *vim.rvim.sessions*
 
-rvim finds the sessions of Claude Code, Codex and agy that work on the same
-repository, and sends them text, such as the comments on code. A session runs
-in a pane of herdr, or in a |terminal| of this editor. A Codex conversation can
-also run anywhere else: it gets messages through "codex queue".
+rust-neovim finds the sessions of Claude Code, Codex and agy that work on the
+same repository, and sends them text, such as the comments on code. A session
+runs in a pane of herdr, or in a |terminal| of this editor. A Codex
+conversation can also run anywhere else: it gets messages through
+"codex queue".
 
 Nothing is sent unless one of the functions |vim.rvim.sessions.send()| and
 |vim.rvim.sessions.flush()| is called, and a user interface should call them
@@ -25,8 +26,9 @@ States					*rvim-session-states*
   unknown   Nothing tells. The user is asked before something is sent.
 
 herdr knows the state of the agents in its panes. In a |terminal| of the editor
-only a Claude Code session that rvim started tells it, through hooks that it
-gets on its command line. The state of another agent there is "unknown".
+only a Claude Code session that the editor started tells it, through hooks
+that it gets on its command line. The state of another agent there is
+"unknown".
 
 ==============================================================================
 The queue				*rvim-session-queue*
@@ -39,9 +41,9 @@ A batch is sent once, whichever editor sends it. If an editor or herdr ended
 while a batch was sent, nobody can tell whether it arrived: it is "unsure", and
 is sent again only if the user says so.
 
-Right before the sending rvim looks whether the session is still the one that
-the user chose: with its conversation if the tool or herdr tells it, else with
-its process. A pane that got another agent gets nothing.
+Right before the sending the editor looks whether the session is still the one
+that the user chose: with its conversation if the tool or herdr tells it, else
+with its process. A pane that got another agent gets nothing.
 
 ==============================================================================
 Functions				*rvim-session-functions*
