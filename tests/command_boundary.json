@@ -1,0 +1,344 @@
+[
+  {
+    "file": "ex_getln.c",
+    "function": "init_ccline",
+    "rust_symbol": "reovim_init_ccline",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "cmd_startcol",
+    "rust_symbol": "reovim_cmd_startcol",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "cmdline_at_end",
+    "rust_symbol": "reovim_cmdline_at_end",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "cmdline_charsize",
+    "rust_symbol": "reovim_cmdline_charsize",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "cmdline_overstrike",
+    "rust_symbol": "reovim_cmdline_overstrike",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "cmdline_init",
+    "rust_symbol": "reovim_cmdline_init",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "get_cmdline_firstc",
+    "rust_symbol": "reovim_get_cmdline_firstc",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "get_cmdline_info",
+    "rust_symbol": "reovim_get_cmdline_info",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "get_cmdline_last_prompt_id",
+    "rust_symbol": "reovim_get_cmdline_last_prompt_id",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "cmdpreview_get_bufnr",
+    "rust_symbol": "reovim_cmdpreview_get_bufnr",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "cmdpreview_get_ns",
+    "rust_symbol": "reovim_cmdpreview_get_ns",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "get_text_locked_msg",
+    "rust_symbol": "reovim_get_text_locked_msg",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "text_locked_msg",
+    "rust_symbol": "reovim_text_locked_msg",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "is_in_cmdwin",
+    "rust_symbol": "reovim_is_in_cmdwin",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "getcmdline",
+    "rust_symbol": "reovim_getcmdline",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "save_cmdline",
+    "rust_symbol": "reovim_save_cmdline",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "restore_cmdline",
+    "rust_symbol": "reovim_restore_cmdline",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "save_viewstate",
+    "rust_symbol": "reovim_save_viewstate",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "restore_viewstate",
+    "rust_symbol": "reovim_restore_viewstate",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "init_incsearch_state",
+    "rust_symbol": "reovim_init_incsearch_state",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "trigger_cmd_autocmd",
+    "rust_symbol": "reovim_trigger_cmd_autocmd",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "ui_ext_cmdline_hide",
+    "rust_symbol": "reovim_ui_ext_cmdline_hide",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "ui_ext_cmdline_block_leave",
+    "rust_symbol": "reovim_ui_ext_cmdline_block_leave",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "f_getcmdcomplpat",
+    "rust_symbol": "reovim_f_getcmdcomplpat",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "f_getcmdcompltype",
+    "rust_symbol": "reovim_f_getcmdcompltype",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "f_getcmdline",
+    "rust_symbol": "reovim_f_getcmdline",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "f_getcmdpos",
+    "rust_symbol": "reovim_f_getcmdpos",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "f_getcmdscreenpos",
+    "rust_symbol": "reovim_f_getcmdscreenpos",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_getln.c",
+    "function": "f_getcmdtype",
+    "rust_symbol": "reovim_f_getcmdtype",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "ExpandInit",
+    "rust_symbol": "reovim_ExpandInit",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "clear_cmdline_orig",
+    "rust_symbol": "reovim_clear_cmdline_orig",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "cmdline_compl_pattern",
+    "rust_symbol": "reovim_cmdline_compl_pattern",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "cmdline_compl_is_fuzzy",
+    "rust_symbol": "reovim_cmdline_compl_is_fuzzy",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "cmdline_pum_cleanup",
+    "rust_symbol": "reovim_cmdline_pum_cleanup",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "cmdline_compl_use_pum",
+    "rust_symbol": "reovim_cmdline_compl_use_pum",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "get_mapclear_arg",
+    "rust_symbol": "reovim_get_mapclear_arg",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "get_messages_arg",
+    "rust_symbol": "reovim_get_messages_arg",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "cmdexpand.c",
+    "function": "get_retab_arg",
+    "rust_symbol": "reovim_get_retab_arg",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

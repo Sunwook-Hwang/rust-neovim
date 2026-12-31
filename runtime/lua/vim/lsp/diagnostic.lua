@@ -7,7 +7,7 @@ local lsp = vim.lsp
 local protocol = lsp.protocol
 local util = lsp.util
 
-local api, quick = vim.api, {} -- rvim: `quick` is filled at the end, so that nvim's lines keep their numbers
+local api, quick = vim.api, {} -- rvim: modified (Apache-2.0 4(b)): the list of a server goes to the native store as it is; `quick` is filled at the end, so that the lines keep their numbers
 
 local M = {}
 

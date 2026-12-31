@@ -1,0 +1,20 @@
+[
+  {
+    "file": "option.c",
+    "function": "find_option_len",
+    "rust_symbol": "reovim_find_option_len",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_lookup_with_generated_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "find_option",
+    "rust_symbol": "reovim_find_option",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  }
+]

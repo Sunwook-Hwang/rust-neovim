@@ -1,0 +1,32 @@
+[
+  {
+    "file": "quickfix.c",
+    "function": "qf_list_entry",
+    "rust_symbol": "reovim_qf_display_entry",
+    "rust_file": "crates/core/src/quickfix/display.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "84bf049f9cc08f7d07407409dc1a78e0797fd09eab40f7ef456442d08e9d7db4",
+    "verification_scope": "Three pinned display parents with actual messages/lists/Windows and shared canonical children;list ranges,invalid/trailing args,recognized/unrecognized,modules/filenames/patterns/filter,entry formatting and scratch,Unicode/newline/indent,actual scroll/shortmess/restoration;nonzero msg_scrolled branches are statically reviewed,not forced on invalid headless UI state. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. Display ABI8/jump ABI13,public OFF/ON250,jump pinned362/public436,owner regex2292/guard72,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_list",
+    "rust_symbol": "reovim_qf_display_list",
+    "rust_file": "crates/core/src/quickfix/display.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "6d3c424090e75d22dd24424d33931a9a2f1cc4bad0755db8a9020efff70d8615",
+    "verification_scope": "Three pinned display parents with actual messages/lists/Windows and shared canonical children;list ranges,invalid/trailing args,recognized/unrecognized,modules/filenames/patterns/filter,entry formatting and scratch,Unicode/newline/indent,actual scroll/shortmess/restoration;nonzero msg_scrolled branches are statically reviewed,not forced on invalid headless UI state. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. Display ABI8/jump ABI13,public OFF/ON250,jump pinned362/public436,owner regex2292/guard72,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_jump_print_msg",
+    "rust_symbol": "reovim_qf_display_jump",
+    "rust_file": "crates/core/src/quickfix/display.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "8e34ef88d0cd30b610c0a0b7da522c2359bb7b4255fa7d15ae48d79160ed1566",
+    "verification_scope": "Three pinned display parents with actual messages/lists/Windows and shared canonical children;list ranges,invalid/trailing args,recognized/unrecognized,modules/filenames/patterns/filter,entry formatting and scratch,Unicode/newline/indent,actual scroll/shortmess/restoration;nonzero msg_scrolled branches are statically reviewed,not forced on invalid headless UI state. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. Display ABI8/jump ABI13,public OFF/ON250,jump pinned362/public436,owner regex2292/guard72,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  }
+]

@@ -1,0 +1,16 @@
+{
+  "total_pairs": 1204,
+  "limit_per_repo": 1200,
+  "max_bytes": 131072,
+  "bundle_sha256": "fdff8311ad01e70f8b7ae64784aedba5088b404544881e0879171650e6ed3778",
+  "repos": {
+    "rust-neovim": {
+      "head": "755f34131ce595a3d57eeb4d04f9b1f48084c133",
+      "pairs": 1200
+    },
+    "git": {
+      "head": "77904e546de3bd940621092ecec47a88d0cede5d",
+      "pairs": 4
+    }
+  }
+}

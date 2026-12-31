@@ -3709,6 +3709,7 @@ fn store(
     flags: i32,
     mode: StoreMode,
 ) -> Option<std::ffi::CString> {
+    let given = !matches!(value, NewValue::Default { .. });
     let value = match value {
         NewValue::Given(value) => owned_value(value),
         NewValue::Boolean(boolean) => HeldValue::Boolean(boolean),
@@ -3751,6 +3752,9 @@ fn store(
             ErrorRoom::new(SET_ERROR_ROOM),
         ),
     };
+    if index == ids::K_OPT_CLIPBOARD && refused.is_none() {
+        reovim_base::editor_globals::set_clipboard_given(given);
+    }
     refused.map(Cow::into_owned)
 }
 /// Sets an option as `:set` does; the error message when that is refused.

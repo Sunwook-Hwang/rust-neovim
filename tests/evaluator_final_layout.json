@@ -1,0 +1,819 @@
+[
+  {
+    "file": "lua/secure.rs",
+    "type": "SecureHost",
+    "native": "ReovimLuaSecureHost",
+    "header": "lua_secure",
+    "fields": [
+      "values",
+      "runtime",
+      "translate",
+      "error",
+      "message",
+      "invalid",
+      "trust_error"
+    ],
+    "symbol": "reovim_final_layout_0"
+  },
+  {
+    "file": "lua/spell.rs",
+    "type": "SpellHost",
+    "native": "ReovimLuaSpellHost",
+    "header": "lua_spell",
+    "fields": [
+      "window",
+      "spell",
+      "syntax",
+      "language",
+      "parse",
+      "check",
+      "no_spell",
+      "attributes"
+    ],
+    "symbol": "reovim_final_layout_1"
+  },
+  {
+    "file": "lua/xdiff.rs",
+    "type": "Host",
+    "native": "ReovimXdiffHost",
+    "header": "lua_xdiff",
+    "fields": [
+      "converter",
+      "lookup",
+      "free_string",
+      "free_ref",
+      "error",
+      "hunk_error",
+      "clear_error",
+      "buffer_size"
+    ],
+    "symbol": "reovim_final_layout_6"
+  },
+  {
+    "file": "value/testing.rs",
+    "type": "TestingHost",
+    "native": "ReovimTestingHost",
+    "header": "testing",
+    "fields": [
+      "values",
+      "arrays",
+      "evaluator",
+      "assert_error",
+      "echo",
+      "called_beep",
+      "suppress",
+      "silent",
+      "error_display",
+      "command",
+      "check_number",
+      "check_string",
+      "float_range",
+      "integer_range",
+      "testing",
+      "collect",
+      "collect_error",
+      "source",
+      "source_line",
+      "format_line",
+      "format_count",
+      "encode",
+      "format_omitted",
+      "open",
+      "read_mode",
+      "io",
+      "io_size",
+      "eof",
+      "file_error",
+      "difference",
+      "exception_string",
+      "exception_value"
+    ],
+    "symbol": "reovim_final_layout_11"
+  },
+  {
+    "file": "value/testing.rs",
+    "type": "FailsHost",
+    "native": "ReovimTestingFailsHost",
+    "header": "testing",
+    "fields": [
+      "testing",
+      "check_first",
+      "check_second",
+      "check_number",
+      "command_string",
+      "trylevel",
+      "called_emsg",
+      "in_assert",
+      "no_wait",
+      "did_emsg",
+      "got_int",
+      "msg_col",
+      "need_wait",
+      "lines_left",
+      "rows",
+      "error_message",
+      "error_line",
+      "error_context",
+      "errmsg",
+      "clear_errmsg",
+      "reset_scroll",
+      "wrong_argument"
+    ],
+    "symbol": "reovim_final_layout_12"
+  },
+  {
+    "file": "viml.rs",
+    "type": "Host",
+    "native": "ReovimVimlReaderHost",
+    "header": "viml_reader",
+    "fields": [
+      "mbyte",
+      "malloc",
+      "realloc",
+      "free",
+      "check"
+    ],
+    "symbol": "reovim_final_layout_13"
+  },
+  {
+    "file": "viml/expressions.rs",
+    "type": "Host",
+    "native": "ReovimVimlExpressionHost",
+    "header": "viml_expression",
+    "fields": [
+      "reader",
+      "max_children",
+      "debug_checks",
+      "keys",
+      "translate",
+      "debug_stream",
+      "node_names"
+    ],
+    "symbol": "reovim_final_layout_14"
+  },
+  {
+    "file": "value/expression/evaluator/remaining_builtins.rs",
+    "type": "Host",
+    "native": "ReovimRemainingBuiltinHost",
+    "header": "remaining_builtin",
+    "fields": [
+      "evaluator",
+      "user",
+      "definitions",
+      "name_index",
+      "io",
+      "path_capacity",
+      "menu_all",
+      "emsg_off",
+      "verbose",
+      "wild_ignore_case",
+      "completeslash",
+      "empty_option",
+      "expand_fields",
+      "expand_constants",
+      "user_command",
+      "nospace"
+    ],
+    "symbol": "reovim_final_layout_15"
+  },
+  {
+    "file": "value/expression/evaluator/debugger.rs",
+    "type": "Host",
+    "native": "ReovimDebuggerHost",
+    "header": "debugger",
+    "fields": [
+      "evaluator",
+      "backtrace",
+      "break_level",
+      "nesting",
+      "interrupted",
+      "greedy",
+      "skipped",
+      "skipped_name",
+      "breakpoint_name",
+      "breakpoint_line",
+      "breakpoints",
+      "has_expression",
+      "messages_off",
+      "stack_name",
+      "source_line",
+      "message",
+      "execute",
+      "loop_host",
+      "snr",
+      "profiles",
+      "old_value",
+      "new_value",
+      "matches",
+      "text",
+      "commands",
+      "last_number",
+      "tick",
+      "file_name",
+      "cursor_line",
+      "expand",
+      "fix_name",
+      "pattern",
+      "compile",
+      "free_program",
+      "regex_flags",
+      "home",
+      "name_buffer",
+      "list_message"
+    ],
+    "symbol": "reovim_final_layout_23"
+  },
+  {
+    "file": "value/expression/evaluator/debugger.rs",
+    "type": "LoopHost",
+    "native": "ReovimDebuggerLoopHost",
+    "header": "debugger",
+    "fields": [
+      "debugger",
+      "input",
+      "integers",
+      "booleans",
+      "last_command",
+      "prompt",
+      "start_message",
+      "execute_line",
+      "redraw",
+      "constants"
+    ],
+    "symbol": "reovim_final_layout_26"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "Node",
+    "native": "TSNode",
+    "fields": [
+      "context",
+      "id",
+      "tree"
+    ],
+    "native_fields": [
+      "context",
+      "id",
+      "tree"
+    ],
+    "symbol": "reovim_final_layout_28"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "Point",
+    "native": "TSPoint",
+    "fields": [
+      "row",
+      "column"
+    ],
+    "native_fields": [
+      "row",
+      "column"
+    ],
+    "symbol": "reovim_final_layout_29"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "Range",
+    "native": "TSRange",
+    "fields": [
+      "start",
+      "end",
+      "start_byte",
+      "end_byte"
+    ],
+    "native_fields": [
+      "start_point",
+      "end_point",
+      "start_byte",
+      "end_byte"
+    ],
+    "symbol": "reovim_final_layout_30"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "Edit",
+    "native": "TSInputEdit",
+    "fields": [
+      "start_byte",
+      "old_end_byte",
+      "new_end_byte",
+      "start",
+      "old_end",
+      "new_end"
+    ],
+    "native_fields": [
+      "start_byte",
+      "old_end_byte",
+      "new_end_byte",
+      "start_point",
+      "old_end_point",
+      "new_end_point"
+    ],
+    "symbol": "reovim_final_layout_31"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "Logger",
+    "native": "TSLogger",
+    "fields": [
+      "payload",
+      "callback"
+    ],
+    "native_fields": [
+      "payload",
+      "log"
+    ],
+    "symbol": "reovim_final_layout_32"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "QueryMatch",
+    "native": "TSQueryMatch",
+    "fields": [
+      "id",
+      "pattern",
+      "count",
+      "captures"
+    ],
+    "native_fields": [
+      "id",
+      "pattern_index",
+      "capture_count",
+      "captures"
+    ],
+    "symbol": "reovim_final_layout_33"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "Capture",
+    "native": "TSQueryCapture",
+    "fields": [
+      "node",
+      "index"
+    ],
+    "native_fields": [
+      "node",
+      "index"
+    ],
+    "symbol": "reovim_final_layout_34"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "PredicateStep",
+    "native": "TSQueryPredicateStep",
+    "fields": [
+      "kind",
+      "value"
+    ],
+    "native_fields": [
+      "type",
+      "value_id"
+    ],
+    "symbol": "reovim_final_layout_35"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "Input",
+    "native": "TSInput",
+    "fields": [
+      "payload",
+      "read",
+      "encoding",
+      "decode"
+    ],
+    "native_fields": [
+      "payload",
+      "read",
+      "encoding",
+      "decode"
+    ],
+    "symbol": "reovim_final_layout_36"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "ParseState",
+    "native": "TSParseState",
+    "fields": [
+      "payload",
+      "offset",
+      "error"
+    ],
+    "native_fields": [
+      "payload",
+      "current_byte_offset",
+      "has_error"
+    ],
+    "symbol": "reovim_final_layout_37"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "ParseOptions",
+    "native": "TSParseOptions",
+    "fields": [
+      "payload",
+      "progress"
+    ],
+    "native_fields": [
+      "payload",
+      "progress_callback"
+    ],
+    "symbol": "reovim_final_layout_38"
+  },
+  {
+    "file": "lua/treesitter.rs",
+    "type": "LoggerOptions",
+    "native": "TSLuaLoggerOpts",
+    "fields": [
+      "reference",
+      "state",
+      "lex",
+      "parse"
+    ],
+    "native_fields": [
+      "cb",
+      "lstate",
+      "lex",
+      "parse"
+    ],
+    "symbol": "reovim_final_layout_40",
+    "private_source": "lua/treesitter.c"
+  },
+  {
+    "file": "lua/xdiff.rs",
+    "type": "File",
+    "native": "mmfile_t",
+    "fields": [
+      "data",
+      "size"
+    ],
+    "native_fields": [
+      "ptr",
+      "size"
+    ],
+    "symbol": "reovim_final_layout_41"
+  },
+  {
+    "file": "lua/xdiff.rs",
+    "type": "Parameters",
+    "native": "xpparam_t",
+    "fields": [
+      "flags",
+      "anchors",
+      "anchor_count"
+    ],
+    "native_fields": [
+      "flags",
+      "anchors",
+      "anchors_nr"
+    ],
+    "symbol": "reovim_final_layout_42"
+  },
+  {
+    "file": "lua/xdiff.rs",
+    "type": "Configuration",
+    "native": "xdemitconf_t",
+    "fields": [
+      "context",
+      "interhunk",
+      "flags",
+      "find",
+      "find_private",
+      "hunk"
+    ],
+    "native_fields": [
+      "ctxlen",
+      "interhunkctxlen",
+      "flags",
+      "find_func",
+      "find_func_priv",
+      "hunk_func"
+    ],
+    "symbol": "reovim_final_layout_43"
+  },
+  {
+    "file": "lua/xdiff.rs",
+    "type": "Emit",
+    "native": "xdemitcb_t",
+    "fields": [
+      "private",
+      "out_hunk",
+      "out_line"
+    ],
+    "native_fields": [
+      "priv",
+      "out_hunk",
+      "out_line"
+    ],
+    "symbol": "reovim_final_layout_44"
+  },
+  {
+    "file": "lua/xdiff.rs",
+    "type": "Hunk",
+    "native": "hunkpriv_t",
+    "fields": [
+      "state",
+      "error",
+      "a",
+      "b",
+      "linematch",
+      "ignore_white"
+    ],
+    "native_fields": [
+      "lstate",
+      "err",
+      "ma",
+      "mb",
+      "linematch",
+      "iwhite"
+    ],
+    "symbol": "reovim_final_layout_45",
+    "private_source": "lua/xdiff.c"
+  },
+  {
+    "file": "lua/xdiff.rs",
+    "type": "Options",
+    "native": "Dict(xdl_diff)",
+    "fields": [
+      "set",
+      "on_hunk",
+      "result",
+      "algorithm",
+      "context",
+      "interhunk",
+      "linematch",
+      "white",
+      "white_change",
+      "white_eol",
+      "cr_eol",
+      "blank",
+      "indent"
+    ],
+    "native_fields": [
+      "is_set__xdl_diff_",
+      "on_hunk",
+      "result_type",
+      "algorithm",
+      "ctxlen",
+      "interhunkctxlen",
+      "linematch",
+      "ignore_whitespace",
+      "ignore_whitespace_change",
+      "ignore_whitespace_change_at_eol",
+      "ignore_cr_at_eol",
+      "ignore_blank_lines",
+      "indent_heuristic"
+    ],
+    "symbol": "reovim_final_layout_46"
+  },
+  {
+    "file": "viml.rs",
+    "type": "Line",
+    "native": "ParserLine",
+    "fields": [
+      "data",
+      "size",
+      "allocated"
+    ],
+    "native_fields": [
+      "data",
+      "size",
+      "allocated"
+    ],
+    "symbol": "reovim_final_layout_47"
+  },
+  {
+    "file": "viml.rs",
+    "type": "Position",
+    "native": "ParserPosition",
+    "fields": [
+      "line",
+      "column"
+    ],
+    "native_fields": [
+      "line",
+      "col"
+    ],
+    "symbol": "reovim_final_layout_48"
+  },
+  {
+    "file": "viml.rs",
+    "type": "StateItem",
+    "native": "ParserStateItem",
+    "fields": [
+      "kind",
+      "data"
+    ],
+    "native_fields": [
+      "type",
+      "data"
+    ],
+    "symbol": "reovim_final_layout_49"
+  },
+  {
+    "file": "viml.rs",
+    "type": "Reader",
+    "native": "ParserInputReader",
+    "fields": [
+      "get_line",
+      "cookie",
+      "lines",
+      "conversion"
+    ],
+    "native_fields": [
+      "get_line",
+      "cookie",
+      "lines",
+      "conv"
+    ],
+    "symbol": "reovim_final_layout_50"
+  },
+  {
+    "file": "viml.rs",
+    "type": "Highlight",
+    "native": "ParserHighlightChunk",
+    "fields": [
+      "start",
+      "end",
+      "group"
+    ],
+    "native_fields": [
+      "start",
+      "end_col",
+      "group"
+    ],
+    "symbol": "reovim_final_layout_51"
+  },
+  {
+    "file": "viml.rs",
+    "type": "State",
+    "native": "ParserState",
+    "fields": [
+      "reader",
+      "position",
+      "stack",
+      "colors",
+      "can_continue"
+    ],
+    "native_fields": [
+      "reader",
+      "pos",
+      "stack",
+      "colors",
+      "can_continuate"
+    ],
+    "symbol": "reovim_final_layout_52"
+  },
+  {
+    "file": "viml/expressions.rs",
+    "type": "Node",
+    "native": "ExprASTNode",
+    "fields": [
+      "kind",
+      "children",
+      "next",
+      "start",
+      "length",
+      "data"
+    ],
+    "native_fields": [
+      "type",
+      "children",
+      "next",
+      "start",
+      "len",
+      "data"
+    ],
+    "symbol": "reovim_final_layout_53"
+  },
+  {
+    "file": "viml/expressions.rs",
+    "type": "Error",
+    "native": "ExprASTError",
+    "fields": [
+      "message",
+      "argument",
+      "length"
+    ],
+    "native_fields": [
+      "msg",
+      "arg",
+      "arg_len"
+    ],
+    "symbol": "reovim_final_layout_54"
+  },
+  {
+    "file": "viml/expressions.rs",
+    "type": "Ast",
+    "native": "ExprAST",
+    "fields": [
+      "error",
+      "root"
+    ],
+    "native_fields": [
+      "err",
+      "root"
+    ],
+    "symbol": "reovim_final_layout_55"
+  },
+  {
+    "file": "value/expression/evaluator/debugger.rs",
+    "type": "Entry",
+    "native": "struct debuggy",
+    "fields": [
+      "number",
+      "kind",
+      "name",
+      "program",
+      "line",
+      "force",
+      "value",
+      "level"
+    ],
+    "native_fields": [
+      "dbg_nr",
+      "dbg_type",
+      "dbg_name",
+      "dbg_prog",
+      "dbg_lnum",
+      "dbg_forceit",
+      "dbg_val",
+      "dbg_level"
+    ],
+    "symbol": "reovim_final_layout_56",
+    "private_source": "debugger.c"
+  },
+  {
+    "native": "LexExprToken",
+    "symbol": "reovim_parser_token_layout",
+    "fields": [
+      "start",
+      "length",
+      "kind",
+      "data"
+    ],
+    "native_fields": [
+      "start",
+      "len",
+      "type",
+      "data"
+    ],
+    "header": "viml_expression"
+  },
+  {
+    "native": "__typeof__(((ExprASTNode *)0)->data.fig)",
+    "symbol": "reovim_parser_figure_layout",
+    "fields": [
+      "dictionary",
+      "lambda",
+      "identifier",
+      "highlight"
+    ],
+    "native_fields": [
+      "type_guesses.allow_dict",
+      "type_guesses.allow_lambda",
+      "type_guesses.allow_ident",
+      "opening_hl_idx"
+    ],
+    "header": "viml_expression"
+  },
+  {
+    "native": "__typeof__(((ExprASTNode *)0)->data.var)",
+    "symbol": "reovim_parser_variable_layout",
+    "fields": [
+      "scope",
+      "identifier",
+      "length"
+    ],
+    "native_fields": [
+      "scope",
+      "ident",
+      "ident_len"
+    ],
+    "header": "viml_expression"
+  },
+  {
+    "native": "__typeof__(((ExprASTNode *)0)->data.env)",
+    "symbol": "reovim_parser_environment_layout",
+    "fields": [
+      "identifier",
+      "length"
+    ],
+    "native_fields": [
+      "ident",
+      "ident_len"
+    ],
+    "header": "viml_expression"
+  },
+  {
+    "native": "ReovimEncodeWalkHost",
+    "symbol": "reovim_encode_walk_host_layout",
+    "fields": [
+      "evaluator",
+      "specials",
+      "types",
+      "format"
+    ],
+    "header": "encode_walk"
+  }
+]

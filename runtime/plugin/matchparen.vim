@@ -2,7 +2,7 @@
 " Maintainer:	The Vim Project <https://github.com/vim/vim>
 " Last Change:	2025 Apr 08
 " Former Maintainer:	Bram Moolenaar <Bram@vim.org>
-
+" rvim: modified (Apache-2.0 4(b)): no look at the syntax when 'syntax' is OFF
 " Exit quickly when:
 " - this plugin was already loaded (or disabled)
 " - when 'compatible' is set

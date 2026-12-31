@@ -1,0 +1,85 @@
+[
+  {
+    "file": "quickfix.c",
+    "function": "jump_to_help_window",
+    "rust_symbol": "reovim_qf_jump_help",
+    "rust_file": "crates/core/src/quickfix/jump.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "cefdfb83340cef4630304cea6d9c81f260cc9331e1015334e0f2d3783e19bd6a",
+    "verification_scope": "Pinned9 jump parents on real windows/buffers and lists with canonical external children;direct help/usable/line/edit/buffer/open/new/first and selection/index/switchbuf/fixed-buffer/reentrant list-change recovery. Message parent remains C and shared. Not terminal E2E/timing/OOM/all-platform/all-reentrancy proof. Native coladvance remains an external cursor service;direct scratch call rejected after four nonpositive-line visual-column mismatches. ABI13,public OFF/ON436,open260/buffer114,owner render3452/extmark1765,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_jump_to_usable_window",
+    "rust_symbol": "reovim_qf_jump_usable",
+    "rust_file": "crates/core/src/quickfix/jump.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "568fa16c2f7cf005d8dc16db4e07a36635d705323606460d23a70ec5919b4dce",
+    "verification_scope": "Pinned9 jump parents on real windows/buffers and lists with canonical external children;direct help/usable/line/edit/buffer/open/new/first and selection/index/switchbuf/fixed-buffer/reentrant list-change recovery. Message parent remains C and shared. Not terminal E2E/timing/OOM/all-platform/all-reentrancy proof. Native coladvance remains an external cursor service;direct scratch call rejected after four nonpositive-line visual-column mismatches. ABI13,public OFF/ON436,open260/buffer114,owner render3452/extmark1765,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_jump_goto_line",
+    "rust_symbol": "reovim_qf_jump_line",
+    "rust_file": "crates/core/src/quickfix/jump.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "e31c85a898591391ab51d225576ab392af31d24910dc1ec298fe1200613ff477",
+    "verification_scope": "Pinned9 jump parents on real windows/buffers and lists with canonical external children;direct help/usable/line/edit/buffer/open/new/first and selection/index/switchbuf/fixed-buffer/reentrant list-change recovery. Message parent remains C and shared. Not terminal E2E/timing/OOM/all-platform/all-reentrancy proof. Native coladvance remains an external cursor service;direct scratch call rejected after four nonpositive-line visual-column mismatches. ABI13,public OFF/ON436,open260/buffer114,owner render3452/extmark1765,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_jump_edit_buffer",
+    "rust_symbol": "reovim_qf_jump_edit",
+    "rust_file": "crates/core/src/quickfix/jump.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "328e34673cfa07c4d682fb9be4f7bf2b3eec8ffd0f24fdd0c9fbf99ed3d63996",
+    "verification_scope": "Pinned9 jump parents on real windows/buffers and lists with canonical external children;direct help/usable/line/edit/buffer/open/new/first and selection/index/switchbuf/fixed-buffer/reentrant list-change recovery. Message parent remains C and shared. Not terminal E2E/timing/OOM/all-platform/all-reentrancy proof. Native coladvance remains an external cursor service;direct scratch call rejected after four nonpositive-line visual-column mismatches. ABI13,public OFF/ON436,open260/buffer114,owner render3452/extmark1765,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_jump_to_buffer",
+    "rust_symbol": "reovim_qf_jump_buffer",
+    "rust_file": "crates/core/src/quickfix/jump.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "f367a0ddb59a796963d7fd5185284e9e9c70d97534ba3b480ccb43035bda16f6",
+    "verification_scope": "Pinned9 jump parents on real windows/buffers and lists with canonical external children;direct help/usable/line/edit/buffer/open/new/first and selection/index/switchbuf/fixed-buffer/reentrant list-change recovery. Message parent remains C and shared. Not terminal E2E/timing/OOM/all-platform/all-reentrancy proof. Native coladvance remains an external cursor service;direct scratch call rejected after four nonpositive-line visual-column mismatches. ABI13,public OFF/ON436,open260/buffer114,owner render3452/extmark1765,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_jump_open_window",
+    "rust_symbol": "reovim_qf_jump_open",
+    "rust_file": "crates/core/src/quickfix/jump.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "2121d85110d1923fb9bc9793b531ebeb1d084e35a58faf84318a3aa0cf39086e",
+    "verification_scope": "Pinned9 jump parents on real windows/buffers and lists with canonical external children;direct help/usable/line/edit/buffer/open/new/first and selection/index/switchbuf/fixed-buffer/reentrant list-change recovery. Message parent remains C and shared. Not terminal E2E/timing/OOM/all-platform/all-reentrancy proof. Native coladvance remains an external cursor service;direct scratch call rejected after four nonpositive-line visual-column mismatches. ABI13,public OFF/ON436,open260/buffer114,owner render3452/extmark1765,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_jump_newwin",
+    "rust_symbol": "reovim_qf_jump_new",
+    "rust_file": "crates/core/src/quickfix/jump.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "154a469ff6d9083905411ce7e2314e497d288d0110fb369f193b176a62929679",
+    "verification_scope": "Pinned9 jump parents on real windows/buffers and lists with canonical external children;direct help/usable/line/edit/buffer/open/new/first and selection/index/switchbuf/fixed-buffer/reentrant list-change recovery. Message parent remains C and shared. Not terminal E2E/timing/OOM/all-platform/all-reentrancy proof. Native coladvance remains an external cursor service;direct scratch call rejected after four nonpositive-line visual-column mismatches. ABI13,public OFF/ON436,open260/buffer114,owner render3452/extmark1765,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_jump_first",
+    "rust_symbol": "reovim_qf_jump_first",
+    "rust_file": "crates/core/src/quickfix/jump.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "bd2837541c9d48b6bb28e210ed90ee365738b02f7b52555ca246f56848fbd813",
+    "verification_scope": "Pinned9 jump parents on real windows/buffers and lists with canonical external children;direct help/usable/line/edit/buffer/open/new/first and selection/index/switchbuf/fixed-buffer/reentrant list-change recovery. Message parent remains C and shared. Not terminal E2E/timing/OOM/all-platform/all-reentrancy proof. Native coladvance remains an external cursor service;direct scratch call rejected after four nonpositive-line visual-column mismatches. ABI13,public OFF/ON436,open260/buffer114,owner render3452/extmark1765,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "function": "qf_jump"
+  }
+]

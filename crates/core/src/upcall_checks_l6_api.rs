@@ -163,3 +163,7 @@ check_upcall_l6a!(
 check_upcall_l6a!(reovim_upcall_l6a_remote_ui_wait_for_attach, ());
 check_upcall_l6a!(reovim_upcall_l6a_reovim_api_win_config_winborder, rust(&[u8], &mut Error) -> bool);
 check_upcall_l6a!(reovim_upcall_l6a_dump_dispatch_stats, ());
+check_upcall_l6a!(
+    reovim_upcall_l6a_live_files,
+    rust(reovim_base::live_files::Event) -> Option<i32>
+);

@@ -1,0 +1,5 @@
+vim.cmd('file parity-tabs-first')
+vim.cmd('new parity-tabs-second')
+local listing = vim.fn.execute('tabs')
+assert(listing:find('>   parity-tabs-second', 1, true), listing)
+assert(listing:find('    parity-tabs-first', 1, true), listing)

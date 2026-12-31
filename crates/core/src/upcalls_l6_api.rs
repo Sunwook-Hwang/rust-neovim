@@ -66,6 +66,9 @@ unsafe extern "Rust" {
         id: &core::ffi::CStr,
         status: &core::ffi::CStr,
     );
+    /// Tells the part that takes changes from outside what happened to a buffer. For `Check` the
+    /// answer is that of `buf_check_timestamp`, or `None` if nvim's way has to do it.
+    pub safe fn reovim_upcall_l6a_live_files(event: reovim_base::live_files::Event) -> Option<i32>;
     /// Fills `options` from the pairs of `values`; false with `err` set at the first wrong one.
     pub safe fn reovim_upcall_l6a_dict_to_key(
         options: &mut dyn KeyDict,
@@ -227,6 +230,10 @@ mod rust_test_stubs {
         _: &core::ffi::CStr,
         _: &core::ffi::CStr,
     ) {
+    }
+    #[unsafe(no_mangle)]
+    pub fn reovim_upcall_l6a_live_files(_: reovim_base::live_files::Event) -> Option<i32> {
+        None
     }
     #[unsafe(no_mangle)]
     pub fn reovim_upcall_l6a_dict_to_key(_: &mut dyn KeyDict, _: Dict, _: &mut Error) -> bool {

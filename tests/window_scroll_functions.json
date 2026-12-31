@@ -1,0 +1,122 @@
+[
+  {
+    "file": "move.c",
+    "function": "topline_back",
+    "rust_symbol": "reovim_topline_back"
+  },
+  {
+    "file": "move.c",
+    "function": "topline_back_winheight",
+    "rust_symbol": "reovim_topline_back_winheight"
+  },
+  {
+    "file": "move.c",
+    "function": "botline_forw",
+    "rust_symbol": "reovim_botline_forw"
+  },
+  {
+    "file": "move.c",
+    "function": "check_top_offset",
+    "rust_symbol": "reovim_check_top_offset"
+  },
+  {
+    "file": "move.c",
+    "function": "cursor_correct_sms",
+    "rust_symbol": "reovim_cursor_correct_sms"
+  },
+  {
+    "file": "move.c",
+    "function": "textpos2screenpos",
+    "rust_symbol": "reovim_textpos2screenpos"
+  },
+  {
+    "file": "move.c",
+    "function": "virtcol2col",
+    "rust_symbol": "reovim_virtcol2col"
+  },
+  {
+    "file": "move.c",
+    "function": "f_virtcol2col",
+    "rust_symbol": "reovim_f_virtcol2col"
+  },
+  {
+    "file": "move.c",
+    "function": "f_screenpos",
+    "rust_symbol": "reovim_f_screenpos"
+  },
+  {
+    "file": "move.c",
+    "function": "cursor_correct",
+    "rust_symbol": "reovim_cursor_correct"
+  },
+  {
+    "file": "move.c",
+    "function": "scrolldown",
+    "rust_symbol": "reovim_scrolldown"
+  },
+  {
+    "file": "move.c",
+    "function": "scrollup",
+    "rust_symbol": "reovim_scrollup"
+  },
+  {
+    "file": "move.c",
+    "function": "scrolldown_clamp",
+    "rust_symbol": "reovim_scrolldown_clamp"
+  },
+  {
+    "file": "move.c",
+    "function": "scrollup_clamp",
+    "rust_symbol": "reovim_scrollup_clamp"
+  },
+  {
+    "file": "move.c",
+    "function": "do_check_cursorbind",
+    "rust_symbol": "reovim_do_check_cursorbind"
+  },
+  {
+    "file": "move.c",
+    "function": "scroll_redraw",
+    "rust_symbol": "reovim_scroll_redraw"
+  },
+  {
+    "file": "move.c",
+    "function": "get_scroll_overlap",
+    "rust_symbol": "reovim_get_scroll_overlap"
+  },
+  {
+    "file": "move.c",
+    "function": "scroll_with_sms",
+    "rust_symbol": "reovim_scroll_with_sms"
+  },
+  {
+    "file": "move.c",
+    "function": "pagescroll",
+    "rust_symbol": "reovim_pagescroll"
+  },
+  {
+    "file": "move.c",
+    "function": "scroll_cursor_top",
+    "rust_symbol": "reovim_scroll_cursor_top"
+  },
+  {
+    "file": "move.c",
+    "function": "scroll_cursor_halfway",
+    "rust_symbol": "reovim_scroll_cursor_halfway"
+  },
+  {
+    "file": "move.c",
+    "function": "scroll_cursor_bot",
+    "rust_symbol": "reovim_scroll_cursor_bot"
+  },
+  {
+    "file": "move.c",
+    "function": "update_topline",
+    "rust_symbol": "reovim_update_topline"
+  },
+  {
+    "file": "move.c",
+    "function": "curs_columns",
+    "rust_symbol": "reovim_curs_columns"
+  }
+]

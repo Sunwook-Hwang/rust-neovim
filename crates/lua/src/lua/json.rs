@@ -1,7 +1,6 @@
 // Ported from lua-cjson (https://github.com/openresty/lua-cjson) as vendored in Neovim.
 //
 // Copyright (c) 2010-2012  Mark Pulford <mark@kyne.com.au>
-// Copyright (c) Neovim contributors
 //
 // Permission is hereby granted, free of charge, to any person obtaining
 // a copy of this software and associated documentation files (the

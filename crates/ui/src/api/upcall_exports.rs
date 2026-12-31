@@ -230,3 +230,8 @@ upcall_export!(
     (),
     super::native_call::dump_dispatch_stats()
 );
+upcall_export!(
+    reovim_upcall_l6a_live_files,
+    rust(event: reovim_base::live_files::Event) -> Option<i32>,
+    crate::live_files::event(event)
+);

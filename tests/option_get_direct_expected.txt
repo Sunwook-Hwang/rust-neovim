@@ -1,0 +1,1902 @@
+handles.after_option_get_new_window	1002
+win.B.arabic	"error: false"
+win.local.B.arabic	"error: false"
+win.global.B.arabic	"error: false"
+win.deprecated.B.arabic	false
+win.E.arabic	"error: false"
+win.local.E.arabic	"error: false"
+win.global.E.arabic	"error: false"
+win.deprecated.E.arabic	false
+buf.winopt.B.arabic	"error: 'buf' cannot be passed for window-local option 'arabic'"
+buf.winopt.D.arabic	"error: 'buf' cannot be passed for window-local option 'arabic'"
+buf.B.autocomplete	"error: nil"
+bo.B.autocomplete	nil
+buf.deprecated.B.autocomplete	nil
+buf.C.autocomplete	"error: nil"
+bo.C.autocomplete	nil
+buf.deprecated.C.autocomplete	nil
+buf.D.autocomplete	"error: nil"
+bo.D.autocomplete	nil
+buf.deprecated.D.autocomplete	nil
+buf.E.autocomplete	"error: nil"
+bo.E.autocomplete	nil
+buf.deprecated.E.autocomplete	nil
+win.bufopt.B.autocomplete	"error: 'win' cannot be passed for global buffer-local option 'autocomplete'"
+win.bufopt.E.autocomplete	"error: 'win' cannot be passed for global buffer-local option 'autocomplete'"
+buf.B.autoindent	true
+bo.B.autoindent	true
+buf.deprecated.B.autoindent	true
+buf.C.autoindent	true
+bo.C.autoindent	true
+buf.deprecated.C.autoindent	true
+buf.D.autoindent	true
+bo.D.autoindent	true
+buf.deprecated.D.autoindent	true
+buf.E.autoindent	true
+bo.E.autoindent	true
+buf.deprecated.E.autoindent	true
+win.bufopt.B.autoindent	"error: 'win' cannot be passed for buffer-local option 'autoindent'"
+win.bufopt.E.autoindent	"error: 'win' cannot be passed for buffer-local option 'autoindent'"
+buf.B.autoread	"error: nil"
+bo.B.autoread	nil
+buf.deprecated.B.autoread	nil
+buf.C.autoread	"error: nil"
+bo.C.autoread	nil
+buf.deprecated.C.autoread	nil
+buf.D.autoread	"error: nil"
+bo.D.autoread	nil
+buf.deprecated.D.autoread	nil
+buf.E.autoread	"error: nil"
+bo.E.autoread	nil
+buf.deprecated.E.autoread	nil
+win.bufopt.B.autoread	"error: 'win' cannot be passed for global buffer-local option 'autoread'"
+win.bufopt.E.autoread	"error: 'win' cannot be passed for global buffer-local option 'autoread'"
+buf.B.backupcopy	""
+bo.B.backupcopy	""
+buf.deprecated.B.backupcopy	""
+buf.C.backupcopy	""
+bo.C.backupcopy	""
+buf.deprecated.C.backupcopy	""
+buf.D.backupcopy	""
+bo.D.backupcopy	""
+buf.deprecated.D.backupcopy	""
+buf.E.backupcopy	""
+bo.E.backupcopy	""
+buf.deprecated.E.backupcopy	""
+win.bufopt.B.backupcopy	"error: 'win' cannot be passed for global buffer-local option 'backupcopy'"
+win.bufopt.E.backupcopy	"error: 'win' cannot be passed for global buffer-local option 'backupcopy'"
+buf.B.binary	"error: false"
+bo.B.binary	false
+buf.deprecated.B.binary	false
+buf.C.binary	"error: false"
+bo.C.binary	false
+buf.deprecated.C.binary	false
+buf.D.binary	"error: false"
+bo.D.binary	false
+buf.deprecated.D.binary	false
+buf.E.binary	"error: false"
+bo.E.binary	false
+buf.deprecated.E.binary	false
+win.bufopt.B.binary	"error: 'win' cannot be passed for buffer-local option 'binary'"
+win.bufopt.E.binary	"error: 'win' cannot be passed for buffer-local option 'binary'"
+buf.B.bomb	"error: false"
+bo.B.bomb	false
+buf.deprecated.B.bomb	false
+buf.C.bomb	"error: false"
+bo.C.bomb	false
+buf.deprecated.C.bomb	false
+buf.D.bomb	"error: false"
+bo.D.bomb	false
+buf.deprecated.D.bomb	false
+buf.E.bomb	"error: false"
+bo.E.bomb	false
+buf.deprecated.E.bomb	false
+win.bufopt.B.bomb	"error: 'win' cannot be passed for buffer-local option 'bomb'"
+win.bufopt.E.bomb	"error: 'win' cannot be passed for buffer-local option 'bomb'"
+win.B.breakindent	"error: false"
+win.local.B.breakindent	"error: false"
+win.global.B.breakindent	"error: false"
+win.deprecated.B.breakindent	false
+win.E.breakindent	"error: false"
+win.local.E.breakindent	"error: false"
+win.global.E.breakindent	"error: false"
+win.deprecated.E.breakindent	false
+buf.winopt.B.breakindent	"error: 'buf' cannot be passed for window-local option 'breakindent'"
+buf.winopt.D.breakindent	"error: 'buf' cannot be passed for window-local option 'breakindent'"
+win.B.breakindentopt	""
+win.local.B.breakindentopt	""
+win.global.B.breakindentopt	""
+win.deprecated.B.breakindentopt	""
+win.E.breakindentopt	""
+win.local.E.breakindentopt	""
+win.global.E.breakindentopt	""
+win.deprecated.E.breakindentopt	""
+buf.winopt.B.breakindentopt	"error: 'buf' cannot be passed for window-local option 'breakindentopt'"
+buf.winopt.D.breakindentopt	"error: 'buf' cannot be passed for window-local option 'breakindentopt'"
+buf.B.bufhidden	""
+bo.B.bufhidden	""
+buf.deprecated.B.bufhidden	""
+buf.C.bufhidden	"hide"
+bo.C.bufhidden	"hide"
+buf.deprecated.C.bufhidden	"hide"
+buf.D.bufhidden	""
+bo.D.bufhidden	""
+buf.deprecated.D.bufhidden	""
+buf.E.bufhidden	""
+bo.E.bufhidden	""
+buf.deprecated.E.bufhidden	""
+win.bufopt.B.bufhidden	"error: 'win' cannot be passed for buffer-local option 'bufhidden'"
+win.bufopt.E.bufhidden	"error: 'win' cannot be passed for buffer-local option 'bufhidden'"
+buf.B.buflisted	true
+bo.B.buflisted	true
+buf.deprecated.B.buflisted	true
+buf.C.buflisted	true
+bo.C.buflisted	true
+buf.deprecated.C.buflisted	true
+buf.D.buflisted	true
+bo.D.buflisted	true
+buf.deprecated.D.buflisted	true
+buf.E.buflisted	true
+bo.E.buflisted	true
+buf.deprecated.E.buflisted	true
+win.bufopt.B.buflisted	"error: 'win' cannot be passed for buffer-local option 'buflisted'"
+win.bufopt.E.buflisted	"error: 'win' cannot be passed for buffer-local option 'buflisted'"
+buf.B.buftype	""
+bo.B.buftype	""
+buf.deprecated.B.buftype	""
+buf.C.buftype	""
+bo.C.buftype	""
+buf.deprecated.C.buftype	""
+buf.D.buftype	""
+bo.D.buftype	""
+buf.deprecated.D.buftype	""
+buf.E.buftype	""
+bo.E.buftype	""
+buf.deprecated.E.buftype	""
+win.bufopt.B.buftype	"error: 'win' cannot be passed for buffer-local option 'buftype'"
+win.bufopt.E.buftype	"error: 'win' cannot be passed for buffer-local option 'buftype'"
+buf.B.busy	0
+bo.B.busy	0
+buf.deprecated.B.busy	0
+buf.C.busy	0
+bo.C.busy	0
+buf.deprecated.C.busy	0
+buf.D.busy	0
+bo.D.busy	0
+buf.deprecated.D.busy	0
+buf.E.busy	0
+bo.E.busy	0
+buf.deprecated.E.busy	0
+win.bufopt.B.busy	"error: 'win' cannot be passed for buffer-local option 'busy'"
+win.bufopt.E.busy	"error: 'win' cannot be passed for buffer-local option 'busy'"
+buf.B.channel	0
+bo.B.channel	0
+buf.deprecated.B.channel	0
+buf.C.channel	0
+bo.C.channel	0
+buf.deprecated.C.channel	0
+buf.D.channel	0
+bo.D.channel	0
+buf.deprecated.D.channel	0
+buf.E.channel	0
+bo.E.channel	0
+buf.deprecated.E.channel	0
+win.bufopt.B.channel	"error: 'win' cannot be passed for buffer-local option 'channel'"
+win.bufopt.E.channel	"error: 'win' cannot be passed for buffer-local option 'channel'"
+buf.B.cindent	"error: false"
+bo.B.cindent	false
+buf.deprecated.B.cindent	false
+buf.C.cindent	"error: false"
+bo.C.cindent	false
+buf.deprecated.C.cindent	false
+buf.D.cindent	"error: false"
+bo.D.cindent	false
+buf.deprecated.D.cindent	false
+buf.E.cindent	"error: false"
+bo.E.cindent	false
+buf.deprecated.E.cindent	false
+win.bufopt.B.cindent	"error: 'win' cannot be passed for buffer-local option 'cindent'"
+win.bufopt.E.cindent	"error: 'win' cannot be passed for buffer-local option 'cindent'"
+buf.B.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+bo.B.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.deprecated.B.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.C.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+bo.C.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.deprecated.C.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.D.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+bo.D.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.deprecated.D.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.E.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+bo.E.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.deprecated.E.cinkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+win.bufopt.B.cinkeys	"error: 'win' cannot be passed for buffer-local option 'cinkeys'"
+win.bufopt.E.cinkeys	"error: 'win' cannot be passed for buffer-local option 'cinkeys'"
+buf.B.cinoptions	""
+bo.B.cinoptions	""
+buf.deprecated.B.cinoptions	""
+buf.C.cinoptions	""
+bo.C.cinoptions	""
+buf.deprecated.C.cinoptions	""
+buf.D.cinoptions	""
+bo.D.cinoptions	""
+buf.deprecated.D.cinoptions	""
+buf.E.cinoptions	""
+bo.E.cinoptions	""
+buf.deprecated.E.cinoptions	""
+win.bufopt.B.cinoptions	"error: 'win' cannot be passed for buffer-local option 'cinoptions'"
+win.bufopt.E.cinoptions	"error: 'win' cannot be passed for buffer-local option 'cinoptions'"
+buf.B.cinscopedecls	"public,protected,private"
+bo.B.cinscopedecls	"public,protected,private"
+buf.deprecated.B.cinscopedecls	"public,protected,private"
+buf.C.cinscopedecls	"public,protected,private"
+bo.C.cinscopedecls	"public,protected,private"
+buf.deprecated.C.cinscopedecls	"public,protected,private"
+buf.D.cinscopedecls	"public,protected,private"
+bo.D.cinscopedecls	"public,protected,private"
+buf.deprecated.D.cinscopedecls	"public,protected,private"
+buf.E.cinscopedecls	"public,protected,private"
+bo.E.cinscopedecls	"public,protected,private"
+buf.deprecated.E.cinscopedecls	"public,protected,private"
+win.bufopt.B.cinscopedecls	"error: 'win' cannot be passed for buffer-local option 'cinscopedecls'"
+win.bufopt.E.cinscopedecls	"error: 'win' cannot be passed for buffer-local option 'cinscopedecls'"
+buf.B.cinwords	"if,else,while,do,for,switch"
+bo.B.cinwords	"if,else,while,do,for,switch"
+buf.deprecated.B.cinwords	"if,else,while,do,for,switch"
+buf.C.cinwords	"if,else,while,do,for,switch"
+bo.C.cinwords	"if,else,while,do,for,switch"
+buf.deprecated.C.cinwords	"if,else,while,do,for,switch"
+buf.D.cinwords	"if,else,while,do,for,switch"
+bo.D.cinwords	"if,else,while,do,for,switch"
+buf.deprecated.D.cinwords	"if,else,while,do,for,switch"
+buf.E.cinwords	"if,else,while,do,for,switch"
+bo.E.cinwords	"if,else,while,do,for,switch"
+buf.deprecated.E.cinwords	"if,else,while,do,for,switch"
+win.bufopt.B.cinwords	"error: 'win' cannot be passed for buffer-local option 'cinwords'"
+win.bufopt.E.cinwords	"error: 'win' cannot be passed for buffer-local option 'cinwords'"
+win.B.colorcolumn	"+1"
+win.local.B.colorcolumn	"+1"
+win.global.B.colorcolumn	""
+win.deprecated.B.colorcolumn	"+1"
+win.E.colorcolumn	""
+win.local.E.colorcolumn	""
+win.global.E.colorcolumn	""
+win.deprecated.E.colorcolumn	""
+buf.winopt.B.colorcolumn	"error: 'buf' cannot be passed for window-local option 'colorcolumn'"
+buf.winopt.D.colorcolumn	"error: 'buf' cannot be passed for window-local option 'colorcolumn'"
+buf.B.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+bo.B.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+buf.deprecated.B.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+buf.C.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+bo.C.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+buf.deprecated.C.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+buf.D.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+bo.D.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+buf.deprecated.D.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+buf.E.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+bo.E.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+buf.deprecated.E.comments	"s1:/*,mb:*,ex:*/,://,b:#,:%,:XCOMM,n:>,fb:-,fb:•"
+win.bufopt.B.comments	"error: 'win' cannot be passed for buffer-local option 'comments'"
+win.bufopt.E.comments	"error: 'win' cannot be passed for buffer-local option 'comments'"
+buf.B.commentstring	""
+bo.B.commentstring	""
+buf.deprecated.B.commentstring	""
+buf.C.commentstring	""
+bo.C.commentstring	""
+buf.deprecated.C.commentstring	""
+buf.D.commentstring	""
+bo.D.commentstring	""
+buf.deprecated.D.commentstring	""
+buf.E.commentstring	""
+bo.E.commentstring	""
+buf.deprecated.E.commentstring	""
+win.bufopt.B.commentstring	"error: 'win' cannot be passed for buffer-local option 'commentstring'"
+win.bufopt.E.commentstring	"error: 'win' cannot be passed for buffer-local option 'commentstring'"
+buf.B.complete	".,w,b,u,t"
+bo.B.complete	".,w,b,u,t"
+buf.deprecated.B.complete	".,w,b,u,t"
+buf.C.complete	".,w,b,u,t"
+bo.C.complete	".,w,b,u,t"
+buf.deprecated.C.complete	".,w,b,u,t"
+buf.D.complete	".,w,b,u,t"
+bo.D.complete	".,w,b,u,t"
+buf.deprecated.D.complete	".,w,b,u,t"
+buf.E.complete	".,w,b,u,t"
+bo.E.complete	".,w,b,u,t"
+buf.deprecated.E.complete	".,w,b,u,t"
+win.bufopt.B.complete	"error: 'win' cannot be passed for buffer-local option 'complete'"
+win.bufopt.E.complete	"error: 'win' cannot be passed for buffer-local option 'complete'"
+buf.B.completefunc	""
+bo.B.completefunc	""
+buf.deprecated.B.completefunc	""
+buf.C.completefunc	""
+bo.C.completefunc	""
+buf.deprecated.C.completefunc	""
+buf.D.completefunc	""
+bo.D.completefunc	""
+buf.deprecated.D.completefunc	""
+buf.E.completefunc	""
+bo.E.completefunc	""
+buf.deprecated.E.completefunc	""
+win.bufopt.B.completefunc	"error: 'win' cannot be passed for buffer-local option 'completefunc'"
+win.bufopt.E.completefunc	"error: 'win' cannot be passed for buffer-local option 'completefunc'"
+buf.B.completeopt	""
+bo.B.completeopt	""
+buf.deprecated.B.completeopt	""
+buf.C.completeopt	""
+bo.C.completeopt	""
+buf.deprecated.C.completeopt	""
+buf.D.completeopt	""
+bo.D.completeopt	""
+buf.deprecated.D.completeopt	""
+buf.E.completeopt	""
+bo.E.completeopt	""
+buf.deprecated.E.completeopt	""
+win.bufopt.B.completeopt	"error: 'win' cannot be passed for global buffer-local option 'completeopt'"
+win.bufopt.E.completeopt	"error: 'win' cannot be passed for global buffer-local option 'completeopt'"
+buf.B.completeslash	""
+bo.B.completeslash	""
+buf.deprecated.B.completeslash	""
+buf.C.completeslash	""
+bo.C.completeslash	""
+buf.deprecated.C.completeslash	""
+buf.D.completeslash	""
+bo.D.completeslash	""
+buf.deprecated.D.completeslash	""
+buf.E.completeslash	""
+bo.E.completeslash	""
+buf.deprecated.E.completeslash	""
+win.bufopt.B.completeslash	"error: 'win' cannot be passed for buffer-local option 'completeslash'"
+win.bufopt.E.completeslash	"error: 'win' cannot be passed for buffer-local option 'completeslash'"
+win.B.concealcursor	""
+win.local.B.concealcursor	""
+win.global.B.concealcursor	""
+win.deprecated.B.concealcursor	""
+win.E.concealcursor	""
+win.local.E.concealcursor	""
+win.global.E.concealcursor	""
+win.deprecated.E.concealcursor	""
+buf.winopt.B.concealcursor	"error: 'buf' cannot be passed for window-local option 'concealcursor'"
+buf.winopt.D.concealcursor	"error: 'buf' cannot be passed for window-local option 'concealcursor'"
+win.B.conceallevel	0
+win.local.B.conceallevel	0
+win.global.B.conceallevel	0
+win.deprecated.B.conceallevel	0
+win.E.conceallevel	0
+win.local.E.conceallevel	0
+win.global.E.conceallevel	0
+win.deprecated.E.conceallevel	0
+buf.winopt.B.conceallevel	"error: 'buf' cannot be passed for window-local option 'conceallevel'"
+buf.winopt.D.conceallevel	"error: 'buf' cannot be passed for window-local option 'conceallevel'"
+buf.B.copyindent	"error: false"
+bo.B.copyindent	false
+buf.deprecated.B.copyindent	false
+buf.C.copyindent	"error: false"
+bo.C.copyindent	false
+buf.deprecated.C.copyindent	false
+buf.D.copyindent	"error: false"
+bo.D.copyindent	false
+buf.deprecated.D.copyindent	false
+buf.E.copyindent	"error: false"
+bo.E.copyindent	false
+buf.deprecated.E.copyindent	false
+win.bufopt.B.copyindent	"error: 'win' cannot be passed for buffer-local option 'copyindent'"
+win.bufopt.E.copyindent	"error: 'win' cannot be passed for buffer-local option 'copyindent'"
+win.B.cursorbind	"error: false"
+win.local.B.cursorbind	"error: false"
+win.global.B.cursorbind	"error: false"
+win.deprecated.B.cursorbind	false
+win.E.cursorbind	"error: false"
+win.local.E.cursorbind	"error: false"
+win.global.E.cursorbind	"error: false"
+win.deprecated.E.cursorbind	false
+buf.winopt.B.cursorbind	"error: 'buf' cannot be passed for window-local option 'cursorbind'"
+buf.winopt.D.cursorbind	"error: 'buf' cannot be passed for window-local option 'cursorbind'"
+win.B.cursorcolumn	"error: false"
+win.local.B.cursorcolumn	"error: false"
+win.global.B.cursorcolumn	"error: false"
+win.deprecated.B.cursorcolumn	false
+win.E.cursorcolumn	"error: false"
+win.local.E.cursorcolumn	"error: false"
+win.global.E.cursorcolumn	"error: false"
+win.deprecated.E.cursorcolumn	false
+buf.winopt.B.cursorcolumn	"error: 'buf' cannot be passed for window-local option 'cursorcolumn'"
+buf.winopt.D.cursorcolumn	"error: 'buf' cannot be passed for window-local option 'cursorcolumn'"
+win.B.cursorline	"error: false"
+win.local.B.cursorline	"error: false"
+win.global.B.cursorline	"error: false"
+win.deprecated.B.cursorline	false
+win.E.cursorline	"error: false"
+win.local.E.cursorline	"error: false"
+win.global.E.cursorline	"error: false"
+win.deprecated.E.cursorline	false
+buf.winopt.B.cursorline	"error: 'buf' cannot be passed for window-local option 'cursorline'"
+buf.winopt.D.cursorline	"error: 'buf' cannot be passed for window-local option 'cursorline'"
+win.B.cursorlineopt	"both"
+win.local.B.cursorlineopt	"both"
+win.global.B.cursorlineopt	"both"
+win.deprecated.B.cursorlineopt	"both"
+win.E.cursorlineopt	"both"
+win.local.E.cursorlineopt	"both"
+win.global.E.cursorlineopt	"both"
+win.deprecated.E.cursorlineopt	"both"
+buf.winopt.B.cursorlineopt	"error: 'buf' cannot be passed for window-local option 'cursorlineopt'"
+buf.winopt.D.cursorlineopt	"error: 'buf' cannot be passed for window-local option 'cursorlineopt'"
+buf.B.define	""
+bo.B.define	""
+buf.deprecated.B.define	""
+buf.C.define	""
+bo.C.define	""
+buf.deprecated.C.define	""
+buf.D.define	""
+bo.D.define	""
+buf.deprecated.D.define	""
+buf.E.define	""
+bo.E.define	""
+buf.deprecated.E.define	""
+win.bufopt.B.define	"error: 'win' cannot be passed for global buffer-local option 'define'"
+win.bufopt.E.define	"error: 'win' cannot be passed for global buffer-local option 'define'"
+buf.B.dictionary	""
+bo.B.dictionary	""
+buf.deprecated.B.dictionary	""
+buf.C.dictionary	""
+bo.C.dictionary	""
+buf.deprecated.C.dictionary	""
+buf.D.dictionary	""
+bo.D.dictionary	""
+buf.deprecated.D.dictionary	""
+buf.E.dictionary	""
+bo.E.dictionary	""
+buf.deprecated.E.dictionary	""
+win.bufopt.B.dictionary	"error: 'win' cannot be passed for global buffer-local option 'dictionary'"
+win.bufopt.E.dictionary	"error: 'win' cannot be passed for global buffer-local option 'dictionary'"
+win.B.diff	"error: false"
+win.local.B.diff	"error: false"
+win.global.B.diff	"error: false"
+win.deprecated.B.diff	false
+win.E.diff	"error: false"
+win.local.E.diff	"error: false"
+win.global.E.diff	"error: false"
+win.deprecated.E.diff	false
+buf.winopt.B.diff	"error: 'buf' cannot be passed for window-local option 'diff'"
+buf.winopt.D.diff	"error: 'buf' cannot be passed for window-local option 'diff'"
+buf.B.diffanchors	""
+bo.B.diffanchors	""
+buf.deprecated.B.diffanchors	""
+buf.C.diffanchors	""
+bo.C.diffanchors	""
+buf.deprecated.C.diffanchors	""
+buf.D.diffanchors	""
+bo.D.diffanchors	""
+buf.deprecated.D.diffanchors	""
+buf.E.diffanchors	""
+bo.E.diffanchors	""
+buf.deprecated.E.diffanchors	""
+win.bufopt.B.diffanchors	"error: 'win' cannot be passed for global buffer-local option 'diffanchors'"
+win.bufopt.E.diffanchors	"error: 'win' cannot be passed for global buffer-local option 'diffanchors'"
+buf.B.endoffile	"error: false"
+bo.B.endoffile	false
+buf.deprecated.B.endoffile	false
+buf.C.endoffile	"error: false"
+bo.C.endoffile	false
+buf.deprecated.C.endoffile	false
+buf.D.endoffile	"error: false"
+bo.D.endoffile	false
+buf.deprecated.D.endoffile	false
+buf.E.endoffile	"error: false"
+bo.E.endoffile	false
+buf.deprecated.E.endoffile	false
+win.bufopt.B.endoffile	"error: 'win' cannot be passed for buffer-local option 'endoffile'"
+win.bufopt.E.endoffile	"error: 'win' cannot be passed for buffer-local option 'endoffile'"
+buf.B.endofline	true
+bo.B.endofline	true
+buf.deprecated.B.endofline	true
+buf.C.endofline	true
+bo.C.endofline	true
+buf.deprecated.C.endofline	true
+buf.D.endofline	true
+bo.D.endofline	true
+buf.deprecated.D.endofline	true
+buf.E.endofline	true
+bo.E.endofline	true
+buf.deprecated.E.endofline	true
+win.bufopt.B.endofline	"error: 'win' cannot be passed for buffer-local option 'endofline'"
+win.bufopt.E.endofline	"error: 'win' cannot be passed for buffer-local option 'endofline'"
+buf.B.equalprg	""
+bo.B.equalprg	""
+buf.deprecated.B.equalprg	""
+buf.C.equalprg	""
+bo.C.equalprg	""
+buf.deprecated.C.equalprg	""
+buf.D.equalprg	""
+bo.D.equalprg	""
+buf.deprecated.D.equalprg	""
+buf.E.equalprg	""
+bo.E.equalprg	""
+buf.deprecated.E.equalprg	""
+win.bufopt.B.equalprg	"error: 'win' cannot be passed for global buffer-local option 'equalprg'"
+win.bufopt.E.equalprg	"error: 'win' cannot be passed for global buffer-local option 'equalprg'"
+buf.B.errorformat	""
+bo.B.errorformat	""
+buf.deprecated.B.errorformat	""
+buf.C.errorformat	""
+bo.C.errorformat	""
+buf.deprecated.C.errorformat	""
+buf.D.errorformat	""
+bo.D.errorformat	""
+buf.deprecated.D.errorformat	""
+buf.E.errorformat	""
+bo.E.errorformat	""
+buf.deprecated.E.errorformat	""
+win.bufopt.B.errorformat	"error: 'win' cannot be passed for global buffer-local option 'errorformat'"
+win.bufopt.E.errorformat	"error: 'win' cannot be passed for global buffer-local option 'errorformat'"
+win.B.eventignorewin	""
+win.local.B.eventignorewin	""
+win.global.B.eventignorewin	""
+win.deprecated.B.eventignorewin	""
+win.E.eventignorewin	""
+win.local.E.eventignorewin	""
+win.global.E.eventignorewin	""
+win.deprecated.E.eventignorewin	""
+buf.winopt.B.eventignorewin	"error: 'buf' cannot be passed for window-local option 'eventignorewin'"
+buf.winopt.D.eventignorewin	"error: 'buf' cannot be passed for window-local option 'eventignorewin'"
+buf.B.expandtab	true
+bo.B.expandtab	true
+buf.deprecated.B.expandtab	true
+buf.C.expandtab	"error: false"
+bo.C.expandtab	false
+buf.deprecated.C.expandtab	false
+buf.D.expandtab	"error: false"
+bo.D.expandtab	false
+buf.deprecated.D.expandtab	false
+buf.E.expandtab	"error: false"
+bo.E.expandtab	false
+buf.deprecated.E.expandtab	false
+win.bufopt.B.expandtab	"error: 'win' cannot be passed for buffer-local option 'expandtab'"
+win.bufopt.E.expandtab	"error: 'win' cannot be passed for buffer-local option 'expandtab'"
+buf.B.fileencoding	""
+bo.B.fileencoding	""
+buf.deprecated.B.fileencoding	""
+buf.C.fileencoding	""
+bo.C.fileencoding	""
+buf.deprecated.C.fileencoding	""
+buf.D.fileencoding	""
+bo.D.fileencoding	""
+buf.deprecated.D.fileencoding	""
+buf.E.fileencoding	""
+bo.E.fileencoding	""
+buf.deprecated.E.fileencoding	""
+win.bufopt.B.fileencoding	"error: 'win' cannot be passed for buffer-local option 'fileencoding'"
+win.bufopt.E.fileencoding	"error: 'win' cannot be passed for buffer-local option 'fileencoding'"
+buf.B.fileformat	"unix"
+bo.B.fileformat	"unix"
+buf.deprecated.B.fileformat	"unix"
+buf.C.fileformat	"unix"
+bo.C.fileformat	"unix"
+buf.deprecated.C.fileformat	"unix"
+buf.D.fileformat	"unix"
+bo.D.fileformat	"unix"
+buf.deprecated.D.fileformat	"unix"
+buf.E.fileformat	"mac"
+bo.E.fileformat	"mac"
+buf.deprecated.E.fileformat	"mac"
+win.bufopt.B.fileformat	"error: 'win' cannot be passed for buffer-local option 'fileformat'"
+win.bufopt.E.fileformat	"error: 'win' cannot be passed for buffer-local option 'fileformat'"
+buf.B.filetype	"lua"
+bo.B.filetype	"lua"
+buf.deprecated.B.filetype	"lua"
+buf.C.filetype	""
+bo.C.filetype	""
+buf.deprecated.C.filetype	""
+buf.D.filetype	""
+bo.D.filetype	""
+buf.deprecated.D.filetype	""
+buf.E.filetype	""
+bo.E.filetype	""
+buf.deprecated.E.filetype	""
+win.bufopt.B.filetype	"error: 'win' cannot be passed for buffer-local option 'filetype'"
+win.bufopt.E.filetype	"error: 'win' cannot be passed for buffer-local option 'filetype'"
+buf.B.fillchars	"error: 'buf' cannot be passed for global window-local option 'fillchars'"
+bo.B.fillchars	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'fillchars'"
+buf.deprecated.B.fillchars	"Invalid option name: 'fillchars'"
+buf.C.fillchars	"error: 'buf' cannot be passed for global window-local option 'fillchars'"
+bo.C.fillchars	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'fillchars'"
+buf.deprecated.C.fillchars	"Invalid option name: 'fillchars'"
+buf.D.fillchars	"error: 'buf' cannot be passed for global window-local option 'fillchars'"
+bo.D.fillchars	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'fillchars'"
+buf.deprecated.D.fillchars	"Invalid option name: 'fillchars'"
+buf.E.fillchars	"error: 'buf' cannot be passed for global window-local option 'fillchars'"
+bo.E.fillchars	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'fillchars'"
+buf.deprecated.E.fillchars	"Invalid option name: 'fillchars'"
+win.B.fillchars	""
+win.local.B.fillchars	""
+win.global.B.fillchars	""
+win.deprecated.B.fillchars	""
+win.E.fillchars	""
+win.local.E.fillchars	""
+win.global.E.fillchars	""
+win.deprecated.E.fillchars	""
+buf.winopt.B.fillchars	"error: 'buf' cannot be passed for global window-local option 'fillchars'"
+buf.winopt.D.fillchars	"error: 'buf' cannot be passed for global window-local option 'fillchars'"
+buf.B.findfunc	""
+bo.B.findfunc	""
+buf.deprecated.B.findfunc	""
+buf.C.findfunc	""
+bo.C.findfunc	""
+buf.deprecated.C.findfunc	""
+buf.D.findfunc	""
+bo.D.findfunc	""
+buf.deprecated.D.findfunc	""
+buf.E.findfunc	""
+bo.E.findfunc	""
+buf.deprecated.E.findfunc	""
+win.bufopt.B.findfunc	"error: 'win' cannot be passed for global buffer-local option 'findfunc'"
+win.bufopt.E.findfunc	"error: 'win' cannot be passed for global buffer-local option 'findfunc'"
+buf.B.fixendofline	true
+bo.B.fixendofline	true
+buf.deprecated.B.fixendofline	true
+buf.C.fixendofline	true
+bo.C.fixendofline	true
+buf.deprecated.C.fixendofline	true
+buf.D.fixendofline	true
+bo.D.fixendofline	true
+buf.deprecated.D.fixendofline	true
+buf.E.fixendofline	true
+bo.E.fixendofline	true
+buf.deprecated.E.fixendofline	true
+win.bufopt.B.fixendofline	"error: 'win' cannot be passed for buffer-local option 'fixendofline'"
+win.bufopt.E.fixendofline	"error: 'win' cannot be passed for buffer-local option 'fixendofline'"
+win.B.foldcolumn	"0"
+win.local.B.foldcolumn	"0"
+win.global.B.foldcolumn	"0"
+win.deprecated.B.foldcolumn	"0"
+win.E.foldcolumn	"0"
+win.local.E.foldcolumn	"0"
+win.global.E.foldcolumn	"0"
+win.deprecated.E.foldcolumn	"0"
+buf.winopt.B.foldcolumn	"error: 'buf' cannot be passed for window-local option 'foldcolumn'"
+buf.winopt.D.foldcolumn	"error: 'buf' cannot be passed for window-local option 'foldcolumn'"
+win.B.foldenable	true
+win.local.B.foldenable	true
+win.global.B.foldenable	true
+win.deprecated.B.foldenable	true
+win.E.foldenable	true
+win.local.E.foldenable	true
+win.global.E.foldenable	true
+win.deprecated.E.foldenable	true
+buf.winopt.B.foldenable	"error: 'buf' cannot be passed for window-local option 'foldenable'"
+buf.winopt.D.foldenable	"error: 'buf' cannot be passed for window-local option 'foldenable'"
+win.B.foldexpr	"0"
+win.local.B.foldexpr	"0"
+win.global.B.foldexpr	"0"
+win.deprecated.B.foldexpr	"0"
+win.E.foldexpr	"0"
+win.local.E.foldexpr	"0"
+win.global.E.foldexpr	"0"
+win.deprecated.E.foldexpr	"0"
+buf.winopt.B.foldexpr	"error: 'buf' cannot be passed for window-local option 'foldexpr'"
+buf.winopt.D.foldexpr	"error: 'buf' cannot be passed for window-local option 'foldexpr'"
+win.B.foldignore	"#"
+win.local.B.foldignore	"#"
+win.global.B.foldignore	"#"
+win.deprecated.B.foldignore	"#"
+win.E.foldignore	"#"
+win.local.E.foldignore	"#"
+win.global.E.foldignore	"#"
+win.deprecated.E.foldignore	"#"
+buf.winopt.B.foldignore	"error: 'buf' cannot be passed for window-local option 'foldignore'"
+buf.winopt.D.foldignore	"error: 'buf' cannot be passed for window-local option 'foldignore'"
+win.B.foldlevel	0
+win.local.B.foldlevel	0
+win.global.B.foldlevel	0
+win.deprecated.B.foldlevel	0
+win.E.foldlevel	0
+win.local.E.foldlevel	0
+win.global.E.foldlevel	0
+win.deprecated.E.foldlevel	0
+buf.winopt.B.foldlevel	"error: 'buf' cannot be passed for window-local option 'foldlevel'"
+buf.winopt.D.foldlevel	"error: 'buf' cannot be passed for window-local option 'foldlevel'"
+win.B.foldmarker	"{{{,}}}"
+win.local.B.foldmarker	"{{{,}}}"
+win.global.B.foldmarker	"{{{,}}}"
+win.deprecated.B.foldmarker	"{{{,}}}"
+win.E.foldmarker	"{{{,}}}"
+win.local.E.foldmarker	"{{{,}}}"
+win.global.E.foldmarker	"{{{,}}}"
+win.deprecated.E.foldmarker	"{{{,}}}"
+buf.winopt.B.foldmarker	"error: 'buf' cannot be passed for window-local option 'foldmarker'"
+buf.winopt.D.foldmarker	"error: 'buf' cannot be passed for window-local option 'foldmarker'"
+win.B.foldmethod	"manual"
+win.local.B.foldmethod	"manual"
+win.global.B.foldmethod	"manual"
+win.deprecated.B.foldmethod	"manual"
+win.E.foldmethod	"manual"
+win.local.E.foldmethod	"manual"
+win.global.E.foldmethod	"manual"
+win.deprecated.E.foldmethod	"manual"
+buf.winopt.B.foldmethod	"error: 'buf' cannot be passed for window-local option 'foldmethod'"
+buf.winopt.D.foldmethod	"error: 'buf' cannot be passed for window-local option 'foldmethod'"
+win.B.foldminlines	1
+win.local.B.foldminlines	1
+win.global.B.foldminlines	1
+win.deprecated.B.foldminlines	1
+win.E.foldminlines	1
+win.local.E.foldminlines	1
+win.global.E.foldminlines	1
+win.deprecated.E.foldminlines	1
+buf.winopt.B.foldminlines	"error: 'buf' cannot be passed for window-local option 'foldminlines'"
+buf.winopt.D.foldminlines	"error: 'buf' cannot be passed for window-local option 'foldminlines'"
+win.B.foldnestmax	20
+win.local.B.foldnestmax	20
+win.global.B.foldnestmax	20
+win.deprecated.B.foldnestmax	20
+win.E.foldnestmax	20
+win.local.E.foldnestmax	20
+win.global.E.foldnestmax	20
+win.deprecated.E.foldnestmax	20
+buf.winopt.B.foldnestmax	"error: 'buf' cannot be passed for window-local option 'foldnestmax'"
+buf.winopt.D.foldnestmax	"error: 'buf' cannot be passed for window-local option 'foldnestmax'"
+win.B.foldtext	"foldtext()"
+win.local.B.foldtext	"foldtext()"
+win.global.B.foldtext	"foldtext()"
+win.deprecated.B.foldtext	"foldtext()"
+win.E.foldtext	"foldtext()"
+win.local.E.foldtext	"foldtext()"
+win.global.E.foldtext	"foldtext()"
+win.deprecated.E.foldtext	"foldtext()"
+buf.winopt.B.foldtext	"error: 'buf' cannot be passed for window-local option 'foldtext'"
+buf.winopt.D.foldtext	"error: 'buf' cannot be passed for window-local option 'foldtext'"
+buf.B.formatexpr	""
+bo.B.formatexpr	""
+buf.deprecated.B.formatexpr	""
+buf.C.formatexpr	""
+bo.C.formatexpr	""
+buf.deprecated.C.formatexpr	""
+buf.D.formatexpr	""
+bo.D.formatexpr	""
+buf.deprecated.D.formatexpr	""
+buf.E.formatexpr	""
+bo.E.formatexpr	""
+buf.deprecated.E.formatexpr	""
+win.bufopt.B.formatexpr	"error: 'win' cannot be passed for buffer-local option 'formatexpr'"
+win.bufopt.E.formatexpr	"error: 'win' cannot be passed for buffer-local option 'formatexpr'"
+buf.B.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+bo.B.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+buf.deprecated.B.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+buf.C.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+bo.C.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+buf.deprecated.C.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+buf.D.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+bo.D.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+buf.deprecated.D.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+buf.E.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+bo.E.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+buf.deprecated.E.formatlistpat	"^\\s*\\d\\+[\\]:.)}\\t ]\\s*"
+win.bufopt.B.formatlistpat	"error: 'win' cannot be passed for buffer-local option 'formatlistpat'"
+win.bufopt.E.formatlistpat	"error: 'win' cannot be passed for buffer-local option 'formatlistpat'"
+buf.B.formatoptions	"tcqj"
+bo.B.formatoptions	"tcqj"
+buf.deprecated.B.formatoptions	"tcqj"
+buf.C.formatoptions	"tcqj"
+bo.C.formatoptions	"tcqj"
+buf.deprecated.C.formatoptions	"tcqj"
+buf.D.formatoptions	"tcqj"
+bo.D.formatoptions	"tcqj"
+buf.deprecated.D.formatoptions	"tcqj"
+buf.E.formatoptions	"tcqj"
+bo.E.formatoptions	"tcqj"
+buf.deprecated.E.formatoptions	"tcqj"
+win.bufopt.B.formatoptions	"error: 'win' cannot be passed for buffer-local option 'formatoptions'"
+win.bufopt.E.formatoptions	"error: 'win' cannot be passed for buffer-local option 'formatoptions'"
+buf.B.formatprg	""
+bo.B.formatprg	""
+buf.deprecated.B.formatprg	""
+buf.C.formatprg	""
+bo.C.formatprg	""
+buf.deprecated.C.formatprg	""
+buf.D.formatprg	""
+bo.D.formatprg	""
+buf.deprecated.D.formatprg	""
+buf.E.formatprg	""
+bo.E.formatprg	""
+buf.deprecated.E.formatprg	""
+win.bufopt.B.formatprg	"error: 'win' cannot be passed for global buffer-local option 'formatprg'"
+win.bufopt.E.formatprg	"error: 'win' cannot be passed for global buffer-local option 'formatprg'"
+buf.B.fsync	"error: nil"
+bo.B.fsync	nil
+buf.deprecated.B.fsync	nil
+buf.C.fsync	"error: nil"
+bo.C.fsync	nil
+buf.deprecated.C.fsync	nil
+buf.D.fsync	"error: nil"
+bo.D.fsync	nil
+buf.deprecated.D.fsync	nil
+buf.E.fsync	"error: nil"
+bo.E.fsync	nil
+buf.deprecated.E.fsync	nil
+win.bufopt.B.fsync	"error: 'win' cannot be passed for global buffer-local option 'fsync'"
+win.bufopt.E.fsync	"error: 'win' cannot be passed for global buffer-local option 'fsync'"
+buf.B.grepformat	""
+bo.B.grepformat	""
+buf.deprecated.B.grepformat	""
+buf.C.grepformat	""
+bo.C.grepformat	""
+buf.deprecated.C.grepformat	""
+buf.D.grepformat	""
+bo.D.grepformat	""
+buf.deprecated.D.grepformat	""
+buf.E.grepformat	""
+bo.E.grepformat	""
+buf.deprecated.E.grepformat	""
+win.bufopt.B.grepformat	"error: 'win' cannot be passed for global buffer-local option 'grepformat'"
+win.bufopt.E.grepformat	"error: 'win' cannot be passed for global buffer-local option 'grepformat'"
+buf.B.grepprg	""
+bo.B.grepprg	""
+buf.deprecated.B.grepprg	""
+buf.C.grepprg	""
+bo.C.grepprg	""
+buf.deprecated.C.grepprg	""
+buf.D.grepprg	""
+bo.D.grepprg	""
+buf.deprecated.D.grepprg	""
+buf.E.grepprg	""
+bo.E.grepprg	""
+buf.deprecated.E.grepprg	""
+win.bufopt.B.grepprg	"error: 'win' cannot be passed for global buffer-local option 'grepprg'"
+win.bufopt.E.grepprg	"error: 'win' cannot be passed for global buffer-local option 'grepprg'"
+buf.B.iminsert	0
+bo.B.iminsert	0
+buf.deprecated.B.iminsert	0
+buf.C.iminsert	0
+bo.C.iminsert	0
+buf.deprecated.C.iminsert	0
+buf.D.iminsert	0
+bo.D.iminsert	0
+buf.deprecated.D.iminsert	0
+buf.E.iminsert	0
+bo.E.iminsert	0
+buf.deprecated.E.iminsert	0
+win.bufopt.B.iminsert	"error: 'win' cannot be passed for buffer-local option 'iminsert'"
+win.bufopt.E.iminsert	"error: 'win' cannot be passed for buffer-local option 'iminsert'"
+buf.B.imsearch	-1
+bo.B.imsearch	-1
+buf.deprecated.B.imsearch	-1
+buf.C.imsearch	-1
+bo.C.imsearch	-1
+buf.deprecated.C.imsearch	-1
+buf.D.imsearch	-1
+bo.D.imsearch	-1
+buf.deprecated.D.imsearch	-1
+buf.E.imsearch	-1
+bo.E.imsearch	-1
+buf.deprecated.E.imsearch	-1
+win.bufopt.B.imsearch	"error: 'win' cannot be passed for buffer-local option 'imsearch'"
+win.bufopt.E.imsearch	"error: 'win' cannot be passed for buffer-local option 'imsearch'"
+buf.B.include	""
+bo.B.include	""
+buf.deprecated.B.include	""
+buf.C.include	""
+bo.C.include	""
+buf.deprecated.C.include	""
+buf.D.include	""
+bo.D.include	""
+buf.deprecated.D.include	""
+buf.E.include	""
+bo.E.include	""
+buf.deprecated.E.include	""
+win.bufopt.B.include	"error: 'win' cannot be passed for global buffer-local option 'include'"
+win.bufopt.E.include	"error: 'win' cannot be passed for global buffer-local option 'include'"
+buf.B.includeexpr	""
+bo.B.includeexpr	""
+buf.deprecated.B.includeexpr	""
+buf.C.includeexpr	""
+bo.C.includeexpr	""
+buf.deprecated.C.includeexpr	""
+buf.D.includeexpr	""
+bo.D.includeexpr	""
+buf.deprecated.D.includeexpr	""
+buf.E.includeexpr	""
+bo.E.includeexpr	""
+buf.deprecated.E.includeexpr	""
+win.bufopt.B.includeexpr	"error: 'win' cannot be passed for buffer-local option 'includeexpr'"
+win.bufopt.E.includeexpr	"error: 'win' cannot be passed for buffer-local option 'includeexpr'"
+buf.B.indentexpr	""
+bo.B.indentexpr	""
+buf.deprecated.B.indentexpr	""
+buf.C.indentexpr	""
+bo.C.indentexpr	""
+buf.deprecated.C.indentexpr	""
+buf.D.indentexpr	""
+bo.D.indentexpr	""
+buf.deprecated.D.indentexpr	""
+buf.E.indentexpr	""
+bo.E.indentexpr	""
+buf.deprecated.E.indentexpr	""
+win.bufopt.B.indentexpr	"error: 'win' cannot be passed for buffer-local option 'indentexpr'"
+win.bufopt.E.indentexpr	"error: 'win' cannot be passed for buffer-local option 'indentexpr'"
+buf.B.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+bo.B.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.deprecated.B.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.C.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+bo.C.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.deprecated.C.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.D.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+bo.D.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.deprecated.D.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.E.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+bo.E.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+buf.deprecated.E.indentkeys	"0{,0},0),0],:,0#,!^F,o,O,e"
+win.bufopt.B.indentkeys	"error: 'win' cannot be passed for buffer-local option 'indentkeys'"
+win.bufopt.E.indentkeys	"error: 'win' cannot be passed for buffer-local option 'indentkeys'"
+buf.B.infercase	"error: false"
+bo.B.infercase	false
+buf.deprecated.B.infercase	false
+buf.C.infercase	"error: false"
+bo.C.infercase	false
+buf.deprecated.C.infercase	false
+buf.D.infercase	"error: false"
+bo.D.infercase	false
+buf.deprecated.D.infercase	false
+buf.E.infercase	"error: false"
+bo.E.infercase	false
+buf.deprecated.E.infercase	false
+win.bufopt.B.infercase	"error: 'win' cannot be passed for buffer-local option 'infercase'"
+win.bufopt.E.infercase	"error: 'win' cannot be passed for buffer-local option 'infercase'"
+buf.B.iskeyword	"@,48-57,_,192-255"
+bo.B.iskeyword	"@,48-57,_,192-255"
+buf.deprecated.B.iskeyword	"@,48-57,_,192-255"
+buf.C.iskeyword	"@,48-57,_,192-255"
+bo.C.iskeyword	"@,48-57,_,192-255"
+buf.deprecated.C.iskeyword	"@,48-57,_,192-255"
+buf.D.iskeyword	"@,48-57,_,192-255"
+bo.D.iskeyword	"@,48-57,_,192-255"
+buf.deprecated.D.iskeyword	"@,48-57,_,192-255"
+buf.E.iskeyword	"@,48-57,_,192-255"
+bo.E.iskeyword	"@,48-57,_,192-255"
+buf.deprecated.E.iskeyword	"@,48-57,_,192-255"
+win.bufopt.B.iskeyword	"error: 'win' cannot be passed for buffer-local option 'iskeyword'"
+win.bufopt.E.iskeyword	"error: 'win' cannot be passed for buffer-local option 'iskeyword'"
+buf.B.keymap	""
+bo.B.keymap	""
+buf.deprecated.B.keymap	""
+buf.C.keymap	""
+bo.C.keymap	""
+buf.deprecated.C.keymap	""
+buf.D.keymap	""
+bo.D.keymap	""
+buf.deprecated.D.keymap	""
+buf.E.keymap	""
+bo.E.keymap	""
+buf.deprecated.E.keymap	""
+win.bufopt.B.keymap	"error: 'win' cannot be passed for buffer-local option 'keymap'"
+win.bufopt.E.keymap	"error: 'win' cannot be passed for buffer-local option 'keymap'"
+buf.B.keywordprg	""
+bo.B.keywordprg	""
+buf.deprecated.B.keywordprg	""
+buf.C.keywordprg	""
+bo.C.keywordprg	""
+buf.deprecated.C.keywordprg	""
+buf.D.keywordprg	""
+bo.D.keywordprg	""
+buf.deprecated.D.keywordprg	""
+buf.E.keywordprg	""
+bo.E.keywordprg	""
+buf.deprecated.E.keywordprg	""
+win.bufopt.B.keywordprg	"error: 'win' cannot be passed for global buffer-local option 'keywordprg'"
+win.bufopt.E.keywordprg	"error: 'win' cannot be passed for global buffer-local option 'keywordprg'"
+win.B.lhistory	10
+win.local.B.lhistory	10
+win.global.B.lhistory	10
+win.deprecated.B.lhistory	10
+win.E.lhistory	10
+win.local.E.lhistory	10
+win.global.E.lhistory	10
+win.deprecated.E.lhistory	10
+buf.winopt.B.lhistory	"error: 'buf' cannot be passed for window-local option 'lhistory'"
+buf.winopt.D.lhistory	"error: 'buf' cannot be passed for window-local option 'lhistory'"
+win.B.linebreak	"error: false"
+win.local.B.linebreak	"error: false"
+win.global.B.linebreak	"error: false"
+win.deprecated.B.linebreak	false
+win.E.linebreak	"error: false"
+win.local.E.linebreak	"error: false"
+win.global.E.linebreak	"error: false"
+win.deprecated.E.linebreak	false
+buf.winopt.B.linebreak	"error: 'buf' cannot be passed for window-local option 'linebreak'"
+buf.winopt.D.linebreak	"error: 'buf' cannot be passed for window-local option 'linebreak'"
+buf.B.lisp	"error: false"
+bo.B.lisp	false
+buf.deprecated.B.lisp	false
+buf.C.lisp	"error: false"
+bo.C.lisp	false
+buf.deprecated.C.lisp	false
+buf.D.lisp	"error: false"
+bo.D.lisp	false
+buf.deprecated.D.lisp	false
+buf.E.lisp	"error: false"
+bo.E.lisp	false
+buf.deprecated.E.lisp	false
+win.bufopt.B.lisp	"error: 'win' cannot be passed for buffer-local option 'lisp'"
+win.bufopt.E.lisp	"error: 'win' cannot be passed for buffer-local option 'lisp'"
+buf.B.lispoptions	""
+bo.B.lispoptions	""
+buf.deprecated.B.lispoptions	""
+buf.C.lispoptions	""
+bo.C.lispoptions	""
+buf.deprecated.C.lispoptions	""
+buf.D.lispoptions	""
+bo.D.lispoptions	""
+buf.deprecated.D.lispoptions	""
+buf.E.lispoptions	""
+bo.E.lispoptions	""
+buf.deprecated.E.lispoptions	""
+win.bufopt.B.lispoptions	"error: 'win' cannot be passed for buffer-local option 'lispoptions'"
+win.bufopt.E.lispoptions	"error: 'win' cannot be passed for buffer-local option 'lispoptions'"
+buf.B.lispwords	""
+bo.B.lispwords	""
+buf.deprecated.B.lispwords	""
+buf.C.lispwords	""
+bo.C.lispwords	""
+buf.deprecated.C.lispwords	""
+buf.D.lispwords	""
+bo.D.lispwords	""
+buf.deprecated.D.lispwords	""
+buf.E.lispwords	""
+bo.E.lispwords	""
+buf.deprecated.E.lispwords	""
+win.bufopt.B.lispwords	"error: 'win' cannot be passed for global buffer-local option 'lispwords'"
+win.bufopt.E.lispwords	"error: 'win' cannot be passed for global buffer-local option 'lispwords'"
+win.B.list	true
+win.local.B.list	true
+win.global.B.list	"error: false"
+win.deprecated.B.list	true
+win.E.list	"error: false"
+win.local.E.list	"error: false"
+win.global.E.list	"error: false"
+win.deprecated.E.list	false
+buf.winopt.B.list	"error: 'buf' cannot be passed for window-local option 'list'"
+buf.winopt.D.list	"error: 'buf' cannot be passed for window-local option 'list'"
+buf.B.listchars	"error: 'buf' cannot be passed for global window-local option 'listchars'"
+bo.B.listchars	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'listchars'"
+buf.deprecated.B.listchars	"Invalid option name: 'listchars'"
+buf.C.listchars	"error: 'buf' cannot be passed for global window-local option 'listchars'"
+bo.C.listchars	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'listchars'"
+buf.deprecated.C.listchars	"Invalid option name: 'listchars'"
+buf.D.listchars	"error: 'buf' cannot be passed for global window-local option 'listchars'"
+bo.D.listchars	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'listchars'"
+buf.deprecated.D.listchars	"Invalid option name: 'listchars'"
+buf.E.listchars	"error: 'buf' cannot be passed for global window-local option 'listchars'"
+bo.E.listchars	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'listchars'"
+buf.deprecated.E.listchars	"Invalid option name: 'listchars'"
+win.B.listchars	"tab:> ,trail:-,nbsp:+"
+win.local.B.listchars	""
+win.global.B.listchars	"tab:> ,trail:-,nbsp:+"
+win.deprecated.B.listchars	""
+win.E.listchars	"tab:> ,trail:-,nbsp:+"
+win.local.E.listchars	""
+win.global.E.listchars	"tab:> ,trail:-,nbsp:+"
+win.deprecated.E.listchars	""
+buf.winopt.B.listchars	"error: 'buf' cannot be passed for global window-local option 'listchars'"
+buf.winopt.D.listchars	"error: 'buf' cannot be passed for global window-local option 'listchars'"
+buf.B.makeencoding	""
+bo.B.makeencoding	""
+buf.deprecated.B.makeencoding	""
+buf.C.makeencoding	""
+bo.C.makeencoding	""
+buf.deprecated.C.makeencoding	""
+buf.D.makeencoding	""
+bo.D.makeencoding	""
+buf.deprecated.D.makeencoding	""
+buf.E.makeencoding	""
+bo.E.makeencoding	""
+buf.deprecated.E.makeencoding	""
+win.bufopt.B.makeencoding	"error: 'win' cannot be passed for global buffer-local option 'makeencoding'"
+win.bufopt.E.makeencoding	"error: 'win' cannot be passed for global buffer-local option 'makeencoding'"
+buf.B.makeprg	""
+bo.B.makeprg	""
+buf.deprecated.B.makeprg	""
+buf.C.makeprg	""
+bo.C.makeprg	""
+buf.deprecated.C.makeprg	""
+buf.D.makeprg	""
+bo.D.makeprg	""
+buf.deprecated.D.makeprg	""
+buf.E.makeprg	""
+bo.E.makeprg	""
+buf.deprecated.E.makeprg	""
+win.bufopt.B.makeprg	"error: 'win' cannot be passed for global buffer-local option 'makeprg'"
+win.bufopt.E.makeprg	"error: 'win' cannot be passed for global buffer-local option 'makeprg'"
+buf.B.matchpairs	"(:),{:},[:]"
+bo.B.matchpairs	"(:),{:},[:]"
+buf.deprecated.B.matchpairs	"(:),{:},[:]"
+buf.C.matchpairs	"(:),{:},[:]"
+bo.C.matchpairs	"(:),{:},[:]"
+buf.deprecated.C.matchpairs	"(:),{:},[:]"
+buf.D.matchpairs	"(:),{:},[:]"
+bo.D.matchpairs	"(:),{:},[:]"
+buf.deprecated.D.matchpairs	"(:),{:},[:]"
+buf.E.matchpairs	"(:),{:},[:]"
+bo.E.matchpairs	"(:),{:},[:]"
+buf.deprecated.E.matchpairs	"(:),{:},[:]"
+win.bufopt.B.matchpairs	"error: 'win' cannot be passed for buffer-local option 'matchpairs'"
+win.bufopt.E.matchpairs	"error: 'win' cannot be passed for buffer-local option 'matchpairs'"
+buf.B.modeline	true
+bo.B.modeline	true
+buf.deprecated.B.modeline	true
+buf.C.modeline	true
+bo.C.modeline	true
+buf.deprecated.C.modeline	true
+buf.D.modeline	true
+bo.D.modeline	true
+buf.deprecated.D.modeline	true
+buf.E.modeline	true
+bo.E.modeline	true
+buf.deprecated.E.modeline	true
+win.bufopt.B.modeline	"error: 'win' cannot be passed for buffer-local option 'modeline'"
+win.bufopt.E.modeline	"error: 'win' cannot be passed for buffer-local option 'modeline'"
+buf.B.modifiable	true
+bo.B.modifiable	true
+buf.deprecated.B.modifiable	true
+buf.C.modifiable	true
+bo.C.modifiable	true
+buf.deprecated.C.modifiable	true
+buf.D.modifiable	true
+bo.D.modifiable	true
+buf.deprecated.D.modifiable	true
+buf.E.modifiable	true
+bo.E.modifiable	true
+buf.deprecated.E.modifiable	true
+win.bufopt.B.modifiable	"error: 'win' cannot be passed for buffer-local option 'modifiable'"
+win.bufopt.E.modifiable	"error: 'win' cannot be passed for buffer-local option 'modifiable'"
+buf.B.modified	"error: false"
+bo.B.modified	false
+buf.deprecated.B.modified	false
+buf.C.modified	true
+bo.C.modified	true
+buf.deprecated.C.modified	true
+buf.D.modified	"error: false"
+bo.D.modified	false
+buf.deprecated.D.modified	false
+buf.E.modified	true
+bo.E.modified	true
+buf.deprecated.E.modified	true
+win.bufopt.B.modified	"error: 'win' cannot be passed for buffer-local option 'modified'"
+win.bufopt.E.modified	"error: 'win' cannot be passed for buffer-local option 'modified'"
+buf.B.nrformats	"bin,hex"
+bo.B.nrformats	"bin,hex"
+buf.deprecated.B.nrformats	"bin,hex"
+buf.C.nrformats	"bin,hex"
+bo.C.nrformats	"bin,hex"
+buf.deprecated.C.nrformats	"bin,hex"
+buf.D.nrformats	"bin,hex"
+bo.D.nrformats	"bin,hex"
+buf.deprecated.D.nrformats	"bin,hex"
+buf.E.nrformats	"bin,hex"
+bo.E.nrformats	"bin,hex"
+buf.deprecated.E.nrformats	"bin,hex"
+win.bufopt.B.nrformats	"error: 'win' cannot be passed for buffer-local option 'nrformats'"
+win.bufopt.E.nrformats	"error: 'win' cannot be passed for buffer-local option 'nrformats'"
+win.B.number	true
+win.local.B.number	true
+win.global.B.number	"error: false"
+win.deprecated.B.number	true
+win.E.number	"error: false"
+win.local.E.number	"error: false"
+win.global.E.number	"error: false"
+win.deprecated.E.number	false
+buf.winopt.B.number	"error: 'buf' cannot be passed for window-local option 'number'"
+buf.winopt.D.number	"error: 'buf' cannot be passed for window-local option 'number'"
+win.B.numberwidth	4
+win.local.B.numberwidth	4
+win.global.B.numberwidth	4
+win.deprecated.B.numberwidth	4
+win.E.numberwidth	4
+win.local.E.numberwidth	4
+win.global.E.numberwidth	4
+win.deprecated.E.numberwidth	4
+buf.winopt.B.numberwidth	"error: 'buf' cannot be passed for window-local option 'numberwidth'"
+buf.winopt.D.numberwidth	"error: 'buf' cannot be passed for window-local option 'numberwidth'"
+buf.B.omnifunc	""
+bo.B.omnifunc	""
+buf.deprecated.B.omnifunc	""
+buf.C.omnifunc	""
+bo.C.omnifunc	""
+buf.deprecated.C.omnifunc	""
+buf.D.omnifunc	""
+bo.D.omnifunc	""
+buf.deprecated.D.omnifunc	""
+buf.E.omnifunc	""
+bo.E.omnifunc	""
+buf.deprecated.E.omnifunc	""
+win.bufopt.B.omnifunc	"error: 'win' cannot be passed for buffer-local option 'omnifunc'"
+win.bufopt.E.omnifunc	"error: 'win' cannot be passed for buffer-local option 'omnifunc'"
+buf.B.path	""
+bo.B.path	""
+buf.deprecated.B.path	""
+buf.C.path	""
+bo.C.path	""
+buf.deprecated.C.path	""
+buf.D.path	""
+bo.D.path	""
+buf.deprecated.D.path	""
+buf.E.path	""
+bo.E.path	""
+buf.deprecated.E.path	""
+win.bufopt.B.path	"error: 'win' cannot be passed for global buffer-local option 'path'"
+win.bufopt.E.path	"error: 'win' cannot be passed for global buffer-local option 'path'"
+buf.B.preserveindent	"error: false"
+bo.B.preserveindent	false
+buf.deprecated.B.preserveindent	false
+buf.C.preserveindent	"error: false"
+bo.C.preserveindent	false
+buf.deprecated.C.preserveindent	false
+buf.D.preserveindent	"error: false"
+bo.D.preserveindent	false
+buf.deprecated.D.preserveindent	false
+buf.E.preserveindent	"error: false"
+bo.E.preserveindent	false
+buf.deprecated.E.preserveindent	false
+win.bufopt.B.preserveindent	"error: 'win' cannot be passed for buffer-local option 'preserveindent'"
+win.bufopt.E.preserveindent	"error: 'win' cannot be passed for buffer-local option 'preserveindent'"
+win.B.previewwindow	"error: false"
+win.local.B.previewwindow	"error: false"
+win.global.B.previewwindow	"error: false"
+win.deprecated.B.previewwindow	false
+win.E.previewwindow	"error: false"
+win.local.E.previewwindow	"error: false"
+win.global.E.previewwindow	"error: false"
+win.deprecated.E.previewwindow	false
+buf.winopt.B.previewwindow	"error: 'buf' cannot be passed for window-local option 'previewwindow'"
+buf.winopt.D.previewwindow	"error: 'buf' cannot be passed for window-local option 'previewwindow'"
+buf.B.quoteescape	"\\"
+bo.B.quoteescape	"\\"
+buf.deprecated.B.quoteescape	"\\"
+buf.C.quoteescape	"\\"
+bo.C.quoteescape	"\\"
+buf.deprecated.C.quoteescape	"\\"
+buf.D.quoteescape	"\\"
+bo.D.quoteescape	"\\"
+buf.deprecated.D.quoteescape	"\\"
+buf.E.quoteescape	"\\"
+bo.E.quoteescape	"\\"
+buf.deprecated.E.quoteescape	"\\"
+win.bufopt.B.quoteescape	"error: 'win' cannot be passed for buffer-local option 'quoteescape'"
+win.bufopt.E.quoteescape	"error: 'win' cannot be passed for buffer-local option 'quoteescape'"
+buf.B.readonly	"error: false"
+bo.B.readonly	false
+buf.deprecated.B.readonly	false
+buf.C.readonly	"error: false"
+bo.C.readonly	false
+buf.deprecated.C.readonly	false
+buf.D.readonly	"error: false"
+bo.D.readonly	false
+buf.deprecated.D.readonly	false
+buf.E.readonly	"error: false"
+bo.E.readonly	false
+buf.deprecated.E.readonly	false
+win.bufopt.B.readonly	"error: 'win' cannot be passed for buffer-local option 'readonly'"
+win.bufopt.E.readonly	"error: 'win' cannot be passed for buffer-local option 'readonly'"
+win.B.relativenumber	"error: false"
+win.local.B.relativenumber	"error: false"
+win.global.B.relativenumber	"error: false"
+win.deprecated.B.relativenumber	false
+win.E.relativenumber	true
+win.local.E.relativenumber	true
+win.global.E.relativenumber	"error: false"
+win.deprecated.E.relativenumber	true
+buf.winopt.B.relativenumber	"error: 'buf' cannot be passed for window-local option 'relativenumber'"
+buf.winopt.D.relativenumber	"error: 'buf' cannot be passed for window-local option 'relativenumber'"
+win.B.rightleft	"error: false"
+win.local.B.rightleft	"error: false"
+win.global.B.rightleft	"error: false"
+win.deprecated.B.rightleft	false
+win.E.rightleft	"error: false"
+win.local.E.rightleft	"error: false"
+win.global.E.rightleft	"error: false"
+win.deprecated.E.rightleft	false
+buf.winopt.B.rightleft	"error: 'buf' cannot be passed for window-local option 'rightleft'"
+buf.winopt.D.rightleft	"error: 'buf' cannot be passed for window-local option 'rightleft'"
+win.B.rightleftcmd	"search"
+win.local.B.rightleftcmd	"search"
+win.global.B.rightleftcmd	"search"
+win.deprecated.B.rightleftcmd	"search"
+win.E.rightleftcmd	"search"
+win.local.E.rightleftcmd	"search"
+win.global.E.rightleftcmd	"search"
+win.deprecated.E.rightleftcmd	"search"
+buf.winopt.B.rightleftcmd	"error: 'buf' cannot be passed for window-local option 'rightleftcmd'"
+buf.winopt.D.rightleftcmd	"error: 'buf' cannot be passed for window-local option 'rightleftcmd'"
+win.B.scroll	5
+win.local.B.scroll	5
+win.global.B.scroll	0
+win.deprecated.B.scroll	5
+win.E.scroll	10
+win.local.E.scroll	10
+win.global.E.scroll	0
+win.deprecated.E.scroll	10
+buf.winopt.B.scroll	"error: 'buf' cannot be passed for window-local option 'scroll'"
+buf.winopt.D.scroll	"error: 'buf' cannot be passed for window-local option 'scroll'"
+buf.B.scrollback	-1
+bo.B.scrollback	-1
+buf.deprecated.B.scrollback	-1
+buf.C.scrollback	-1
+bo.C.scrollback	-1
+buf.deprecated.C.scrollback	-1
+buf.D.scrollback	-1
+bo.D.scrollback	-1
+buf.deprecated.D.scrollback	-1
+buf.E.scrollback	-1
+bo.E.scrollback	-1
+buf.deprecated.E.scrollback	-1
+win.bufopt.B.scrollback	"error: 'win' cannot be passed for buffer-local option 'scrollback'"
+win.bufopt.E.scrollback	"error: 'win' cannot be passed for buffer-local option 'scrollback'"
+win.B.scrollbind	"error: false"
+win.local.B.scrollbind	"error: false"
+win.global.B.scrollbind	"error: false"
+win.deprecated.B.scrollbind	false
+win.E.scrollbind	"error: false"
+win.local.E.scrollbind	"error: false"
+win.global.E.scrollbind	"error: false"
+win.deprecated.E.scrollbind	false
+buf.winopt.B.scrollbind	"error: 'buf' cannot be passed for window-local option 'scrollbind'"
+buf.winopt.D.scrollbind	"error: 'buf' cannot be passed for window-local option 'scrollbind'"
+buf.B.scrolloff	"error: 'buf' cannot be passed for global window-local option 'scrolloff'"
+bo.B.scrolloff	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'scrolloff'"
+buf.deprecated.B.scrolloff	"Invalid option name: 'scrolloff'"
+buf.C.scrolloff	"error: 'buf' cannot be passed for global window-local option 'scrolloff'"
+bo.C.scrolloff	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'scrolloff'"
+buf.deprecated.C.scrolloff	"Invalid option name: 'scrolloff'"
+buf.D.scrolloff	"error: 'buf' cannot be passed for global window-local option 'scrolloff'"
+bo.D.scrolloff	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'scrolloff'"
+buf.deprecated.D.scrolloff	"Invalid option name: 'scrolloff'"
+buf.E.scrolloff	"error: 'buf' cannot be passed for global window-local option 'scrolloff'"
+bo.E.scrolloff	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'scrolloff'"
+buf.deprecated.E.scrolloff	"Invalid option name: 'scrolloff'"
+win.B.scrolloff	4
+win.local.B.scrolloff	4
+win.global.B.scrolloff	2
+win.deprecated.B.scrolloff	4
+win.E.scrolloff	2
+win.local.E.scrolloff	-1
+win.global.E.scrolloff	2
+win.deprecated.E.scrolloff	-1
+buf.winopt.B.scrolloff	"error: 'buf' cannot be passed for global window-local option 'scrolloff'"
+buf.winopt.D.scrolloff	"error: 'buf' cannot be passed for global window-local option 'scrolloff'"
+buf.B.shiftwidth	7
+bo.B.shiftwidth	7
+buf.deprecated.B.shiftwidth	7
+buf.C.shiftwidth	3
+bo.C.shiftwidth	3
+buf.deprecated.C.shiftwidth	3
+buf.D.shiftwidth	3
+bo.D.shiftwidth	3
+buf.deprecated.D.shiftwidth	3
+buf.E.shiftwidth	3
+bo.E.shiftwidth	3
+buf.deprecated.E.shiftwidth	3
+win.bufopt.B.shiftwidth	"error: 'win' cannot be passed for buffer-local option 'shiftwidth'"
+win.bufopt.E.shiftwidth	"error: 'win' cannot be passed for buffer-local option 'shiftwidth'"
+buf.B.showbreak	"error: 'buf' cannot be passed for global window-local option 'showbreak'"
+bo.B.showbreak	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'showbreak'"
+buf.deprecated.B.showbreak	"Invalid option name: 'showbreak'"
+buf.C.showbreak	"error: 'buf' cannot be passed for global window-local option 'showbreak'"
+bo.C.showbreak	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'showbreak'"
+buf.deprecated.C.showbreak	"Invalid option name: 'showbreak'"
+buf.D.showbreak	"error: 'buf' cannot be passed for global window-local option 'showbreak'"
+bo.D.showbreak	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'showbreak'"
+buf.deprecated.D.showbreak	"Invalid option name: 'showbreak'"
+buf.E.showbreak	"error: 'buf' cannot be passed for global window-local option 'showbreak'"
+bo.E.showbreak	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'showbreak'"
+buf.deprecated.E.showbreak	"Invalid option name: 'showbreak'"
+win.B.showbreak	""
+win.local.B.showbreak	""
+win.global.B.showbreak	""
+win.deprecated.B.showbreak	""
+win.E.showbreak	""
+win.local.E.showbreak	""
+win.global.E.showbreak	""
+win.deprecated.E.showbreak	""
+buf.winopt.B.showbreak	"error: 'buf' cannot be passed for global window-local option 'showbreak'"
+buf.winopt.D.showbreak	"error: 'buf' cannot be passed for global window-local option 'showbreak'"
+buf.B.sidescrolloff	"error: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+bo.B.sidescrolloff	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+buf.deprecated.B.sidescrolloff	"Invalid option name: 'sidescrolloff'"
+buf.C.sidescrolloff	"error: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+bo.C.sidescrolloff	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+buf.deprecated.C.sidescrolloff	"Invalid option name: 'sidescrolloff'"
+buf.D.sidescrolloff	"error: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+bo.D.sidescrolloff	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+buf.deprecated.D.sidescrolloff	"Invalid option name: 'sidescrolloff'"
+buf.E.sidescrolloff	"error: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+bo.E.sidescrolloff	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+buf.deprecated.E.sidescrolloff	"Invalid option name: 'sidescrolloff'"
+win.B.sidescrolloff	0
+win.local.B.sidescrolloff	-1
+win.global.B.sidescrolloff	0
+win.deprecated.B.sidescrolloff	-1
+win.E.sidescrolloff	0
+win.local.E.sidescrolloff	-1
+win.global.E.sidescrolloff	0
+win.deprecated.E.sidescrolloff	-1
+buf.winopt.B.sidescrolloff	"error: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+buf.winopt.D.sidescrolloff	"error: 'buf' cannot be passed for global window-local option 'sidescrolloff'"
+win.B.signcolumn	"auto"
+win.local.B.signcolumn	"auto"
+win.global.B.signcolumn	"auto"
+win.deprecated.B.signcolumn	"auto"
+win.E.signcolumn	"auto"
+win.local.E.signcolumn	"auto"
+win.global.E.signcolumn	"auto"
+win.deprecated.E.signcolumn	"auto"
+buf.winopt.B.signcolumn	"error: 'buf' cannot be passed for window-local option 'signcolumn'"
+buf.winopt.D.signcolumn	"error: 'buf' cannot be passed for window-local option 'signcolumn'"
+buf.B.smartindent	"error: false"
+bo.B.smartindent	false
+buf.deprecated.B.smartindent	false
+buf.C.smartindent	"error: false"
+bo.C.smartindent	false
+buf.deprecated.C.smartindent	false
+buf.D.smartindent	"error: false"
+bo.D.smartindent	false
+buf.deprecated.D.smartindent	false
+buf.E.smartindent	"error: false"
+bo.E.smartindent	false
+buf.deprecated.E.smartindent	false
+win.bufopt.B.smartindent	"error: 'win' cannot be passed for buffer-local option 'smartindent'"
+win.bufopt.E.smartindent	"error: 'win' cannot be passed for buffer-local option 'smartindent'"
+win.B.smoothscroll	"error: false"
+win.local.B.smoothscroll	"error: false"
+win.global.B.smoothscroll	"error: false"
+win.deprecated.B.smoothscroll	false
+win.E.smoothscroll	"error: false"
+win.local.E.smoothscroll	"error: false"
+win.global.E.smoothscroll	"error: false"
+win.deprecated.E.smoothscroll	false
+buf.winopt.B.smoothscroll	"error: 'buf' cannot be passed for window-local option 'smoothscroll'"
+buf.winopt.D.smoothscroll	"error: 'buf' cannot be passed for window-local option 'smoothscroll'"
+buf.B.softtabstop	0
+bo.B.softtabstop	0
+buf.deprecated.B.softtabstop	0
+buf.C.softtabstop	0
+bo.C.softtabstop	0
+buf.deprecated.C.softtabstop	0
+buf.D.softtabstop	0
+bo.D.softtabstop	0
+buf.deprecated.D.softtabstop	0
+buf.E.softtabstop	9
+bo.E.softtabstop	9
+buf.deprecated.E.softtabstop	9
+win.bufopt.B.softtabstop	"error: 'win' cannot be passed for buffer-local option 'softtabstop'"
+win.bufopt.E.softtabstop	"error: 'win' cannot be passed for buffer-local option 'softtabstop'"
+win.B.spell	true
+win.local.B.spell	true
+win.global.B.spell	"error: false"
+win.deprecated.B.spell	true
+win.E.spell	"error: false"
+win.local.E.spell	"error: false"
+win.global.E.spell	"error: false"
+win.deprecated.E.spell	false
+buf.winopt.B.spell	"error: 'buf' cannot be passed for window-local option 'spell'"
+buf.winopt.D.spell	"error: 'buf' cannot be passed for window-local option 'spell'"
+buf.B.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+bo.B.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+buf.deprecated.B.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+buf.C.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+bo.C.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+buf.deprecated.C.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+buf.D.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+bo.D.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+buf.deprecated.D.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+buf.E.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+bo.E.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+buf.deprecated.E.spellcapcheck	"[.?!]\\_[\\])'\"\\t ]\\+"
+win.bufopt.B.spellcapcheck	"error: 'win' cannot be passed for buffer-local option 'spellcapcheck'"
+win.bufopt.E.spellcapcheck	"error: 'win' cannot be passed for buffer-local option 'spellcapcheck'"
+buf.B.spellfile	""
+bo.B.spellfile	""
+buf.deprecated.B.spellfile	""
+buf.C.spellfile	""
+bo.C.spellfile	""
+buf.deprecated.C.spellfile	""
+buf.D.spellfile	""
+bo.D.spellfile	""
+buf.deprecated.D.spellfile	""
+buf.E.spellfile	""
+bo.E.spellfile	""
+buf.deprecated.E.spellfile	""
+win.bufopt.B.spellfile	"error: 'win' cannot be passed for buffer-local option 'spellfile'"
+win.bufopt.E.spellfile	"error: 'win' cannot be passed for buffer-local option 'spellfile'"
+buf.B.spelllang	"de"
+bo.B.spelllang	"de"
+buf.deprecated.B.spelllang	"de"
+buf.C.spelllang	"en"
+bo.C.spelllang	"en"
+buf.deprecated.C.spelllang	"en"
+buf.D.spelllang	"en"
+bo.D.spelllang	"en"
+buf.deprecated.D.spelllang	"en"
+buf.E.spelllang	"en"
+bo.E.spelllang	"en"
+buf.deprecated.E.spelllang	"en"
+win.bufopt.B.spelllang	"error: 'win' cannot be passed for buffer-local option 'spelllang'"
+win.bufopt.E.spelllang	"error: 'win' cannot be passed for buffer-local option 'spelllang'"
+buf.B.spelloptions	""
+bo.B.spelloptions	""
+buf.deprecated.B.spelloptions	""
+buf.C.spelloptions	""
+bo.C.spelloptions	""
+buf.deprecated.C.spelloptions	""
+buf.D.spelloptions	""
+bo.D.spelloptions	""
+buf.deprecated.D.spelloptions	""
+buf.E.spelloptions	""
+bo.E.spelloptions	""
+buf.deprecated.E.spelloptions	""
+win.bufopt.B.spelloptions	"error: 'win' cannot be passed for buffer-local option 'spelloptions'"
+win.bufopt.E.spelloptions	"error: 'win' cannot be passed for buffer-local option 'spelloptions'"
+win.B.statuscolumn	""
+win.local.B.statuscolumn	""
+win.global.B.statuscolumn	""
+win.deprecated.B.statuscolumn	""
+win.E.statuscolumn	""
+win.local.E.statuscolumn	""
+win.global.E.statuscolumn	""
+win.deprecated.E.statuscolumn	""
+buf.winopt.B.statuscolumn	"error: 'buf' cannot be passed for window-local option 'statuscolumn'"
+buf.winopt.D.statuscolumn	"error: 'buf' cannot be passed for window-local option 'statuscolumn'"
+buf.B.statusline	"error: 'buf' cannot be passed for global window-local option 'statusline'"
+bo.B.statusline	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'statusline'"
+buf.deprecated.B.statusline	"Invalid option name: 'statusline'"
+buf.C.statusline	"error: 'buf' cannot be passed for global window-local option 'statusline'"
+bo.C.statusline	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'statusline'"
+buf.deprecated.C.statusline	"Invalid option name: 'statusline'"
+buf.D.statusline	"error: 'buf' cannot be passed for global window-local option 'statusline'"
+bo.D.statusline	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'statusline'"
+buf.deprecated.D.statusline	"Invalid option name: 'statusline'"
+buf.E.statusline	"error: 'buf' cannot be passed for global window-local option 'statusline'"
+bo.E.statusline	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'statusline'"
+buf.deprecated.E.statusline	"Invalid option name: 'statusline'"
+win.B.statusline	"B%f"
+win.local.B.statusline	"B%f"
+win.global.B.statusline	"%<%f %h%w%m%r %{% v:lua.require('vim._core.util').term_exitcode() %}%=%{% luaeval('(package.loaded[''vim.ui''] and vim.api.nvim_get_current_win() == tonumber(vim.g.actual_curwin or -1) and vim.ui.progress_status()) or '''' ')%}%{% &showcmdloc == 'statusline' ? '%-10.S ' : '' %}%{% exists('b:keymap_name') ? '<'..b:keymap_name..'> ' : '' %}%{% &busy > 0 ? '◐ ' : '' %}%{% luaeval('(package.loaded[''vim.diagnostic''] and next(vim.diagnostic.count()) and vim.diagnostic.status() .. '' '') or '''' ') %}%{% &ruler ? ( &rulerformat == '' ? '%-14.(%l,%c%V%) %P' : &rulerformat ) : '' %}"
+win.deprecated.B.statusline	"B%f"
+win.E.statusline	"%<%f %h%w%m%r %{% v:lua.require('vim._core.util').term_exitcode() %}%=%{% luaeval('(package.loaded[''vim.ui''] and vim.api.nvim_get_current_win() == tonumber(vim.g.actual_curwin or -1) and vim.ui.progress_status()) or '''' ')%}%{% &showcmdloc == 'statusline' ? '%-10.S ' : '' %}%{% exists('b:keymap_name') ? '<'..b:keymap_name..'> ' : '' %}%{% &busy > 0 ? '◐ ' : '' %}%{% luaeval('(package.loaded[''vim.diagnostic''] and next(vim.diagnostic.count()) and vim.diagnostic.status() .. '' '') or '''' ') %}%{% &ruler ? ( &rulerformat == '' ? '%-14.(%l,%c%V%) %P' : &rulerformat ) : '' %}"
+win.local.E.statusline	""
+win.global.E.statusline	"%<%f %h%w%m%r %{% v:lua.require('vim._core.util').term_exitcode() %}%=%{% luaeval('(package.loaded[''vim.ui''] and vim.api.nvim_get_current_win() == tonumber(vim.g.actual_curwin or -1) and vim.ui.progress_status()) or '''' ')%}%{% &showcmdloc == 'statusline' ? '%-10.S ' : '' %}%{% exists('b:keymap_name') ? '<'..b:keymap_name..'> ' : '' %}%{% &busy > 0 ? '◐ ' : '' %}%{% luaeval('(package.loaded[''vim.diagnostic''] and next(vim.diagnostic.count()) and vim.diagnostic.status() .. '' '') or '''' ') %}%{% &ruler ? ( &rulerformat == '' ? '%-14.(%l,%c%V%) %P' : &rulerformat ) : '' %}"
+win.deprecated.E.statusline	""
+buf.winopt.B.statusline	"error: 'buf' cannot be passed for global window-local option 'statusline'"
+buf.winopt.D.statusline	"error: 'buf' cannot be passed for global window-local option 'statusline'"
+buf.B.suffixesadd	""
+bo.B.suffixesadd	""
+buf.deprecated.B.suffixesadd	""
+buf.C.suffixesadd	""
+bo.C.suffixesadd	""
+buf.deprecated.C.suffixesadd	""
+buf.D.suffixesadd	""
+bo.D.suffixesadd	""
+buf.deprecated.D.suffixesadd	""
+buf.E.suffixesadd	""
+bo.E.suffixesadd	""
+buf.deprecated.E.suffixesadd	""
+win.bufopt.B.suffixesadd	"error: 'win' cannot be passed for buffer-local option 'suffixesadd'"
+win.bufopt.E.suffixesadd	"error: 'win' cannot be passed for buffer-local option 'suffixesadd'"
+buf.B.swapfile	true
+bo.B.swapfile	true
+buf.deprecated.B.swapfile	true
+buf.C.swapfile	true
+bo.C.swapfile	true
+buf.deprecated.C.swapfile	true
+buf.D.swapfile	true
+bo.D.swapfile	true
+buf.deprecated.D.swapfile	true
+buf.E.swapfile	true
+bo.E.swapfile	true
+buf.deprecated.E.swapfile	true
+win.bufopt.B.swapfile	"error: 'win' cannot be passed for buffer-local option 'swapfile'"
+win.bufopt.E.swapfile	"error: 'win' cannot be passed for buffer-local option 'swapfile'"
+buf.B.synmaxcol	3000
+bo.B.synmaxcol	3000
+buf.deprecated.B.synmaxcol	3000
+buf.C.synmaxcol	3000
+bo.C.synmaxcol	3000
+buf.deprecated.C.synmaxcol	3000
+buf.D.synmaxcol	3000
+bo.D.synmaxcol	3000
+buf.deprecated.D.synmaxcol	3000
+buf.E.synmaxcol	3000
+bo.E.synmaxcol	3000
+buf.deprecated.E.synmaxcol	3000
+win.bufopt.B.synmaxcol	"error: 'win' cannot be passed for buffer-local option 'synmaxcol'"
+win.bufopt.E.synmaxcol	"error: 'win' cannot be passed for buffer-local option 'synmaxcol'"
+buf.B.syntax	""
+bo.B.syntax	""
+buf.deprecated.B.syntax	""
+buf.C.syntax	""
+bo.C.syntax	""
+buf.deprecated.C.syntax	""
+buf.D.syntax	""
+bo.D.syntax	""
+buf.deprecated.D.syntax	""
+buf.E.syntax	""
+bo.E.syntax	""
+buf.deprecated.E.syntax	""
+win.bufopt.B.syntax	"error: 'win' cannot be passed for buffer-local option 'syntax'"
+win.bufopt.E.syntax	"error: 'win' cannot be passed for buffer-local option 'syntax'"
+buf.B.tabstop	8
+bo.B.tabstop	8
+buf.deprecated.B.tabstop	8
+buf.C.tabstop	5
+bo.C.tabstop	5
+buf.deprecated.C.tabstop	5
+buf.D.tabstop	8
+bo.D.tabstop	8
+buf.deprecated.D.tabstop	8
+buf.E.tabstop	8
+bo.E.tabstop	8
+buf.deprecated.E.tabstop	8
+win.bufopt.B.tabstop	"error: 'win' cannot be passed for buffer-local option 'tabstop'"
+win.bufopt.E.tabstop	"error: 'win' cannot be passed for buffer-local option 'tabstop'"
+buf.B.tagcase	""
+bo.B.tagcase	""
+buf.deprecated.B.tagcase	""
+buf.C.tagcase	""
+bo.C.tagcase	""
+buf.deprecated.C.tagcase	""
+buf.D.tagcase	""
+bo.D.tagcase	""
+buf.deprecated.D.tagcase	""
+buf.E.tagcase	""
+bo.E.tagcase	""
+buf.deprecated.E.tagcase	""
+win.bufopt.B.tagcase	"error: 'win' cannot be passed for global buffer-local option 'tagcase'"
+win.bufopt.E.tagcase	"error: 'win' cannot be passed for global buffer-local option 'tagcase'"
+buf.B.tagfunc	""
+bo.B.tagfunc	""
+buf.deprecated.B.tagfunc	""
+buf.C.tagfunc	""
+bo.C.tagfunc	""
+buf.deprecated.C.tagfunc	""
+buf.D.tagfunc	""
+bo.D.tagfunc	""
+buf.deprecated.D.tagfunc	""
+buf.E.tagfunc	""
+bo.E.tagfunc	""
+buf.deprecated.E.tagfunc	""
+win.bufopt.B.tagfunc	"error: 'win' cannot be passed for buffer-local option 'tagfunc'"
+win.bufopt.E.tagfunc	"error: 'win' cannot be passed for buffer-local option 'tagfunc'"
+buf.B.tags	"./b.tags"
+bo.B.tags	"./b.tags"
+buf.deprecated.B.tags	"./b.tags"
+buf.C.tags	""
+bo.C.tags	""
+buf.deprecated.C.tags	""
+buf.D.tags	""
+bo.D.tags	""
+buf.deprecated.D.tags	""
+buf.E.tags	""
+bo.E.tags	""
+buf.deprecated.E.tags	""
+win.bufopt.B.tags	"error: 'win' cannot be passed for global buffer-local option 'tags'"
+win.bufopt.E.tags	"error: 'win' cannot be passed for global buffer-local option 'tags'"
+buf.B.textwidth	0
+bo.B.textwidth	0
+buf.deprecated.B.textwidth	0
+buf.C.textwidth	66
+bo.C.textwidth	66
+buf.deprecated.C.textwidth	66
+buf.D.textwidth	0
+bo.D.textwidth	0
+buf.deprecated.D.textwidth	0
+buf.E.textwidth	0
+bo.E.textwidth	0
+buf.deprecated.E.textwidth	0
+win.bufopt.B.textwidth	"error: 'win' cannot be passed for buffer-local option 'textwidth'"
+win.bufopt.E.textwidth	"error: 'win' cannot be passed for buffer-local option 'textwidth'"
+buf.B.thesaurus	""
+bo.B.thesaurus	""
+buf.deprecated.B.thesaurus	""
+buf.C.thesaurus	""
+bo.C.thesaurus	""
+buf.deprecated.C.thesaurus	""
+buf.D.thesaurus	""
+bo.D.thesaurus	""
+buf.deprecated.D.thesaurus	""
+buf.E.thesaurus	""
+bo.E.thesaurus	""
+buf.deprecated.E.thesaurus	""
+win.bufopt.B.thesaurus	"error: 'win' cannot be passed for global buffer-local option 'thesaurus'"
+win.bufopt.E.thesaurus	"error: 'win' cannot be passed for global buffer-local option 'thesaurus'"
+buf.B.thesaurusfunc	""
+bo.B.thesaurusfunc	""
+buf.deprecated.B.thesaurusfunc	""
+buf.C.thesaurusfunc	""
+bo.C.thesaurusfunc	""
+buf.deprecated.C.thesaurusfunc	""
+buf.D.thesaurusfunc	""
+bo.D.thesaurusfunc	""
+buf.deprecated.D.thesaurusfunc	""
+buf.E.thesaurusfunc	""
+bo.E.thesaurusfunc	""
+buf.deprecated.E.thesaurusfunc	""
+win.bufopt.B.thesaurusfunc	"error: 'win' cannot be passed for global buffer-local option 'thesaurusfunc'"
+win.bufopt.E.thesaurusfunc	"error: 'win' cannot be passed for global buffer-local option 'thesaurusfunc'"
+buf.B.undofile	"error: false"
+bo.B.undofile	false
+buf.deprecated.B.undofile	false
+buf.C.undofile	"error: false"
+bo.C.undofile	false
+buf.deprecated.C.undofile	false
+buf.D.undofile	"error: false"
+bo.D.undofile	false
+buf.deprecated.D.undofile	false
+buf.E.undofile	"error: false"
+bo.E.undofile	false
+buf.deprecated.E.undofile	false
+win.bufopt.B.undofile	"error: 'win' cannot be passed for buffer-local option 'undofile'"
+win.bufopt.E.undofile	"error: 'win' cannot be passed for buffer-local option 'undofile'"
+buf.B.undolevels	55
+bo.B.undolevels	55
+buf.deprecated.B.undolevels	55
+buf.C.undolevels	-123456
+bo.C.undolevels	-123456
+buf.deprecated.C.undolevels	-123456
+buf.D.undolevels	-123456
+bo.D.undolevels	-123456
+buf.deprecated.D.undolevels	-123456
+buf.E.undolevels	-123456
+bo.E.undolevels	-123456
+buf.deprecated.E.undolevels	-123456
+win.bufopt.B.undolevels	"error: 'win' cannot be passed for global buffer-local option 'undolevels'"
+win.bufopt.E.undolevels	"error: 'win' cannot be passed for global buffer-local option 'undolevels'"
+buf.B.varsofttabstop	""
+bo.B.varsofttabstop	""
+buf.deprecated.B.varsofttabstop	""
+buf.C.varsofttabstop	""
+bo.C.varsofttabstop	""
+buf.deprecated.C.varsofttabstop	""
+buf.D.varsofttabstop	""
+bo.D.varsofttabstop	""
+buf.deprecated.D.varsofttabstop	""
+buf.E.varsofttabstop	""
+bo.E.varsofttabstop	""
+buf.deprecated.E.varsofttabstop	""
+win.bufopt.B.varsofttabstop	"error: 'win' cannot be passed for buffer-local option 'varsofttabstop'"
+win.bufopt.E.varsofttabstop	"error: 'win' cannot be passed for buffer-local option 'varsofttabstop'"
+buf.B.vartabstop	""
+bo.B.vartabstop	""
+buf.deprecated.B.vartabstop	""
+buf.C.vartabstop	""
+bo.C.vartabstop	""
+buf.deprecated.C.vartabstop	""
+buf.D.vartabstop	""
+bo.D.vartabstop	""
+buf.deprecated.D.vartabstop	""
+buf.E.vartabstop	""
+bo.E.vartabstop	""
+buf.deprecated.E.vartabstop	""
+win.bufopt.B.vartabstop	"error: 'win' cannot be passed for buffer-local option 'vartabstop'"
+win.bufopt.E.vartabstop	"error: 'win' cannot be passed for buffer-local option 'vartabstop'"
+buf.B.virtualedit	"error: 'buf' cannot be passed for global window-local option 'virtualedit'"
+bo.B.virtualedit	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'virtualedit'"
+buf.deprecated.B.virtualedit	"Invalid option name: 'virtualedit'"
+buf.C.virtualedit	"error: 'buf' cannot be passed for global window-local option 'virtualedit'"
+bo.C.virtualedit	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'virtualedit'"
+buf.deprecated.C.virtualedit	"Invalid option name: 'virtualedit'"
+buf.D.virtualedit	"error: 'buf' cannot be passed for global window-local option 'virtualedit'"
+bo.D.virtualedit	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'virtualedit'"
+buf.deprecated.D.virtualedit	"Invalid option name: 'virtualedit'"
+buf.E.virtualedit	"error: 'buf' cannot be passed for global window-local option 'virtualedit'"
+bo.E.virtualedit	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'virtualedit'"
+buf.deprecated.E.virtualedit	"Invalid option name: 'virtualedit'"
+win.B.virtualedit	""
+win.local.B.virtualedit	""
+win.global.B.virtualedit	""
+win.deprecated.B.virtualedit	""
+win.E.virtualedit	""
+win.local.E.virtualedit	""
+win.global.E.virtualedit	""
+win.deprecated.E.virtualedit	""
+buf.winopt.B.virtualedit	"error: 'buf' cannot be passed for global window-local option 'virtualedit'"
+buf.winopt.D.virtualedit	"error: 'buf' cannot be passed for global window-local option 'virtualedit'"
+buf.B.winbar	"error: 'buf' cannot be passed for global window-local option 'winbar'"
+bo.B.winbar	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'winbar'"
+buf.deprecated.B.winbar	"Invalid option name: 'winbar'"
+buf.C.winbar	"error: 'buf' cannot be passed for global window-local option 'winbar'"
+bo.C.winbar	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'winbar'"
+buf.deprecated.C.winbar	"Invalid option name: 'winbar'"
+buf.D.winbar	"error: 'buf' cannot be passed for global window-local option 'winbar'"
+bo.D.winbar	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'winbar'"
+buf.deprecated.D.winbar	"Invalid option name: 'winbar'"
+buf.E.winbar	"error: 'buf' cannot be passed for global window-local option 'winbar'"
+bo.E.winbar	".../tmp/rvi-t2-option-get/tests/option_get_direct_probe.lua:111: 'buf' cannot be passed for global window-local option 'winbar'"
+buf.deprecated.E.winbar	"Invalid option name: 'winbar'"
+win.B.winbar	""
+win.local.B.winbar	""
+win.global.B.winbar	""
+win.deprecated.B.winbar	""
+win.E.winbar	""
+win.local.E.winbar	""
+win.global.E.winbar	""
+win.deprecated.E.winbar	""
+buf.winopt.B.winbar	"error: 'buf' cannot be passed for global window-local option 'winbar'"
+buf.winopt.D.winbar	"error: 'buf' cannot be passed for global window-local option 'winbar'"
+win.B.winblend	0
+win.local.B.winblend	0
+win.global.B.winblend	0
+win.deprecated.B.winblend	0
+win.E.winblend	0
+win.local.E.winblend	0
+win.global.E.winblend	0
+win.deprecated.E.winblend	0
+buf.winopt.B.winblend	"error: 'buf' cannot be passed for window-local option 'winblend'"
+buf.winopt.D.winblend	"error: 'buf' cannot be passed for window-local option 'winblend'"
+win.B.winfixbuf	"error: false"
+win.local.B.winfixbuf	"error: false"
+win.global.B.winfixbuf	"error: false"
+win.deprecated.B.winfixbuf	false
+win.E.winfixbuf	"error: false"
+win.local.E.winfixbuf	"error: false"
+win.global.E.winfixbuf	"error: false"
+win.deprecated.E.winfixbuf	false
+buf.winopt.B.winfixbuf	"error: 'buf' cannot be passed for window-local option 'winfixbuf'"
+buf.winopt.D.winfixbuf	"error: 'buf' cannot be passed for window-local option 'winfixbuf'"
+win.B.winfixheight	"error: false"
+win.local.B.winfixheight	"error: false"
+win.global.B.winfixheight	"error: false"
+win.deprecated.B.winfixheight	false
+win.E.winfixheight	"error: false"
+win.local.E.winfixheight	"error: false"
+win.global.E.winfixheight	"error: false"
+win.deprecated.E.winfixheight	false
+buf.winopt.B.winfixheight	"error: 'buf' cannot be passed for window-local option 'winfixheight'"
+buf.winopt.D.winfixheight	"error: 'buf' cannot be passed for window-local option 'winfixheight'"
+win.B.winfixwidth	"error: false"
+win.local.B.winfixwidth	"error: false"
+win.global.B.winfixwidth	"error: false"
+win.deprecated.B.winfixwidth	false
+win.E.winfixwidth	"error: false"
+win.local.E.winfixwidth	"error: false"
+win.global.E.winfixwidth	"error: false"
+win.deprecated.E.winfixwidth	false
+buf.winopt.B.winfixwidth	"error: 'buf' cannot be passed for window-local option 'winfixwidth'"
+buf.winopt.D.winfixwidth	"error: 'buf' cannot be passed for window-local option 'winfixwidth'"
+win.B.winhighlight	""
+win.local.B.winhighlight	""
+win.global.B.winhighlight	""
+win.deprecated.B.winhighlight	""
+win.E.winhighlight	""
+win.local.E.winhighlight	""
+win.global.E.winhighlight	""
+win.deprecated.E.winhighlight	""
+buf.winopt.B.winhighlight	"error: 'buf' cannot be passed for window-local option 'winhighlight'"
+buf.winopt.D.winhighlight	"error: 'buf' cannot be passed for window-local option 'winhighlight'"
+win.B.wrap	true
+win.local.B.wrap	true
+win.global.B.wrap	true
+win.deprecated.B.wrap	true
+win.E.wrap	true
+win.local.E.wrap	true
+win.global.E.wrap	true
+win.deprecated.E.wrap	true
+buf.winopt.B.wrap	"error: 'buf' cannot be passed for window-local option 'wrap'"
+buf.winopt.D.wrap	"error: 'buf' cannot be passed for window-local option 'wrap'"
+buf.B.wrapmargin	0
+bo.B.wrapmargin	0
+buf.deprecated.B.wrapmargin	0
+buf.C.wrapmargin	0
+bo.C.wrapmargin	0
+buf.deprecated.C.wrapmargin	0
+buf.D.wrapmargin	0
+bo.D.wrapmargin	0
+buf.deprecated.D.wrapmargin	0
+buf.E.wrapmargin	0
+bo.E.wrapmargin	0
+buf.deprecated.E.wrapmargin	0
+win.bufopt.B.wrapmargin	"error: 'win' cannot be passed for buffer-local option 'wrapmargin'"
+win.bufopt.E.wrapmargin	"error: 'win' cannot be passed for buffer-local option 'wrapmargin'"
+deprecated.buf_get_option	7
+deprecated.win_get_option	true
+state.unchanged	true
+state.events	{}
+state.loaded_D	false
+state.modified_C	true
+handles.next_window_id	1005

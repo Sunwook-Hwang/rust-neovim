@@ -1,0 +1,18 @@
+{
+  "core_c_files_compiled": 0,
+  "reovim_bridge_headers": 0,
+  "host_structs": 0,
+  "dummy_host_structs": 0,
+  "host_statics": 0,
+  "host_fn_ptrs": 0,
+  "host_offset_fields": 0,
+  "extern_c_blocks": 9,
+  "neovim_core_trampolines_unique": 0,
+  "neovim_core_trampolines_refs": 0,
+  "reovim_internal_extern_fns": 0,
+  "extern_statics_unique": 3,
+  "no_mangle_exports": 139,
+  "no_mangle_statics": 17,
+  "non_nvim_exports": 3,
+  "hybrid_c_functions": 0
+}

@@ -1790,6 +1790,9 @@ fn buf_freeall_live(buf_mut: &mut reovim_base::typed_refs::LiveBufferMut<'_>, fl
         if buffer == reovim_base::live_state::current_buffer_ptr() && !was_current {
             return;
         }
+        if reovim_base::live_files::is_allowed() {
+            crate::upcalls_l6_api::reovim_upcall_l6a_live_files(reovim_base::live_files::Event::Unloading(reference));
+        }
         super::host::delete_buffer_diff(buf_mut.as_ref());
         if let Some(mut cw) = super::host::curwin_live_mut()
             && cw.read(win::BUFFER) == buffer
@@ -2295,52 +2298,47 @@ pub fn buflist_add(filename: Option<&CStr>, flags: i32) -> i32 {
         .map_or(0, |b| b.as_ref().number())
 }
 pub fn buf_contents_changed(live_buf: Option<reovim_base::typed_refs::LiveBuffer<'_>>) -> bool {
-    use reovim_base::typed_refs::buf;
     let Some(live_buf) = live_buf else {
         return true;
     };
-    let Some(new_live_buf) =
-        buflist_new(None, None, 1, crate::value::window::DUMMY_CREATION_FLAGS)
-    else {
-        return true;
-    };
+    with_file_as_read(live_buf, |file| {
+        live_buf.line_count() != file.line_count()
+            || (1..=file.line_count()).any(|line| {
+                crate::value::mbyte::with_buf_line(live_buf, line, |original| {
+                    crate::value::mbyte::with_buf_line(file, line, |current| original != current)
+                })
+            })
+    })
+    .unwrap_or(true)
+}
+/// Reads the file of `live_buf` as that buffer read it into a buffer of its own, which is gone when `with` has seen it.
+/// `None` if the file could not be read.
+pub fn with_file_as_read<R>(
+    live_buf: reovim_base::typed_refs::LiveBuffer<'_>,
+    with: impl FnOnce(reovim_base::typed_refs::LiveBuffer<'_>) -> R,
+) -> Option<R> {
+    use reovim_base::typed_refs::buf;
+    let new_live_buf = buflist_new(None, None, 1, crate::value::window::DUMMY_CREATION_FLAGS)?;
     let new_buffer = new_live_buf.as_ptr();
     let mut args = crate::value::abi_types::Exarg::new();
     eval_retired::reovim_buffer_prepare_read_arguments(&mut args, live_buf);
     let mut context = crate::value::abi_types::AutoCommandSave::default();
     crate::autocmd::context::aucmd_prepbuf(&mut context, new_live_buf.as_ref());
     crate::value::window::eval_retired::reovim_window_block(true);
-    let mut different = true;
     let full = live_buf.read_cstr(buf::FULL_NAME);
     let fname = live_buf.read_cstr(buf::FNAME);
     let read_ok = super::host::curbuf_live_mut()
         .is_some_and(|mut buffer| eval_retired::reovim_buffer_open_memline(&mut buffer))
-        && super::host::read_comparison_file(full.as_deref(), fname.as_deref(), Some(&args)) == 1
-        && super::host::curbuf_live()
-            .is_some_and(|cur| live_buf.line_count() == cur.line_count());
+        && super::host::read_comparison_file(full.as_deref(), fname.as_deref(), Some(&args)) == 1;
     drop(fname);
     drop(full);
-    if read_ok {
-        different = false;
-        let mut line = 1;
-        while let Some(cur) = super::host::curbuf_live()
-            && line <= cur.line_count()
-        {
-            if crate::value::mbyte::with_buf_line(live_buf, line, |original| {
-                crate::value::mbyte::with_buf_line(cur, line, |current| original != current)
-            }) {
-                different = true;
-                break;
-            }
-            line += 1;
-        }
-    }
+    let result = super::host::curbuf_live().filter(|_| read_ok).map(with);
     crate::autocmd::context::aucmd_restbuf(&mut context);
     if reovim_base::live_state::current_buffer_ptr() != new_buffer {
         wipe_buffer(Some(new_live_buf), false);
     }
     crate::value::window::eval_retired::reovim_window_block(false);
-    different
+    result
 }
 // The native polling callback can set the interruption flag.
 #[allow(clippy::while_immutable_condition)]

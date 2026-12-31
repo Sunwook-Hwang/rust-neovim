@@ -858,10 +858,13 @@ extern "C-unwind" fn nlua_wait(lua: LuaStack) -> i32 {
         }
         if remaining > 0 {
             let now = retired::os_hrtime();
-            remaining = remaining.wrapping_sub((now.wrapping_sub(before) / 1_000_000) as i64);
-            before = now;
-            if remaining <= 0 {
-                break;
+            let elapsed_ms = (now.wrapping_sub(before) / 1_000_000) as i64;
+            if elapsed_ms > 0 {
+                remaining = remaining.wrapping_sub(elapsed_ms);
+                before = before.wrapping_add((elapsed_ms as u64) * 1_000_000);
+                if remaining <= 0 {
+                    break;
+                }
             }
         }
     }
@@ -1670,6 +1673,7 @@ fn hold_forever(lua: LuaStack, thread: bool) {
 /// Fills `vim`, the table at the top of the stack, with what every state has.
 fn common_vim_init(lua: LuaStack, thread: bool, standalone: bool) {
     crate::lua::rvim_git::register(lua);
+    crate::lua::rvim_live::register(lua);
     crate::lua::diagnostic_store::register(lua);
     lua.push_bool(thread);
     lua.set_field(REGISTRY, c"nvim.thread");
@@ -1714,7 +1718,7 @@ fn common_vim_init(lua: LuaStack, thread: bool, standalone: bool) {
 /// The functions of `vim` that a quick way does the work of. It asks for `vim.rvim.original[name]` whether
 /// `name` is still the function that the runtime made, before any code of the user ran. What is made in
 /// Lua adds itself where it is made.
-const ORIGINAL_API: [(&CStr, &CStr); 6] = [
+const ORIGINAL_API: [(&CStr, &CStr); 7] = [
     (
         c"nvim_buf_clear_namespace",
         c"vim.api.nvim_buf_clear_namespace",
@@ -1724,6 +1728,7 @@ const ORIGINAL_API: [(&CStr, &CStr); 6] = [
     (c"nvim_buf_set_extmark", c"vim.api.nvim_buf_set_extmark"),
     (c"nvim_exec_autocmds", c"vim.api.nvim_exec_autocmds"),
     (c"nvim_get_autocmds", c"vim.api.nvim_get_autocmds"),
+    (c"nvim_get_option_value", c"vim.api.nvim_get_option_value"),
 ];
 /// Makes `vim.rvim.original`; `vim.rvim` is on top of the stack, and `vim` below it.
 fn keep_original_functions(lua: LuaStack) {
@@ -1790,6 +1795,7 @@ fn state_init(lua: LuaStack) -> bool {
     }
     crate::lua::rvim_explorer::register_on_vim(lua);
     crate::lua::rvim_whichkey::register_on_vim(lua);
+    crate::lua::rvim_review::register_on_vim(lua);
     super::treesitter::highlight::register_on_vim(lua);
     lua.get_field(-1, c"rvim");
     if lua.type_at(-1) == TABLE {

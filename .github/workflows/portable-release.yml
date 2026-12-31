@@ -1,0 +1,183 @@
+# Started by hand. It follows the local release build in scripts/build-portable.sh.
+name: Portable release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (e.g. v0.3.0 or v0.3.0-rc.1)
+        required: true
+        default: v0.3.0
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.tag }}
+  RUST_TOOLCHAIN_VERSION: "1.100.0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build Linux x86_64 on glibc 2.28
+        run: |
+          docker run --rm --privileged -e RELEASE_TAG -e RUST_TOOLCHAIN_VERSION -v "$PWD:/work" -w /work quay.io/pypa/manylinux_2_28_x86_64 bash -ec '
+            test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.28"
+            export PATH="/opt/python/cp313-cp313/bin:$PATH"
+            python3 -m pip install "cmake>=3.16,<4" ninja
+            curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
+            sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN_VERSION"
+            export PATH="/root/.cargo/bin:$PATH"
+            git config --global --add safe.directory /work
+            sh scripts/build-portable.sh linux-x86_64
+          '
+          sudo chown -R "$(id -u):$(id -g)" build
+      - name: Verify Linux release metadata
+        run: |
+          if [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            expected_channel="stable"
+            expected_experimental="false"
+          elif [[ "${RELEASE_TAG,,}" == *experimental* ]]; then
+            expected_channel="experimental"
+            expected_experimental="true"
+          else
+            expected_channel="prerelease"
+            expected_experimental="false"
+          fi
+          python3 scripts/verify-release-metadata.py \
+            --artifact build/artifacts/rust-neovim-linux-x86_64.tar.gz \
+            --expected-version "$RELEASE_TAG" \
+            --expected-channel "$expected_channel" \
+            --expected-experimental "$expected_experimental" \
+            --expected-feature rust-core \
+            --expected-platform linux-x86_64
+          test -s build/artifacts/rust-neovim-linux-x86_64-debug.tar.gz
+      - name: Test tarball on glibc 2.28
+        run: |
+          mkdir -p build/check-linux
+          tar -xzf build/artifacts/rust-neovim-linux-x86_64.tar.gz -C build/check-linux
+          docker run --rm -v "$PWD/build/check-linux/rust-neovim-linux-x86_64:/package:ro" \
+            -v "$PWD/tests/portable_smoke.lua:/smoke.lua:ro" almalinux:8 \
+            sh -ec 'test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.28"
+              /package/rvim --clean --headless -l /smoke.lua
+              mkdir -p "/tmp/link directory"
+              ln -s /package/rvim "/tmp/link directory/absolute"
+              ln -s absolute "/tmp/link directory/ruvi"
+              "/tmp/link directory/ruvi" --clean --headless -l /smoke.lua
+              config=$(mktemp -d)
+              mkdir -p "$config/rvim"
+              echo "vim.g.release_link_config = 1" > "$config/rvim/init.lua"
+              XDG_CONFIG_HOME="$config" "/tmp/link directory/ruvi" --headless -i NONE -c "lua if vim.g.release_link_config ~= 1 then vim.cmd([[cquit 1]]) end" -c qa'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-release
+          path: build/artifacts/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Install build tools and pinned rustup toolchain
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake ninja llvm
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | \
+              sh -s -- -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN_VERSION" --no-modify-path
+          else
+            rustup toolchain install "$RUST_TOOLCHAIN_VERSION" --profile minimal --no-self-update
+          fi
+      - name: Build Apple Silicon package
+        run: |
+          export PATH="$HOME/.cargo/bin:$(brew --prefix)/bin:$PATH"
+          export RVI_RUST_TOOLCHAIN="$(rustup which --toolchain "$RUST_TOOLCHAIN_VERSION" rustc | xargs dirname)"
+          export PATH="$RVI_RUST_TOOLCHAIN:$PATH"
+          which rustc
+          rustc -vV
+          rustc --print sysroot
+          llvm_major=$(rustc -vV | awk '/LLVM version:/ { split($3, v, "."); print v[1] }')
+          if [ -x "$(brew --prefix)/opt/llvm@${llvm_major}/bin/llvm-profdata" ]; then
+            export LLVM_PROFDATA="$(brew --prefix)/opt/llvm@${llvm_major}/bin/llvm-profdata"
+            "$LLVM_PROFDATA" --version
+          fi
+          sh scripts/build-portable.sh macos-arm64
+      - name: Verify macOS release metadata
+        run: |
+          if [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            expected_channel="stable"
+            expected_experimental="false"
+          elif [[ "$(printf '%s' "$RELEASE_TAG" | tr '[:upper:]' '[:lower:]')" == *experimental* ]]; then
+            expected_channel="experimental"
+            expected_experimental="true"
+          else
+            expected_channel="prerelease"
+            expected_experimental="false"
+          fi
+          python3 scripts/verify-release-metadata.py \
+            --artifact build/artifacts/rust-neovim-macos-arm64.tar.gz \
+            --expected-version "$RELEASE_TAG" \
+            --expected-channel "$expected_channel" \
+            --expected-experimental "$expected_experimental" \
+            --expected-feature rust-core \
+            --expected-platform macos-arm64
+          test -s build/artifacts/rust-neovim-macos-arm64-debug.tar.gz
+      - name: Test the extracted package
+        run: |
+          mkdir -p build/check-macos
+          tar -xzf build/artifacts/rust-neovim-macos-arm64.tar.gz -C build/check-macos
+          build/check-macos/rust-neovim-macos-arm64/rvim --clean --headless -l tests/portable_smoke.lua
+          mkdir -p "build/link directory"
+          ln -s "$PWD/build/check-macos/rust-neovim-macos-arm64/rvim" "build/link directory/absolute"
+          ln -s absolute "build/link directory/ruvi"
+          "build/link directory/ruvi" --clean --headless -l tests/portable_smoke.lua
+          config=$(mktemp -d)
+          mkdir -p "$config/rvim"
+          echo "vim.g.release_link_config = 1" > "$config/rvim/init.lua"
+          XDG_CONFIG_HOME="$config" "build/link directory/ruvi" --headless -i NONE \
+            -c 'lua if vim.g.release_link_config ~= 1 then vim.cmd([[cquit 1]]) end' -c qa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-release
+          path: build/artifacts/*
+          if-no-files-found: error
+
+  release:
+    needs: [linux, macos]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '*-release'
+          path: build/artifacts
+          merge-multiple: true
+      - name: Create verified draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          if [[ "$RELEASE_TAG" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            prerelease_flag=""
+          else
+            prerelease_flag="--prerelease"
+          fi
+          (cd build/artifacts && sha256sum * > SHA256SUMS)
+          gh release create "$RELEASE_TAG" build/artifacts/* --target "$GITHUB_SHA" \
+            --title "rust-neovim $RELEASE_TAG" --notes-file docs/portable-release-notes.md \
+            --draft $prerelease_flag

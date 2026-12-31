@@ -118,6 +118,25 @@ fn version_item(value: &ApiObject) -> Item<'_> {
     }
 }
 
+/// Extracts the `"version"` map from `api_metadata()` into msgpack items, or `None` if malformed.
+fn metadata_version_items(metadata: &ApiObject) -> Option<Vec<(&[u8], Item<'_>)>> {
+    let ApiValue::Dict(entries) = ApiValue::decode(metadata)? else {
+        return None;
+    };
+    let entry = dict_pairs(entries)
+        .iter()
+        .find(|entry| string_bytes(&entry.key) == b"version")?;
+    let ApiValue::Dict(version) = ApiValue::decode(&entry.value)? else {
+        return None;
+    };
+    Some(
+        dict_pairs(version)
+            .iter()
+            .map(|pair| (string_bytes(&pair.key), version_item(&pair.value)))
+            .collect(),
+    )
+}
+
 fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
     let mut opts: Vec<(&[u8], Item<'_>)> = vec![
         (b"rgb", Item::Boolean(rgb)),
@@ -128,6 +147,7 @@ fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
     ASCII_RUNS.store(ascii_runs, Relaxed);
     if ascii_runs {
         opts.push((b"rvi_ascii_runs", Item::Boolean(true)));
+        opts.push((b"rvim_clipboard", Item::Boolean(true)));
     }
     if let Some(term) = term {
         opts.push((b"term_name", Item::Text(term.to_bytes())));
@@ -157,22 +177,18 @@ fn attach(width: i32, height: i32, term: Option<&CStr>, rgb: bool) {
     );
     editor_globals::set_ui_client_attached(true);
     crate::profile::startup::show_message(c"nvim_ui_attach", None);
+    if !ascii_runs {
+        // Another server can be an nvim, which refuses an unknown option here without refusing the screen.
+        send(
+            c"nvim_ui_set_option",
+            &[Item::Text(b"rvim_clipboard"), Item::Boolean(true)],
+        );
+    }
     let m = crate::api::incoming::reovim_api_direct_api_metadata();
-    let Some(ApiValue::Dict(version)) = ApiValue::decode(&m)
-        .and_then(|metadata| match metadata {
-            ApiValue::Dict(entries) => dict_pairs(entries)
-                .iter()
-                .find(|entry| string_bytes(&entry.key) == b"version"),
-            _ => None,
-        })
-        .and_then(|entry| ApiValue::decode(&entry.value))
-    else {
-        std::process::abort()
-    };
-    let version: Vec<_> = dict_pairs(version)
-        .iter()
-        .map(|pair| (string_bytes(&pair.key), version_item(&pair.value)))
-        .collect();
+    let version = metadata_version_items(&m).unwrap_or_else(|| {
+        retired::reovim_ui_client_log(0, Some("api_metadata"), None, 0);
+        Vec::new()
+    });
     let info = [
         (b"website".as_slice(), Item::Text(b"https://neovim.io")),
         (b"license", Item::Text(b"Apache 2")),
@@ -365,8 +381,10 @@ pub extern "C" fn reovim_ui_client_event_grid_resize(args: ApiArray) {
     resize(args);
 }
 pub extern "C" fn reovim_ui_client_event_grid_line(args: ApiArray) {
+    // `unpacker::read_redraw` routes `grid_line` directly to `reovim_ui_client_event_raw_line`;
+    // log an error instead of aborting if a caller invokes the table entry directly.
     let _ = args;
-    std::process::abort();
+    retired::reovim_ui_client_log(0, Some("grid_line"), None, 0);
 }
 /// Draw the cells that a `grid_line` event carried.
 pub fn reovim_ui_client_event_raw_line(line: &GridEvent) {
@@ -473,5 +491,64 @@ mod tests {
         assert_eq!(key.present, 0);
         assert!(!key.bold);
         assert!(key.url.data.is_null());
+    }
+
+    #[test]
+    fn metadata_version_items_extracts_version_or_returns_none() {
+        let key = |s: &CStr| ApiString {
+            data: s.as_ptr().cast_mut().cast(),
+            size: s.count_bytes(),
+        };
+        let mut version_pairs = [
+            ApiPair {
+                key: key(c"major"),
+                value: integer(0),
+            },
+            ApiPair {
+                key: key(c"minor"),
+                value: integer(12),
+            },
+        ];
+        let version_dict = ApiObject {
+            kind: 6,
+            data: ApiData {
+                dict: ApiDict {
+                    size: version_pairs.len(),
+                    capacity: version_pairs.len(),
+                    items: version_pairs.as_mut_ptr(),
+                },
+            },
+        };
+        let mut root_pairs = [ApiPair {
+            key: key(c"version"),
+            value: version_dict,
+        }];
+        let root_dict = ApiObject {
+            kind: 6,
+            data: ApiData {
+                dict: ApiDict {
+                    size: root_pairs.len(),
+                    capacity: root_pairs.len(),
+                    items: root_pairs.as_mut_ptr(),
+                },
+            },
+        };
+        let items = metadata_version_items(&root_dict).expect("valid version dict");
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0].0, b"major");
+        assert_eq!(items[1].0, b"minor");
+
+        assert!(metadata_version_items(&integer(1)).is_none());
+        let empty_dict = ApiObject {
+            kind: 6,
+            data: ApiData {
+                dict: ApiDict {
+                    size: 0,
+                    capacity: 0,
+                    items: core::ptr::null_mut(),
+                },
+            },
+        };
+        assert!(metadata_version_items(&empty_dict).is_none());
     }
 }

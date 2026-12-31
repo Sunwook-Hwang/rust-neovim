@@ -1,5 +1,7 @@
 //! Terminal capability negotiation and DEC private modes.
 mod attrs;
+mod backlog;
+mod clipboard;
 mod device;
 mod life;
 mod output;

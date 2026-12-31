@@ -1,0 +1,37 @@
+[
+  {
+    "file": "mouse.c",
+    "function": "jump_to_mouse",
+    "rust_symbol": "reovim_jump_to_mouse"
+  },
+  {
+    "file": "mouse.c",
+    "function": "do_mousescroll",
+    "rust_symbol": "reovim_do_mousescroll"
+  },
+  {
+    "file": "mouse.c",
+    "function": "nv_mousescroll",
+    "rust_symbol": "reovim_nv_mousescroll"
+  },
+  {
+    "file": "mouse.c",
+    "function": "ins_mousescroll",
+    "rust_symbol": "reovim_ins_mousescroll"
+  },
+  {
+    "file": "mouse.c",
+    "function": "mouse_tab_close",
+    "rust_symbol": "reovim_mouse_tab_close"
+  },
+  {
+    "file": "mouse.c",
+    "function": "move_tab_to_mouse",
+    "rust_symbol": "reovim_move_tab_to_mouse"
+  },
+  {
+    "file": "mouse.c",
+    "function": "f_getmousepos",
+    "rust_symbol": "reovim_f_getmousepos"
+  }
+]

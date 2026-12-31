@@ -1,0 +1,982 @@
+{
+  "version": 1,
+  "crates": [
+    {
+      "id": "base",
+      "layer": 0,
+      "name": "reovim-base",
+      "dir": "crates/base",
+      "track": "A",
+      "status": "moved",
+      "deps": [],
+      "reexport_aliases": [
+        "pub(crate) mod ffi { pub(crate) use crate::libc_ext; }",
+        "pub(crate) mod foundations { pub(crate) mod garray_retired { pub(crate) use crate::array_host::reovim_array_host; } pub(crate) use crate::layout; pub(crate) use crate::memory_retired; }",
+        "pub(crate) mod garray { pub(crate) use crate::array_host::ArrayHost; }",
+        "pub(crate) mod startup { pub(crate) use crate::globals_retired; }"
+      ],
+      "pub_mods": [
+        "allocation",
+        "api_string",
+        "array_host",
+        "codec",
+        "environment_identity",
+        "environment_users",
+        "filesystem_attributes",
+        "format",
+        "garray",
+        "garray_retired",
+        "globals_retired",
+        "grapheme",
+        "hash",
+        "hashtab",
+        "key_trace",
+        "keycodes",
+        "layout",
+        "libc_ext",
+        "logging_records",
+        "marktree",
+        "memory_retired",
+        "mpack",
+        "os_pty_fallback",
+        "os_shell_argv",
+        "os_win_pty_quote",
+        "paths",
+        "render",
+        "sha256",
+        "text",
+        "text_unicode",
+        "unicode",
+        "upcalls",
+        "utf8",
+        "utf8proc",
+        "uv_native",
+        "uv_registry",
+        "vterm",
+        "win32"
+      ],
+      "modules": [
+        {
+          "src": "crates/core/src/terminal/vterm",
+          "dst": "crates/base/src/vterm",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/utf8.rs",
+          "dst": "crates/base/src/utf8.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/key_trace.rs",
+          "dst": "crates/base/src/key_trace.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/ffi/libc_ext.rs",
+          "dst": "crates/base/src/libc_ext.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/runtime_rs/uv/native",
+          "dst": "crates/base/src/uv_native",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/mpack/mod.rs",
+          "dst": "crates/base/src/mpack.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/utf8proc.rs",
+          "dst": "crates/base/src/utf8proc.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/utf8proc/grapheme_break.rs",
+          "dst": "crates/base/src/utf8proc/grapheme_break.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/grapheme.rs",
+          "dst": "crates/base/src/grapheme.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/unicode.rs",
+          "dst": "crates/base/src/unicode.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/render.rs",
+          "dst": "crates/base/src/render.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/startup/globals_retired.rs",
+          "dst": "crates/base/src/globals_retired.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/ffi/win32.rs",
+          "dst": "crates/base/src/win32.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/codec/sha256.rs",
+          "dst": "crates/base/src/sha256.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/allocation.rs",
+          "dst": "crates/base/src/allocation.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/foundations/memory_retired.rs",
+          "dst": "crates/base/src/memory_retired.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/codec.rs",
+          "dst": "crates/base/src/codec.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/text/case_compare.rs",
+          "dst": "crates/base/src/text/case_compare.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/text_unicode.rs",
+          "dst": "crates/base/src/text_unicode.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/format.rs",
+          "dst": "crates/base/src/format.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/paths.rs",
+          "dst": "crates/base/src/paths.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/paths/directory.rs",
+          "dst": "crates/base/src/paths/directory.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/runtime_rs/uv/registry.rs",
+          "dst": "crates/base/src/uv_registry.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/garray.rs",
+          "dst": "crates/base/src/garray.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/foundations/garray_retired.rs",
+          "dst": "crates/base/src/garray_retired.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/hashtab.rs",
+          "dst": "crates/base/src/hashtab.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/keycodes.rs",
+          "dst": "crates/base/src/keycodes.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/keycodes_retired.rs",
+          "dst": "crates/base/src/keycodes_retired.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/logging/records.rs",
+          "dst": "crates/base/src/logging_records.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/os_pty/fallback.rs",
+          "dst": "crates/base/src/os_pty_fallback.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/os_win_pty/quote.rs",
+          "dst": "crates/base/src/os_win_pty_quote.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/environment/identity.rs",
+          "dst": "crates/base/src/environment_identity.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/environment/users.rs",
+          "dst": "crates/base/src/environment_users.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/filesystem/attributes.rs",
+          "dst": "crates/base/src/filesystem_attributes.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/os_shell/argv.rs",
+          "dst": "crates/base/src/os_shell_argv.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/marktree.rs",
+          "dst": "crates/base/src/marktree.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/marktree/inspection.rs",
+          "dst": "crates/base/src/marktree/inspection.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/marktree/iterator.rs",
+          "dst": "crates/base/src/marktree/iterator.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/marktree/mutation.rs",
+          "dst": "crates/base/src/marktree/mutation.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "state",
+      "layer": 1,
+      "name": "reovim-state",
+      "dir": "crates/state",
+      "track": "A",
+      "status": "planned",
+      "deps": [
+        "reovim-base"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [],
+      "modules": []
+    },
+    {
+      "id": "storage",
+      "layer": 2,
+      "name": "reovim-storage",
+      "dir": "crates/storage",
+      "track": "A",
+      "status": "moved",
+      "deps": [
+        "reovim-base"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [
+        "diff_engine",
+        "fileio_encoding",
+        "fileio_patterns",
+        "fileio_read_block",
+        "fileio_read_decode",
+        "fileio_read_lines",
+        "fileio_read_stream",
+        "fileio_stdio",
+        "filesystem_buffered",
+        "filesystem_descriptors",
+        "highlight_init_tables",
+        "linematch",
+        "memfile",
+        "memline",
+        "paths",
+        "upcalls"
+      ],
+      "modules": [
+        {
+          "src": "crates/core/src/linematch.rs",
+          "dst": "crates/storage/src/linematch.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/highlight_group/init_tables.rs",
+          "dst": "crates/storage/src/highlight_init_tables.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/fileio/stdio.rs",
+          "dst": "crates/storage/src/fileio_stdio.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/storage/memfile.rs",
+          "dst": "crates/storage/src/memfile.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/storage/memline.rs",
+          "dst": "crates/storage/src/memline.rs",
+          "moved": true,
+          "facade": true
+        },
+        {
+          "src": "crates/core/src/diff/engine.rs",
+          "dst": "crates/storage/src/diff_engine.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/fileio/read_lines.rs",
+          "dst": "crates/storage/src/fileio_read_lines.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/fileio/encoding.rs",
+          "dst": "crates/storage/src/fileio_encoding.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/fileio/patterns.rs",
+          "dst": "crates/storage/src/fileio_patterns.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/fileio/read_stream.rs",
+          "dst": "crates/storage/src/fileio_read_stream.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/fileio/read_block.rs",
+          "dst": "crates/storage/src/fileio_read_block.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/fileio/read_decode.rs",
+          "dst": "crates/storage/src/fileio_read_decode.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/filesystem/buffered.rs",
+          "dst": "crates/storage/src/filesystem_buffered.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/filesystem/descriptors.rs",
+          "dst": "crates/storage/src/filesystem_descriptors.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "value",
+      "layer": 2,
+      "name": "reovim-value",
+      "dir": "crates/value",
+      "track": "B",
+      "status": "moved",
+      "deps": [
+        "reovim-base",
+        "reovim-state"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [],
+      "modules": [
+        {
+          "src": "crates/core/src/value/buffer.rs",
+          "dst": "crates/value/src/value/buffer.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/buffer",
+          "dst": "crates/value/src/value/buffer",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/decode.rs",
+          "dst": "crates/value/src/value/decode.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/decode",
+          "dst": "crates/value/src/value/decode",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/fs.rs",
+          "dst": "crates/value/src/value/fs.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/fs_retired.rs",
+          "dst": "crates/value/src/value/fs_retired.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "text",
+      "layer": 3,
+      "name": "reovim-text",
+      "dir": "crates/text",
+      "track": "A",
+      "status": "moved",
+      "deps": [
+        "reovim-base"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [
+        "regex_cache",
+        "regex_engine",
+        "regex_equivalence",
+        "regex_nfa_op",
+        "regex_types",
+        "search",
+        "spell_affix",
+        "spell_builder",
+        "spell_characters",
+        "spell_commands",
+        "spell_dictionary",
+        "spell_file_read",
+        "spell_lookup",
+        "spell_models",
+        "spell_navigation",
+        "spell_output",
+        "spell_phonetic",
+        "spell_sugfile",
+        "spell_suggest_command",
+        "spell_suggest_drive",
+        "spell_suggest_list",
+        "spell_suggest_score",
+        "spell_suggest_sound",
+        "spell_suggest_walk",
+        "spell_sugload",
+        "spell_sugtable",
+        "spell_tree_debug",
+        "spell_wordfile",
+        "spell_wordlist",
+        "spell_wordtree",
+        "spell_write",
+        "spell_language",
+        "upcalls"
+      ],
+      "modules": [
+        {
+          "src": "crates/core/src/regex/equivalence.rs",
+          "dst": "crates/text/src/regex_equivalence.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/regex/nfa/op.rs",
+          "dst": "crates/text/src/regex_nfa_op.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/regex/cache.rs",
+          "dst": "crates/text/src/regex_cache.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/search.rs",
+          "dst": "crates/text/src/search.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/models.rs",
+          "dst": "crates/text/src/spell_models.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/wordtree.rs",
+          "dst": "crates/text/src/spell_wordtree.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/sugtable.rs",
+          "dst": "crates/text/src/spell_sugtable.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/characters.rs",
+          "dst": "crates/text/src/spell_characters.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/phonetic.rs",
+          "dst": "crates/text/src/spell_phonetic.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/write.rs",
+          "dst": "crates/text/src/spell_write.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/lookup.rs",
+          "dst": "crates/text/src/spell_lookup.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/dictionary.rs",
+          "dst": "crates/text/src/spell_dictionary.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/affix.rs",
+          "dst": "crates/text/src/spell_affix.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/wordfile.rs",
+          "dst": "crates/text/src/spell_wordfile.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/file_read.rs",
+          "dst": "crates/text/src/spell_file_read.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/sugfile.rs",
+          "dst": "crates/text/src/spell_sugfile.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/sugload.rs",
+          "dst": "crates/text/src/spell_sugload.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/builder.rs",
+          "dst": "crates/text/src/spell_builder.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/suggest_score.rs",
+          "dst": "crates/text/src/spell_suggest_score.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/suggest_list.rs",
+          "dst": "crates/text/src/spell_suggest_list.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/suggest_sound.rs",
+          "dst": "crates/text/src/spell_suggest_sound.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/suggest_walk.rs",
+          "dst": "crates/text/src/spell_suggest_walk.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/suggest_drive.rs",
+          "dst": "crates/text/src/spell_suggest_drive.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/commands.rs",
+          "dst": "crates/text/src/spell_commands.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/wordlist.rs",
+          "dst": "crates/text/src/spell_wordlist.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/language.rs",
+          "dst": "crates/text/src/spell_language.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/tree_debug.rs",
+          "dst": "crates/text/src/spell_tree_debug.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/navigation.rs",
+          "dst": "crates/text/src/spell_navigation.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/output.rs",
+          "dst": "crates/text/src/spell_output.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/spell/suggest_command.rs",
+          "dst": "crates/text/src/spell_suggest_command.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/regex.rs",
+          "dst": "crates/text/src/regex_engine/mod.rs",
+          "moved": true,
+          "facade": true
+        },
+        {
+          "src": "crates/core/src/regex/nfa.rs",
+          "dst": "crates/text/src/regex_engine/nfa.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/regex/bt.rs",
+          "dst": "crates/text/src/regex_engine/bt.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/regex/substitute.rs",
+          "dst": "crates/text/src/regex_engine/substitute.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/regex/bt/execution.rs",
+          "dst": "crates/text/src/regex_engine/bt/execution.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/regex/nfa/execution.rs",
+          "dst": "crates/text/src/regex_engine/nfa/execution.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/regex/boundaries.rs",
+          "dst": "crates/text/src/regex_engine/boundaries.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "eval",
+      "layer": 4,
+      "name": "reovim-eval",
+      "dir": "crates/eval",
+      "track": "B",
+      "status": "bootstrapped",
+      "deps": [
+        "reovim-base",
+        "reovim-state"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [],
+      "modules": [
+        {
+          "src": "crates/core/src/ex_session",
+          "dst": "crates/eval/src/ex_session",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/ex_session.rs",
+          "dst": "crates/eval/src/ex_session.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/deprecated",
+          "dst": "crates/eval/src/value/deprecated",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/deprecated.rs",
+          "dst": "crates/eval/src/value/deprecated.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/testing",
+          "dst": "crates/eval/src/value/testing",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/testing.rs",
+          "dst": "crates/eval/src/value/testing.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "expr",
+      "layer": 4,
+      "name": "reovim-expr",
+      "dir": "crates/expr",
+      "track": "B",
+      "status": "moved",
+      "deps": [
+        "reovim-base",
+        "reovim-text",
+        "reovim-state",
+        "reovim-value"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [],
+      "modules": [
+        {
+          "src": "crates/core/src/value/builtin.rs",
+          "dst": "crates/expr/src/value/builtin.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/builtin_funcs_retired.rs",
+          "dst": "crates/expr/src/value/builtin_funcs_retired.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/context.rs",
+          "dst": "crates/expr/src/value/context.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/expression",
+          "dst": "crates/expr/src/value/expression",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/expression.rs",
+          "dst": "crates/expr/src/value/expression.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "command",
+      "layer": 4,
+      "name": "reovim-command",
+      "dir": "crates/command",
+      "track": "B",
+      "status": "moved",
+      "deps": [
+        "reovim-base",
+        "reovim-state"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [],
+      "modules": [
+        {
+          "src": "crates/core/src/arglist",
+          "dst": "crates/command/src/arglist",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/arglist.rs",
+          "dst": "crates/command/src/arglist.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/command",
+          "dst": "crates/command/src/command",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/command.rs",
+          "dst": "crates/command/src/command.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "edit",
+      "layer": 5,
+      "name": "reovim-edit",
+      "dir": "crates/edit",
+      "track": "B",
+      "status": "moved",
+      "deps": [
+        "reovim-base",
+        "reovim-state",
+        "reovim-eval",
+        "reovim-command"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [],
+      "modules": [
+        {
+          "src": "crates/core/src/cursor",
+          "dst": "crates/edit/src/cursor",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/cursor.rs",
+          "dst": "crates/edit/src/cursor.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/foundations/state_retired.rs",
+          "dst": "crates/edit/src/foundations/state_retired.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/input",
+          "dst": "crates/edit/src/input",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/input.rs",
+          "dst": "crates/edit/src/input.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/cindent",
+          "dst": "crates/edit/src/value/cindent",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/cindent.rs",
+          "dst": "crates/edit/src/value/cindent.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/edit_upcall_exports.rs",
+          "dst": "crates/edit/src/value/edit_upcall_exports.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/indent",
+          "dst": "crates/edit/src/value/indent",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/indent.rs",
+          "dst": "crates/edit/src/value/indent.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/indent_options.rs",
+          "dst": "crates/edit/src/value/indent_options.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/marks.rs",
+          "dst": "crates/edit/src/value/marks.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/marks_retired.rs",
+          "dst": "crates/edit/src/value/marks_retired.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/normal_events.rs",
+          "dst": "crates/edit/src/value/normal_events.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/normal_mode",
+          "dst": "crates/edit/src/value/normal_mode",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/normal_mode.rs",
+          "dst": "crates/edit/src/value/normal_mode.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/operators.rs",
+          "dst": "crates/edit/src/value/operators.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/operators_retired.rs",
+          "dst": "crates/edit/src/value/operators_retired.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/textformat",
+          "dst": "crates/edit/src/value/textformat",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/textformat.rs",
+          "dst": "crates/edit/src/value/textformat.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/textobject.rs",
+          "dst": "crates/edit/src/value/textobject.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/value/textobject_retired.rs",
+          "dst": "crates/edit/src/value/textobject_retired.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "ui",
+      "layer": 6,
+      "name": "reovim-ui",
+      "dir": "crates/ui",
+      "track": "B",
+      "status": "planned",
+      "deps": [
+        "reovim-base",
+        "reovim-state",
+        "reovim-storage",
+        "reovim-text",
+        "reovim-eval",
+        "reovim-edit"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [],
+      "modules": []
+    },
+    {
+      "id": "lua",
+      "layer": 7,
+      "name": "reovim-lua",
+      "dir": "crates/lua",
+      "track": "B",
+      "status": "moved",
+      "deps": [
+        "reovim-base",
+        "reovim-state"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [
+        "lua",
+        "mpack"
+      ],
+      "modules": [
+        {
+          "src": "crates/core/src/lua.rs",
+          "dst": "crates/lua/src/lua.rs",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/lua",
+          "dst": "crates/lua/src/lua",
+          "moved": true
+        },
+        {
+          "src": "crates/core/src/mpack/lua.rs",
+          "dst": "crates/lua/src/mpack/lua.rs",
+          "moved": true
+        }
+      ]
+    },
+    {
+      "id": "runtime",
+      "layer": 8,
+      "name": "reovim-runtime",
+      "dir": "crates/runtime",
+      "track": "B",
+      "status": "planned",
+      "deps": [
+        "reovim-base",
+        "reovim-state",
+        "reovim-storage",
+        "reovim-text",
+        "reovim-eval",
+        "reovim-edit",
+        "reovim-ui",
+        "reovim-lua"
+      ],
+      "reexport_aliases": [],
+      "pub_mods": [],
+      "modules": []
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+[
+  {
+    "file": "option.c",
+    "function": "csh_like_shell",
+    "rust_symbol": "reovim_csh_like_shell",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "fish_like_shell",
+    "rust_symbol": "reovim_fish_like_shell",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "is_tty_option",
+    "rust_symbol": "reovim_is_tty_option",
+    "scope": "full",
+    "status": "verified",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_shellslash",
+    "rust_symbol": "reovim_did_set_shellslash",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_helplang_default",
+    "rust_symbol": "reovim_set_helplang_default",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_init_default_shell",
+    "rust_symbol": "reovim_set_init_default_shell",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_init_default_cdpath",
+    "rust_symbol": "reovim_set_init_default_cdpath",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_init_default_backupskip",
+    "rust_symbol": "reovim_set_init_default_backupskip",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_init_expand_env",
+    "rust_symbol": "reovim_set_init_expand_env",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_init_fenc_default",
+    "rust_symbol": "reovim_set_init_fenc_default",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

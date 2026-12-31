@@ -558,7 +558,7 @@ pub struct LockedPointerBlock<'a> {
 /// The entries in use of a pointer block that is only read. `None` if it is not one or does not hold
 /// what its header says.
 #[inline]
-fn pointer_entries(data: &[u8]) -> Option<&[[u8; ENTRY_BYTES]]> {
+pub(crate) fn pointer_entries(data: &[u8]) -> Option<&[[u8; ENTRY_BYTES]]> {
     let PointerHeader { id, count, maximum } = PointerHeader::read(data)?;
     if id != POINTER || count > maximum {
         return None;
@@ -1356,6 +1356,70 @@ pub fn ml_line_start(buf: &mut LiveBufferMut<'_>, n: i32) -> i32 {
     } else {
         offset
     }
+}
+
+/// Computes `operators::get_region_bytecount(start_lnum, end_lnum, 0, end_col)` from cumulative
+/// stored-byte offsets (`before_start` = bytes before `start_lnum`, `before_end_inclusive` = bytes
+/// through `end_lnum` including its trailing NUL).
+#[inline]
+pub(crate) fn region_bytes_from_offsets(
+    before_start: i64,
+    before_end_inclusive: i64,
+    end_line_len: i32,
+    end_col: i32,
+) -> i64 {
+    before_end_inclusive - before_start - 1 - i64::from(end_line_len) + i64::from(end_col)
+}
+
+/// Byte count of `(start_lnum, 0)..(end_lnum, end_col)` matching `operators::get_region_bytecount`,
+/// computed via [`ChunkIndex`] in O(log chunks) instead of walking every line.
+/// Returns `None` when the buffer has no active chunk index or has a `++bad=drop` tail so callers
+/// can fall back to the line-by-line walk.
+pub fn region_line_bytes(
+    buf: LiveBuffer<'_>,
+    start_lnum: i32,
+    end_lnum: i32,
+    end_col: i32,
+) -> Option<i64> {
+    let max_lnum = lines_of(buf).count();
+    if start_lnum > max_lnum {
+        return Some(0);
+    }
+    if start_lnum == end_lnum {
+        return Some(i64::from(end_col));
+    }
+    if start_lnum < 1 || end_lnum < start_lnum || end_lnum > max_lnum {
+        return None;
+    }
+    if has_dropped_tail() || crate::large_file::is_active(buf) {
+        return None;
+    }
+    let mut buf_mut = cache_of(buf);
+    if lines(&buf_mut).is_edited() {
+        ml_flush_live(&mut buf_mut, false);
+    }
+    let count = lines(&buf_mut).count();
+    let total = lines(&buf_mut).with_chunks(|chunks| chunks.total())?;
+    if total.lines != count || end_lnum > count {
+        return None;
+    }
+    let before_start = if start_lnum == 1 {
+        0
+    } else {
+        bytes_before_line(&mut buf_mut, start_lnum)?
+    };
+    let before_end_inclusive = if end_lnum == count {
+        total.bytes
+    } else {
+        bytes_before_line(&mut buf_mut, end_lnum + 1)?
+    };
+    let end_line_len = buf_line_len(buf, end_lnum);
+    Some(region_bytes_from_offsets(
+        before_start,
+        before_end_inclusive,
+        end_line_len,
+        end_col,
+    ))
 }
 
 /// [`ml_get_line_bytes`] for a line that was just read: when there is no such line, the error is not
@@ -4012,6 +4076,34 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_counts_what_the_tree_does_not_count_yet() {
+        use crate::text_view::last_lines;
+        let lines = tree_of_100_lines();
+        let fives: Vec<i32> = (1..=20).map(|block| block * 5).collect();
+        assert_eq!(last_lines(&lines).as_ref(), Some(&fives));
+        // One line more in the locked block 71..=75, which the entries above it learn when it is unlocked.
+        let id = super::lock_block_of(&lines, 72, 0).ok().unwrap();
+        assert_eq!(super::locked_block_of(&lines, 72, 1), Some(id));
+        lines.lines_added(1);
+        let more = |last: &i32| last + i32::from(*last >= 75);
+        let sixes: Vec<i32> = fives.iter().map(more).collect();
+        assert_eq!(last_lines(&lines).as_ref(), Some(&sixes));
+        // A block that got its page in the swap file, while its entry still has the negative number.
+        let entry = super::BlockNr(-20);
+        let old = lines.with_file(|file| {
+            let id = file.get(entry, 1).unwrap().unwrap();
+            file.put(id, true, true).unwrap();
+            (file.find(entry), file.translated(entry))
+        });
+        let (found, page) = old.unwrap();
+        assert!(found.is_none() && page.0 > 0);
+        assert_eq!(last_lines(&lines), Some(sixes));
+        // A tree with another number of lines than the buffer has no snapshot.
+        lines.filled(100);
+        assert_eq!(last_lines(&lines), None);
+    }
+
+    #[test]
     fn groups_of_entries_are_passed_like_single_ones() {
         let counts: Vec<i32> = (0..30).map(|i| i % 4).collect();
         let entries: Vec<_> = counts
@@ -4226,5 +4318,13 @@ mod tests {
         assert_eq!(super::find_stack_level(&stack, 15), Some(1));
         assert_eq!(super::find_stack_level(&stack, 50), Some(0));
         assert_eq!(super::find_stack_level(&stack, 101), None);
+
+        // Lines: "ab" (len 2, stored 3), "한글" (len 6, stored 7), "" (len 0, stored 1)
+        // Full 1..=3 ending at col 0: (2+1) + (6+1) + 0 = 10
+        assert_eq!(super::region_bytes_from_offsets(0, 11, 0, 0), 10);
+        // Tail 2..=3 ending at col 0: (6+1) + 0 = 7
+        assert_eq!(super::region_bytes_from_offsets(3, 11, 0, 0), 7);
+        // Partial end_col on line 2 (1..=2 ending at col 3 of 6): (2+1) + 3 = 6
+        assert_eq!(super::region_bytes_from_offsets(0, 10, 6, 3), 6);
     }
 }

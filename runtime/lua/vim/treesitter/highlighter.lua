@@ -1,4 +1,4 @@
-local api = vim.api
+local api = vim.api -- rvim: modified (Apache-2.0 4(b)): parses, injections and highlights ahead run in the worker pool
 local query = vim.treesitter.query
 local Range = require('vim.treesitter._range')
 local cmp_lt = Range.cmp_pos.lt
@@ -10,6 +10,8 @@ local rvim_compile_plan = rvim and rvim.ts_compile_highlight_plan
 local rvim_highlight_range = rvim and rvim.ts_highlight_range
 local rvim_cursor_close = rvim and rvim.ts_cursor_close
 local rvim_hl_cache_invalidate = rvim and rvim.ts_hl_cache_invalidate
+local rvim_highlight_ahead = rvim and rvim.ts_highlight_ahead
+local rvim_conceal_lines = rvim and rvim.ts_conceal_lines
 
 ---@alias vim.treesitter.highlighter.Iter fun(end_line: integer|nil, end_col: integer|nil): integer, TSNode, vim.treesitter.query.TSMetadata, TSQueryMatch, TSTree
 
@@ -194,17 +196,11 @@ function TSHighlighter.new(tree, opts)
       self:on_changedtree(...)
     end,
     on_child_removed = function(child)
-      if rvim_hl_cache_invalidate then
-        rvim_hl_cache_invalidate(self.bufnr, -1, -1)
-      end
       child:for_each_tree(function(t)
         self:on_changedtree(t:included_ranges(true))
       end)
     end,
     on_child_added = function(child)
-      if rvim_hl_cache_invalidate then
-        rvim_hl_cache_invalidate(self.bufnr, -1, -1)
-      end
       child:for_each_tree(function(t)
         set_conceal_lines(t:lang())
       end)
@@ -216,6 +212,8 @@ function TSHighlighter.new(tree, opts)
   self._conceal_checked = {}
   self._queries = {}
   self._highlight_states = {}
+  self._shown = {}
+  self._ahead = {}
   self.parsing = false
 
   -- Queries for a specific language can be overridden by a custom
@@ -534,6 +532,25 @@ local function on_range_lua_state(
   return skip_until_row, skip_until_col
 end
 
+--- Marks the lines that are not shown with 'conceallevel'.
+---@param buf integer
+---@param rows integer[] First and last row of each range.
+local function add_conceal_lines(buf, rows)
+  for i = 1, #rows, 2 do
+    local start = { rows[i], 0 }
+    if #api.nvim_buf_get_extmarks(buf, ns, start, start, {}) == 0 then
+      api.nvim_buf_set_extmark(buf, ns, rows[i], 0, { end_line = rows[i + 1], conceal_lines = '' })
+    end
+  end
+end
+
+--- Whether the highlights come from `rvim_highlight_range()`, as far as the queries allow it.
+local function can_use_rust()
+  return rvim_highlight_range ~= nil
+    and api.nvim_buf_set_extmark == original['vim.api.nvim_buf_set_extmark']
+    and not query._builtin_overridden
+end
+
 ---@param self vim.treesitter.highlighter
 ---@param buf integer
 ---@param range_start_row integer
@@ -567,11 +584,7 @@ local function on_range_impl(
   local skip_until_row = MAX_ROW
   local skip_until_col = 0
 
-  local use_rust = rvim_highlight_range ~= nil
-    and not on_conceal
-    and not self._conceal_line
-    and api.nvim_buf_set_extmark == original['vim.api.nvim_buf_set_extmark']
-    and not query._builtin_overridden
+  local use_rust = can_use_rust()
   local base_priority = vim.hl.priorities.treesitter
 
   local states = self._highlight_states
@@ -582,8 +595,22 @@ local function on_range_impl(
       local q = state.highlighter_query:query()
       local plan = q.iter_captures == query._orig_iter_captures
         and state.highlighter_query:_get_rust_plan()
-      if plan then
-        local ok, nr, nc, cur, root_skipped, region = rvim_highlight_range(
+      if plan and on_conceal then
+        local rows = rvim_conceal_lines(
+          buf,
+          ns,
+          state.tstree,
+          q.query,
+          plan,
+          range_start_row,
+          base_priority
+        )
+        if rows then
+          add_conceal_lines(buf, rows)
+          handled = true
+        end
+      elseif plan then
+        local ok, nr, nc, cur, root_skipped, region, concealed = rvim_highlight_range(
           buf,
           ns,
           state.tstree,
@@ -602,6 +629,9 @@ local function on_range_impl(
           state.rust_region
         )
         if ok then
+          if concealed then
+            add_conceal_lines(buf, concealed)
+          end
           state.rust_cursor = cur
           state.rust_region = region or state.rust_region
           if not root_skipped then
@@ -689,11 +719,131 @@ function TSHighlighter._on_conceal_line(_, _, buf, row)
   self._highlight_states = highlight_states
 end
 
+--- The rows that are prepared above and below the screen, and how near its end the screen may come.
+local ahead_rows, least_rows = 100, 50
+--- While somebody types nothing is prepared: each key makes it useless.
+local ahead_delay_ms = 50
+local ahead_timer ---@type uv.uv_timer_t?
+local ahead_due = {} ---@type table<vim.treesitter.highlighter, true>
+
+--- Lets a worker highlight the rows from {first} to before {last}.
+---@param first integer
+---@param last integer
+---@param tree vim.treesitter.LanguageTree
 ---@private
+function TSHighlighter:_highlight_ahead(first, last, tree)
+  local trees = {} ---@type table[]
+  tree:for_each_tree(function(tstree, ltree)
+    local start_row, _, end_row = tstree:root():range()
+    if start_row >= last or end_row < first then
+      return
+    end
+    local lang = ltree:lang()
+    local hl_query = self._queries[lang]
+    if not hl_query then
+      local ok, new = pcall(TSHighlighterQuery.new, lang)
+      if not ok then
+        return -- who scrolls there hears of it
+      end
+      hl_query = new
+      self._queries[lang] = new
+    end
+    local q = hl_query:query()
+    local plan = q and q.iter_captures == query._orig_iter_captures and hl_query:_get_rust_plan()
+    if plan then
+      trees[#trees + 1] = { tstree, q.query, plan }
+    end
+  end)
+  if #trees > 0 then
+    rvim_highlight_ahead(self.bufnr, ns, trees, first, last, vim.hl.priorities.treesitter)
+  end
+end
+
+--- Prepares what is around the rows that were drawn last.
+---@private
+function TSHighlighter:_prepare_ahead()
+  if
+    TSHighlighter.active[self.bufnr] ~= self
+    or self.parsing
+    or not api.nvim_buf_is_loaded(self.bufnr)
+    or not can_use_rust()
+  then
+    return
+  end
+  for _, wanted in ipairs(self._ahead) do
+    if not wanted.is_started then
+      wanted.is_started = true
+      self.tree:_look_ahead({ wanted[1], 0, wanted[2], 0 }, function(tree)
+        if TSHighlighter.active[self.bufnr] == self and can_use_rust() then
+          self:_highlight_ahead(wanted[1], wanted[2], tree)
+        end
+      end)
+    end
+  end
+end
+
+--- Notes which rows are to be prepared after this redraw, if those of the last one are not enough.
+---@private
+function TSHighlighter:_look_ahead()
+  local shown = self._shown
+  if self.parsing or next(shown) == nil or not rvim_highlight_ahead or not can_use_rust() then
+    return
+  end
+  self._shown = {}
+  local tick = api.nvim_buf_get_changedtick(self.bufnr)
+  local num_rows = api.nvim_buf_line_count(self.bufnr)
+  local is_new_text = self._ahead.tick ~= tick
+  if is_new_text then
+    self._ahead = { tick = tick }
+  end
+  local ahead = self._ahead
+  local is_due = false
+  for _, rows in pairs(shown) do
+    local first = math.max(rows[1] - least_rows, 0)
+    local last = math.min(rows[2] + 1 + least_rows, num_rows)
+    local is_enough = false
+    for _, wanted in ipairs(ahead) do
+      is_enough = is_enough or wanted[1] <= first and last <= wanted[2]
+    end
+    if not is_enough then
+      if #ahead >= 16 then
+        table.remove(ahead, 1)
+      end
+      ahead[#ahead + 1] = {
+        math.max(rows[1] - ahead_rows, 0),
+        math.min(rows[2] + 1 + ahead_rows, num_rows),
+      }
+      is_due = true
+    end
+  end
+  if not is_due then
+    return
+  end
+  ahead_due[self] = true
+  if not ahead_timer then
+    ahead_timer = assert(vim.uv.new_timer())
+    ahead_timer:unref()
+  end
+  -- With each redraw of a new text the time starts again.
+  ahead_timer:start(
+    is_new_text and ahead_delay_ms or 0,
+    0,
+    vim.schedule_wrap(function()
+      local due = ahead_due
+      ahead_due = {}
+      for highlighter in pairs(due) do
+        highlighter:_prepare_ahead()
+      end
+    end)
+  )
+end
+
+---@private
+---@param win integer
 ---@param buf integer
 ---@param topline integer
 ---@param botline integer
-function TSHighlighter._on_win(_, _, buf, topline, botline)
+function TSHighlighter._on_win(_, win, buf, topline, botline)
   local self = TSHighlighter.active[buf]
   if not self then
     return false
@@ -701,6 +851,7 @@ function TSHighlighter._on_win(_, _, buf, topline, botline)
   if not self.parsing then
     self.redraw_count = self.redraw_count + 1
     self:prepare_highlight_states(topline, botline)
+    self._shown[win] = { topline, botline }
   else
     close_rust_cursors(self._highlight_states)
     self:for_each_highlight_state(function(state)
@@ -740,6 +891,7 @@ function TSHighlighter._on_start()
               highlighter.parsing = false
               if rvim_hl_cache_invalidate then
                 rvim_hl_cache_invalidate(buf, -1, -1)
+                highlighter._ahead = {}
               end
               api.nvim__redraw({ buf = buf, valid = false, flush = false })
             end
@@ -751,6 +903,7 @@ end
 function TSHighlighter._on_end()
   for _, hl in pairs(TSHighlighter.active) do
     close_rust_cursors(hl._highlight_states)
+    hl:_look_ahead()
   end
 end
 

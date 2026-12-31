@@ -349,6 +349,7 @@ fn client_info(
     methods: Dict,
     attributes: Dict,
     arena: Option<&mut Arena>,
+    err: &mut Error,
 ) {
     let version_pairs = helpers::dict_pairs(&version);
     if !version_pairs
@@ -371,7 +372,11 @@ fn client_info(
         capacity: items.len(),
         items: items.as_mut_ptr(),
     };
-    rpc_channel::reovim_rpc_channel_rpc_set_client_info(id, ApiOwned::<Dict>::copy_of(&info));
+    if let Err(message) =
+        rpc_channel::reovim_rpc_channel_rpc_set_client_info(id, ApiOwned::<Dict>::copy_of(&info))
+    {
+        validation(err, message.to_bytes());
+    }
 }
 pub(crate) fn channel_detach(id: u64, detach: bool, err: &mut Error) {
     if !channel::set_detach(id, detach) {
@@ -2119,7 +2124,7 @@ api_entry!("nvim_get_keymap",nvim_get_keymap,(mode:String,arena:Option<&mut Aren
 api_entry!("nvim_set_keymap",nvim_set_keymap,(id:u64,mode:String,lhs:String,rhs:String,opts:&mut mapping::KeymapOptions,err:&mut Error)->(),set_keymap(id,mode,lhs,rhs,opts,err));
 api_entry!("nvim_del_keymap",nvim_del_keymap,(id:u64,mode:String,lhs:String,err:&mut Error)->(),del_keymap(id,mode,lhs,err));
 api_entry_export!("nvim_get_api_info",nvim_get_api_info,(id:u64,arena:Option<&mut Arena>)->Array,api_info(id,arena));
-api_entry_export!("nvim_set_client_info",nvim_set_client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:Option<&mut Arena>,_err:&mut Error)->(),client_info(id,name,version,type_,methods,attributes,arena));
+api_entry_export!("nvim_set_client_info",nvim_set_client_info,(id:u64,name:String,version:Dict,type_:String,methods:Dict,attributes:Dict,arena:Option<&mut Arena>,err:&mut Error)->(),client_info(id,name,version,type_,methods,attributes,arena,err));
 api_entry_export!("nvim__chan_set_detach",nvim__chan_set_detach,(id:u64,detach:bool,err:&mut Error)->(),channel_detach(id,detach,err));
 api_entry_export!("nvim_get_chan_info",nvim_get_chan_info,(id:u64,chan:i64,arena:Option<&mut Arena>,_err:&mut Error)->Dict,channel_info(id,chan,arena));
 api_entry!("nvim_list_chans",nvim_list_chans,(arena:Option<&mut Arena>)->Array,list_channels(arena));

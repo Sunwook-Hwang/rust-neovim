@@ -16,7 +16,7 @@ use core::{
     ffi::{CStr, c_void},
     ptr, slice,
 };
-use reovim_base::cstr_arg::CStrArg;
+use reovim_base::{clipboard_screens, cstr_arg::CStrArg};
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// Fixed-capacity inline buffer for the current batched redraw event name (`< 32` bytes).
@@ -972,6 +972,43 @@ fn ui_send(ui: &mut RemoteUi, content: String) {
     push(ui, c"ui_send", borrowed_array(&mut args));
 }
 
+/// The events of a screen with the option `rvim_clipboard`:
+/// `["clipboard_set", [selection, text, regtype]]` and `["clipboard_get", [selection, request, named]]`. They do not wait
+/// for the next `flush`.
+fn send_clipboard_event(channel: u64, event: &clipboard_screens::Event<'_>) {
+    use clipboard_screens::Event;
+    let text = |text| object_string(crate::script::api_object::lent(text));
+    with_ui_mut(channel, None, |ui, _| {
+        match *event {
+            Event::Set {
+                selection,
+                text: copied,
+                regtype,
+            } => {
+                let mut args = [
+                    text(selection.name().as_bytes()),
+                    text(copied),
+                    text(regtype),
+                ];
+                push(ui, c"clipboard_set", borrowed_array(&mut args));
+            }
+            Event::Get {
+                selection,
+                request,
+                named,
+            } => {
+                let mut args = [
+                    text(selection.name().as_bytes()),
+                    integer(request),
+                    boolean_object(named),
+                ];
+                push(ui, c"clipboard_get", borrowed_array(&mut args));
+            }
+        }
+        flush_buffer(ui, false);
+    });
+}
+
 pub(crate) fn pending(ui: &mut RemoteUi) {
     flush_buffer(ui, false)
 }
@@ -1267,8 +1304,8 @@ fn with_ui_mut<R>(
     Some(f(&mut ui, e))
 }
 
-pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
-    let Some(owned) = lookup(id, e) else {
+pub(crate) fn disconnect(id: u64, mut e: Option<&mut ApiError>, error_exit: bool) {
+    let Some(owned) = lookup(id, e.as_deref_mut()) else {
         return;
     };
     if error_exit {
@@ -1279,7 +1316,13 @@ pub(crate) fn disconnect(id: u64, e: Option<&mut ApiError>, error_exit: bool) {
         });
     }
     let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
-    crate::ui::reovim_ui_detach_impl(id);
+    clipboard_screens::detached(id);
+    if !crate::ui::reovim_ui_detach_impl(id)
+        && let Some(e) = e
+    {
+        let text = format!("UI not attached to channel: {}", id as i64);
+        helpers::set_error(e, 0, text.as_bytes());
+    }
     drop(owned);
 }
 
@@ -1412,9 +1455,8 @@ fn apply_ui_option(
     set_stdin_fd: impl FnOnce(i32),
 ) -> UiOptionOutcome {
     let want = match key {
-        b"override" | b"rgb" | b"stdin_tty" | b"stdout_tty" | b"rvi_ascii_runs" => {
-            Some(helpers::ApiObjectKind::Boolean)
-        }
+        b"override" | b"rgb" | b"stdin_tty" | b"stdout_tty" | b"rvi_ascii_runs"
+        | b"rvim_clipboard" => Some(helpers::ApiObjectKind::Boolean),
         b"term_name" => Some(helpers::ApiObjectKind::String),
         b"term_colors" | b"stdin_fd" => Some(helpers::ApiObjectKind::Integer),
         _ => None,
@@ -1435,6 +1477,10 @@ fn apply_ui_option(
         }
         (b"rvi_ascii_runs", UiOptionValue::Boolean(b)) => {
             ui.ascii_runs = b;
+            return UiOptionOutcome::ok(UiOptionEffect::None);
+        }
+        (b"rvim_clipboard", UiOptionValue::Boolean(b)) => {
+            clipboard_screens::takes_part(ui.channel, b.then_some(send_clipboard_event));
             return UiOptionOutcome::ok(UiOptionEffect::None);
         }
         (b"rgb", UiOptionValue::Boolean(b)) => {
@@ -1615,11 +1661,13 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
         helpers::set_error(e, 1, b"Expected width > 0 and height > 0");
         return;
     }
+    clipboard_screens::attached(id);
     let mut ui = RemoteUi::new(id, width as i32, height as i32);
     for &item in helpers::dict_pairs(&options) {
         let action = set_option(&mut ui, true, item.key, item.value, e);
         debug_assert_eq!(action, UiOptionPostAction::None);
         if e.kind != -1 {
+            clipboard_screens::detached(id);
             return;
         }
     }
@@ -1627,7 +1675,12 @@ fn attach(id: u64, width: i64, height: i64, options: Dict, e: &mut ApiError) {
     let owned = Rc::new(RefCell::new(ui));
     CONNECTED_UIS.with_borrow_mut(|reg| reg.insert(id, Rc::clone(&owned)));
     reovim_base::editor_globals::set_current_ui(id);
-    crate::ui::reovim_ui_attach_impl(owned, id);
+    if let Err(msg) = crate::ui::reovim_ui_attach_impl(owned, id) {
+        let _ = CONNECTED_UIS.with_borrow_mut(|reg| reg.remove(id));
+        clipboard_screens::detached(id);
+        helpers::set_error(e, 0, msg);
+        return;
+    }
     may_trigger_vim_suspend_resume(false);
 }
 
@@ -1760,6 +1813,7 @@ fn popup_bounds(id: u64, width: f64, height: f64, row: f64, col: f64, e: &mut Ap
 }
 
 fn broadcast(_id: u64, content: String, _e: &mut ApiError) {
+    clipboard_screens::script_sent(helpers::string_bytes(&content));
     if crate::ui::for_each_attached_ui_mut(|ui| ui_send(ui, content)) {
         crate::ui::reovim_ui_log_cstr(c"ui_send");
     }

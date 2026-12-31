@@ -1,0 +1,36 @@
+luaeval_arg_1	ok:2
+luaeval_nil_1	ok:1
+luaeval_arg_2	ok:4
+luaeval_nil_2	ok:1
+luaeval_arg_3	ok:6
+luaeval_nil_3	ok:1
+vlua_1	ok:11
+vlua_2	ok:12
+vlua_3	ok:13
+vlua_argcount	err:Vim:E5108: Lua: <probe>:22: attempt to perform arithmetic on local 'b' (a nil value)\nstack traceback:\n	<probe>:22: in function <<probe>:21>\n	[C]: at <address>\n	[C]: in function 'pcall'\n	<probe>:9: in function 'try'\n	<probe>:27: in main chunk\n	[builtin#25]: at <address>\n	[C]: in function 'pcall'\n	[string ":lua"]:1: in main chunk
+vlua_redefined	ok:30
+vlua_require_1	ok:"first"
+vlua_require_2	ok:"second"
+luaeval_global_1	ok:1
+luaeval_global_2	ok:2
+luaeval_syntax_1	err:Vim:E5107: Lua: [string "luaeval()"]:1: unexpected symbol near ')'
+vlua_syntax_1	err:Vim:E5107: Lua: [string "v:lua"]:1: '<name>' expected near '('
+luaeval_syntax_2	err:Vim:E5107: Lua: [string "luaeval()"]:1: unexpected symbol near ')'
+vlua_syntax_2	err:Vim:E5107: Lua: [string "v:lua"]:1: '<name>' expected near '('
+luaeval_runtime_1	err:Vim:E5108: Lua: [string "luaeval()"]:1: boom\nstack traceback:\n	[C]: in function 'error'\n	[string "luaeval()"]:1: in main chunk\n	[C]: at <address>\n	[C]: in function 'pcall'\n	<probe>:9: in function 'try'\n	<probe>:59: in main chunk\n	[builtin#25]: at <address>\n	[C]: in function 'pcall'\n	[string ":lua"]:1: in main chunk
+vlua_missing_1	err:Vim:E5108: Lua: [string "v:lua"]:1: attempt to call global 't2_missing' (a nil value)\nstack traceback:\n	[string "v:lua"]:1: in main chunk\n	[C]: at <address>\n	[C]: in function 'pcall'\n	<probe>:9: in function 'try'\n	<probe>:60: in main chunk\n	[builtin#25]: at <address>\n	[C]: in function 'pcall'\n	[string ":lua"]:1: in main chunk
+luaeval_runtime_2	err:Vim:E5108: Lua: [string "luaeval()"]:1: boom\nstack traceback:\n	[C]: in function 'error'\n	[string "luaeval()"]:1: in main chunk\n	[C]: at <address>\n	[C]: in function 'pcall'\n	<probe>:9: in function 'try'\n	<probe>:59: in main chunk\n	[builtin#25]: at <address>\n	[C]: in function 'pcall'\n	[string ":lua"]:1: in main chunk
+vlua_missing_2	err:Vim:E5108: Lua: [string "v:lua"]:1: attempt to call global 't2_missing' (a nil value)\nstack traceback:\n	[string "v:lua"]:1: in main chunk\n	[C]: at <address>\n	[C]: in function 'pcall'\n	<probe>:9: in function 'try'\n	<probe>:60: in main chunk\n	[builtin#25]: at <address>\n	[C]: in function 'pcall'\n	[string ":lua"]:1: in main chunk
+luaeval_source	ok:"luaeval()"
+vlua_source	ok:"=[C]"
+luaeval_setfenv_1	ok:5
+luaeval_setfenv_2	ok:5
+luaeval_after_setfenv	ok:"function"
+luaeval_sandbox_warm	ok:42
+luaeval_sandbox	E48: Not allowed in sandbox
+luaeval_overflow_sum	90300
+luaeval_long	ok:401
+stl_1	stl1|stl1
+stl_2	stl2|stl2
+stl_3	stl3|stl3
+identity:vlua_distinct_chunk_functions	3

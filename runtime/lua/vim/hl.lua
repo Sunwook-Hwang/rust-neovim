@@ -1,4 +1,4 @@
-local api = vim.api
+local api = vim.api -- rvim: modified (Apache-2.0 4(b)): keeps nvim's own vim.hl.range(), to see whether it is wrapped
 
 local M = {}
 

@@ -1,0 +1,29 @@
+[
+  {
+    "file": "usercmd.c",
+    "function": "find_ucmd",
+    "rust_symbol": "reovim_find_ucmd",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "set_context_in_user_cmd",
+    "rust_symbol": "reovim_set_context_in_user_cmd",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "set_context_in_user_cmdarg",
+    "rust_symbol": "reovim_set_context_in_user_cmdarg",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

@@ -1,0 +1,127 @@
+[
+  {
+    "file": "cursor_shape.c",
+    "function": "clear_shape_table",
+    "rust_symbol": "reovim_clear_shape_table"
+  },
+  {
+    "file": "cursor_shape.c",
+    "function": "parse_shape_opt",
+    "rust_symbol": "reovim_parse_shape_opt"
+  },
+  {
+    "file": "cursor_shape.c",
+    "function": "mode_style_array",
+    "rust_symbol": "reovim_mode_style_array"
+  },
+  {
+    "file": "cursor_shape.c",
+    "function": "cursor_is_block_during_visual",
+    "rust_symbol": "reovim_cursor_is_block_during_visual"
+  },
+  {
+    "file": "cursor_shape.c",
+    "function": "cursor_mode_str2int",
+    "rust_symbol": "reovim_cursor_mode_str2int"
+  },
+  {
+    "file": "cursor_shape.c",
+    "function": "cursor_mode_uses_syn_id",
+    "rust_symbol": "reovim_cursor_mode_uses_syn_id"
+  },
+  {
+    "file": "cursor_shape.c",
+    "function": "cursor_get_mode_idx",
+    "rust_symbol": "reovim_cursor_get_mode_idx"
+  },
+  {
+    "file": "mouse.c",
+    "function": "vcol2col",
+    "rust_symbol": "reovim_vcol2col"
+  },
+  {
+    "file": "mouse.c",
+    "function": "mouse_comp_pos",
+    "rust_symbol": "reovim_mouse_comp_pos"
+  },
+  {
+    "file": "mouse.c",
+    "function": "scroll_line_len",
+    "rust_symbol": "reovim_scroll_line_len"
+  },
+  {
+    "file": "mouse.c",
+    "function": "find_longest_lnum",
+    "rust_symbol": "reovim_find_longest_lnum"
+  },
+  {
+    "file": "mouse.c",
+    "function": "get_mouse_class",
+    "rust_symbol": "reovim_get_mouse_class"
+  },
+  {
+    "file": "mouse.c",
+    "function": "find_start_of_word",
+    "rust_symbol": "reovim_find_start_of_word"
+  },
+  {
+    "file": "mouse.c",
+    "function": "find_end_of_word",
+    "rust_symbol": "reovim_find_end_of_word"
+  },
+  {
+    "file": "mouse.c",
+    "function": "mouse_find_grid_win",
+    "rust_symbol": "reovim_mouse_find_grid_win"
+  },
+  {
+    "file": "mouse.c",
+    "function": "mouse_find_win_inner",
+    "rust_symbol": "reovim_mouse_find_win_inner"
+  },
+  {
+    "file": "mouse.c",
+    "function": "mouse_find_win_outer",
+    "rust_symbol": "reovim_mouse_find_win_outer"
+  },
+  {
+    "file": "mouse.c",
+    "function": "setmouse",
+    "rust_symbol": "reovim_setmouse"
+  },
+  {
+    "file": "mouse.c",
+    "function": "is_mouse_key",
+    "rust_symbol": "reovim_is_mouse_key"
+  },
+  {
+    "file": "mouse.c",
+    "function": "mouse_model_popup",
+    "rust_symbol": "reovim_mouse_model_popup"
+  },
+  {
+    "file": "mouse.c",
+    "function": "set_mouse_topline",
+    "rust_symbol": "reovim_set_mouse_topline"
+  },
+  {
+    "file": "mouse.c",
+    "function": "reset_dragwin",
+    "rust_symbol": "reovim_reset_dragwin"
+  },
+  {
+    "file": "mouse.c",
+    "function": "do_mousescroll_horiz",
+    "rust_symbol": "reovim_do_mousescroll_horiz"
+  },
+  {
+    "file": "mouse.c",
+    "function": "get_fpos_of_mouse",
+    "rust_symbol": "reovim_get_fpos_of_mouse"
+  },
+  {
+    "file": "mouse.c",
+    "function": "mouse_check_grid",
+    "rust_symbol": "reovim_mouse_check_grid"
+  }
+]

@@ -40,6 +40,7 @@ fn option_format(source: Source<'_>) -> OptionTextRef {
 /// Fills a new list, or with `new` off adds to list `index`. The number of its entries, or a
 /// negative number after an error.
 pub(crate) fn reovim_qf_initialize(stack: &Stack, index: i32, new: bool, from: &Intake<'_>) -> i32 {
+    let _name_cache = retired::NameCacheGuard::enter();
     let mut state = State::new();
     let mut fields = Fields::new();
     let mut old = None;

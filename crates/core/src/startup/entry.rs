@@ -100,6 +100,14 @@ fn initialize(params: &mut Params) {
         }
         reovim_lua_run_script(&arguments_from(2));
     }
+    if args
+        .get(1)
+        .is_some_and(|arg| arg.as_c_str() == c"--comments")
+    {
+        let rest = args[2..].iter();
+        let rest: Vec<String> = rest.map(|arg| arg.to_string_lossy().into_owned()).collect();
+        std::process::exit(reovim_review::comments_command(&rest));
+    }
     super::init_startuptime(&args);
     params.clean = args
         .iter()
@@ -149,6 +157,7 @@ fn connect(params: &mut Params) -> bool {
         reovim_base::editor_globals::set_ui_client_channel_id(channel);
     }
     if reovim_base::editor_globals::ui_client_channel_id() != 0 {
+        reovim_base::worker_pool::run_before_other_programs();
         ui_client_run();
     }
     debug_assert!(reovim_base::editor_globals::ui_client_channel_id() == 0 && !builtin);
@@ -225,6 +234,10 @@ fn configure(params: &mut Params, has_fname: bool) {
     let none = use_vimrc.as_deref() == Some(c"NONE");
     if none {
         reovim_base::option_values::LOADPLUGINS.set(params.clean);
+    }
+    if !none && !params.clean {
+        reovim_base::live_files::allow();
+        reovim_base::clipboard_screens::allow();
     }
     commands::exe_pre_commands(params);
     if !none || params.clean {
@@ -340,6 +353,8 @@ fn enter(luaf: Option<&CStr>, remote: bool) {
 }
 
 pub(super) fn main_entry(args: Rc<[CString]>) {
+    #[cfg(target_os = "linux")]
+    reovim_clipboard::hold_if_asked();
     crate::allocation::configure_startup_allocator();
     let mut params = Params::new(args);
     initialize(&mut params);

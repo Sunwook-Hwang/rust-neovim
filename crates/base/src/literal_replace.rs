@@ -1,6 +1,9 @@
 //! Replacing a plain text by a plain text in a line, which needs no regex engine.
 
-use crate::{text_scan::Engine, utf8};
+use crate::{
+    text_scan::{Engine, find_any_case, has_ascii_fold},
+    utf8,
+};
 use memchr::memmem::Finder;
 
 /// Bytes with a meaning of their own in a pattern.
@@ -13,9 +16,25 @@ fn is_plain(text: &[u8], items: &[u8]) -> bool {
         .all(|byte| matches!(byte, b' '..=b'~') && !items.contains(byte))
 }
 
+enum Search<'a> {
+    Exact(Finder<'a>),
+    /// The text in lower case, for 'ignorecase'.
+    AnyCase(Vec<u8>),
+}
+
+impl Search<'_> {
+    #[inline]
+    fn find(&self, text: &[u8]) -> Option<usize> {
+        match self {
+            Self::Exact(finder) => finder.find(text),
+            Self::AnyCase(lower) => find_any_case(text, lower),
+        }
+    }
+}
+
 /// A printable ASCII text and the one that takes its place.
 pub struct LiteralReplace<'a> {
-    finder: Finder<'a>,
+    search: Search<'a>,
     old: &'a [u8],
     new: &'a [u8],
     engine: Engine,
@@ -32,10 +51,14 @@ pub struct ReplacedLine {
 impl<'a> LiteralReplace<'a> {
     /// It answers for `engine`. `None` when `old` or `new` holds a byte that may stand for something
     /// else than itself.
-    pub fn new(old: &'a [u8], new: &'a [u8], engine: Engine) -> Option<Self> {
+    pub fn new(old: &'a [u8], new: &'a [u8], engine: Engine, ignore_case: bool) -> Option<Self> {
         (!old.is_empty() && is_plain(old, PATTERN_ITEMS) && is_plain(new, REPLACEMENT_ITEMS)).then(
             || Self {
-                finder: Finder::new(old),
+                search: if ignore_case {
+                    Search::AnyCase(old.to_ascii_lowercase())
+                } else {
+                    Search::Exact(Finder::new(old))
+                },
                 old,
                 new,
                 engine,
@@ -51,17 +74,22 @@ impl<'a> LiteralReplace<'a> {
         self.new
     }
 
+    pub fn ignores_case(&self) -> bool {
+        matches!(self.search, Search::AnyCase(_))
+    }
+
     /// Whether `line` has characters that only the engine can compare.
     pub fn needs_engine(&self, line: &[u8]) -> bool {
+        let ignore_case = self.ignores_case();
         !line.is_ascii()
-            && self.engine.compares_characters(false)
-            && utf8::find_overlong(line).is_some()
+            && (self.engine.compares_characters(ignore_case) && utf8::find_overlong(line).is_some()
+                || ignore_case && has_ascii_fold(line))
     }
 
     /// The first match in `line` at or after `from`. Text before a composing character is no match.
     fn find(&self, line: &[u8], mut from: usize) -> Option<usize> {
         loop {
-            let at = from + self.finder.find(&line[from..])?;
+            let at = from + self.search.find(&line[from..])?;
             if self.engine.ends_match(line, at + self.old.len()) {
                 return Some(at);
             }
@@ -105,7 +133,7 @@ mod tests {
     use super::*;
 
     fn replaced(old: &str, new: &str, line: &str, limit: usize) -> Option<(String, Vec<usize>)> {
-        let sub = LiteralReplace::new(old.as_bytes(), new.as_bytes(), Engine::Automaton)
+        let sub = LiteralReplace::new(old.as_bytes(), new.as_bytes(), Engine::Automaton, false)
             .expect("plain texts");
         let mut out = ReplacedLine::default();
         let mut left = limit;
@@ -155,12 +183,31 @@ mod tests {
     #[test]
     fn overlong_forms_are_for_the_engine_that_compares_characters() {
         let needs = |engine, line: &[u8]| {
-            LiteralReplace::new(b"fa", b"", engine).map(|sub| sub.needs_engine(line))
+            LiteralReplace::new(b"fa", b"", engine, false).map(|sub| sub.needs_engine(line))
         };
         assert_eq!(needs(Engine::Automaton, b"f\xc1\xa1"), Some(true));
         assert_eq!(needs(Engine::Backtracking, b"f\xc1\xa1"), Some(false));
         let korean = "fa\u{d55c}\u{301}".as_bytes();
         assert_eq!(needs(Engine::Automaton, korean), Some(false));
+    }
+
+    #[test]
+    fn letters_match_in_any_case() {
+        let sub = LiteralReplace::new(b"Sk_", b"x", Engine::Automaton, true).expect("plain texts");
+        let mut out = ReplacedLine::default();
+        assert!(sub.replace(b"sSK_ sk- \xed\x95\x9cSK_", &mut out, || true));
+        assert_eq!(out.text, "sx sk- \u{d55c}x".as_bytes());
+        assert_eq!(out.columns, [1, 10]);
+        assert!(!sub.replace(b"sk", &mut out, || true));
+        // U+017F and U+212A are an s and a k in another case.
+        assert!(
+            sub.needs_engine("\u{17f}k_".as_bytes()) && sub.needs_engine("s\u{212a}_".as_bytes())
+        );
+        assert!(!sub.needs_engine("\u{d55c}sk_".as_bytes()));
+        for engine in [Engine::Automaton, Engine::Backtracking] {
+            let sub = LiteralReplace::new(b"fa", b"", engine, true).expect("plain texts");
+            assert!(sub.needs_engine(b"f\xc1\xa1"), "characters are compared");
+        }
     }
 
     #[test]
@@ -175,9 +222,10 @@ mod tests {
             ("é", "x"),
         ] {
             assert!(
-                LiteralReplace::new(old.as_bytes(), new.as_bytes(), Engine::Automaton).is_none()
+                LiteralReplace::new(old.as_bytes(), new.as_bytes(), Engine::Automaton, false)
+                    .is_none()
             );
         }
-        assert!(LiteralReplace::new(b"a, b", b"", Engine::Automaton).is_some());
+        assert!(LiteralReplace::new(b"a, b", b"", Engine::Automaton, false).is_some());
     }
 }

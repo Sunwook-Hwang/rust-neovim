@@ -1,5 +1,5 @@
 //! The output terminal: a libuv tty (or pipe) handle on a private loop.
-use super::{log, uv_message};
+use super::{backlog::Backlog, log, uv_message};
 use crate::runtime_rs::uv::TerminalOutput;
 use core::ffi::CStr;
 
@@ -11,14 +11,16 @@ pub(super) struct Tty {
     output: Option<TerminalOutput>,
     is_tty: bool,
     closing: bool,
+    backlog: Backlog,
 }
 
 impl Tty {
-    pub(super) const fn new() -> Self {
+    pub(super) fn new() -> Self {
         Self {
             output: None,
             is_tty: false,
             closing: false,
+            backlog: Backlog::default(),
         }
     }
 
@@ -61,6 +63,9 @@ impl Tty {
 
     /// Write up to three `parts` in one request and wait for it.
     pub(super) fn write(&mut self, parts: &[&[u8]], caller: &CStr) {
+        if self.backlog.add(parts) {
+            return;
+        }
         if let Some(output) = self.output.as_mut() {
             output.write(parts, |code| {
                 log(
@@ -72,18 +77,44 @@ impl Tty {
         }
     }
 
+    /// Write `bytes`, which can be long, without waiting for the terminal to take them.
+    pub(super) fn write_long(&mut self, bytes: &[u8], caller: &CStr) {
+        if self.output.is_some() && !self.backlog.start(bytes, stdout) {
+            self.write(&[bytes], caller);
+        }
+    }
+
+    /// Wait for the end of `write_long`.
+    pub(super) fn settle(&self) {
+        self.backlog.wait();
+    }
+
     pub(super) fn is_closing(&self) -> bool {
         self.closing
     }
 
     pub(super) fn close(&mut self) {
         self.closing = true;
+        self.settle();
         if let Some(output) = self.output.take()
             && output.close() != 0
         {
             std::process::abort();
         }
     }
+}
+
+/// Stdout for another thread, past the write loop.
+#[cfg(unix)]
+fn stdout() -> Option<Box<dyn std::io::Write + Send>> {
+    use std::os::fd::AsFd;
+    let stdout = std::io::stdout().as_fd().try_clone_to_owned().ok()?;
+    Some(Box::new(std::fs::File::from(stdout)))
+}
+/// A console wants its text converted, which the write loop does.
+#[cfg(not(unix))]
+fn stdout() -> Option<Box<dyn std::io::Write + Send>> {
+    None
 }
 
 fn check(operation: &CStr, code: i32) {

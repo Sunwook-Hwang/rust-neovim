@@ -1,4 +1,4 @@
-local pathtrails, rawloadfile = {}, loadfile --- @type table<string,true> ta (rvim)
+local pathtrails, rawloadfile = {}, loadfile --- @type table<string,true> ta -- rvim: modified (Apache-2.0 4(b)): a file of the runtime comes from the program, unless loadfile is wrapped; the modules of vim.rvim are loaded when they are first used
 vim._so_trails = {} --- @type string[]
 for s in (package.cpath .. ';'):gmatch('[^;]*;') do
   s = s:sub(1, -2) -- Strip trailing semicolon
@@ -97,4 +97,17 @@ end
 if vim.api and not vim.is_thread() then
   require('vim._core.editor')
   require('vim._core.system')
+end
+
+-- rvim: the modules of `vim.rvim`, loaded when they are first used
+if vim.rvim and vim.api and not vim.is_thread() then
+  local modules = { comments = true, restore = true, sessions = true }
+  setmetatable(vim.rvim, {
+    __index = function(t, key)
+      if modules[key] then
+        t[key] = require('vim.rvim.' .. key)
+        return t[key]
+      end
+    end,
+  })
 end

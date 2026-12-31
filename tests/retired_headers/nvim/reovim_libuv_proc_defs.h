@@ -1,0 +1,42 @@
+#pragma once
+#include "nvim/reovim_proc_defs.h"
+typedef struct {
+ const ReovimProcHost *proc;
+ const bool *forward_stdin;
+ size_t object_size;
+ size_t proc_cwd;
+ size_t proc_exepath;
+ size_t proc_env;
+ size_t overlapped;
+ size_t noinherit;
+ size_t options;
+ size_t stdio;
+ size_t stdio_size;
+ size_t stdio_flags;
+ size_t stdio_data;
+ size_t option_file;
+ size_t option_args;
+ size_t option_flags;
+ size_t option_exit;
+ size_t option_cwd;
+ size_t option_stdio;
+ size_t option_count;
+ size_t option_env;
+ size_t handle_pid;
+ int (*pipe)(uv_file *,int,int);
+ int (*close_fd)(int);
+ char **(*to_env)(dict_T *);
+ bool (*is_cmd)(const char *);
+ void (*log_failure)(LibuvProc *,int);
+ unsigned hide;
+ unsigned verbatim;
+ unsigned detached;
+ unsigned create_pipe;
+ unsigned readable;
+ unsigned writable;
+ unsigned overlapped_pipe;
+ unsigned nonblock;
+ unsigned inherit_fd;
+ unsigned ignore;
+} ReovimLibuvProcHost;
+extern const ReovimLibuvProcHost reovim_libuv_proc_host;

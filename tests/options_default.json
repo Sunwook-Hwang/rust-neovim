@@ -1,0 +1,20 @@
+[
+  {
+    "file": "option.c",
+    "function": "set_option_default",
+    "rust_symbol": "reovim_set_option_default",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_options_default",
+    "rust_symbol": "reovim_set_options_default",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

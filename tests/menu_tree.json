@@ -1,0 +1,65 @@
+[
+  {
+    "file": "menu.c",
+    "function": "get_root_menu",
+    "rust_symbol": "reovim_get_root_menu",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "menu.c",
+    "function": "is_menus_locked",
+    "rust_symbol": "reovim_is_menus_locked",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "menu.c",
+    "function": "menu_enable_recurse",
+    "rust_symbol": "reovim_menu_enable_recurse",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "menu.c",
+    "function": "remove_menu",
+    "rust_symbol": "reovim_remove_menu",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "menu.c",
+    "function": "find_menu",
+    "rust_symbol": "reovim_find_menu",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "menu.c",
+    "function": "menu_getbyname",
+    "rust_symbol": "reovim_menu_getbyname",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "menu.c",
+    "function": "menu_find",
+    "rust_symbol": "reovim_menu_find",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

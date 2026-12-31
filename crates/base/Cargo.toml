@@ -2,6 +2,7 @@
 name = "reovim-base"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0 AND Vim AND MIT AND BSD-2-Clause AND BSD-3-Clause AND Unicode-3.0"
 publish = false
 
 [features]

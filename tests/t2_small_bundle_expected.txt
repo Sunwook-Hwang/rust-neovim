@@ -1,0 +1,76 @@
+set.1	"ok"
+hlID.1	399
+hlID.upper.1	399
+hlexists.lower.1	1
+id_by_name.1	399
+set.2	"ok"
+hlID.2	400
+hlID.upper.2	400
+hlexists.lower.2	1
+id_by_name.2	400
+set.30	"ok"
+hlID.30	401
+hlID.upper.30	401
+hlexists.lower.30	1
+id_by_name.30	401
+set.31	"ok"
+hlID.31	402
+hlID.upper.31	402
+hlexists.lower.31	1
+id_by_name.31	402
+set.32	"ok"
+hlID.32	403
+hlID.upper.32	403
+hlexists.lower.32	1
+id_by_name.32	403
+set.33	"ok"
+hlID.33	404
+hlID.upper.33	404
+hlexists.lower.33	1
+id_by_name.33	404
+set.64	"ok"
+hlID.64	405
+hlID.upper.64	405
+hlexists.lower.64	1
+id_by_name.64	405
+set.199	"ok"
+hlID.199	406
+hlID.upper.199	406
+hlexists.lower.199	1
+id_by_name.199	406
+set.200	"ok"
+hlID.200	407
+hlID.upper.200	407
+hlexists.lower.200	1
+id_by_name.200	407
+set.201	"Invalid highlight name: 'Gxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'"
+hlID.201	0
+hlID.upper.201	0
+hlexists.lower.201	0
+id_by_name.201	0
+set.250	"Invalid highlight name: 'Gxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'"
+hlID.250	0
+hlID.upper.250	0
+hlexists.lower.250	0
+id_by_name.250	0
+hlID.empty	0
+hlID.missing	0
+hlID.builtin	true
+hlID.digits	true
+extmark.hl_group	"Search"
+extmark.virt_text	{ { "v", "Lyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy" } }
+secure.foldlevel	{ 1, 1, 1 }
+secure.foldclosed	1
+secure.foldtextresult	"FOLD 3"
+secure.fe	"free"
+secure.ft	"free"
+insecure.foldlevel	{ 1, 1, 1 }
+insecure.foldclosed	1
+insecure.foldtextresult	"FOLD 3"
+insecure.fe	"sandbox"
+insecure.ft	"sandbox"
+reset.foldlevel	{ 1, 1, 1 }
+reset.foldclosed	1
+reset.foldtextresult	"FOLD 3"
+reset.fe	"free"
+reset.ft	"free"

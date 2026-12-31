@@ -1,0 +1,52 @@
+[
+  {
+    "file": "quickfix.c",
+    "function": "hgr_get_ll",
+    "rust_symbol": "reovim_qf_help_location",
+    "rust_file": "crates/core/src/quickfix/help.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "52c6071848fe36da715477ca929c382e8c0fe9305fb07e0fd5318c4e4f50a9af",
+    "verification_scope": "Five SHA-pinned original parents54,actual OFF/ON55,Host ABI12,release ON/OFF,strict releaseClippy,396-file replay,237 OFF original hashes. No E2E/performance/all-platform/OOM proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "hgr_search_file",
+    "rust_symbol": "reovim_qf_help_file",
+    "rust_file": "crates/core/src/quickfix/help.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "66ba5246198f2ec04ccfb63a6371b7e1e52130a2a33452e32018426cfc912a55",
+    "verification_scope": "Five SHA-pinned original parents54,actual OFF/ON55,Host ABI12,release ON/OFF,strict releaseClippy,396-file replay,237 OFF original hashes. No E2E/performance/all-platform/OOM proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "hgr_search_files_in_dir",
+    "rust_symbol": "reovim_qf_help_directory",
+    "rust_file": "crates/core/src/quickfix/help.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "3b76b8441690cdbc64307c4fafa16e896f55ecca1d2709359e2695c3271595d9",
+    "verification_scope": "Five SHA-pinned original parents54,actual OFF/ON55,Host ABI12,release ON/OFF,strict releaseClippy,396-file replay,237 OFF original hashes. No E2E/performance/all-platform/OOM proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "hgr_search_in_rtp",
+    "rust_symbol": "reovim_qf_help_runtime",
+    "rust_file": "crates/core/src/quickfix/help.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "974bccbca25310d3063320bd0aac6fa22631e5c251dadb51bfd80726fe39a1d7",
+    "verification_scope": "Five SHA-pinned original parents54,actual OFF/ON55,Host ABI12,release ON/OFF,strict releaseClippy,396-file replay,237 OFF original hashes. No E2E/performance/all-platform/OOM proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_helpgrep",
+    "rust_symbol": "reovim_qf_help",
+    "rust_file": "crates/core/src/quickfix/help.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "c3ba683429058556a0f8962094811f9ddb9abbdd19c494af169fb78b96e7986d",
+    "verification_scope": "Five SHA-pinned original parents54,actual OFF/ON55,Host ABI12,release ON/OFF,strict releaseClippy,396-file replay,237 OFF original hashes. No E2E/performance/all-platform/OOM proof."
+  }
+]

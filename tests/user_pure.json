@@ -1,0 +1,92 @@
+[
+  {
+    "file": "usercmd.c",
+    "function": "uc_split_args_iter",
+    "rust_symbol": "reovim_uc_split_args_iter",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "uc_nargs_upper_bound",
+    "rust_symbol": "reovim_uc_nargs_upper_bound",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "uc_validate_name",
+    "rust_symbol": "reovim_uc_validate_name",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "get_user_cmd_flags",
+    "rust_symbol": "reovim_get_user_cmd_flags",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "get_user_cmd_nargs",
+    "rust_symbol": "reovim_get_user_cmd_nargs",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "get_command_complete",
+    "rust_symbol": "reovim_get_command_complete",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "get_user_cmd_complete",
+    "rust_symbol": "reovim_get_user_cmd_complete",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "cmdcomplete_type_to_str",
+    "rust_symbol": "reovim_cmdcomplete_type_to_str",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "cmdcomplete_str_to_type",
+    "rust_symbol": "reovim_cmdcomplete_str_to_type",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "ex_docmd.c",
+    "function": "ends_excmd",
+    "rust_symbol": "reovim_ends_excmd",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

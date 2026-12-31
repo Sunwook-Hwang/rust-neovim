@@ -2,6 +2,7 @@
 name = "reovim-state"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0 AND Vim"
 publish = false
 build = "../core/build.rs"
 
@@ -21,8 +22,12 @@ selftest = []
 
 [dependencies]
 reovim-base = { path = "../base" }
+reovim-review = { path = "../review" }
 reovim-storage = { path = "../storage" }
 reovim-text = { path = "../text" }
 xdiff = { path = "../xdiff" }
 memchr = "2.8"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+reovim-clipboard = { path = "../clipboard" }
 

@@ -1,0 +1,1671 @@
+# Host-function answers for the Rust state golden test, from the C build (utf_iscomposing,
+# utf_ptr2cells_len of build/stable). "compose A B STATE -> R STATE'" and "cells HEX -> N".
+cells 20 1
+cells 21 1
+cells 22 1
+cells 23 1
+cells 24 1
+cells 25 1
+cells 27 1
+cells 28 1
+cells 29 1
+cells 2b 1
+cells 2c 1
+cells 2d 1
+cells 2e 1
+cells 2f 1
+cells 30 1
+cells 31 1
+cells 32 1
+cells 33 1
+cells 34 1
+cells 35 1
+cells 36 1
+cells 37 1
+cells 38 1
+cells 39 1
+cells 3a 1
+cells 3b 1
+cells 3c 1
+cells 3d 1
+cells 3e 1
+cells 40 1
+cells 41 1
+cells 42 1
+cells 43 1
+cells 44 1
+cells 45 1
+cells 46 1
+cells 47 1
+cells 48 1
+cells 49 1
+cells 4a 1
+cells 4b 1
+cells 4c 1
+cells 4d 1
+cells 4e 1
+cells 4f 1
+cells 50 1
+cells 51 1
+cells 52 1
+cells 53 1
+cells 54 1
+cells 55 1
+cells 56 1
+cells 57 1
+cells 58 1
+cells 59 1
+cells 5a 1
+cells 5b 1
+cells 5d 1
+cells 5e 1
+cells 5f 1
+cells 61 1
+cells 62 1
+cells 63 1
+cells 64 1
+cells 65 1
+cells 65cc81 1
+cells 65cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81 1
+cells 65cc81cc82 1
+cells 66 1
+cells 67 1
+cells 68 1
+cells 69 1
+cells 6a 1
+cells 6b 1
+cells 6c 1
+cells 6d 1
+cells 6e 1
+cells 6f 1
+cells 70 1
+cells 71 1
+cells 72 1
+cells 73 1
+cells 74 1
+cells 75 1
+cells 76 1
+cells 77 1
+cells 78 1
+cells 78cc81 1
+cells 79 1
+cells 7a 1
+cells 7c 1
+cells 7e 1
+cells c381 1
+cells c3a9 1
+cells c488 1
+cells cc81 1
+cells cc82 1
+cells e0b881 1
+cells e0b881e0b8b3 1
+cells e0b8b3 1
+cells e18480 2
+cells e18480e185a1 2
+cells e18480e185a1e186a8 2
+cells e185a1 1
+cells e186a8 1
+cells e2808d 6
+cells e29480 1
+cells e29482 1
+cells e2948c 1
+cells e29490 1
+cells e29498 1
+cells e29692 1
+cells e296bd 1
+cells e298a0 1
+cells e29aa7 1
+cells e29da4 1
+cells e29da4efb88f 2
+cells eab080 2
+cells eab880 2
+cells eb8298 2
+cells eb8ba4 2
+cells eb9dbc 2
+cells ebacb8 2
+cells ec9ea5 2
+cells ed959c 2
+cells efb88f 1
+cells efbc90 2
+cells efbca1 2
+cells efbd84 2
+cells efbd85 2
+cells efbd89 2
+cells efbd97 2
+cells efbfbd 1
+cells f09f87a6 2
+cells f09f87a6f09f87a9 2
+cells f09f87a8 2
+cells f09f87a9 2
+cells f09f87ae 2
+cells f09f87b0 2
+cells f09f87b0f09f87b7 2
+cells f09f87b1 2
+cells f09f87b1f09f87ae 2
+cells f09f87b2 2
+cells f09f87b2f09f87a8 2
+cells f09f87b7 2
+cells f09f8c88 2
+cells f09f8fb3 2
+cells f09f8fb3efb88f 2
+cells f09f8fb3efb88fe2808d 2
+cells f09f8fb3efb88fe2808de29aa7efb88f 2
+cells f09f8fb3efb88fe2808df09f8c88 2
+cells f09f8fb4 2
+cells f09f8fb4e2808de298a0efb88f 2
+cells f09f8fbd 2
+cells f09f918d 2
+cells f09f918df09f8fbd 2
+cells f09f91a7 2
+cells f09f91a8 2
+cells f09f91a8e2808d 2
+cells f09f91a8e2808df09f91a9 2
+cells f09f91a8e2808df09f91a9e2808d 2
+cells f09f91a8e2808df09f91a9e2808df09f91a7 2
+cells f09f91a9 2
+cells f09f91a9e2808d 2
+cells f09f91a9e2808df09f92bb 2
+cells f09f92bb 2
+cells f09f9880 2
+cells f09f9982 2
+cells f09f9a80 2
+compose 108 44 0 0 1
+compose 1100 1161 0 1 7
+compose 1161 11a8 0 1 8
+compose 1161 11a8 7 1 8
+compose 11a8 1100 7 0 6
+compose 11a8 1100 8 0 6
+compose 1f1e6 1f1e9 0 1 1
+compose 1f1e9 1f1f1 0 1 1
+compose 1f1e9 1f1f1 1 0 11
+compose 1f1ee 1f1f2 0 1 1
+compose 1f1ee 1f1f2 1 0 11
+compose 1f1f0 1f1f7 0 1 1
+compose 1f1f1 1f1ee 0 1 1
+compose 1f1f2 1f1e8 0 1 1
+compose 1f1f7 1f1f0 0 1 1
+compose 1f1f7 1f1f0 1 0 11
+compose 1f308 1f3f3 0 0 19
+compose 1f308 1f3f3 19 0 19
+compose 1f308 1f3f3 787 0 19
+compose 1f308 1f3f3 788 1 19
+compose 1f308 2764 0 0 19
+compose 1f308 2764 19 0 19
+compose 1f3f3 fe0f 0 1 787
+compose 1f3f3 fe0f 19 1 787
+compose 1f3f3 fe0f 787 1 787
+compose 1f3f3 fe0f 788 1 773
+compose 1f3f4 200d 0 1 788
+compose 1f3f4 200d 19 1 788
+compose 1f3f4 200d 787 1 788
+compose 1f3f4 200d 788 1 782
+compose 1f3fd 20 0 0 1
+compose 1f3fd 20 787 0 1
+compose 1f44d 1f3fd 0 1 787
+compose 1f44d 1f44d 0 0 19
+compose 1f44d 3e 0 0 1
+compose 1f44d 65 19 0 1
+compose 1f467 20 0 0 1
+compose 1f467 20 19 0 1
+compose 1f467 20 788 0 1
+compose 1f468 200d 0 1 788
+compose 1f468 3c 0 0 1
+compose 1f468 3c 1 0 1
+compose 1f468 3c 19 0 1
+compose 1f468 3c 773 0 1
+compose 1f469 200d 0 1 788
+compose 1f469 200d 19 1 788
+compose 1f469 200d 788 1 782
+compose 1f469 3c 0 0 1
+compose 1f4bb 1f469 19 0 19
+compose 1f4bb 1f469 788 1 19
+compose 1f600 20 0 0 1
+compose 1f642 1f680 1 0 19
+compose 1f642 1f680 19 0 19
+compose 1f642 1f680 9 0 19
+compose 1f642 20 0 0 1
+compose 1f680 1f44d 0 0 19
+compose 1f680 20 0 0 1
+compose 20 1f468 0 0 19
+compose 20 1f468 1 0 19
+compose 20 1f468 773 0 19
+compose 20 1f642 0 0 19
+compose 20 1f642 1 0 19
+compose 20 1f642 9 0 19
+compose 20 20 0 0 1
+compose 20 20 1 0 1
+compose 20 20 10 0 1
+compose 20 20 773 0 1
+compose 20 20 9 0 1
+compose 20 27 0 0 1
+compose 20 27 1 0 1
+compose 20 28 0 0 1
+compose 20 28 1 0 1
+compose 20 2b 0 0 1
+compose 20 2b 1 0 1
+compose 20 2d 0 0 1
+compose 20 2d 1 0 1
+compose 20 30 0 0 1
+compose 20 30 1 0 1
+compose 20 30 10 0 1
+compose 20 31 0 0 1
+compose 20 31 1 0 1
+compose 20 31 10 0 1
+compose 20 32 0 0 1
+compose 20 32 1 0 1
+compose 20 32 10 0 1
+compose 20 33 0 0 1
+compose 20 33 1 0 1
+compose 20 33 10 0 1
+compose 20 34 0 0 1
+compose 20 34 1 0 1
+compose 20 34 10 0 1
+compose 20 35 0 0 1
+compose 20 35 1 0 1
+compose 20 35 10 0 1
+compose 20 36 0 0 1
+compose 20 36 1 0 1
+compose 20 36 10 0 1
+compose 20 37 0 0 1
+compose 20 37 1 0 1
+compose 20 37 10 0 1
+compose 20 38 0 0 1
+compose 20 38 1 0 1
+compose 20 38 10 0 1
+compose 20 39 0 0 1
+compose 20 39 1 0 1
+compose 20 39 10 0 1
+compose 20 41 0 0 1
+compose 20 41 1 0 1
+compose 20 42 0 0 1
+compose 20 42 1 0 1
+compose 20 43 0 0 1
+compose 20 43 1 0 1
+compose 20 44 0 0 1
+compose 20 44 1 0 1
+compose 20 46 0 0 1
+compose 20 46 1 0 1
+compose 20 47 0 0 1
+compose 20 47 1 0 1
+compose 20 49 0 0 1
+compose 20 49 1 0 1
+compose 20 4c 0 0 1
+compose 20 4e 0 0 1
+compose 20 4e 1 0 1
+compose 20 50 0 0 1
+compose 20 50 1 0 1
+compose 20 51 0 0 1
+compose 20 51 1 0 1
+compose 20 52 0 0 1
+compose 20 52 1 0 1
+compose 20 53 0 0 1
+compose 20 53 1 0 1
+compose 20 54 0 0 1
+compose 20 54 1 0 1
+compose 20 55 0 0 1
+compose 20 55 1 0 1
+compose 20 56 0 0 1
+compose 20 56 1 0 1
+compose 20 57 0 0 1
+compose 20 57 1 0 1
+compose 20 5a 0 0 1
+compose 20 5a 1 0 1
+compose 20 5a 773 0 1
+compose 20 5b 0 0 1
+compose 20 5b 1 0 1
+compose 20 61 0 0 1
+compose 20 61 1 0 1
+compose 20 62 0 0 1
+compose 20 62 1 0 1
+compose 20 63 0 0 1
+compose 20 63 1 0 1
+compose 20 64 0 0 1
+compose 20 64 1 0 1
+compose 20 65 0 0 1
+compose 20 65 1 0 1
+compose 20 65 10 0 1
+compose 20 65 9 0 1
+compose 20 66 0 0 1
+compose 20 66 1 0 1
+compose 20 67 0 0 1
+compose 20 67 1 0 1
+compose 20 68 0 0 1
+compose 20 68 1 0 1
+compose 20 69 0 0 1
+compose 20 69 1 0 1
+compose 20 6b 0 0 1
+compose 20 6b 1 0 1
+compose 20 6c 0 0 1
+compose 20 6c 1 0 1
+compose 20 6d 0 0 1
+compose 20 6d 1 0 1
+compose 20 6e 0 0 1
+compose 20 6e 1 0 1
+compose 20 6f 0 0 1
+compose 20 6f 1 0 1
+compose 20 70 0 0 1
+compose 20 70 1 0 1
+compose 20 72 0 0 1
+compose 20 72 1 0 1
+compose 20 73 0 0 1
+compose 20 73 1 0 1
+compose 20 74 0 0 1
+compose 20 74 1 0 1
+compose 20 76 0 0 1
+compose 20 76 1 0 1
+compose 20 77 0 0 1
+compose 20 77 1 0 1
+compose 20 79 0 0 1
+compose 20 79 1 0 1
+compose 20 7c 0 0 1
+compose 20 7c 1 0 1
+compose 20 ac00 0 0 9
+compose 20 ac00 1 0 9
+compose 20 ac00 10 0 9
+compose 20 bb38 0 0 10
+compose 20 bb38 1 0 10
+compose 20 bb38 10 0 10
+compose 20 d55c 0 0 10
+compose 20 d55c 1 0 10
+compose 20 ff57 0 0 1
+compose 20 ff57 1 0 1
+compose 200d 1f308 0 0 19
+compose 200d 1f308 787 0 19
+compose 200d 1f308 788 1 19
+compose 200d 1f467 0 0 19
+compose 200d 1f467 19 0 19
+compose 200d 1f467 788 1 19
+compose 200d 1f469 0 0 19
+compose 200d 1f469 788 1 19
+compose 200d 1f4bb 0 0 19
+compose 200d 1f4bb 788 1 19
+compose 200d 2620 0 0 19
+compose 200d 2620 19 0 19
+compose 200d 2620 787 0 19
+compose 200d 2620 788 1 19
+compose 200d 26a7 0 0 19
+compose 200d 26a7 19 0 19
+compose 200d 26a7 787 0 19
+compose 200d 26a7 788 1 19
+compose 22 20 0 0 1
+compose 22 20 1 0 1
+compose 22 73 0 0 1
+compose 23 2592 0 0 1
+compose 24 20 0 0 1
+compose 25 20 0 0 1
+compose 25 20 1 0 1
+compose 25 25bd 0 0 1
+compose 25 25bd 1 0 1
+compose 25 5d 0 0 1
+compose 25 5d 1 0 1
+compose 2500 2500 0 0 1
+compose 2500 2510 0 0 1
+compose 2500 2510 1 0 1
+compose 2500 71 0 0 1
+compose 2502 2500 0 0 1
+compose 2502 2500 1 0 1
+compose 250c 2500 0 0 1
+compose 2510 2518 0 0 1
+compose 2510 2518 1 0 1
+compose 2518 2502 0 0 1
+compose 2592 61 0 0 1
+compose 25bd 20 0 0 1
+compose 25bd 4d 0 0 1
+compose 2620 fe0f 0 1 787
+compose 2620 fe0f 19 1 787
+compose 2620 fe0f 787 1 787
+compose 2620 fe0f 788 1 773
+compose 26a7 fe0f 0 1 787
+compose 26a7 fe0f 19 1 787
+compose 26a7 fe0f 787 1 787
+compose 26a7 fe0f 788 1 773
+compose 27 20 0 0 1
+compose 27 20 1 0 1
+compose 27 62 0 0 1
+compose 27 62 1 0 1
+compose 2764 fe0f 0 1 787
+compose 28 45 0 0 1
+compose 28 54 0 0 1
+compose 28 54 1 0 1
+compose 2b 20 0 0 1
+compose 2b 20 1 0 1
+compose 2b 46 0 0 1
+compose 2b 46 1 0 1
+compose 2b 5d 0 0 1
+compose 2b 5d 1 0 1
+compose 2c 20 0 0 1
+compose 2c 20 1 0 1
+compose 2c 31 0 0 1
+compose 2c 31 1 0 1
+compose 2c 32 0 0 1
+compose 2c 32 1 0 1
+compose 2d 20 0 0 1
+compose 2d 20 1 0 1
+compose 2d 2d 0 0 1
+compose 2d 2d 1 0 1
+compose 2d 46 0 0 1
+compose 2d 46 1 0 1
+compose 2d 5d 0 0 1
+compose 2d 5d 1 0 1
+compose 2d 63 0 0 1
+compose 2d 63 1 0 1
+compose 2d 64 0 0 1
+compose 2d 64 1 0 1
+compose 2d 69 0 0 1
+compose 2d 69 1 0 1
+compose 2d 6d 0 0 1
+compose 2d 6d 1 0 1
+compose 2e 20 0 0 1
+compose 2e 20 1 0 1
+compose 2e 29 0 0 1
+compose 2e 2e 0 0 1
+compose 2e 2e 1 0 1
+compose 2e 30 0 0 1
+compose 2e 30 1 0 1
+compose 2e 31 0 0 1
+compose 2e 31 1 0 1
+compose 2e 33 0 0 1
+compose 2e 33 1 0 1
+compose 2e 34 0 0 1
+compose 2e 34 1 0 1
+compose 2e 35 0 0 1
+compose 2e 35 1 0 1
+compose 2e 36 0 0 1
+compose 2e 36 1 0 1
+compose 2e 37 0 0 1
+compose 2e 37 1 0 1
+compose 2e 38 0 0 1
+compose 2e 38 1 0 1
+compose 2e 39 0 0 1
+compose 2e 39 1 0 1
+compose 2e 73 0 0 1
+compose 2e 73 1 0 1
+compose 2e 74 0 0 1
+compose 2e 74 1 0 1
+compose 2f 31 0 0 1
+compose 2f 31 1 0 1
+compose 2f 33 0 0 1
+compose 2f 33 1 0 1
+compose 2f 63 0 0 1
+compose 30 20 0 0 1
+compose 30 20 1 0 1
+compose 30 20 10 0 1
+compose 30 25 0 0 1
+compose 30 25 1 0 1
+compose 30 2c 0 0 1
+compose 30 2c 1 0 1
+compose 30 2d 0 0 1
+compose 30 2d 1 0 1
+compose 30 2e 0 0 1
+compose 30 2e 1 0 1
+compose 30 30 0 0 1
+compose 30 30 1 0 1
+compose 30 31 0 0 1
+compose 30 31 1 0 1
+compose 30 32 0 0 1
+compose 30 32 1 0 1
+compose 30 33 0 0 1
+compose 30 33 1 0 1
+compose 30 34 0 0 1
+compose 30 34 1 0 1
+compose 30 35 0 0 1
+compose 30 35 1 0 1
+compose 30 36 0 0 1
+compose 30 36 1 0 1
+compose 30 37 0 0 1
+compose 30 37 1 0 1
+compose 30 38 0 0 1
+compose 30 38 1 0 1
+compose 30 39 0 0 1
+compose 30 39 1 0 1
+compose 30 3a 0 0 1
+compose 30 3a 1 0 1
+compose 30 42 0 0 1
+compose 30 42 1 0 1
+compose 30 47 0 0 1
+compose 30 47 1 0 1
+compose 30 4c 0 0 1
+compose 30 4c 1 0 1
+compose 30 51 0 0 1
+compose 30 51 1 0 1
+compose 30 5b 0 0 1
+compose 30 5b 1 0 1
+compose 30 64 0 0 1
+compose 30 64 1 0 1
+compose 301 20 0 0 1
+compose 301 20 1 0 1
+compose 301 20 773 0 1
+compose 301 301 0 1 773
+compose 301 301 773 1 773
+compose 301 302 0 1 773
+compose 301 302 773 1 773
+compose 301 5a 0 0 1
+compose 301 5a 773 0 1
+compose 301 61 773 0 1
+compose 301 65 0 0 1
+compose 301 65 1 0 1
+compose 301 65 773 0 1
+compose 302 5a 0 0 1
+compose 302 5a 773 0 1
+compose 31 20 0 0 1
+compose 31 20 1 0 1
+compose 31 20 10 0 1
+compose 31 25 0 0 1
+compose 31 25 1 0 1
+compose 31 2c 0 0 1
+compose 31 2c 1 0 1
+compose 31 2e 0 0 1
+compose 31 2e 1 0 1
+compose 31 30 0 0 1
+compose 31 30 1 0 1
+compose 31 30 10 0 1
+compose 31 31 0 0 1
+compose 31 31 1 0 1
+compose 31 31 10 0 1
+compose 31 32 0 0 1
+compose 31 32 1 0 1
+compose 31 32 10 0 1
+compose 31 33 0 0 1
+compose 31 33 1 0 1
+compose 31 33 10 0 1
+compose 31 34 0 0 1
+compose 31 34 1 0 1
+compose 31 34 10 0 1
+compose 31 35 0 0 1
+compose 31 35 1 0 1
+compose 31 35 10 0 1
+compose 31 36 0 0 1
+compose 31 36 1 0 1
+compose 31 36 10 0 1
+compose 31 37 0 0 1
+compose 31 37 1 0 1
+compose 31 37 10 0 1
+compose 31 38 0 0 1
+compose 31 38 1 0 1
+compose 31 38 10 0 1
+compose 31 39 0 0 1
+compose 31 39 1 0 1
+compose 31 39 10 0 1
+compose 31 47 0 0 1
+compose 31 47 1 0 1
+compose 31 48 0 0 1
+compose 31 48 1 0 1
+compose 31 5b 0 0 1
+compose 31 5b 1 0 1
+compose 32 20 0 0 1
+compose 32 20 1 0 1
+compose 32 20 10 0 1
+compose 32 2e 0 0 1
+compose 32 2e 1 0 1
+compose 32 30 0 0 1
+compose 32 30 1 0 1
+compose 32 30 10 0 1
+compose 32 31 0 0 1
+compose 32 31 1 0 1
+compose 32 31 10 0 1
+compose 32 32 0 0 1
+compose 32 32 1 0 1
+compose 32 32 10 0 1
+compose 32 33 0 0 1
+compose 32 33 1 0 1
+compose 32 33 10 0 1
+compose 32 34 0 0 1
+compose 32 34 1 0 1
+compose 32 34 10 0 1
+compose 32 35 0 0 1
+compose 32 35 1 0 1
+compose 32 35 10 0 1
+compose 32 36 0 0 1
+compose 32 36 1 0 1
+compose 32 36 10 0 1
+compose 32 37 0 0 1
+compose 32 37 1 0 1
+compose 32 37 10 0 1
+compose 32 38 0 0 1
+compose 32 38 1 0 1
+compose 32 38 10 0 1
+compose 32 39 0 0 1
+compose 32 39 1 0 1
+compose 32 39 10 0 1
+compose 32 3b 0 0 1
+compose 32 53 0 0 1
+compose 32 53 1 0 1
+compose 32 5b 0 0 1
+compose 32 5b 1 0 1
+compose 33 20 0 0 1
+compose 33 20 1 0 1
+compose 33 20 10 0 1
+compose 33 25 0 0 1
+compose 33 25 1 0 1
+compose 33 2c 0 0 1
+compose 33 2e 0 0 1
+compose 33 2e 1 0 1
+compose 33 30 0 0 1
+compose 33 30 1 0 1
+compose 33 30 10 0 1
+compose 33 31 0 0 1
+compose 33 31 1 0 1
+compose 33 32 0 0 1
+compose 33 32 1 0 1
+compose 33 33 0 0 1
+compose 33 33 1 0 1
+compose 33 34 0 0 1
+compose 33 34 1 0 1
+compose 33 35 0 0 1
+compose 33 35 1 0 1
+compose 33 36 0 0 1
+compose 33 36 1 0 1
+compose 33 37 0 0 1
+compose 33 37 1 0 1
+compose 33 38 0 0 1
+compose 33 38 1 0 1
+compose 33 39 0 0 1
+compose 33 39 1 0 1
+compose 33 53 0 0 1
+compose 33 53 1 0 1
+compose 33 5b 0 0 1
+compose 33 5b 1 0 1
+compose 34 20 0 0 1
+compose 34 20 1 0 1
+compose 34 20 10 0 1
+compose 34 25 0 0 1
+compose 34 25 1 0 1
+compose 34 2c 0 0 1
+compose 34 2c 1 0 1
+compose 34 30 0 0 1
+compose 34 30 1 0 1
+compose 34 31 0 0 1
+compose 34 31 1 0 1
+compose 34 32 0 0 1
+compose 34 32 1 0 1
+compose 34 33 0 0 1
+compose 34 33 1 0 1
+compose 34 34 0 0 1
+compose 34 34 1 0 1
+compose 34 35 0 0 1
+compose 34 35 1 0 1
+compose 34 36 0 0 1
+compose 34 36 1 0 1
+compose 34 37 0 0 1
+compose 34 37 1 0 1
+compose 34 38 0 0 1
+compose 34 38 1 0 1
+compose 34 39 0 0 1
+compose 34 39 1 0 1
+compose 34 46 0 0 1
+compose 34 46 1 0 1
+compose 34 5b 0 0 1
+compose 34 5b 1 0 1
+compose 35 20 0 0 1
+compose 35 20 1 0 1
+compose 35 20 10 0 1
+compose 35 25 0 0 1
+compose 35 25 1 0 1
+compose 35 2c 0 0 1
+compose 35 2e 0 0 1
+compose 35 30 0 0 1
+compose 35 30 1 0 1
+compose 35 31 0 0 1
+compose 35 31 1 0 1
+compose 35 32 0 0 1
+compose 35 32 1 0 1
+compose 35 33 0 0 1
+compose 35 33 1 0 1
+compose 35 34 0 0 1
+compose 35 34 1 0 1
+compose 35 35 0 0 1
+compose 35 35 1 0 1
+compose 35 36 0 0 1
+compose 35 36 1 0 1
+compose 35 37 0 0 1
+compose 35 37 1 0 1
+compose 35 38 0 0 1
+compose 35 38 1 0 1
+compose 35 39 0 0 1
+compose 35 39 1 0 1
+compose 35 54 0 0 1
+compose 35 54 1 0 1
+compose 35 5b 0 0 1
+compose 35 5b 1 0 1
+compose 36 20 0 0 1
+compose 36 20 1 0 1
+compose 36 20 10 0 1
+compose 36 2e 0 0 1
+compose 36 2e 1 0 1
+compose 36 30 0 0 1
+compose 36 30 1 0 1
+compose 36 31 0 0 1
+compose 36 31 1 0 1
+compose 36 32 0 0 1
+compose 36 32 1 0 1
+compose 36 33 0 0 1
+compose 36 33 1 0 1
+compose 36 34 0 0 1
+compose 36 34 1 0 1
+compose 36 35 0 0 1
+compose 36 35 1 0 1
+compose 36 36 0 0 1
+compose 36 36 1 0 1
+compose 36 37 0 0 1
+compose 36 37 1 0 1
+compose 36 38 0 0 1
+compose 36 38 1 0 1
+compose 36 47 0 0 1
+compose 36 47 1 0 1
+compose 36 53 0 0 1
+compose 36 53 1 0 1
+compose 36 5b 0 0 1
+compose 36 5b 1 0 1
+compose 37 20 0 0 1
+compose 37 20 1 0 1
+compose 37 20 10 0 1
+compose 37 25 0 0 1
+compose 37 25 1 0 1
+compose 37 2c 0 0 1
+compose 37 2c 1 0 1
+compose 37 2e 0 0 1
+compose 37 2e 1 0 1
+compose 37 30 0 0 1
+compose 37 35 0 0 1
+compose 37 37 0 0 1
+compose 37 4e 0 0 1
+compose 37 4e 1 0 1
+compose 37 5b 0 0 1
+compose 37 5b 1 0 1
+compose 38 20 0 0 1
+compose 38 20 1 0 1
+compose 38 20 10 0 1
+compose 38 25 0 0 1
+compose 38 25 1 0 1
+compose 38 2e 0 0 1
+compose 38 2e 1 0 1
+compose 38 32 0 0 1
+compose 38 32 1 0 1
+compose 38 34 0 0 1
+compose 38 34 1 0 1
+compose 38 36 0 0 1
+compose 38 36 1 0 1
+compose 38 37 0 0 1
+compose 38 39 0 0 1
+compose 38 39 1 0 1
+compose 38 39 10 0 1
+compose 38 3a 0 0 1
+compose 38 3a 1 0 1
+compose 38 4e 0 0 1
+compose 38 4e 1 0 1
+compose 38 5b 0 0 1
+compose 38 5b 1 0 1
+compose 39 20 0 0 1
+compose 39 20 1 0 1
+compose 39 20 10 0 1
+compose 39 2e 0 0 1
+compose 39 2e 1 0 1
+compose 39 30 0 0 1
+compose 39 30 1 0 1
+compose 39 30 10 0 1
+compose 39 31 0 0 1
+compose 39 31 1 0 1
+compose 39 31 10 0 1
+compose 39 32 0 0 1
+compose 39 32 1 0 1
+compose 39 32 10 0 1
+compose 39 33 0 0 1
+compose 39 33 1 0 1
+compose 39 33 10 0 1
+compose 39 34 0 0 1
+compose 39 34 1 0 1
+compose 39 34 10 0 1
+compose 39 35 0 0 1
+compose 39 35 1 0 1
+compose 39 35 10 0 1
+compose 39 36 0 0 1
+compose 39 36 1 0 1
+compose 39 36 10 0 1
+compose 39 37 0 0 1
+compose 39 37 1 0 1
+compose 39 37 10 0 1
+compose 39 38 0 0 1
+compose 39 38 1 0 1
+compose 39 38 10 0 1
+compose 39 39 0 0 1
+compose 39 39 1 0 1
+compose 39 39 10 0 1
+compose 39 3a 0 0 1
+compose 39 3a 1 0 1
+compose 39 4b 0 0 1
+compose 39 4b 1 0 1
+compose 39 5b 0 0 1
+compose 39 5b 1 0 1
+compose 3a 20 0 0 1
+compose 3a 20 1 0 1
+compose 3a 2e 0 0 1
+compose 3a 2f 0 0 1
+compose 3a 30 0 0 1
+compose 3a 30 1 0 1
+compose 3a 32 0 0 1
+compose 3a 32 1 0 1
+compose 3a 33 0 0 1
+compose 3a 33 1 0 1
+compose 3a 68 0 0 1
+compose 3a 71 0 0 1
+compose 3a 76 0 0 1
+compose 3b 20 0 0 1
+compose 3b 20 1 0 1
+compose 3b 20 10 0 1
+compose 3b 20 9 0 1
+compose 3b 78 0 0 1
+compose 3b 78 1 0 1
+compose 3c 32 0 0 1
+compose 3d 3d 0 0 1
+compose 3d 3d 1 0 1
+compose 3e 1f467 0 0 19
+compose 3e 1f467 1 0 19
+compose 3e 1f469 0 0 19
+compose 3e 1f469 1 0 19
+compose 40 20 0 0 1
+compose 40 20 1 0 1
+compose 40 40 0 0 1
+compose 40 40 1 0 1
+compose 41 41 0 0 1
+compose 41 41 1 0 1
+compose 41 42 0 0 1
+compose 41 43 0 0 1
+compose 41 62 0 0 1
+compose 41 62 1 0 1
+compose 41 73 0 0 1
+compose 41 73 1 0 1
+compose 42 108 0 0 1
+compose 42 108 1 0 1
+compose 42 42 0 0 1
+compose 42 42 1 0 1
+compose 42 43 0 0 1
+compose 42 43 1 0 1
+compose 42 65 0 0 1
+compose 42 6f 0 0 1
+compose 42 6f 1 0 1
+compose 42 79 0 0 1
+compose 42 79 1 0 1
+compose 43 42 0 0 1
+compose 43 42 1 0 1
+compose 43 43 0 0 1
+compose 43 43 1 0 1
+compose 43 44 0 0 1
+compose 43 44 1 0 1
+compose 43 50 0 0 1
+compose 43 50 1 0 1
+compose 43 54 0 0 1
+compose 43 58 0 0 1
+compose 43 6f 0 0 1
+compose 43 6f 1 0 1
+compose 44 20 0 0 1
+compose 44 20 1 0 1
+compose 44 29 0 0 1
+compose 44 29 1 0 1
+compose 44 44 0 0 1
+compose 44 44 1 0 1
+compose 44 45 0 0 1
+compose 44 45 1 0 1
+compose 44 53 0 0 1
+compose 44 53 1 0 1
+compose 45 2b 0 0 1
+compose 45 2b 1 0 1
+compose 45 31 0 0 1
+compose 45 46 0 0 1
+compose 45 46 1 0 1
+compose 45 4d 0 0 1
+compose 45 4d 1 0 1
+compose 45 4e 0 0 1
+compose 45 4e 1 0 1
+compose 45 52 0 0 1
+compose 45 52 1 0 1
+compose 45 53 0 0 1
+compose 45 53 1 0 1
+compose 46 31 0 0 1
+compose 46 32 0 0 1
+compose 46 33 0 0 1
+compose 46 34 0 0 1
+compose 46 35 0 0 1
+compose 46 36 0 0 1
+compose 46 37 0 0 1
+compose 46 38 0 0 1
+compose 46 39 0 0 1
+compose 46 47 0 0 1
+compose 46 69 0 0 1
+compose 46 72 0 0 1
+compose 46 72 1 0 1
+compose 47 20 0 0 1
+compose 47 20 1 0 1
+compose 47 2f 0 0 1
+compose 47 2f 1 0 1
+compose 47 48 0 0 1
+compose 47 48 1 0 1
+compose 47 5d 0 0 1
+compose 47 5d 1 0 1
+compose 47 65 0 0 1
+compose 47 65 1 0 1
+compose 48 49 0 0 1
+compose 48 49 1 0 1
+compose 48 65 0 0 1
+compose 48 65 1 0 1
+compose 49 20 0 0 1
+compose 49 20 1 0 1
+compose 49 44 0 0 1
+compose 49 44 1 0 1
+compose 49 4d 0 0 1
+compose 49 4d 1 0 1
+compose 49 4e 0 0 1
+compose 49 4e 1 0 1
+compose 49 52 0 0 1
+compose 49 52 1 0 1
+compose 49 66 0 0 1
+compose 4a 20 0 0 1
+compose 4a 20 1 0 1
+compose 4a 20 773 0 1
+compose 4b 69 0 0 1
+compose 4c 2c 0 0 1
+compose 4c 2c 1 0 1
+compose 4c 2d 0 0 1
+compose 4c 2d 1 0 1
+compose 4c 6f 0 0 1
+compose 4d 25 0 0 1
+compose 4d 25 1 0 1
+compose 4d 45 0 0 1
+compose 4d 45 1 0 1
+compose 4d 61 0 0 1
+compose 4d 65 0 0 1
+compose 4e 44 0 0 1
+compose 4e 44 1 0 1
+compose 4e 49 0 0 1
+compose 4e 49 1 0 1
+compose 4e 53 0 0 1
+compose 4e 53 1 0 1
+compose 4e 65 0 0 1
+compose 4e 65 1 0 1
+compose 4e 69 0 0 1
+compose 4e 76 0 0 1
+compose 4e 76 1 0 1
+compose 4f 5d 0 0 1
+compose 4f 5d 1 0 1
+compose 50 49 0 0 1
+compose 50 49 1 0 1
+compose 50 52 0 0 1
+compose 50 52 1 0 1
+compose 50 55 0 0 1
+compose 50 55 1 0 1
+compose 51 5f 0 0 1
+compose 51 75 0 0 1
+compose 51 75 1 0 1
+compose 52 20 0 0 1
+compose 52 20 1 0 1
+compose 52 45 0 0 1
+compose 52 45 1 0 1
+compose 52 49 0 0 1
+compose 52 49 1 0 1
+compose 52 4c 0 0 1
+compose 52 4c 1 0 1
+compose 52 4f 0 0 1
+compose 52 4f 1 0 1
+compose 52 54 0 0 1
+compose 52 54 1 0 1
+compose 53 20 0 0 1
+compose 53 20 1 0 1
+compose 53 45 0 0 1
+compose 53 45 1 0 1
+compose 53 52 0 0 1
+compose 53 52 1 0 1
+compose 53 65 0 0 1
+compose 53 6f 0 0 1
+compose 53 74 0 0 1
+compose 53 74 1 0 1
+compose 53 75 0 0 1
+compose 53 75 1 0 1
+compose 53 77 0 0 1
+compose 54 20 0 0 1
+compose 54 20 1 0 1
+compose 54 49 0 0 1
+compose 54 49 1 0 1
+compose 54 52 0 0 1
+compose 54 52 1 0 1
+compose 54 61 0 0 1
+compose 54 65 0 0 1
+compose 54 65 1 0 1
+compose 54 6f 0 0 1
+compose 54 6f 1 0 1
+compose 54 72 0 0 1
+compose 54 72 1 0 1
+compose 55 25 0 0 1
+compose 55 25 1 0 1
+compose 55 53 0 0 1
+compose 55 53 1 0 1
+compose 55 70 0 0 1
+compose 56 49 0 0 1
+compose 56 49 1 0 1
+compose 56 61 0 0 1
+compose 56 61 1 0 1
+compose 56 69 0 0 1
+compose 56 69 1 0 1
+compose 57 4a 0 0 1
+compose 57 4a 1 0 1
+compose 57 4a 773 0 1
+compose 57 68 0 0 1
+compose 57 68 1 0 1
+compose 58 58 0 0 1
+compose 58 59 0 0 1
+compose 5a 57 0 0 1
+compose 5a 57 1 0 1
+compose 5a 57 773 0 1
+compose 5b 2b 0 0 1
+compose 5b 2b 1 0 1
+compose 5b 2d 0 0 1
+compose 5b 2d 1 0 1
+compose 5b 48 0 0 1
+compose 5b 48 1 0 1
+compose 5b 4d 0 0 1
+compose 5b 52 0 0 1
+compose 5b 52 1 0 1
+compose 5b 7c 0 0 1
+compose 5d 20 0 0 1
+compose 5d 20 1 0 1
+compose 5d 2c 0 0 1
+compose 5d 2c 1 0 1
+compose 5d 5b 0 0 1
+compose 5d 5b 1 0 1
+compose 5e 46 0 0 1
+compose 5e 5b 0 0 1
+compose 5f 63 0 0 1
+compose 5f 63 1 0 1
+compose 5f 74 0 0 1
+compose 5f 74 1 0 1
+compose 61 20 0 0 1
+compose 61 20 1 0 1
+compose 61 21 0 0 1
+compose 61 21 1 0 1
+compose 61 2592 0 0 1
+compose 61 61 0 0 1
+compose 61 62 0 0 1
+compose 61 62 1 0 1
+compose 61 63 0 0 1
+compose 61 63 1 0 1
+compose 61 64 0 0 1
+compose 61 64 1 0 1
+compose 61 67 0 0 1
+compose 61 67 1 0 1
+compose 61 69 0 0 1
+compose 61 69 1 0 1
+compose 61 6c 0 0 1
+compose 61 6c 1 0 1
+compose 61 6d 0 0 1
+compose 61 6d 1 0 1
+compose 61 6e 0 0 1
+compose 61 6e 1 0 1
+compose 61 71 0 0 1
+compose 61 71 1 0 1
+compose 61 72 0 0 1
+compose 61 72 1 0 1
+compose 61 73 0 0 1
+compose 61 73 1 0 1
+compose 61 74 0 0 1
+compose 61 74 1 0 1
+compose 61 76 0 0 1
+compose 61 76 1 0 1
+compose 61 79 0 0 1
+compose 61 79 1 0 1
+compose 61 e9 0 0 1
+compose 62 20 0 0 1
+compose 62 20 1 0 1
+compose 62 61 0 0 1
+compose 62 61 1 0 1
+compose 62 65 0 0 1
+compose 62 65 1 0 1
+compose 62 6f 0 0 1
+compose 62 6f 1 0 1
+compose 62 73 0 0 1
+compose 62 73 1 0 1
+compose 62 75 0 0 1
+compose 62 75 1 0 1
+compose 63 20 0 0 1
+compose 63 20 1 0 1
+compose 63 63 0 0 1
+compose 63 65 0 0 1
+compose 63 65 1 0 1
+compose 63 68 0 0 1
+compose 63 68 1 0 1
+compose 63 69 0 0 1
+compose 63 69 1 0 1
+compose 63 6b 0 0 1
+compose 63 6b 1 0 1
+compose 63 6c 0 0 1
+compose 63 6c 1 0 1
+compose 63 6f 0 0 1
+compose 63 6f 1 0 1
+compose 63 74 0 0 1
+compose 63 74 1 0 1
+compose 63 75 0 0 1
+compose 63 75 1 0 1
+compose 64 20 0 0 1
+compose 64 20 1 0 1
+compose 64 27 0 0 1
+compose 64 27 1 0 1
+compose 64 3e 0 0 1
+compose 64 3e 1 0 1
+compose 64 61 0 0 1
+compose 64 61 1 0 1
+compose 64 65 0 0 1
+compose 64 65 1 0 1
+compose 64 69 0 0 1
+compose 64 69 1 0 1
+compose 64 6f 0 0 1
+compose 64 6f 1 0 1
+compose 65 20 0 0 1
+compose 65 20 1 0 1
+compose 65 20 773 0 1
+compose 65 2e 0 0 1
+compose 65 2e 1 0 1
+compose 65 301 0 1 773
+compose 65 301 1 1 773
+compose 65 301 773 1 773
+compose 65 3a 0 0 1
+compose 65 3a 1 0 1
+compose 65 5f 0 0 1
+compose 65 5f 1 0 1
+compose 65 61 0 0 1
+compose 65 61 1 0 1
+compose 65 64 0 0 1
+compose 65 64 1 0 1
+compose 65 65 0 0 1
+compose 65 65 1 0 1
+compose 65 66 0 0 1
+compose 65 66 1 0 1
+compose 65 67 0 0 1
+compose 65 67 1 0 1
+compose 65 6c 0 0 1
+compose 65 6c 1 0 1
+compose 65 6d 0 0 1
+compose 65 6d 1 0 1
+compose 65 6d 10 0 1
+compose 65 6d 9 0 1
+compose 65 6e 0 0 1
+compose 65 6e 1 0 1
+compose 65 70 0 0 1
+compose 65 70 1 0 1
+compose 65 71 0 0 1
+compose 65 71 1 0 1
+compose 65 72 0 0 1
+compose 65 72 1 0 1
+compose 65 73 0 0 1
+compose 65 73 1 0 1
+compose 65 74 0 0 1
+compose 65 74 1 0 1
+compose 65 76 0 0 1
+compose 65 76 1 0 1
+compose 65 77 0 0 1
+compose 65 77 1 0 1
+compose 65 78 0 0 1
+compose 65 78 1 0 1
+compose 66 20 0 0 1
+compose 66 20 1 0 1
+compose 66 61 0 0 1
+compose 66 65 0 0 1
+compose 66 65 1 0 1
+compose 66 66 0 0 1
+compose 66 66 1 0 1
+compose 66 6f 0 0 1
+compose 66 6f 1 0 1
+compose 67 20 0 0 1
+compose 67 20 1 0 1
+compose 67 2e 0 0 1
+compose 67 2e 1 0 1
+compose 67 62 0 0 1
+compose 67 62 1 0 1
+compose 67 65 0 0 1
+compose 67 65 1 0 1
+compose 67 67 0 0 1
+compose 67 68 0 0 1
+compose 67 68 1 0 1
+compose 67 69 0 0 1
+compose 67 69 1 0 1
+compose 67 6f 0 0 1
+compose 67 6f 1 0 1
+compose 67 72 0 0 1
+compose 67 72 1 0 1
+compose 67 73 0 0 1
+compose 67 73 1 0 1
+compose 68 20 0 0 1
+compose 68 20 1 0 1
+compose 68 46 0 0 1
+compose 68 46 1 0 1
+compose 68 65 0 0 1
+compose 68 65 1 0 1
+compose 68 69 0 0 1
+compose 68 69 1 0 1
+compose 68 72 0 0 1
+compose 68 72 1 0 1
+compose 68 74 0 0 1
+compose 68 74 1 0 1
+compose 69 20 0 0 1
+compose 69 20 1 0 1
+compose 69 20 10 0 1
+compose 69 20 9 0 1
+compose 69 63 0 0 1
+compose 69 63 1 0 1
+compose 69 64 0 0 1
+compose 69 64 1 0 1
+compose 69 66 0 0 1
+compose 69 66 1 0 1
+compose 69 67 0 0 1
+compose 69 67 1 0 1
+compose 69 69 0 0 1
+compose 69 69 1 0 1
+compose 69 6c 0 0 1
+compose 69 6c 1 0 1
+compose 69 6d 0 0 1
+compose 69 6d 1 0 1
+compose 69 6e 0 0 1
+compose 69 6e 1 0 1
+compose 69 6f 0 0 1
+compose 69 6f 1 0 1
+compose 69 70 0 0 1
+compose 69 70 1 0 1
+compose 69 74 0 0 1
+compose 69 74 1 0 1
+compose 69 75 0 0 1
+compose 69 75 1 0 1
+compose 69 76 0 0 1
+compose 69 76 1 0 1
+compose 6a 69 0 0 1
+compose 6a 69 1 0 1
+compose 6a 69 10 0 1
+compose 6a 69 9 0 1
+compose 6b 20 0 0 1
+compose 6b 20 1 0 1
+compose 6b 24 0 0 1
+compose 6b 24 1 0 1
+compose 6b 2c 0 0 1
+compose 6b 2c 1 0 1
+compose 6b 65 0 0 1
+compose 6b 65 1 0 1
+compose 6b 67 0 0 1
+compose 6b 67 1 0 1
+compose 6b 69 0 0 1
+compose 6b 69 1 0 1
+compose 6b 6c 0 0 1
+compose 6b 6c 1 0 1
+compose 6b 73 0 0 1
+compose 6b 73 1 0 1
+compose 6b 74 0 0 1
+compose 6b 74 1 0 1
+compose 6c 20 0 0 1
+compose 6c 20 1 0 1
+compose 6c 2d 0 0 1
+compose 6c 2d 1 0 1
+compose 6c 61 0 0 1
+compose 6c 61 1 0 1
+compose 6c 64 0 0 1
+compose 6c 64 1 0 1
+compose 6c 65 0 0 1
+compose 6c 65 1 0 1
+compose 6c 69 0 0 1
+compose 6c 69 1 0 1
+compose 6c 6c 0 0 1
+compose 6c 6c 1 0 1
+compose 6c 6f 0 0 1
+compose 6c 6f 1 0 1
+compose 6c 70 0 0 1
+compose 6c 70 1 0 1
+compose 6c 73 0 0 1
+compose 6c 74 0 0 1
+compose 6c 74 1 0 1
+compose 6c 79 0 0 1
+compose 6c 79 1 0 1
+compose 6d 20 0 0 1
+compose 6d 20 1 0 1
+compose 6d 2c 0 0 1
+compose 6d 2c 1 0 1
+compose 6d 2d 0 0 1
+compose 6d 2d 1 0 1
+compose 6d 5b 0 0 1
+compose 6d 5b 1 0 1
+compose 6d 61 0 0 1
+compose 6d 61 1 0 1
+compose 6d 65 0 0 1
+compose 6d 65 1 0 1
+compose 6d 69 0 0 1
+compose 6d 69 1 0 1
+compose 6d 6d 0 0 1
+compose 6d 6d 1 0 1
+compose 6d 6f 0 0 1
+compose 6d 6f 1 0 1
+compose 6d 6f 10 0 1
+compose 6d 6f 9 0 1
+compose 6d 70 0 0 1
+compose 6d 70 1 0 1
+compose 6d 73 0 0 1
+compose 6d 73 1 0 1
+compose 6e 5d 0 0 1
+compose 6e 5d 1 0 1
+compose 6e 61 0 0 1
+compose 6e 61 1 0 1
+compose 6e 63 0 0 1
+compose 6e 63 1 0 1
+compose 6e 64 0 0 1
+compose 6e 64 1 0 1
+compose 6e 65 0 0 1
+compose 6e 65 1 0 1
+compose 6e 67 0 0 1
+compose 6e 67 1 0 1
+compose 6e 69 0 0 1
+compose 6e 69 1 0 1
+compose 6e 6b 0 0 1
+compose 6e 6b 1 0 1
+compose 6e 6e 0 0 1
+compose 6e 6e 1 0 1
+compose 6e 6f 0 0 1
+compose 6e 6f 1 0 1
+compose 6e 73 0 0 1
+compose 6e 73 1 0 1
+compose 6e 74 0 0 1
+compose 6e 74 1 0 1
+compose 6e 75 0 0 1
+compose 6e 75 1 0 1
+compose 6e 76 0 0 1
+compose 6f 20 0 0 1
+compose 6f 20 1 0 1
+compose 6f 2e 0 0 1
+compose 6f 2e 1 0 1
+compose 6f 61 0 0 1
+compose 6f 61 1 0 1
+compose 6f 63 0 0 1
+compose 6f 63 1 0 1
+compose 6f 6a 0 0 1
+compose 6f 6a 1 0 1
+compose 6f 6a 10 0 1
+compose 6f 6a 9 0 1
+compose 6f 6c 0 0 1
+compose 6f 6c 1 0 1
+compose 6f 6d 0 0 1
+compose 6f 6d 1 0 1
+compose 6f 6e 0 0 1
+compose 6f 6e 1 0 1
+compose 6f 6f 0 0 1
+compose 6f 70 0 0 1
+compose 6f 70 1 0 1
+compose 6f 72 0 0 1
+compose 6f 72 1 0 1
+compose 6f 74 0 0 1
+compose 6f 74 1 0 1
+compose 6f 75 0 0 1
+compose 6f 75 1 0 1
+compose 6f 76 0 0 1
+compose 6f 76 1 0 1
+compose 70 20 0 0 1
+compose 70 20 1 0 1
+compose 70 2e 0 0 1
+compose 70 2e 1 0 1
+compose 70 5b 0 0 1
+compose 70 5b 1 0 1
+compose 70 5d 0 0 1
+compose 70 5d 1 0 1
+compose 70 61 0 0 1
+compose 70 61 1 0 1
+compose 70 69 0 0 1
+compose 70 69 1 0 1
+compose 70 6c 0 0 1
+compose 70 6c 1 0 1
+compose 70 6f 0 0 1
+compose 70 6f 1 0 1
+compose 70 70 0 0 1
+compose 70 70 1 0 1
+compose 70 72 0 0 1
+compose 70 72 1 0 1
+compose 70 73 0 0 1
+compose 70 73 1 0 1
+compose 70 74 0 0 1
+compose 70 74 1 0 1
+compose 70 79 0 0 1
+compose 70 79 1 0 1
+compose 71 20 0 0 1
+compose 71 20 1 0 1
+compose 71 2500 0 0 1
+compose 71 51 0 0 1
+compose 71 61 0 0 1
+compose 71 61 1 0 1
+compose 71 75 0 0 1
+compose 71 75 1 0 1
+compose 72 20 0 0 1
+compose 72 20 1 0 1
+compose 72 2c 0 0 1
+compose 72 2c 1 0 1
+compose 72 2e 0 0 1
+compose 72 2e 1 0 1
+compose 72 30 0 0 1
+compose 72 30 1 0 1
+compose 72 3b 0 0 1
+compose 72 3b 1 0 1
+compose 72 46 0 0 1
+compose 72 46 1 0 1
+compose 72 61 0 0 1
+compose 72 61 1 0 1
+compose 72 63 0 0 1
+compose 72 63 1 0 1
+compose 72 65 0 0 1
+compose 72 65 1 0 1
+compose 72 67 0 0 1
+compose 72 67 1 0 1
+compose 72 69 0 0 1
+compose 72 69 1 0 1
+compose 72 6c 0 0 1
+compose 72 6c 1 0 1
+compose 72 6d 0 0 1
+compose 72 6d 1 0 1
+compose 72 6f 0 0 1
+compose 72 6f 1 0 1
+compose 72 72 0 0 1
+compose 72 73 0 0 1
+compose 72 73 1 0 1
+compose 72 74 0 0 1
+compose 72 74 1 0 1
+compose 72 75 0 0 1
+compose 72 75 1 0 1
+compose 72 76 0 0 1
+compose 72 76 1 0 1
+compose 72 79 0 0 1
+compose 72 79 1 0 1
+compose 73 20 0 0 1
+compose 73 20 1 0 1
+compose 73 24 0 0 1
+compose 73 24 1 0 1
+compose 73 2c 0 0 1
+compose 73 2c 1 0 1
+compose 73 2e 0 0 1
+compose 73 2e 1 0 1
+compose 73 32 0 0 1
+compose 73 32 1 0 1
+compose 73 3a 0 0 1
+compose 73 3a 1 0 1
+compose 73 61 0 0 1
+compose 73 61 1 0 1
+compose 73 63 0 0 1
+compose 73 63 1 0 1
+compose 73 65 0 0 1
+compose 73 65 1 0 1
+compose 73 69 0 0 1
+compose 73 69 1 0 1
+compose 73 6b 0 0 1
+compose 73 6b 1 0 1
+compose 73 6c 0 0 1
+compose 73 6c 1 0 1
+compose 73 6f 0 0 1
+compose 73 6f 1 0 1
+compose 73 70 0 0 1
+compose 73 70 1 0 1
+compose 73 74 0 0 1
+compose 73 74 1 0 1
+compose 73 75 0 0 1
+compose 74 20 0 0 1
+compose 74 20 1 0 1
+compose 74 22 0 0 1
+compose 74 22 1 0 1
+compose 74 3b 0 0 1
+compose 74 3b 1 0 1
+compose 74 42 0 0 1
+compose 74 42 1 0 1
+compose 74 61 0 0 1
+compose 74 61 1 0 1
+compose 74 65 0 0 1
+compose 74 65 1 0 1
+compose 74 66 0 0 1
+compose 74 66 1 0 1
+compose 74 68 0 0 1
+compose 74 68 1 0 1
+compose 74 69 0 0 1
+compose 74 69 1 0 1
+compose 74 6c 0 0 1
+compose 74 6c 1 0 1
+compose 74 6f 0 0 1
+compose 74 6f 1 0 1
+compose 74 72 0 0 1
+compose 74 72 1 0 1
+compose 74 73 0 0 1
+compose 74 73 1 0 1
+compose 74 74 0 0 1
+compose 74 74 1 0 1
+compose 74 75 0 0 1
+compose 74 75 1 0 1
+compose 74 78 0 0 1
+compose 74 78 1 0 1
+compose 74 7c 0 0 1
+compose 74 7c 1 0 1
+compose 75 20 0 0 1
+compose 75 20 1 0 1
+compose 75 65 0 0 1
+compose 75 65 1 0 1
+compose 75 67 0 0 1
+compose 75 67 1 0 1
+compose 75 69 0 0 1
+compose 75 69 1 0 1
+compose 75 6d 0 0 1
+compose 75 6d 1 0 1
+compose 75 6e 0 0 1
+compose 75 6e 1 0 1
+compose 75 70 0 0 1
+compose 75 70 1 0 1
+compose 75 72 0 0 1
+compose 75 72 1 0 1
+compose 75 73 0 0 1
+compose 75 73 1 0 1
+compose 75 74 0 0 1
+compose 75 74 1 0 1
+compose 76 65 0 0 1
+compose 76 65 1 0 1
+compose 76 69 0 0 1
+compose 76 69 1 0 1
+compose 76 73 0 0 1
+compose 76 73 1 0 1
+compose 77 20 0 0 1
+compose 77 20 1 0 1
+compose 77 69 0 0 1
+compose 77 69 1 0 1
+compose 77 70 0 0 1
+compose 77 70 1 0 1
+compose 77 73 0 0 1
+compose 77 73 1 0 1
+compose 78 30 0 0 1
+compose 78 301 0 1 773
+compose 78 74 0 0 1
+compose 78 74 1 0 1
+compose 78 79 0 0 1
+compose 78 fffd 0 0 1
+compose 78 fffd 1 0 1
+compose 79 20 0 0 1
+compose 79 20 1 0 1
+compose 79 46 0 0 1
+compose 79 46 1 0 1
+compose 79 69 0 0 1
+compose 79 69 1 0 1
+compose 79 6f 0 0 1
+compose 79 6f 1 0 1
+compose 79 72 0 0 1
+compose 79 72 1 0 1
+compose 79 73 0 0 1
+compose 79 73 1 0 1
+compose 79 7a 0 0 1
+compose 79 7a 1 0 1
+compose 7c 20 0 0 1
+compose 7c 20 1 0 1
+compose 7c 31 0 0 1
+compose 7c 31 1 0 1
+compose 7c 34 0 0 1
+compose 7c 35 0 0 1
+compose 7c 35 1 0 1
+compose 7c 36 0 0 1
+compose 7c 36 1 0 1
+compose 7c 38 0 0 1
+compose 7c 38 1 0 1
+compose 7c 39 0 0 1
+compose 7c 39 1 0 1
+compose 7c 7c 0 0 1
+compose 7c 7c 1 0 1
+compose 7e 20 0 0 1
+compose ac00 b098 0 0 9
+compose ac00 b098 1 0 9
+compose ac00 b098 10 0 9
+compose ac00 b098 9 0 9
+compose ae00 1f642 0 0 19
+compose ae00 1f642 10 0 19
+compose ae00 20 0 0 1
+compose ae00 20 1 0 1
+compose ae00 20 10 0 1
+compose b098 b2e4 0 0 9
+compose b098 b2e4 1 0 9
+compose b098 b2e4 10 0 9
+compose b098 b2e4 9 0 9
+compose b2e4 b77c 0 0 9
+compose b2e4 b77c 1 0 9
+compose b2e4 b77c 10 0 9
+compose b2e4 b77c 9 0 9
+compose b77c 3b 0 0 1
+compose b77c 3b 1 0 1
+compose b77c 3b 10 0 1
+compose b77c 3b 9 0 1
+compose bb38 c7a5 0 0 10
+compose bb38 c7a5 1 0 10
+compose bb38 c7a5 10 0 10
+compose c1 e9 0 0 1
+compose c1 ff10 0 0 1
+compose c7a5 20 0 0 1
+compose c7a5 20 1 0 1
+compose c7a5 20 10 0 1
+compose d55c ae00 0 0 10
+compose d55c ae00 1 0 10
+compose d55c ae00 10 0 10
+compose d55c d55c 0 0 10
+compose e01 e33 0 1 12
+compose e33 e01 0 0 1
+compose e33 e01 12 0 1
+compose e9 ff10 0 0 1
+compose fe0f 1f3f4 0 0 19
+compose fe0f 1f3f4 19 0 19
+compose fe0f 1f3f4 787 0 19
+compose fe0f 1f3f4 788 1 19
+compose fe0f 200d 0 1 782
+compose fe0f 200d 19 1 788
+compose fe0f 200d 787 1 788
+compose fe0f 200d 788 1 782
+compose fe0f 2764 0 0 19
+compose fe0f 2764 787 0 19
+compose ff10 20 0 0 1
+compose ff10 65 0 0 1
+compose ff21 1f44d 0 0 19
+compose ff21 1f44d 1 0 19
+compose ff21 ff21 0 0 1
+compose ff44 ff45 0 0 1
+compose ff44 ff45 1 0 1
+compose ff45 20 0 0 1
+compose ff45 20 1 0 1
+compose ff49 ff44 0 0 1
+compose ff49 ff44 1 0 1
+compose ff57 ff49 0 0 1
+compose ff57 ff49 1 0 1
+compose fffd 32 0 0 1
+compose fffd 32 1 0 1
+compose fffd fffd 0 0 1

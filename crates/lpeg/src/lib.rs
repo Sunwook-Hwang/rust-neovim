@@ -1,5 +1,7 @@
 //! LPeg on the Lua stack of the editor. The crate that owns the Lua state
 //! implements [`Stack`] and registers [`FUNCTIONS`] and [`match_pattern`].
+//!
+//! The analyses and the generator of the instructions follow LPeg 1.1. Its licence is in LICENSE.
 
 mod api;
 mod capture;

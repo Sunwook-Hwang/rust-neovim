@@ -1,0 +1,262 @@
+[
+  {
+    "file": "move.c",
+    "function": "adjust_plines_for_skipcol",
+    "rust_symbol": "reovim_adjust_plines_for_skipcol"
+  },
+  {
+    "file": "move.c",
+    "function": "adjust_skipcol",
+    "rust_symbol": "reovim_adjust_skipcol"
+  },
+  {
+    "file": "move.c",
+    "function": "approximate_botline_win",
+    "rust_symbol": "reovim_approximate_botline_win"
+  },
+  {
+    "file": "move.c",
+    "function": "changed_cline_bef_curs",
+    "rust_symbol": "reovim_changed_cline_bef_curs"
+  },
+  {
+    "file": "move.c",
+    "function": "changed_line_abv_curs",
+    "rust_symbol": "reovim_changed_line_abv_curs"
+  },
+  {
+    "file": "move.c",
+    "function": "changed_line_abv_curs_win",
+    "rust_symbol": "reovim_changed_line_abv_curs_win"
+  },
+  {
+    "file": "move.c",
+    "function": "changed_window_setting",
+    "rust_symbol": "reovim_changed_window_setting"
+  },
+  {
+    "file": "move.c",
+    "function": "changed_window_setting_all",
+    "rust_symbol": "reovim_changed_window_setting_all"
+  },
+  {
+    "file": "move.c",
+    "function": "check_cursor_moved",
+    "rust_symbol": "reovim_check_cursor_moved"
+  },
+  {
+    "file": "move.c",
+    "function": "check_topfill",
+    "rust_symbol": "reovim_check_topfill"
+  },
+  {
+    "file": "move.c",
+    "function": "comp_botline",
+    "rust_symbol": "reovim_comp_botline"
+  },
+  {
+    "file": "move.c",
+    "function": "curs_rows",
+    "rust_symbol": "reovim_curs_rows"
+  },
+  {
+    "file": "move.c",
+    "function": "cursor_valid",
+    "rust_symbol": "reovim_cursor_valid"
+  },
+  {
+    "file": "move.c",
+    "function": "invalidate_botline_win",
+    "rust_symbol": "reovim_invalidate_botline_win"
+  },
+  {
+    "file": "move.c",
+    "function": "plines_correct_topline",
+    "rust_symbol": "reovim_plines_correct_topline"
+  },
+  {
+    "file": "move.c",
+    "function": "redraw_for_cursorcolumn",
+    "rust_symbol": "reovim_redraw_for_cursorcolumn"
+  },
+  {
+    "file": "move.c",
+    "function": "redraw_for_cursorline",
+    "rust_symbol": "reovim_redraw_for_cursorline"
+  },
+  {
+    "file": "move.c",
+    "function": "reset_skipcol",
+    "rust_symbol": "reovim_reset_skipcol"
+  },
+  {
+    "file": "move.c",
+    "function": "scrolljump_value",
+    "rust_symbol": "reovim_scrolljump_value"
+  },
+  {
+    "file": "move.c",
+    "function": "set_empty_rows",
+    "rust_symbol": "reovim_set_empty_rows"
+  },
+  {
+    "file": "move.c",
+    "function": "set_topline",
+    "rust_symbol": "reovim_set_topline"
+  },
+  {
+    "file": "move.c",
+    "function": "set_valid_virtcol",
+    "rust_symbol": "reovim_set_valid_virtcol"
+  },
+  {
+    "file": "move.c",
+    "function": "skipcol_from_plines",
+    "rust_symbol": "reovim_skipcol_from_plines"
+  },
+  {
+    "file": "move.c",
+    "function": "sms_marker_overlap",
+    "rust_symbol": "reovim_sms_marker_overlap"
+  },
+  {
+    "file": "move.c",
+    "function": "update_curswant",
+    "rust_symbol": "reovim_update_curswant"
+  },
+  {
+    "file": "move.c",
+    "function": "update_curswant_force",
+    "rust_symbol": "reovim_update_curswant_force"
+  },
+  {
+    "file": "move.c",
+    "function": "validate_botline_win",
+    "rust_symbol": "reovim_validate_botline_win"
+  },
+  {
+    "file": "move.c",
+    "function": "validate_cheight",
+    "rust_symbol": "reovim_validate_cheight"
+  },
+  {
+    "file": "move.c",
+    "function": "validate_cursor",
+    "rust_symbol": "reovim_validate_cursor"
+  },
+  {
+    "file": "move.c",
+    "function": "validate_cursor_col",
+    "rust_symbol": "reovim_validate_cursor_col"
+  },
+  {
+    "file": "move.c",
+    "function": "validate_virtcol",
+    "rust_symbol": "reovim_validate_virtcol"
+  },
+  {
+    "file": "move.c",
+    "function": "win_col_off",
+    "rust_symbol": "reovim_win_col_off"
+  },
+  {
+    "file": "move.c",
+    "function": "win_col_off2",
+    "rust_symbol": "reovim_win_col_off2"
+  },
+  {
+    "file": "window.c",
+    "function": "check_lnums",
+    "rust_symbol": "reovim_check_lnums"
+  },
+  {
+    "file": "window.c",
+    "function": "check_lnums_nested",
+    "rust_symbol": "reovim_check_lnums_nested"
+  },
+  {
+    "file": "window.c",
+    "function": "curwin_init",
+    "rust_symbol": "reovim_curwin_init"
+  },
+  {
+    "file": "window.c",
+    "function": "frames_locked",
+    "rust_symbol": "reovim_frames_locked"
+  },
+  {
+    "file": "window.c",
+    "function": "get_last_winid",
+    "rust_symbol": "reovim_get_last_winid"
+  },
+  {
+    "file": "window.c",
+    "function": "int_cmp",
+    "rust_symbol": "reovim_window_int_cmp"
+  },
+  {
+    "file": "window.c",
+    "function": "last_window",
+    "rust_symbol": "reovim_last_window"
+  },
+  {
+    "file": "window.c",
+    "function": "log_frame_layout",
+    "rust_symbol": "reovim_log_frame_layout"
+  },
+  {
+    "file": "window.c",
+    "function": "min_rows",
+    "rust_symbol": "reovim_min_rows"
+  },
+  {
+    "file": "window.c",
+    "function": "only_one_window",
+    "rust_symbol": "reovim_only_one_window"
+  },
+  {
+    "file": "window.c",
+    "function": "prevwin_curwin",
+    "rust_symbol": "reovim_prevwin_curwin"
+  },
+  {
+    "file": "window.c",
+    "function": "win_default_scroll",
+    "rust_symbol": "reovim_win_default_scroll"
+  },
+  {
+    "file": "window.c",
+    "function": "win_enter",
+    "rust_symbol": "reovim_win_enter"
+  },
+  {
+    "file": "window.c",
+    "function": "win_locked",
+    "rust_symbol": "reovim_win_locked"
+  },
+  {
+    "file": "window.c",
+    "function": "win_setheight",
+    "rust_symbol": "reovim_win_setheight"
+  },
+  {
+    "file": "window.c",
+    "function": "win_setwidth",
+    "rust_symbol": "reovim_win_setwidth"
+  },
+  {
+    "file": "window.c",
+    "function": "win_valid",
+    "rust_symbol": "reovim_win_valid"
+  },
+  {
+    "file": "window.c",
+    "function": "window_layout_lock",
+    "rust_symbol": "reovim_window_layout_lock"
+  },
+  {
+    "file": "window.c",
+    "function": "window_layout_unlock",
+    "rust_symbol": "reovim_window_layout_unlock"
+  }
+]

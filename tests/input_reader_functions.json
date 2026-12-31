@@ -1,0 +1,62 @@
+[
+  {
+    "file": "getchar.c",
+    "function": "handle_mapping",
+    "rust_symbol": "reovim_handle_mapping",
+    "module": "input/reader",
+    "rust_file": "crates/edit/src/input/reader.rs",
+    "status": "implemented_unverified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_controller",
+    "original_body_sha256": "2f2c10fd9975b3d95cdffeb8821ff489f069b1d802920af3a08a336b28090912",
+    "verification_scope": "Draft boundary: Native ON build, 1465 ABI checks and 215 selected direct typeahead/reader contracts matched; broader reentry/ESC contracts, current-source OFF build, strict checks and timing pending.",
+    "individually_timed": false,
+    "rust_file_sha256": "7df03ccf7b95370d2422cb437cd42b2dcbaf360abe70a9d7125eee5ad7ae5f65"
+  },
+  {
+    "file": "getchar.c",
+    "function": "beep_flush",
+    "rust_symbol": "reovim_beep_flush",
+    "module": "input/reader",
+    "rust_file": "crates/edit/src/input/reader.rs",
+    "status": "implemented_unverified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "thin_support_excluded",
+    "original_body_sha256": "632aee9452b4c580112fa362915802d915fc617208236a3c5ca2768983920730",
+    "verification_scope": "Draft boundary: Native ON build, 1465 ABI checks and 215 selected direct typeahead/reader contracts matched; broader reentry/ESC contracts, current-source OFF build, strict checks and timing pending.",
+    "individually_timed": false,
+    "rust_file_sha256": "7df03ccf7b95370d2422cb437cd42b2dcbaf360abe70a9d7125eee5ad7ae5f65"
+  },
+  {
+    "file": "getchar.c",
+    "function": "using_script",
+    "rust_symbol": "reovim_using_script",
+    "module": "input/reader",
+    "rust_file": "crates/edit/src/input/reader.rs",
+    "status": "implemented_unverified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "thin_support_excluded",
+    "original_body_sha256": "9aa5751329375f4f5917f3c1fb88d88597aac8a792ad699e86961e346e95ed5f",
+    "verification_scope": "Draft boundary: Native ON build, 1465 ABI checks and 215 selected direct typeahead/reader contracts matched; broader reentry/ESC contracts, current-source OFF build, strict checks and timing pending.",
+    "individually_timed": false,
+    "rust_file_sha256": "7df03ccf7b95370d2422cb437cd42b2dcbaf360abe70a9d7125eee5ad7ae5f65"
+  },
+  {
+    "file": "getchar.c",
+    "function": "vgetorpeek",
+    "rust_symbol": "reovim_vgetorpeek",
+    "module": "input/reader",
+    "rust_file": "crates/edit/src/input/reader.rs",
+    "status": "implemented_unverified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_controller",
+    "original_body_sha256": "89f6d6530a525a93c83dbdc0a55c5be67eb6b9c6c58666f876b644a578c7787c",
+    "verification_scope": "Draft boundary: Native ON build, 1465 ABI checks and 215 selected direct typeahead/reader contracts matched. Current-source OFF build, mapping expression reentry/ESC branches, strict checks and first-stage timing pending.",
+    "individually_timed": false,
+    "rust_file_sha256": "7df03ccf7b95370d2422cb437cd42b2dcbaf360abe70a9d7125eee5ad7ae5f65"
+  }
+]

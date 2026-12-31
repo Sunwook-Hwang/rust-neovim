@@ -2,6 +2,7 @@
 name = "reovim-lpeg"
 version = "0.1.0"
 edition = "2024"
+license = "MIT AND CC0-1.0"
 publish = false
 
 [lib]

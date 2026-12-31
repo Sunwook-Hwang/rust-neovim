@@ -33,6 +33,10 @@ fn start_arrow_common(end: InsertEnd, end_change: bool) {
     }
     reovim_check_spell_redraw();
 }
+/// Lines above or below the cursor change while text is inserted: what is typed next is another insert.
+pub fn end_insert_here() {
+    start_arrow(InsertEnd::Cursor);
+}
 pub(crate) fn start_arrow(end: InsertEnd) {
     start_arrow_common(end, true);
 }

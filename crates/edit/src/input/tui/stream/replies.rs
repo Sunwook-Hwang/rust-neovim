@@ -41,6 +41,9 @@ pub(super) fn reovim_tinput_term_response(input: &TermInput, key: &Key) {
     if key.kind == 6 && (text.starts_with(b"1$r4:3m") || text.starts_with(b"1$r0;4:3m")) {
         tui_enable_extended_underline();
     }
+    if key.kind == 7 && reovim_base::clipboard_screens::terminal_replied(text) {
+        return;
+    }
     response(&bytes);
 }
 

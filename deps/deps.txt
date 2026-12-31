@@ -1,3 +1,4 @@
+# rvim: modified (Apache-2.0 4(b)): only libuv, LuaJIT, Tree-sitter and its parsers are listed
 LIBUV_URL https://github.com/libuv/libuv/archive/v1.52.1.tar.gz
 LIBUV_SHA256 478baf2599bfbc882c355288c9cb6f92e0e7dda435fa04031fa5b607cf3f414c
 

@@ -1,0 +1,52 @@
+[
+  {
+    "file": "quickfix.c",
+    "function": "make_get_auname",
+    "rust_symbol": "reovim_qf_make_name",
+    "rust_file": "crates/core/src/quickfix/make.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "de80c920802939951f12b938e29e9f125e83ae9fef80e71ca02ea24e134305b9",
+    "verification_scope": "Five SHA-pinned make parents with real list/window/message state and canonical external children;controlled PID/tempname/link predicate for frozen filename logic,actual shell for run,command construction,internal branch,and pre/post recovery. FFI call interpreted for Lua reentry;product JIT unchanged. No timing/terminal E2E/all-platform/OOM/reentrancy proof. ABI20,public OFF/ON206,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "make_get_fullcmd",
+    "rust_symbol": "reovim_qf_make_command",
+    "rust_file": "crates/core/src/quickfix/make.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "bb560c6721e6329f6575023c8d0a7b691981b9603a9b46554d210284292792a1",
+    "verification_scope": "Five SHA-pinned make parents with real list/window/message state and canonical external children;controlled PID/tempname/link predicate for frozen filename logic,actual shell for run,command construction,internal branch,and pre/post recovery. FFI call interpreted for Lua reentry;product JIT unchanged. No timing/terminal E2E/all-platform/OOM/reentrancy proof. ABI20,public OFF/ON206,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "get_mef_name",
+    "rust_symbol": "reovim_qf_make_errorfile",
+    "rust_file": "crates/core/src/quickfix/make.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "e10d82977099f78753aaefc14a3ed32ff2d80723ecc24ca1a5fea1533cb35532",
+    "verification_scope": "Five SHA-pinned make parents with real list/window/message state and canonical external children;controlled PID/tempname/link predicate for frozen filename logic,actual shell for run,command construction,internal branch,and pre/post recovery. FFI call interpreted for Lua reentry;product JIT unchanged. No timing/terminal E2E/all-platform/OOM/reentrancy proof. ABI20,public OFF/ON206,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "grep_internal",
+    "rust_symbol": "reovim_qf_make_internal",
+    "rust_file": "crates/core/src/quickfix/make.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "4f234e6c97e08b3a7eef05d8187daf2744a13e7682de0d9ac01079442f2c0391",
+    "verification_scope": "Five SHA-pinned make parents with real list/window/message state and canonical external children;controlled PID/tempname/link predicate for frozen filename logic,actual shell for run,command construction,internal branch,and pre/post recovery. FFI call interpreted for Lua reentry;product JIT unchanged. No timing/terminal E2E/all-platform/OOM/reentrancy proof. ABI20,public OFF/ON206,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_make",
+    "rust_symbol": "reovim_qf_make",
+    "rust_file": "crates/core/src/quickfix/make.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "ea22f5f46a83e15717135b8622e4e46baec130843fe2b7b3bd0b119f2d1927bc",
+    "verification_scope": "Five SHA-pinned make parents with real list/window/message state and canonical external children;controlled PID/tempname/link predicate for frozen filename logic,actual shell for run,command construction,internal branch,and pre/post recovery. FFI call interpreted for Lua reentry;product JIT unchanged. No timing/terminal E2E/all-platform/OOM/reentrancy proof. ABI20,public OFF/ON206,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  }
+]

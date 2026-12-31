@@ -5,6 +5,29 @@
 //! (`set_foreach`, `map_foreach`), empties it (`set_clear`) and frees them with `xfree` (`map_destroy`). So the
 //! arrays are memory of `xmalloc` whose addresses and counts stand in fields apart. Our own tables are `HashMap`,
 //! `HashSet` and `reovim_base::table::Table`.
+// Translated from Neovim's map.c, which is derived in part from khash.h of klib. The notice of khash.h:
+//
+// Copyright (c) 2008, 2009, 2011 by Attractive Chaos <attractor@live.co.uk>
+//
+// Permission is hereby granted, free of charge, to any person obtaining
+// a copy of this software and associated documentation files (the
+// "Software"), to deal in the Software without restriction, including
+// without limitation the rights to use, copy, modify, merge, publish,
+// distribute, sublicense, and/or sell copies of the Software, and to
+// permit persons to whom the Software is furnished to do so, subject to
+// the following conditions:
+//
+// The above copyright notice and this permission notice shall be
+// included in all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+// EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+// MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+// NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS
+// BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN
+// ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+// CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
 use crate::decoration::ApiString;
 use core::{cell::Cell, ffi::c_void, marker::PhantomData, mem::MaybeUninit, ptr};
 use reovim_base::c_memory::{CArray, CMemory};

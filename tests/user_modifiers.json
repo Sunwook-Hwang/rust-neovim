@@ -1,0 +1,29 @@
+[
+  {
+    "file": "usercmd.c",
+    "function": "add_cmd_modifier",
+    "rust_symbol": "reovim_add_cmd_modifier",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "add_win_cmd_modifiers",
+    "rust_symbol": "reovim_add_win_cmd_modifiers",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "uc_mods",
+    "rust_symbol": "reovim_uc_mods",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

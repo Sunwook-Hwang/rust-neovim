@@ -1,6 +1,6 @@
 //! Rust port of libvterm, the terminal emulator behind `:terminal`.
 //!
-//! Ported in phases (see `docs/optimization/port-libvterm.md`). Phase A holds
+//! Ported in phases. Phase A holds
 //! the escape-sequence parser and the character-set decoders. Phase B adds the
 //! terminal state layer (cursor, modes, scrolling, tab stops, line info,
 //! replies) and the pen (SGR attributes and colours). Phase C adds the screen

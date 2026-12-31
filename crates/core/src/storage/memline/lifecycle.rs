@@ -125,7 +125,12 @@ fn preserve_sync_flags(before_write: bool, fsync: bool, has_negative: bool) -> (
 
 #[inline]
 fn sync_all_flags(check_char: bool, fsync: bool, changed: bool) -> i32 {
-    (if check_char { 2 } else { 0 }) | if fsync && changed { 4 } else { 0 }
+    (if check_char { 2 } else { 0 })
+        | if fsync && changed {
+            4 | if check_char { memfile::MFS_ASYNC } else { 0 }
+        } else {
+            0
+        }
 }
 
 #[inline]
@@ -1010,7 +1015,8 @@ mod tests {
             preserve_sync_flags(true, true, false),
             (5 | memfile::MFS_BARRIER, 5 | memfile::MFS_BARRIER)
         );
-        assert_eq!(sync_all_flags(true, true, true), 6);
+        assert_eq!(sync_all_flags(true, true, true), 6 | memfile::MFS_ASYNC);
+        assert_eq!(sync_all_flags(false, true, true), 4);
         assert_eq!(sync_all_flags(false, true, false), 0);
 
         let st = FileStat {

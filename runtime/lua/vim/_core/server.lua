@@ -1,4 +1,4 @@
-local fs = vim.fs
+local fs = vim.fs -- rvim: modified (Apache-2.0 4(b)): serverlist() finds the sockets of rvim too
 local uv = vim.uv
 -- For "--listen" and related functionality.
 

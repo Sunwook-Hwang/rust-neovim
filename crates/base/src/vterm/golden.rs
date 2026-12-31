@@ -4,8 +4,7 @@
 
 use super::encoding::{EncodingInstance, EncodingType, lookup_encoding};
 use super::parser::{
-    CSI_ARG_FLAG_MORE, CSI_ARG_MASK, CSI_ARG_MISSING, Parser, ParserCallbacks,
-    StringFragment,
+    CSI_ARG_FLAG_MORE, CSI_ARG_MASK, CSI_ARG_MISSING, Parser, ParserCallbacks, StringFragment,
 };
 use std::fmt::Write as _;
 use std::path::PathBuf;

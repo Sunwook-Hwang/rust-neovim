@@ -248,8 +248,34 @@ fn sync(file: &File) -> bool {
     file.sync_all().is_ok()
 }
 
+/// Offloads the undo file's `fsync` to the shared background worker pool using a cloned
+/// `FD_CLOEXEC` descriptor, coalesced per undo path. Falls back to synchronous [`sync`] if cloning
+/// fails or the editor is already draining for exit.
+fn schedule_sync(file: &File, filename: &CStr) -> bool {
+    #[cfg(unix)]
+    if let Ok(cloned) = file.try_clone() {
+        let key = reovim_base::async_flush::FlushKey::Undo(filename.to_bytes().to_vec());
+        let owned_name = filename.to_owned();
+        if reovim_base::async_flush::submit(
+            key,
+            cloned,
+            sync,
+            Box::new(move || {
+                if !reovim_base::editor_globals::exiting() {
+                    message(Message::WriteError(&owned_name), false);
+                }
+            }),
+        ) {
+            return true;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = filename;
+    sync(file)
+}
+
 /// Writes all of the undo tree of `buf`; false when that failed.
-fn write_tree(file: File, buf: LiveBuffer<'_>, hash: &[u8; 32]) -> bool {
+fn write_tree(file: File, filename: &CStr, buf: LiveBuffer<'_>, hash: &[u8; 32]) -> bool {
     let mut info = io::UndoWriter::new(file);
     if !codec::serialize_buffer(&mut info, buf, hash) {
         return false;
@@ -265,13 +291,16 @@ fn write_tree(file: File, buf: LiveBuffer<'_>, hash: &[u8; 32]) -> bool {
     if !written {
         return false;
     }
-    let mut is_written = info.write_number(io::END_MAGIC, 2);
-    if should_fsync(buf.read(buf::FSYNC), reovim_base::live_state::fsync())
-        && info.flushed().is_some_and(|file| !sync(file))
-    {
-        is_written = false;
+    if !info.write_number(io::END_MAGIC, 2) {
+        return false;
     }
-    is_written
+    let Some(file) = info.flushed() else {
+        return false;
+    };
+    if should_fsync(buf.read(buf::FSYNC), reovim_base::live_state::fsync()) {
+        return schedule_sync(file, filename);
+    }
+    true
 }
 
 /// `:wundo {name}`, or with no name what 'undofile' writes next to the file: `hash` is that of the
@@ -331,7 +360,7 @@ pub fn reovim_undo_write_file(
         take_group(original, filename, &file, perm);
     }
     undo_sync(true);
-    if !write_tree(file, buf, hash) {
+    if !write_tree(file, filename, buf, hash) {
         message(Message::WriteError(filename), false);
     }
     if let Some(original) = &original {

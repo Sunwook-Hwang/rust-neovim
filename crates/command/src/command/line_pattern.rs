@@ -2,7 +2,10 @@
 use super::ranges::live_buffer_mut;
 use crate::{
     regex::{Matched, MultiMatch, Place, Pos, Replacement, SubOptions, append_replacement},
-    search::patterns::{SharedText, compile_line_pattern},
+    search::{
+        ahead::{Ahead, Follow},
+        patterns::{SharedText, compile_line_pattern},
+    },
     storage::parallel_search::{ScanOutcome, parse_simple_pattern, scan_matching_lines},
 };
 use core::ffi::CStr;
@@ -93,6 +96,8 @@ pub(crate) struct LinePattern {
     text: SharedText,
     multiline: bool,
     view: CurrentView<'static>,
+    /// Matches that are known before they are asked for.
+    ahead: Ahead,
 }
 
 impl LinePattern {
@@ -113,6 +118,7 @@ impl LinePattern {
             text,
             multiline,
             view: CurrentView::get(),
+            ahead: Ahead::off(),
         })
     }
 
@@ -150,6 +156,16 @@ impl LinePattern {
         (self.state.start[0], self.state.end[0])
     }
 
+    /// The lines up to `last` are searched one after the other, each as `follow` says.
+    pub(crate) fn look_ahead(&mut self, last: i32, follow: Follow) {
+        self.ahead = Ahead::new(last, 1, follow);
+    }
+
+    /// `last` of [`Self::look_ahead`] has moved with the lines above it.
+    pub(crate) fn moved_last(&mut self, last: i32) {
+        self.ahead.moved_last(last);
+    }
+
     /// Whether the pattern matches in `line` of the current buffer. `None` when the engine gave the
     /// program up; it matches nothing from then on.
     pub(crate) fn matches(&mut self, line: i32) -> Option<bool> {
@@ -171,7 +187,7 @@ impl LinePattern {
             col: column,
         };
         let limit = (deadline.time != 0).then_some(deadline.time);
-        let found = self.state.find(place, limit);
+        let found = self.ahead.find(&mut self.state, place, limit);
         deadline.passed |= found.timed_out
             || crate::profile::reovim_profile_passed_limit(
                 deadline.time,
@@ -252,6 +268,7 @@ impl LinePattern {
 
     fn select_one_by_one(&mut self, first: i32, last: i32, wanted: Wanted) -> Vec<i32> {
         let mut selected = Vec::new();
+        self.look_ahead(last, Follow::First);
         for line in first..=last {
             if reovim_base::editor_globals::got_int() {
                 break;
@@ -264,6 +281,7 @@ impl LinePattern {
             }
             crate::upcalls_edit::reovim_upcall_l5i_os_line_breakcheck();
         }
+        self.ahead = Ahead::off();
         selected
     }
 }

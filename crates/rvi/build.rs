@@ -131,6 +131,8 @@ fn link_external_c_libraries(target_os: &str) {
             println!("cargo:rustc-link-lib=dylib=util");
             println!("cargo:rustc-link-lib=dylib=dl");
             println!("cargo:rustc-link-lib=framework=CoreServices");
+            // Only the first copy needs it (`crates/clipboard`); until then it costs no start time.
+            println!("cargo:rustc-link-arg=-Wl,-delay_framework,AppKit");
             // Keep all C-named symbols exported for LuaJIT FFI (`ffi.C`) and C plugins,
             // while hiding Rust-mangled (`_R*` / Mach-O `__R*`) symbols so `-dead_strip`
             // can reclaim unused Rust code and shrink __LINKEDIT.

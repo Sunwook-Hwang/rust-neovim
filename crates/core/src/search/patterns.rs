@@ -9,6 +9,7 @@ pub mod remembered;
 pub mod retired;
 #[path = "state.rs"]
 pub mod state;
+use super::ahead::{Ahead, Follow, Stopped};
 pub use crate::value::abi_types::SearchOffset as Offset;
 use crate::value::abi_types::{CommandArguments, OperatorArguments};
 pub use path::find_pattern_in_path;
@@ -1844,7 +1845,7 @@ fn update_search_stat(
                 } else {
                     0
                 };
-                let mut reusable = crate::regex::MultiMatch::new(None, 0);
+                let mut reusable = Counted::new();
                 let verbose = cur_key.compile.options.verbose;
                 let mut indexable = !verbose
                     && is_indexable_pattern(pat_bytes)
@@ -1894,7 +1895,8 @@ fn update_search_stat(
                             }
                         }
                         // nvim compiles the pattern for every match, and tells of the engine.
-                        reusable.prog = reusable.prog.clone().filter(|_| !verbose);
+                        let program = &mut reusable.matched.prog;
+                        *program = program.clone().filter(|_| !verbose);
                         entry.cache.stat.count += 1;
                         if order(entry.cache.last) <= order(p) {
                             entry.cache.stat.current = entry.cache.stat.count;
@@ -1921,7 +1923,7 @@ fn update_search_stat(
                     // Reading all lines has stored an edited one, which moves the generation.
                     let key = IndexKey {
                         compile: CompileKey {
-                            ic: reusable.ic,
+                            ic: reusable.matched.ic,
                             ..cur_key.compile
                         },
                         text_generation: reovim_base::line_cache::text_generation(),
@@ -2110,12 +2112,32 @@ fn advance_buf_cluster_col(
     crate::storage::memline::with_buf_line(live_buf, lnum, |line| next_cluster_col(line, col))
 }
 
+/// What the searches for the matches to count share: one compiled pattern, and what is found ahead.
+struct Counted {
+    matched: crate::regex::MultiMatch,
+    ahead: Ahead,
+}
+
+impl Counted {
+    /// For the matches in all lines of the current buffer.
+    fn new() -> Self {
+        let follow = Follow::Search {
+            from_end: retired::cpo_contains(b'c'),
+            backwards: false,
+        };
+        Self {
+            matched: crate::regex::MultiMatch::new(None, 0),
+            ahead: Ahead::new(0, 1, follow),
+        }
+    }
+}
+
 fn searchit_impl<const COUNT_ONLY: bool>(
     query: SearchQuery<'_>,
     pos: &mut crate::value::mbyte::Position,
     mut end_pos: Option<&mut crate::value::mbyte::Position>,
     mut extra: Option<&mut SearchArgs>,
-    reusable: Option<&mut crate::regex::MultiMatch>,
+    reusable: Option<&mut Counted>,
 ) -> i32 {
     let SearchQuery {
         win: live_win,
@@ -2143,20 +2165,37 @@ fn searchit_impl<const COUNT_ONLY: bool>(
     let errors = reovim_base::editor_globals::called_emsg();
     let mut local = crate::regex::MultiMatch::new(None, 0);
     let is_reusable = reusable.is_some();
-    let matched = reusable.unwrap_or(&mut local);
+    let from_end = retired::cpo_contains(b'c');
+    let mut local_ahead;
+    let (matched, ahead) = match reusable {
+        Some(counted) => (&mut counted.matched, &mut counted.ahead),
+        None => {
+            let backwards = dir == -1;
+            local_ahead = Ahead::new(
+                0,
+                dir,
+                Follow::Search {
+                    from_end,
+                    backwards,
+                },
+            );
+            (&mut local, &mut local_ahead)
+        }
+    };
+    let is_typed = || options & 0x800 != 0 && char_available();
     let (stop, deadline, timed_out) = match extra.as_deref() {
         None => (0, None, false),
         Some(e) => (e.stop_line, e.time, e.timed_out != 0),
     };
     let timed_out = core::cell::Cell::new(timed_out);
-    let find = |matched: &mut crate::regex::MultiMatch, line: i32, col: i32| {
+    let find = |ahead: &mut Ahead, matched: &mut crate::regex::MultiMatch, line: i32, col: i32| {
         let place = crate::regex::Place {
             win: live_win,
             buf: buffer,
             line,
             col,
         };
-        let found = matched.find(place, deadline);
+        let found = ahead.find(matched, place, deadline);
         timed_out.set(timed_out.get() || found.timed_out);
         found.lines
     };
@@ -2266,7 +2305,6 @@ fn searchit_impl<const COUNT_ONLY: bool>(
         }
     }
 
-    let from_end = retired::cpo_contains(b'c');
     let aborted = |timed_out: bool| {
         reovim_base::editor_globals::got_int()
             || reovim_base::editor_globals::called_emsg() > errors
@@ -2426,6 +2464,42 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                         }
                     }
                 }
+                if !first_line && ahead.is_ready(line_number) {
+                    let last = match (dir, stop) {
+                        (1, 0) => lines(),
+                        (1, _) => stop.min(lines()),
+                        _ => stop.max(1),
+                    };
+                    let start_is_left = round != 0
+                        && (line_number.min(last)..=line_number.max(last)).contains(&start.line);
+                    let last = if start_is_left { start.line } else { last };
+                    ahead.moved_last(last);
+                    let place = crate::regex::Place {
+                        win: live_win,
+                        buf: buffer,
+                        line: line_number,
+                        col: 0,
+                    };
+                    let candidate = ahead.first_candidate(matched, place, || {
+                        !is_typed()
+                            && !deadline.is_some_and(|deadline| {
+                                crate::upcalls_l4_eval::reovim_upcall_l4e_profile_passed_limit(
+                                    deadline,
+                                )
+                            })
+                    });
+                    match candidate {
+                        Ok(line) if line == last + dir => {
+                            line_number = if start_is_left { last } else { line };
+                            break 'lines;
+                        }
+                        Ok(line) => line_number = line,
+                        Err(Stopped) => {
+                            break_loop = !reovim_base::editor_globals::got_int() && is_typed();
+                            break 'lines;
+                        }
+                    }
+                }
                 if let Some(ref filter) = fast_filter {
                     if filter.is_for(matched) {
                         let start = col.max(0) as usize;
@@ -2449,7 +2523,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                     }
                 }
                 SEARCH_REGEXEC_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                let mut nmatched = find(matched, line_number, col);
+                let mut nmatched = find(ahead, matched, line_number, col);
                 if matched.prog.is_none()
                     || reovim_base::editor_globals::called_emsg() > errors
                     || timed_out.get()
@@ -2506,7 +2580,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                                 ok = false;
                                 break;
                             }
-                            nmatched = find(matched, line_number, col);
+                            nmatched = find(ahead, matched, line_number, col);
                             if nmatched == 0 {
                                 ok = false;
                                 break;
@@ -2575,7 +2649,7 @@ fn searchit_impl<const COUNT_ONLY: bool>(
                             };
                             let ended = buf_col_is_end(live_buf, match_lnum, line_count, col);
                             if !ended {
-                                nmatched = find(matched, match_lnum, col);
+                                nmatched = find(ahead, matched, match_lnum, col);
                             }
                             if ended || nmatched == 0 {
                                 if deadline.is_some_and(|deadline| {

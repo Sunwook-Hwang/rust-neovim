@@ -43,6 +43,49 @@ use std::{
     rc::Rc,
 };
 
+/// Longest stretch without an event-loop poll inside insert-mode completion loops (2 ms, well
+/// below the 5 ms responsiveness ceiling).
+const COMPLETION_POLL_INTERVAL_NS: u64 = 2_000_000;
+/// Shorter poll interval (0.5 ms) used when `'completetimeout'` is below 4 ms so tiny timeouts
+/// still fire promptly.
+const COMPLETION_SHORT_POLL_INTERVAL_NS: u64 = 500_000;
+
+/// Time-bounded gate for event-loop polling inside insert-mode completion loops.
+#[derive(Clone, Copy, Default)]
+struct CompletionPollGate {
+    last_poll_ns: u64,
+}
+
+impl CompletionPollGate {
+    const EMPTY: Self = Self { last_poll_ns: 0 };
+
+    #[inline]
+    fn poll_due(&mut self, now_ns: u64, interval_ns: u64) -> bool {
+        if self.last_poll_ns == 0 || now_ns.saturating_sub(self.last_poll_ns) >= interval_ns {
+            self.last_poll_ns = now_ns;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[inline]
+    fn note_polled(&mut self, now_ns: u64) {
+        self.last_poll_ns = now_ns;
+    }
+}
+
+/// Pure in-memory check for buffered keys already waiting in the OS input buffer, stuff buffer, or
+/// typeahead (zero syscalls). Excludes `ungot` so a non-interrupting key returned via `vungetc`
+/// does not spin `vpeekc_any()` on every match.
+#[inline]
+fn has_buffered_input() -> bool {
+    super::os::reovim_input_available() != 0
+        || reovim_base::key_input::with(|keys| {
+            !keys.nothing_stuffed() || !keys.typeahead.is_empty()
+        })
+}
+
 /// Safe Rust thread-local runtime flags, counters, positions, strings, callbacks, and scan state
 /// for insert-mode completion (0 `SyncCell` globals remaining in `input/complete`).
 pub(super) struct CompleteRuntimeState {
@@ -101,6 +144,8 @@ pub(super) struct CompleteRuntimeState {
     next_source_buf: RefCell<Vec<u8>>,
     next_source_offset: Cell<usize>,
     next_dict_buf: RefCell<Option<Vec<u8>>>,
+    breakcheck_gate: Cell<CompletionPollGate>,
+    check_keys_gate: Cell<CompletionPollGate>,
 }
 
 impl CompleteRuntimeState {
@@ -164,6 +209,8 @@ impl CompleteRuntimeState {
             next_source_buf: RefCell::new(Vec::new()),
             next_source_offset: Cell::new(0),
             next_dict_buf: RefCell::new(None),
+            breakcheck_gate: Cell::new(CompletionPollGate::EMPTY),
+            check_keys_gate: Cell::new(CompletionPollGate::EMPTY),
         }
     }
 
@@ -265,6 +312,46 @@ impl CompleteRuntimeState {
             self.check_key_count.set(0);
             true
         }
+    }
+
+    #[inline]
+    fn poll_interval_ns(&self) -> u64 {
+        let timeout = self.timeout_ms.get();
+        if timeout > 0 && timeout < 4 {
+            COMPLETION_SHORT_POLL_INTERVAL_NS
+        } else {
+            COMPLETION_POLL_INTERVAL_NS
+        }
+    }
+
+    #[inline]
+    fn should_poll_breakcheck(&self, now_ns: u64) -> bool {
+        let mut gate = self.breakcheck_gate.get();
+        let due = gate.poll_due(now_ns, COMPLETION_POLL_INTERVAL_NS);
+        self.breakcheck_gate.set(gate);
+        due
+    }
+
+    #[inline]
+    fn should_poll_check_keys(&self, now_ns: u64) -> bool {
+        let mut gate = self.check_keys_gate.get();
+        let due = gate.poll_due(now_ns, self.poll_interval_ns());
+        self.check_keys_gate.set(gate);
+        due
+    }
+
+    #[inline]
+    fn note_breakcheck_polled(&self, now_ns: u64) {
+        let mut gate = self.breakcheck_gate.get();
+        gate.note_polled(now_ns);
+        self.breakcheck_gate.set(gate);
+    }
+
+    #[inline]
+    fn note_check_keys_polled(&self, now_ns: u64) {
+        let mut gate = self.check_keys_gate.get();
+        gate.note_polled(now_ns);
+        self.check_keys_gate.set(gate);
     }
 
     fn set_next_source(&self, bytes: Vec<u8>) {
@@ -2883,7 +2970,7 @@ fn ins_compl_add(args: ComplAdd<'_>) -> i32 {
     };
     if flags & 32 != 0 {
         super::os::reovim_fast_breakcheck();
-    } else {
+    } else if compl_state(|s| s.should_poll_breakcheck(host::clock())) {
         super::os::reovim_os_breakcheck();
     }
     if host::ComplGlobals::read().interrupted {
@@ -7021,6 +7108,7 @@ fn get_next_default_completion(
             } else {
                 !ignore_case || index_pattern.is_ascii()
             };
+            let backward = compl_state(|s| s.direction.get()) != 1;
             eligible.then_some(super::word_index::ScanQuery {
                 pattern: index_pattern,
                 min_word_len: if fuzzy_collect || index_pattern.len() <= 1 {
@@ -7035,7 +7123,10 @@ fn get_next_default_completion(
                 },
                 ignore_case,
                 fuzzy: fuzzy_collect,
-                backward: compl_state(|s| s.direction.get()) != 1,
+                backward,
+                unique_words: !infers_case()
+                    && !reovim_ins_compl_has_preinsert()
+                    && !(fuzzy_collect && backward),
             })
         })
         .flatten();
@@ -7359,7 +7450,19 @@ fn ins_compl_get_exp(initial: crate::value::mbyte::Position) -> i32 {
                 break;
             }
             if kind != -1 {
-                reovim_ins_compl_check_keys(0, false);
+                let should_check = compl_state(|s| s.pending.get() != 0)
+                    || kind != 0
+                    || special
+                    || has_buffered_input()
+                    || compl_state(|s| s.should_poll_check_keys(host::clock()));
+                if should_check {
+                    reovim_ins_compl_check_keys(0, false);
+                    let after = host::clock();
+                    compl_state(|s| {
+                        s.note_check_keys_polled(after);
+                        s.note_breakcheck_polled(after);
+                    });
+                }
             }
             if special || compl_state(|s| s.completion_interrupted.get()) {
                 break;
@@ -8617,5 +8720,45 @@ mod arena_tests {
 
         state.clear_active_target();
         assert!(!state.is_active_in(win_a, Some(buf_a)));
+    }
+
+    #[test]
+    fn completion_poll_gate_bounds_poll_interval_and_tracks_short_timeout() {
+        const {
+            assert!(COMPLETION_POLL_INTERVAL_NS <= 5_000_000);
+            assert!(COMPLETION_SHORT_POLL_INTERVAL_NS <= COMPLETION_POLL_INTERVAL_NS);
+        }
+
+        let mut gate = CompletionPollGate::EMPTY;
+        assert!(gate.poll_due(1_000_000, COMPLETION_POLL_INTERVAL_NS));
+        // Rapid hits inside the 2 ms window do not trigger another poll.
+        assert!(!gate.poll_due(1_500_000, COMPLETION_POLL_INTERVAL_NS));
+        assert!(!gate.poll_due(2_999_999, COMPLETION_POLL_INTERVAL_NS));
+        // Reaching the 2 ms boundary triggers exactly one poll.
+        assert!(gate.poll_due(3_000_000, COMPLETION_POLL_INTERVAL_NS));
+        assert!(!gate.poll_due(3_100_000, COMPLETION_POLL_INTERVAL_NS));
+
+        // Recording an external poll resets the window.
+        gate.note_polled(4_500_000);
+        assert!(!gate.poll_due(6_499_999, COMPLETION_POLL_INTERVAL_NS));
+        assert!(gate.poll_due(6_500_000, COMPLETION_POLL_INTERVAL_NS));
+
+        // Runtime state switches to 0.5 ms interval for tiny completetimeout (< 4 ms).
+        let state = CompleteRuntimeState::new();
+        assert_eq!(state.poll_interval_ns(), COMPLETION_POLL_INTERVAL_NS);
+        assert!(state.should_poll_breakcheck(10_000_000));
+        assert!(!state.should_poll_breakcheck(11_999_999));
+        assert!(state.should_poll_breakcheck(12_000_000));
+
+        state.timeout_ms.set(1);
+        assert_eq!(state.poll_interval_ns(), COMPLETION_SHORT_POLL_INTERVAL_NS);
+        assert!(state.should_poll_check_keys(20_000_000));
+        assert!(!state.should_poll_check_keys(20_499_999));
+        assert!(state.should_poll_check_keys(20_500_000));
+
+        // note_breakcheck_polled suppresses redundant breakcheck right after check_keys.
+        state.note_breakcheck_polled(20_500_000);
+        assert!(!state.should_poll_breakcheck(22_000_000));
+        assert!(state.should_poll_breakcheck(22_500_000));
     }
 }

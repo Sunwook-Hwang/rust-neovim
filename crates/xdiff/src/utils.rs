@@ -1,7 +1,7 @@
 // Pure-Rust port of `neovim/src/xdiff/xutils.c`.
 //
 // LibXDiff by Davide Libenzi ( File Differential Library )
-// Copyright (C) 2003  Davide Libenzi
+// Copyright (C) 2003	Davide Libenzi
 //
 // This library is free software; you can redistribute it and/or
 // modify it under the terms of the GNU Lesser General Public

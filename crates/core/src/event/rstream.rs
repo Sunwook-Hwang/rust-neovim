@@ -20,6 +20,12 @@ pub(crate) struct Reads {
     did_eof: Cell<bool>,
     want_read: Cell<bool>,
     paused_full: Cell<bool>,
+    /// Owner-requested pause (e.g. terminal scrollback refresh).
+    paused_by_owner: Cell<bool>,
+    /// Throttle-requested pause (per-tick `:terminal` byte budget reached).
+    paused_by_throttle: Cell<bool>,
+    /// Process exit flush in progress: bypasses throttle pauses to drain all remaining output.
+    flushing_exit: Cell<bool>,
 }
 
 impl Reads {
@@ -39,6 +45,15 @@ impl Reads {
 
     fn space(&self) -> usize {
         self.with_buffer(|buffer| buffer.space().len()).unwrap_or(0)
+    }
+
+    fn unread_len(&self) -> usize {
+        self.with_buffer(|buffer| buffer.unread().len())
+            .unwrap_or(0)
+    }
+
+    fn has_unread(&self) -> bool {
+        self.unread_len() > 0
     }
 
     /// Puts `buffer` back without the first `consumed` bytes and with what arrived while it was away.
@@ -70,8 +85,43 @@ fn classify_read_nonpositive(count: isize, is_tty: bool) -> ReadNonPositive {
     }
 }
 
-fn should_resume_after_consume(want_read: bool, paused_full: bool, free_space: usize) -> bool {
-    want_read && paused_full && free_space > 0
+const fn can_read_from_handle(
+    want_read: bool,
+    closed: bool,
+    eof_stopped: bool,
+    paused_full: bool,
+    paused_by_owner: bool,
+    paused_by_throttle: bool,
+    free_space: usize,
+) -> bool {
+    want_read
+        && !closed
+        && !eof_stopped
+        && !paused_full
+        && !paused_by_owner
+        && !paused_by_throttle
+        && free_space > 0
+}
+
+fn should_resume_after_consume(
+    want_read: bool,
+    closed: bool,
+    eof_stopped: bool,
+    paused_full: bool,
+    paused_by_owner: bool,
+    paused_by_throttle: bool,
+    free_space: usize,
+) -> bool {
+    paused_full
+        && can_read_from_handle(
+            want_read,
+            closed,
+            eof_stopped,
+            false,
+            paused_by_owner,
+            paused_by_throttle,
+            free_space,
+        )
 }
 
 /// Hears of the reads of one stream. The handle has it until that is closed.
@@ -161,11 +211,42 @@ impl Stream {
         let reads = &self.reads;
         reads.give_back(buffer, count);
         let (paused, space) = (reads.paused_full.get(), reads.space());
-        if should_resume_after_consume(reads.want_read.get(), paused, space) {
+        let eof_stopped = reads.did_eof.get() && !self.handle.is_tty();
+        if paused && space > 0 {
             reads.paused_full.set(false);
+        }
+        if should_resume_after_consume(
+            reads.want_read.get(),
+            self.closed.get(),
+            eof_stopped,
+            paused,
+            reads.paused_by_owner.get(),
+            reads.paused_by_throttle.get(),
+            space,
+        ) {
             self.handle.start();
-        } else if !paused {
+        } else if !paused && space == 0 {
             self.pause_when_full();
+        }
+    }
+
+    fn maybe_start_handle(&self) {
+        let reads = &self.reads;
+        let space = reads.space();
+        if reads.paused_full.get() && space > 0 {
+            reads.paused_full.set(false);
+        }
+        let eof_stopped = reads.did_eof.get() && !self.handle.is_tty();
+        if can_read_from_handle(
+            reads.want_read.get(),
+            self.closed.get(),
+            eof_stopped,
+            reads.paused_full.get(),
+            reads.paused_by_owner.get(),
+            reads.paused_by_throttle.get(),
+            space,
+        ) {
+            self.handle.start();
         }
     }
 
@@ -200,9 +281,7 @@ impl StreamId {
         let before = reads.callback.replace(callback);
         drop(before);
         reads.want_read.set(true);
-        if !reads.paused_full.get() {
-            stream.handle.start();
-        }
+        stream.maybe_start_handle();
     }
 
     pub fn stop(self) {
@@ -215,12 +294,60 @@ impl StreamId {
     /// Lets the other end wait for a while. The stream still counts as one that is read.
     pub fn pause(self, pause: bool) {
         if let Some(stream) = self.get() {
+            stream.reads.paused_by_owner.set(pause);
             if pause {
                 stream.handle.stop();
             } else {
-                stream.handle.start();
+                stream.maybe_start_handle();
             }
         }
+    }
+
+    /// Pauses reading due to per-tick `:terminal` output throttling, independent of owner pause.
+    pub fn pause_throttle(self, pause: bool) {
+        if let Some(stream) = self.get() {
+            stream.reads.paused_by_throttle.set(pause);
+            if pause {
+                stream.handle.stop();
+            } else {
+                stream.maybe_start_handle();
+            }
+        }
+    }
+
+    /// Resumes a throttle-paused stream: first delivers any unread bytes already buffered in
+    /// memory (which may re-pause if they exhaust the new tick budget), then restarts libuv reads
+    /// if the stream was not re-paused.
+    pub fn resume_throttle(self) {
+        let Some(stream) = self.get() else { return };
+        stream.reads.paused_by_throttle.set(false);
+        if !stream.closed.get() && stream.reads.has_unread() {
+            stream.deliver(false);
+        }
+        stream.maybe_start_handle();
+    }
+
+    /// Prepares a stream for final exit draining: bypasses throttle pauses, delivers all buffered
+    /// unread bytes, and restarts handle reads so kernel-buffered bytes drain before EOF/close.
+    pub fn begin_exit_flush(self) {
+        let Some(stream) = self.get() else { return };
+        let reads = &stream.reads;
+        reads.flushing_exit.set(true);
+        reads.paused_by_throttle.set(false);
+        while !stream.closed.get() && reads.has_unread() {
+            let before = reads.unread_len();
+            stream.deliver(false);
+            if reads.unread_len() >= before {
+                break;
+            }
+        }
+        stream.maybe_start_handle();
+    }
+
+    /// Whether final exit draining is active on this stream.
+    pub fn is_flushing_exit(self) -> bool {
+        self.get()
+            .is_some_and(|stream| stream.reads.flushing_exit.get())
     }
 
     /// Gives what was read and not consumed to `f`, which answers how many bytes of it are done with. Without
@@ -254,8 +381,8 @@ impl StreamId {
 #[cfg(test)]
 mod tests {
     use super::{
-        NO_BUFFERS, ReadBuffer, ReadNonPositive, Reads, classify_read_nonpositive,
-        should_resume_after_consume,
+        NO_BUFFERS, ReadBuffer, ReadNonPositive, Reads, can_read_from_handle,
+        classify_read_nonpositive, should_resume_after_consume,
     };
 
     #[test]
@@ -321,9 +448,45 @@ mod tests {
             ReadNonPositive::EofStopReading
         );
 
-        assert!(should_resume_after_consume(true, true, 16));
-        assert!(!should_resume_after_consume(false, true, 16));
-        assert!(!should_resume_after_consume(true, false, 16));
-        assert!(!should_resume_after_consume(true, true, 0));
+        assert!(should_resume_after_consume(
+            true, false, false, true, false, false, 16
+        ));
+        assert!(!should_resume_after_consume(
+            false, false, false, true, false, false, 16
+        ));
+        assert!(!should_resume_after_consume(
+            true, true, false, true, false, false, 16
+        ));
+        assert!(!should_resume_after_consume(
+            true, false, true, true, false, false, 16
+        ));
+        assert!(!should_resume_after_consume(
+            true, false, false, false, false, false, 16
+        ));
+        assert!(!should_resume_after_consume(
+            true, false, false, true, true, false, 16
+        ));
+        assert!(!should_resume_after_consume(
+            true, false, false, true, false, true, 16
+        ));
+        assert!(!should_resume_after_consume(
+            true, false, false, true, false, false, 0
+        ));
+
+        assert!(can_read_from_handle(
+            true, false, false, false, false, false, 64
+        ));
+        assert!(!can_read_from_handle(
+            true, false, false, false, true, false, 64
+        ));
+        assert!(!can_read_from_handle(
+            true, false, false, false, false, true, 64
+        ));
+        assert!(!can_read_from_handle(
+            true, true, false, false, false, false, 64
+        ));
+        assert!(!can_read_from_handle(
+            true, false, true, false, false, false, 64
+        ));
     }
 }

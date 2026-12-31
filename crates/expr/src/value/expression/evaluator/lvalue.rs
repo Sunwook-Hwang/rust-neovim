@@ -892,7 +892,7 @@ impl LValue<'_> {
                     return true;
                 }
                 // get_lval lets a Blob through for any range, and :redir assigns a String
-                // without asking.
+                // without asking. Neither is a List.
                 let dest = list.as_list().cloned();
                 let (Some(source), Some(dest)) = (result.as_list(), dest) else {
                     safe_tv::emit_error(RANGE_VALUE);

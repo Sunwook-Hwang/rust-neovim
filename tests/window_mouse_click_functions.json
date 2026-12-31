@@ -1,0 +1,27 @@
+[
+  {
+    "file": "mouse.c",
+    "function": "do_mouse",
+    "rust_symbol": "reovim_do_mouse"
+  },
+  {
+    "file": "mouse.c",
+    "function": "call_click_def_func",
+    "rust_symbol": "reovim_call_click_def_func"
+  },
+  {
+    "file": "mouse.c",
+    "function": "do_popup",
+    "rust_symbol": "reovim_do_popup"
+  },
+  {
+    "file": "mouse.c",
+    "function": "ins_mouse",
+    "rust_symbol": "reovim_ins_mouse"
+  },
+  {
+    "file": "mouse.c",
+    "function": "nv_mouse",
+    "rust_symbol": "reovim_nv_mouse"
+  }
+]

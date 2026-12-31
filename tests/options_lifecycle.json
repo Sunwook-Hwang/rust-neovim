@@ -1,0 +1,389 @@
+[
+  {
+    "file": "option.c",
+    "function": "get_option",
+    "rust_symbol": "reovim_get_option",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "get_opt_idx",
+    "rust_symbol": "reovim_get_opt_idx",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "option_get_type",
+    "rust_symbol": "reovim_option_get_type",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "option_has_type",
+    "rust_symbol": "reovim_option_has_type",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "option_scope_idx",
+    "rust_symbol": "reovim_option_scope_idx",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "get_option_flags",
+    "rust_symbol": "reovim_get_option_flags",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "get_option_sctx",
+    "rust_symbol": "reovim_get_option_sctx",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "option_is_global_local",
+    "rust_symbol": "reovim_option_is_global_local",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "option_was_set",
+    "rust_symbol": "reovim_option_was_set",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "reset_option_was_set",
+    "rust_symbol": "reovim_reset_option_was_set",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "is_option_hidden",
+    "rust_symbol": "reovim_is_option_hidden",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "get_option_varp_scope_from",
+    "rust_symbol": "reovim_get_option_varp_scope_from",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "get_varp",
+    "rust_symbol": "reovim_get_varp",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "get_varp_scope",
+    "rust_symbol": "reovim_get_varp_scope",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "get_bkc_flags",
+    "rust_symbol": "reovim_get_bkc_flags",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "get_ve_flags",
+    "rust_symbol": "reovim_get_ve_flags",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "get_sidescrolloff_value",
+    "rust_symbol": "reovim_get_sidescrolloff_value",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "check_redraw",
+    "rust_symbol": "reovim_check_redraw",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "redraw_titles",
+    "rust_symbol": "reovim_redraw_titles",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "check_blending",
+    "rust_symbol": "reovim_check_blending",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "check_win_options",
+    "rust_symbol": "reovim_check_win_options",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "win_copy_options",
+    "rust_symbol": "reovim_win_copy_options",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_title",
+    "rust_symbol": "reovim_did_set_title",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_title_icon",
+    "rust_symbol": "reovim_did_set_title_icon",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_modifiable",
+    "rust_symbol": "reovim_did_set_modifiable",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_eof_eol_fixeol_bomb",
+    "rust_symbol": "reovim_did_set_eof_eol_fixeol_bomb",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_autochdir",
+    "rust_symbol": "reovim_did_set_autochdir",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_hlsearch",
+    "rust_symbol": "reovim_did_set_hlsearch",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_langremap",
+    "rust_symbol": "reovim_did_set_langremap",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_langnoremap",
+    "rust_symbol": "reovim_did_set_langnoremap",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_foldlevel",
+    "rust_symbol": "reovim_did_set_foldlevel",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_foldminlines",
+    "rust_symbol": "reovim_did_set_foldminlines",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_lisp",
+    "rust_symbol": "reovim_did_set_lisp",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "did_set_showtabline",
+    "rust_symbol": "reovim_did_set_showtabline",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "unset_option_local_value",
+    "rust_symbol": "reovim_unset_option_local_value",
+    "status": "verified",
+    "scope": "full",
+    "credited": false,
+    "credit_classification": "support_forwarder_or_existing_kernel"
+  },
+  {
+    "file": "option.c",
+    "function": "alloc_options_default",
+    "rust_symbol": "reovim_alloc_options_default",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "change_option_default",
+    "rust_symbol": "reovim_change_option_default",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_string_default",
+    "rust_symbol": "reovim_set_string_default",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_init_tablocal",
+    "rust_symbol": "reovim_set_init_tablocal",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_iminsert_global",
+    "rust_symbol": "reovim_set_iminsert_global",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_imsearch_global",
+    "rust_symbol": "reovim_set_imsearch_global",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "reset_modifiable",
+    "rust_symbol": "reovim_reset_modifiable",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_title_defaults",
+    "rust_symbol": "reovim_set_title_defaults",
+    "status": "verified",
+    "scope": "full",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

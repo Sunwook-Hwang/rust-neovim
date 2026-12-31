@@ -1,0 +1,218 @@
+[
+  {
+    "file": "eval/typval.h",
+    "function": "tv_is_func",
+    "rust_symbol": "reovim_header_is_function",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_dict_watcher_node_data",
+    "rust_symbol": "reovim_header_watcher_node",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_get_float_chk",
+    "rust_symbol": "reovim_header_checked_float",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 10
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_init",
+    "rust_symbol": "reovim_header_initialize",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 3
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_blob_set",
+    "rust_symbol": "reovim_header_blob_set",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_blob_get",
+    "rust_symbol": "reovim_header_blob_get",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_blob_len",
+    "rust_symbol": "reovim_header_blob_length",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 4
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_blob_set_ret",
+    "rust_symbol": "reovim_header_blob_result",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 5
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_dict_is_watched",
+    "rust_symbol": "reovim_header_dict_watched",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_dict_len",
+    "rust_symbol": "reovim_header_dict_length",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 4
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_dict_set_ret",
+    "rust_symbol": "reovim_header_dict_result",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 5
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_last",
+    "rust_symbol": "reovim_header_list_last",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 4
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_first",
+    "rust_symbol": "reovim_header_list_first",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 4
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_has_watchers",
+    "rust_symbol": "reovim_header_list_watched",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_uidx",
+    "rust_symbol": "reovim_header_list_index",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 10
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_latest_copy",
+    "rust_symbol": "reovim_header_list_copy",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_copyid",
+    "rust_symbol": "reovim_header_list_copyid",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_len",
+    "rust_symbol": "reovim_header_list_length",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 4
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_set_copyid",
+    "rust_symbol": "reovim_header_list_set_copyid",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 1
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_set_lock",
+    "rust_symbol": "reovim_header_list_lock",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 5
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_locked",
+    "rust_symbol": "reovim_header_list_locked",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 4
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_set_ret",
+    "rust_symbol": "reovim_header_list_result",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 3
+  },
+  {
+    "file": "eval/typval.h",
+    "function": "tv_list_ref",
+    "rust_symbol": "reovim_header_list_ref",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 4
+  },
+  {
+    "file": "eval/typval_encode.h",
+    "function": "tv_strlen",
+    "rust_symbol": "reovim_header_string_length",
+    "status": "verified",
+    "scope": "full",
+    "credit_classification": "original_header_inline_separate",
+    "original_body_lines": 2
+  }
+]

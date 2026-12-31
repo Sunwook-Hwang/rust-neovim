@@ -858,6 +858,7 @@ static MSG_COL: AtomicI32 = AtomicI32::new(0);
 static MSG_SILENT: AtomicI32 = AtomicI32::new(0);
 static RESTART_EDIT: AtomicI32 = AtomicI32::new(0);
 static REDRAW_TABLINE: AtomicBool = AtomicBool::new(false);
+static CLIPBOARD_GIVEN: AtomicBool = AtomicBool::new(false);
 static NORMAL_FG: AtomicI32 = AtomicI32::new(-1);
 static NORMAL_BG: AtomicI32 = AtomicI32::new(-1);
 static INCLUDE_DEFAULT: AtomicI32 = AtomicI32::new(0);
@@ -3425,6 +3426,19 @@ pub fn restart_edit() -> i32 {
 #[inline]
 pub fn set_restart_edit(value: i32) {
     RESTART_EDIT.store(value, Ordering::Relaxed);
+}
+
+/// Whether 'clipboard' has a value that was given to it, also an empty one. Not so at the start and after
+/// `:set clipboard&`, where the option still counts as set.
+#[inline]
+pub fn clipboard_given() -> bool {
+    CLIPBOARD_GIVEN.load(Ordering::Relaxed)
+}
+
+/// Set whether 'clipboard' has a value that was given to it.
+#[inline]
+pub fn set_clipboard_given(value: bool) {
+    CLIPBOARD_GIVEN.store(value, Ordering::Relaxed);
 }
 
 /// Whether the tabline needs redrawing (`redraw_tabline`).

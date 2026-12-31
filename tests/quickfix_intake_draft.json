@@ -1,0 +1,92 @@
+[
+  {
+    "file": "quickfix.c",
+    "function": "cfile_get_auname",
+    "rust_symbol": "reovim_qf_intake_name",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "05f353059c6433f7df5ba08d142a01a9c1604b1359c073294eaa2675a87b6df3",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "cbuffer_get_auname",
+    "rust_symbol": "reovim_qf_intake_name",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "b70e5d1df07f5eeefb2da5dc773d91cd7e41b6c554a20e840eea4f1a5cd8a67c",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "cexpr_get_auname",
+    "rust_symbol": "reovim_qf_intake_name",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "6650332146845ec4b7e28ebc16e2f73e4f296ed9e4598033fc45ba44faf99929",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_cfile",
+    "rust_symbol": "reovim_qf_intake_file",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "91be33e5cbe98fec060d30d946475a0336925c49b079d4d0b69da40a26aa818f",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "cbuffer_process_args",
+    "rust_symbol": "reovim_qf_intake_buffer_args",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "917b08ae5ee0d68a4dd3c98442f106dc28ad4f9cbf4f61e0e3757849749d5615",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_cbuffer",
+    "rust_symbol": "reovim_qf_intake_buffer",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "718f38f2702b21a04102ab874c2c6131320e0ccc49b021fd2ee0b1efe3b8cfb3",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "trigger_cexpr_autocmd",
+    "rust_symbol": "reovim_qf_intake_expr_pre",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "fcbe4bf826dc01ffd9a91b11713ddf186bc1219b53916944f86867077f354914",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "cexpr_core",
+    "rust_symbol": "reovim_qf_intake_expr_core",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "f2e91ae4f7752e4b916232e9fb589b706f8657bd9bc0fa40ea43b61a49ad282d",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_cexpr",
+    "rust_symbol": "reovim_qf_intake_expr",
+    "rust_file": "crates/core/src/quickfix/intake.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "386f10ead43733dada9ed21aa44616b6d07f3c9a1cee250560c18b87d2115039",
+    "verification_scope": "Nine SHA-pinned file/buffer/expression intake parents on real Native state with canonical external services,all18 names/defaultNULL,args/ranges/unloaded buffers,string/list/scalar/null values,errorfile/efm/encoding,busy and pre/post replace/free/buffer changes. FFI call only interpreted for Lua reentry;product JIT unchanged. No timing,terminal E2E/all-platform/OOM/reentrancy proof. ABI12,public OFF/ON302,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  }
+]

@@ -1,0 +1,119 @@
+# Manual-only Linux x86_64 portable package build for LOWSPEC verification.
+# Reuses the linux job steps from portable-release.yml without modifying it.
+name: Linux x86_64 package (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Git ref (branch, tag, or full SHA) to build
+        required: true
+        default: main
+      release_tag:
+        description: Version label passed as RELEASE_TAG
+        required: false
+        default: v0.0.0-gha
+      include_debug:
+        description: Also upload the debug symbols tarball
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-package-manual-${{ inputs.ref }}
+  cancel-in-progress: true
+
+env:
+  RELEASE_TAG: ${{ inputs.release_tag }}
+  RUST_TOOLCHAIN_VERSION: "1.100.0"
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Record resolved SHA
+        id: meta
+        run: |
+          full_sha=$(git rev-parse HEAD)
+          short_sha=$(git rev-parse --short=8 HEAD)
+          echo "full_sha=$full_sha" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$short_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Linux x86_64 C deps prefix
+        uses: actions/cache@v4
+        with:
+          path: build/portable-deps
+          key: linux-x86_64-cdeps-v1-${{ hashFiles('third_party/neovim/UPSTREAM.toml', 'scripts/setup.py') }}
+
+      - name: Cache Cargo registry and Rust target
+        uses: actions/cache@v4
+        with:
+          path: |
+            .gha-cache/cargo/registry/index
+            .gha-cache/cargo/registry/cache
+            .gha-cache/cargo/git/db
+            build/reovim/rust
+            target
+          key: linux-x86_64-rust-v1-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ hashFiles('Cargo.lock') }}-${{ github.run_id }}
+          restore-keys: |
+            linux-x86_64-rust-v1-${{ env.RUST_TOOLCHAIN_VERSION }}-${{ hashFiles('Cargo.lock') }}-
+            linux-x86_64-rust-v1-${{ env.RUST_TOOLCHAIN_VERSION }}-
+
+      - name: Build Linux x86_64 on glibc 2.28
+        run: |
+          mkdir -p .gha-cache/cargo
+          docker run --rm --privileged \
+            -e RELEASE_TAG \
+            -e RUST_TOOLCHAIN_VERSION \
+            -e CARGO_HOME=/work/.gha-cache/cargo \
+            -v "$PWD:/work" -w /work \
+            quay.io/pypa/manylinux_2_28_x86_64 bash -ec '
+              test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.28"
+              export PATH="/opt/python/cp313-cp313/bin:$PATH"
+              python3 -m pip install -q "cmake>=3.16,<4" ninja
+              curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs -o /tmp/rustup-init.sh
+              sh /tmp/rustup-init.sh -y --profile minimal --default-toolchain "$RUST_TOOLCHAIN_VERSION"
+              export PATH="/root/.cargo/bin:$PATH"
+              git config --global --add safe.directory /work
+              sh scripts/build-portable.sh linux-x86_64
+            '
+          sudo chown -R "$(id -u):$(id -g)" build .gha-cache
+
+      - name: Test tarball on glibc 2.28 (almalinux:8)
+        run: |
+          mkdir -p build/check-linux
+          tar -xzf build/artifacts/rust-neovim-linux-x86_64.tar.gz -C build/check-linux
+          docker run --rm \
+            -v "$PWD/build/check-linux/rust-neovim-linux-x86_64:/package:ro" \
+            -v "$PWD/tests/portable_smoke.lua:/smoke.lua:ro" \
+            almalinux:8 \
+            sh -ec '
+              test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.28"
+              bin=/package/rvim
+              [ -x "$bin" ] || bin=/package/usr/bin/nvim
+              "$bin" --clean --headless -l /smoke.lua
+            '
+
+      - name: Prepare artifact directory
+        run: |
+          if [ "${{ inputs.include_debug }}" != "true" ]; then
+            rm -f build/artifacts/rust-neovim-linux-x86_64-debug.tar.gz
+          fi
+          rm -f build/artifacts/replace-linux-package.sh
+          ls -lh build/artifacts/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x86_64-${{ steps.meta.outputs.short_sha }}
+          path: build/artifacts/rust-neovim-linux-x86_64*.tar.gz
+          retention-days: 1
+          if-no-files-found: error

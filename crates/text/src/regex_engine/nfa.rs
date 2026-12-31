@@ -2,8 +2,8 @@
 #![allow(dead_code)]
 use super::{states::OpenEnd, *};
 use crate::regex_nfa_op as op;
-use core::cell::OnceCell;
 use op::*;
+use std::sync::OnceLock;
 
 /// Whether two lists of groups are the same. Their ends count only for a back-reference.
 fn captures_equal(a: &[Capture], b: &[Capture], backref: bool) -> bool {
@@ -85,11 +85,13 @@ fn match_follows(mut state: Option<StateRef<'_>>, depth: i32) -> bool {
 
 #[cold]
 #[inline(never)]
-fn grow_state_threads(l: &mut StateList) -> bool {
+fn grow_state_threads(rex: &Rex<'_>, l: &mut StateList) -> bool {
     let len = l.len * 3 / 2 + 50;
     let bytes = len as usize * size_of::<Thread>();
     if (bytes >> 10) as i64 >= super::maxmem_value() {
-        emsg_cstr(c"E363: Pattern uses more memory than 'maxmempattern'");
+        if rex.may_ask_editor() {
+            emsg_cstr(c"E363: Pattern uses more memory than 'maxmempattern'");
+        }
         return false;
     }
     l.len = len;
@@ -145,31 +147,37 @@ fn expand_state(
     let here = off_arg <= -10;
     let off = if here { 0 } else { off_arg };
     let index = -(off_arg + 10);
-    let list_index = nfa_ll_index_get() as usize;
+    let level = usize::from(rex.level != 0);
     loop {
         if depth >= 5000 {
             return false;
         }
         let node = state.node();
         let c = node.c;
-        let hidden = matches!(c, NFA_NCLOSE | NFA_MOPEN | NFA_ZEND | NFA_SPLIT | NFA_EMPTY)
-            || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
-            || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c);
+        // Behind the groups are the characters, the classes and the positions. They stay in the list.
+        let is_atom = c > NFA_ZCLOSE9;
+        let hidden = !is_atom
+            && (matches!(c, NFA_NCLOSE | NFA_MOPEN | NFA_ZEND | NFA_SPLIT | NFA_EMPTY)
+                || (NFA_MCLOSE..=NFA_MCLOSE9).contains(&c)
+                || (NFA_ZCLOSE..=NFA_ZCLOSE9).contains(&c));
         if !hidden {
             if matches!(c, NFA_BOL | NFA_BOF)
                 && rex.col > 0
                 && rex.col < rex.length
-                && end_position_get().is_none_or(|end| rex.line_number == end.line)
+                && rex
+                    .end_position
+                    .is_none_or(|end| rex.line_number == end.line)
             {
                 return true;
             }
+            let mark = &rex.marks[state.id()][level];
             if off_arg != -1 && execution::ends_at(node, l.at, rex.ic) {
                 // Only the thread is missing, its marks are there.
-                node.last[list_index].set(l.id);
+                mark.set(l.id);
                 l.left_out = true;
                 return true;
             }
-            if node.last[list_index].get() == l.id && c != NFA_SKIP {
+            if mark.get() == l.id && c != NFA_SKIP {
                 if rex.backref == 0 && pim.is_none() && l.has_pim == 0 && c != NFA_MATCH {
                     let found = here
                         && l.threads
@@ -184,11 +192,14 @@ fn expand_state(
                     return true;
                 }
             }
-            if l.threads.len() == l.len as usize && !grow_state_threads(l) {
+            if l.threads.len() == l.len as usize && !grow_state_threads(rex, l) {
                 return false;
             }
-            node.last[list_index].set(l.id);
+            mark.set(l.id);
             add_thread(rex, l, state.id(), subs, pim, rex.zgroups != 0);
+            if is_atom {
+                return true;
+            }
         }
         match c {
             NFA_SPLIT => {
@@ -355,6 +366,9 @@ fn match_group(rex: &mut Rex<'_>, atom: i32, sub: &Sub, line: &[u8]) -> Option<i
             same_text(rex, text_at(line, start.col), text, end.col - start.col)
         }
     } else {
+        if !rex.may_ask_editor() {
+            return Some(OTHER_TEXT);
+        }
         cleanup_zsubexpr(rex);
         let groups = ext_in();
         let index = (atom - NFA_ZREF1 + 1) as usize;
@@ -421,9 +435,9 @@ fn recursive_regmatch(
     ids: &mut Vec<i32>,
 ) -> i32 {
     let place = rex.place();
-    let matched = matched_get();
+    let matched = rex.matched;
     let listid = rex.listid;
-    let saved_end = end_position_get();
+    let saved_end = rex.end_position;
     if let Some(from) = from {
         rex.col = from.col;
     }
@@ -461,28 +475,28 @@ fn recursive_regmatch(
             });
         }
     }
-    let restore = nfa_ll_index_get() == 1;
+    let restore = rex.level == 1;
     if restore {
-        nfa_save_listids(prog, ids);
+        nfa_save_listids(rex, ids);
     } else {
-        nfa_ll_index_inc();
+        rex.level = 1;
         rex.listid = rex.listid.max(rex.alt_listid);
     }
-    end_position_set(end);
+    rex.end_position = end;
     let result = execution::nfa_regmatch(rex, prog, node.out, submatch, m);
     if restore {
-        nfa_restore_listids(prog, ids);
+        nfa_restore_listids(rex, ids);
     } else {
-        nfa_ll_index_dec();
+        rex.level = 0;
         rex.alt_listid = rex.listid;
     }
     rex.line_number = place.line;
     rex.col = place.col;
     if result != -1 {
-        super::matched_set(matched);
+        rex.matched = matched;
         rex.listid = listid;
     }
-    end_position_set(saved_end);
+    rex.end_position = saved_end;
     result
 }
 
@@ -810,8 +824,10 @@ fn check_char_class(rex: &Rex<'_>, cls: i32, c: i32) -> i32 {
             NFA_CLASS_KEYWORD => rex.is_keyword(c),
             NFA_CLASS_FNAME => super::reovim_regex_is_file(c),
             _ => {
-                let msg = format!("E877: (NFA regexp) Invalid character class: {}", cls as i64);
-                reovim_base::upcalls::siemsg(msg.as_bytes());
+                if rex.may_ask_editor() {
+                    let msg = format!("E877: (NFA regexp) Invalid character class: {}", cls as i64);
+                    reovim_base::upcalls::siemsg(msg.as_bytes());
+                }
                 return 0;
             }
         };
@@ -1021,7 +1037,23 @@ pub(super) fn re2post() -> bool {
     emit(NFA_MOPEN);
     true
 }
-pub(super) fn nfa_regcomp(expr: &CStr, flags: i32) -> Option<(u32, Code)> {
+/// What the states ask for besides the lines from the start of the match on.
+fn asks_of(states: &States) -> Asks {
+    let mut asks = Asks::default();
+    for state in states.iter() {
+        match state.c {
+            NFA_CURSOR
+            | NFA_VISUAL
+            | NFA_MARK..=NFA_MARK_LT
+            | NFA_VCOL..=NFA_VCOL_LT
+            | NFA_ZREF1..=NFA_ZREF9 => asks.editor = true,
+            NFA_LNUM..=NFA_LNUM_LT | NFA_BOF | NFA_EOF => asks.line_numbers = true,
+            _ => {}
+        }
+    }
+    asks
+}
+pub(super) fn nfa_regcomp(expr: &CStr, flags: i32) -> Option<(u32, Asks, Code)> {
     nfa_flags_set(flags);
     nfa_regcomp_start(expr.to_bytes(), flags);
     if !re2post() {
@@ -1051,18 +1083,18 @@ pub(super) fn nfa_regcomp(expr: &CStr, flags: i32) -> Option<(u32, Code)> {
     } else {
         FirstBytes::default()
     };
+    let asks = asks_of(&states);
     let program = NfaProgram {
         start,
         anchored,
         first,
         text,
-        whole: OnceCell::new(),
+        whole: OnceLock::new(),
         zend,
         backref,
         zgroups: re_has_z_get() == 1,
         pattern: expr.into(),
         automatic: flags & 8 != 0,
-        used_lists: Cell::new(0),
         first_bytes,
         independent: backref == 0
             && !states
@@ -1070,7 +1102,7 @@ pub(super) fn nfa_regcomp(expr: &CStr, flags: i32) -> Option<(u32, Code)> {
                 .any(|state| (NFA_START_INVISIBLE..=NFA_START_PATTERN).contains(&state.c)),
         states,
     };
-    Some((prog_flags, Code::Nfa(program)))
+    Some((prog_flags, asks, Code::Nfa(program)))
 }
 /// Whether a look-around has a `\zs` or `\ze` in it. What such a look-around finds stays in the
 /// captures that the later starts of the match begin with, a line included. So it matters at which

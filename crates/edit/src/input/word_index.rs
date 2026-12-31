@@ -171,6 +171,10 @@ pub(crate) struct ScanQuery<'a> {
     pub(crate) ignore_case: bool,
     pub(crate) fuzzy: bool,
     pub(crate) backward: bool,
+    /// When true, emit only the first occurrence in scan order per unique word. Must be false
+    /// wherever later occurrences can change a match, score, or early stop (backward fuzzy,
+    /// `'infercase'`, `completeopt` `preinsert`).
+    pub(crate) unique_words: bool,
 }
 
 /// The hits of the last query asked of one index, in the query's scan order.
@@ -183,6 +187,7 @@ struct CachedQuery {
     ignore_case: bool,
     fuzzy: bool,
     backward: bool,
+    unique_words: bool,
     /// `None` when only the search can tell, see [`BufferWordIndex::query_hits`].
     hits: Option<Vec<QueryHit>>,
 }
@@ -196,6 +201,7 @@ impl CachedQuery {
             && self.ignore_case == q.ignore_case
             && self.fuzzy == q.fuzzy
             && self.backward == q.backward
+            && self.unique_words == q.unique_words
     }
 }
 
@@ -738,12 +744,29 @@ impl BufferWordIndex {
             } else {
                 i32::MIN
             };
-            hits.extend(self.occurrences_of(ei).iter().map(|o| QueryHit {
-                entry_idx: ei,
-                lnum: o.lnum,
-                col: o.col,
-                score,
-            }));
+            let occs = self.occurrences_of(ei);
+            if q.unique_words && !(q.fuzzy && q.backward) {
+                let first = if q.backward {
+                    occs.last()
+                } else {
+                    occs.first()
+                };
+                if let Some(o) = first {
+                    hits.push(QueryHit {
+                        entry_idx: ei,
+                        lnum: o.lnum,
+                        col: o.col,
+                        score,
+                    });
+                }
+            } else {
+                hits.extend(occs.iter().map(|o| QueryHit {
+                    entry_idx: ei,
+                    lnum: o.lnum,
+                    col: o.col,
+                    score,
+                }));
+            }
         }
         // A backward keyword search walks each line right to left; the fuzzy scan walks lines
         // backwards but each line left to right.
@@ -908,6 +931,7 @@ pub(crate) fn next_match(
                 ignore_case: query.ignore_case,
                 fuzzy: query.fuzzy,
                 backward: query.backward,
+                unique_words: query.unique_words,
                 hits,
             });
             *total_bytes = total_bytes.saturating_sub(before) + idx.approx_bytes();
@@ -925,4 +949,181 @@ pub(crate) fn next_match(
             score: hit.score,
         }))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ascii_word_chartab() -> [u64; 4] {
+        let mut tab = [0u64; 4];
+        for b in b'a'..=b'z' {
+            tab[(b >> 6) as usize] |= 1u64 << (b & 63);
+        }
+        for b in b'A'..=b'Z' {
+            tab[(b >> 6) as usize] |= 1u64 << (b & 63);
+        }
+        for b in b'0'..=b'9' {
+            tab[(b >> 6) as usize] |= 1u64 << (b & 63);
+        }
+        tab[(b'_' >> 6) as usize] |= 1u64 << (b'_' & 63);
+        tab
+    }
+
+    fn build_ascii_index(lines: &[&[u8]]) -> BufferWordIndex {
+        let mut packed = Vec::new();
+        for line in lines {
+            packed.extend_from_slice(line);
+            packed.push(0);
+        }
+        build_index_from_ascii_snapshot(BgJob {
+            key: 1,
+            fnum: 2,
+            changedtick: 1,
+            chartab: ascii_word_chartab(),
+            line_count: lines.len() as i32,
+            packed_lines: packed,
+        })
+        .1
+    }
+
+    fn hit_tuples<'a>(idx: &'a BufferWordIndex, hits: &[QueryHit]) -> Vec<(&'a [u8], i32, i32)> {
+        hits.iter()
+            .map(|h| {
+                (
+                    idx.word_bytes(&idx.entries[h.entry_idx as usize]),
+                    h.lnum,
+                    h.col,
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn unique_words_emits_first_scan_order_occurrence_and_keeps_backward_fuzzy_all() {
+        let idx = build_ascii_index(&[
+            b"alpha beta alpha",
+            b"gamma alpha beta",
+            b"alpha delta beta",
+        ]);
+
+        let fwd_all = ScanQuery {
+            pattern: b"",
+            min_word_len: 2,
+            min_word_chars: 1,
+            ignore_case: false,
+            fuzzy: false,
+            backward: false,
+            unique_words: false,
+        };
+        let fwd_uniq = ScanQuery {
+            unique_words: true,
+            ..fwd_all
+        };
+        let all_hits = idx.query_hits(&fwd_all, |_| i32::MIN).unwrap();
+        let uniq_hits = idx.query_hits(&fwd_uniq, |_| i32::MIN).unwrap();
+        assert_eq!(all_hits.len(), 9);
+        assert_eq!(
+            hit_tuples(&idx, &uniq_hits),
+            vec![
+                (&b"alpha"[..], 1, 0),
+                (&b"beta"[..], 1, 6),
+                (&b"gamma"[..], 2, 0),
+                (&b"delta"[..], 3, 6),
+            ]
+        );
+
+        let bwd_uniq = ScanQuery {
+            backward: true,
+            unique_words: true,
+            ..fwd_all
+        };
+        let bwd_hits = idx.query_hits(&bwd_uniq, |_| i32::MIN).unwrap();
+        assert_eq!(
+            hit_tuples(&idx, &bwd_hits),
+            vec![
+                (&b"beta"[..], 3, 12),
+                (&b"delta"[..], 3, 6),
+                (&b"alpha"[..], 3, 0),
+                (&b"gamma"[..], 2, 0),
+            ]
+        );
+
+        // Forward fuzzy deduplicates to first occurrence in ascending order.
+        let fwd_fuzzy = ScanQuery {
+            pattern: b"a",
+            min_word_len: 1,
+            min_word_chars: 1,
+            ignore_case: false,
+            fuzzy: true,
+            backward: false,
+            unique_words: true,
+        };
+        let fwd_fuzzy_hits = idx
+            .query_hits(
+                &fwd_fuzzy,
+                |w| if w.contains(&b'a') { 10 } else { i32::MIN },
+            )
+            .unwrap();
+        assert_eq!(
+            hit_tuples(&idx, &fwd_fuzzy_hits),
+            vec![
+                (&b"alpha"[..], 1, 0),
+                (&b"beta"[..], 1, 6),
+                (&b"gamma"[..], 2, 0),
+                (&b"delta"[..], 3, 6),
+            ]
+        );
+
+        // Backward fuzzy keeps every occurrence even if unique_words is passed, preserving early exit.
+        let bwd_fuzzy = ScanQuery {
+            backward: true,
+            ..fwd_fuzzy
+        };
+        let bwd_fuzzy_hits = idx
+            .query_hits(
+                &bwd_fuzzy,
+                |w| if w.contains(&b'a') { 10 } else { i32::MIN },
+            )
+            .unwrap();
+        assert_eq!(bwd_fuzzy_hits.len(), 9);
+        assert_eq!(
+            hit_tuples(&idx, &bwd_fuzzy_hits)[..3],
+            [
+                (&b"alpha"[..], 3, 0),
+                (&b"delta"[..], 3, 6),
+                (&b"beta"[..], 3, 12),
+            ]
+        );
+    }
+
+    #[test]
+    fn cached_query_distinguishes_unique_words_mode() {
+        let q_uniq = ScanQuery {
+            pattern: b"al",
+            min_word_len: 2,
+            min_word_chars: 1,
+            ignore_case: false,
+            fuzzy: false,
+            backward: false,
+            unique_words: true,
+        };
+        let q_all = ScanQuery {
+            unique_words: false,
+            ..q_uniq
+        };
+        let cached = CachedQuery {
+            char_options: None,
+            pattern: b"al".to_vec(),
+            min_word_len: 2,
+            min_word_chars: 1,
+            ignore_case: false,
+            fuzzy: false,
+            backward: false,
+            unique_words: true,
+            hits: Some(Vec::new()),
+        };
+        assert!(cached.answers(&q_uniq, None));
+        assert!(!cached.answers(&q_all, None));
+    }
 }

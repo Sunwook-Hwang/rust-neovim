@@ -211,8 +211,10 @@ fn until(loop_: MainLoop, queue: Option<Queue>, ms: i64, mut done: impl FnMut() 
         let Some(next) = advance_wait_remaining(remaining, before, now) else {
             break;
         };
+        if next != remaining {
+            before = before.wrapping_add(((remaining - next) as u64) * 1_000_000);
+        }
         remaining = next;
-        before = now;
     }
 }
 
@@ -321,8 +323,12 @@ impl Process {
     }
 
     /// Reads what a process that ended has left in `stream`.
-    fn flush(&self, stream: Option<StreamId>) {
-        let Some(stream) = stream.and_then(StreamId::get) else {
+    fn flush(&self, stream_id: Option<StreamId>) {
+        let Some(id) = stream_id else {
+            return;
+        };
+        id.begin_exit_flush();
+        let Some(stream) = id.get() else {
             return;
         };
         if stream.closed.get() {

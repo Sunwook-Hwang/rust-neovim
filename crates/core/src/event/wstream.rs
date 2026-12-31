@@ -56,6 +56,11 @@ impl StreamId {
             .map_or(UNKNOWN, |stream| stream.write(bytes, true))
     }
 
+    /// How many bytes wait until the reader takes them.
+    pub fn unwritten(self) -> usize {
+        self.get().map_or(0, |stream| stream.writes.queued.get())
+    }
+
     /// `callback` runs from the loop with the status of each write that is done.
     pub fn on_written(self, callback: impl Fn(i32) + 'static) {
         if let Some(stream) = self.get() {

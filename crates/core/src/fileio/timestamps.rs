@@ -1,5 +1,6 @@
 //! Buffer timestamp checks, FileChangedShell handling and reload decisions.
 use super::{reload, reovim_fileio_time_differs, retired, store_buffer_metadata};
+use crate::upcalls_l6_api::reovim_upcall_l6a_live_files;
 use crate::{
     environment::home::shown_buffer_name,
     filesystem::{fileinfo, os_isdir, os_path_exists},
@@ -12,7 +13,8 @@ use core::{
     ptr,
     sync::atomic::{AtomicBool, Ordering},
 };
-use reovim_base::buffer_store::BufferNumber;
+use reovim_base::{buffer_store::BufferNumber, live_files};
+use std::ffi::CString;
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 static ALREADY_WARNED: AtomicBool = AtomicBool::new(false);
@@ -181,6 +183,50 @@ fn warning(
     }
     (reload, error)
 }
+/// Asks the `FileChangedShell` autocommands of a buffer: `v:fcs_choice`, or `None` if there are none.
+pub fn fire_changed_shell(buffer: BufferNumber, reason: &CStr) -> Option<CString> {
+    use crate::upcalls_l4_eval::{
+        reovim_upcall_l4e_v_get_text as v_text, reovim_upcall_l4e_v_set_text as set_v_text,
+    };
+    use reovim_base::editor_globals::{allbuf_lock, set_allbuf_lock};
+    BUSY.store(true, Ordering::Relaxed);
+    set_v_text(retired::VV_FCS_REASON, Some(reason.to_bytes()));
+    set_v_text(retired::VV_FCS_CHOICE, Some(b""));
+    set_allbuf_lock(allbuf_lock() + 1);
+    let handled = crate::autocmd::fire(
+        crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELL, buffer)
+            .named(crate::autocmd::AutoText::BufferName)
+            .file(crate::autocmd::AutoText::BufferName),
+    );
+    set_allbuf_lock(allbuf_lock() - 1);
+    BUSY.store(false, Ordering::Relaxed);
+    if !handled {
+        return None;
+    }
+    if !buffer.is_live() {
+        message::emsg_cstr(retired::TimestampMsg::BufferDeleted.as_cstr());
+    }
+    Some(v_text(retired::VV_FCS_CHOICE).to_owned())
+}
+pub fn fire_changed_shell_post(buffer: BufferNumber) {
+    crate::autocmd::fire(
+        crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELLPOST, buffer)
+            .named(crate::autocmd::AutoText::BufferName)
+            .file(crate::autocmd::AutoText::BufferName),
+    );
+}
+/// Whether the `FileChangedShell` autocommands run.
+pub fn is_asking() -> bool {
+    BUSY.load(Ordering::Relaxed)
+}
+/// Writes the undo file of `live`, if it is to have one.
+pub fn write_undo_file(live: reovim_base::typed_refs::LiveBuffer<'_>) {
+    use reovim_base::typed_refs::buf;
+    if live.read(buf::UNDOFILE) != 0 && live.has_text(buf::FULL_NAME) {
+        let hash = text_hash(live);
+        reovim_undo_write_file(None, false, live, &hash);
+    }
+}
 pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
     use reovim_base::typed_refs::{LiveBufferMut, buf};
     let Some(mut live_b) = LiveBufferMut::find(b) else {
@@ -203,6 +249,11 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
         || BUSY.load(Ordering::Relaxed)
     {
         return 0;
+    }
+    if live_files::is_allowed()
+        && let Some(result) = reovim_upcall_l6a_live_files(live_files::Event::Check(saved))
+    {
+        return result;
     }
     let prev = live_b.read(buf::MTIME);
     let prev_ns = live_b.read(buf::MTIME_NS);
@@ -259,37 +310,10 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
                 } else {
                     Reason::Time
                 };
-                let text = reason.text();
-                BUSY.store(true, Ordering::Relaxed);
-                crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
-                    retired::VV_FCS_REASON,
-                    Some(text.to_bytes()),
-                );
-                crate::upcalls_l4_eval::reovim_upcall_l4e_v_set_text(
-                    retired::VV_FCS_CHOICE,
-                    Some(b""),
-                );
-                reovim_base::editor_globals::set_allbuf_lock(
-                    reovim_base::editor_globals::allbuf_lock() + 1,
-                );
-                let mut handled = crate::autocmd::fire(
-                    crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELL, saved)
-                        .named(crate::autocmd::AutoText::BufferName)
-                        .file(crate::autocmd::AutoText::BufferName),
-                );
-                reovim_base::editor_globals::set_allbuf_lock(
-                    reovim_base::editor_globals::allbuf_lock() - 1,
-                );
-                BUSY.store(false, Ordering::Relaxed);
-                if handled {
-                    if !saved.is_live() {
-                        message::emsg_cstr(retired::TimestampMsg::BufferDeleted.as_cstr());
-                    }
-                    match crate::upcalls_l4_eval::reovim_upcall_l4e_v_get_text(
-                        retired::VV_FCS_CHOICE,
-                    )
-                    .to_bytes()
-                    {
+                let choice = fire_changed_shell(saved, reason.text());
+                let mut handled = choice.is_some();
+                if let Some(choice) = choice {
+                    match choice.to_bytes() {
                         b"reload" if !matches!(reason, Reason::Deleted) => {
                             reload_kind = Reload::Normal
                         }
@@ -343,21 +367,13 @@ pub extern "C-unwind" fn buffer(b: *mut c_void) -> i32 {
     if reload_kind != Reload::None
         && let Some(live) = saved.get()
     {
-        reload::reload(live, old_mode, reload_kind == Reload::Detect);
-        if let Some(live) = saved.get()
-            && live.read(buf::UNDOFILE) != 0
-            && live.has_text(buf::FULL_NAME)
-        {
-            let hash = text_hash(live);
-            reovim_undo_write_file(None, false, live, &hash);
+        reload::reload(live, old_mode, reload_kind == Reload::Detect, false);
+        if let Some(live) = saved.get() {
+            write_undo_file(live);
         }
     }
     if saved.is_live() && result != 0 {
-        crate::autocmd::fire(
-            crate::autocmd::AutoEvent::new(retired::EVENT_FILECHANGEDSHELLPOST, saved)
-                .named(crate::autocmd::AutoText::BufferName)
-                .file(crate::autocmd::AutoText::BufferName),
-        );
+        fire_changed_shell_post(saved);
     }
     result
 }

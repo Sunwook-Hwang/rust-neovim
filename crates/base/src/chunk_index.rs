@@ -179,6 +179,17 @@ impl ChunkIndex {
         self.rebuild_from(index);
     }
 
+    /// Total lines and stored bytes across all chunks, in O(log chunks).
+    pub fn total(&self) -> Extent {
+        let mut sum = Extent::default();
+        let mut end = self.chunks.len();
+        while end > 0 {
+            sum += self.sums[end - 1];
+            end &= end - 1;
+        }
+        sum
+    }
+
     pub fn is_last(&self, index: usize) -> bool {
         index + 1 == self.chunks.len()
     }
@@ -300,6 +311,7 @@ mod tests {
                 .fold(Extent::default(), |sum, &c| sum + c),
             total(lines)
         );
+        assert_eq!(index.total(), total(lines));
         let at = index.locate(line as i32);
         assert_eq!(at.before, total(&lines[..at.before.lines as usize]));
         assert!(at.before.lines < line as i32);
@@ -396,5 +408,19 @@ mod tests {
         let mut index = ChunkIndex::new(Extent::new(1, 4));
         index.remove(1, Extent::new(1, 4));
         assert_eq!(index.add_line(1, 9).chunk, Extent::new(1, 9));
+        assert_eq!(index.total(), Extent::new(1, 9));
+    }
+
+    #[test]
+    fn total_matches_exact_sum_across_chunk_counts() {
+        let mut index = ChunkIndex::new(Extent::new(400, 12_345));
+        let mut expected = Extent::new(400, 12_345);
+        assert_eq!(index.total(), expected);
+        for k in 2..=25 {
+            let ext = Extent::new(400, i64::from(k) * 1_000 + 7);
+            index.append(ext);
+            expected += ext;
+            assert_eq!(index.total(), expected);
+        }
     }
 }

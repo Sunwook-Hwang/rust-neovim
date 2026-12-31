@@ -1,11 +1,11 @@
-*rvim.txt*	rvim: Neovim-compatible editor with a Rust core
+*rvim.txt*	rust-neovim: Neovim-compatible editor with a Rust core
 
 				RVIM REFERENCE				*rvim*
 
-rvim is a Neovim 0.12 compatible editor with a Rust core.  It reads the same
-`init.lua`, Lua plugins and LuaJIT `ffi` code as Neovim.  This file
-describes what rvim adds on top of Neovim.  Everything else in these help
-files applies unchanged.
+rust-neovim is an editor compatible with Neovim 0.12.6, with a Rust core.  The
+command that starts it is `rvim`.  It reads the same `init.lua`, Lua plugins
+and LuaJIT `ffi` code as Neovim.  This file describes what it adds to Neovim.
+Everything else in these help files applies unchanged.
 
 Plugin-facing identity is unchanged: `has('nvim')` is 1, and |vim.version()|,
 |api-metadata| and |v:version| report Neovim 0.12.
@@ -13,10 +13,37 @@ Plugin-facing identity is unchanged: `has('nvim')` is 1, and |vim.version()|,
                                       Type |gO| to see the table of contents.
 
 ==============================================================================
+Names and files                                                   *rvim-names*
+
+The other help pages are those of Neovim 0.12.6 and use its names.  The
+command of rust-neovim is `rvim`, and these directories end in "rvim" where
+the help says "nvim":
+
+	Configuration	~/.config/rvim/init.lua or ~/.config/rvim/init.vim
+	Data, plugins	~/.local/share/rvim
+	State, log	~/.local/state/rvim
+	Cache		~/.cache/rvim
+
+`:echo stdpath('config')` shows the directory in use.  With |$NVIM_APPNAME| set
+to "nvim" it uses the directories of Neovim, so its configuration and its
+installed plugins.
+
+                                                                  *rvim-vimrc*
+"~/.vimrc" is not read on its own.  To use a Vim configuration, put this in
+~/.config/rvim/init.vim: >vim
+
+    set runtimepath^=~/.vim runtimepath+=~/.vim/after
+    let &packpath = &runtimepath
+    source ~/.vimrc
+<
+As in Neovim, |Vim9script| and options that Neovim removed do not work, see
+|nvim-from-vim|.
+
+==============================================================================
 Lua Git primitives                                                 *lua-rvim-git*
 
-The Lua functions below are available in rvim and in |uv.new_work()| workers.
-Use vim.rvim and vim.rvim.git to detect support on Neovim. No Git
+The Lua functions below are available in the editor and in |uv.new_work()|
+workers.  Use vim.rvim and vim.rvim.git to detect support on Neovim. No Git
 commands or editor events are installed by these functions.
 
                                             *vim.rvim.git.marks()*
@@ -58,5 +85,380 @@ vim.rvim.git.index_stamp({root} [, {alternate_index}])
     atomically replaces the index, even if the new file is the same size.
     A missing index has its own stamp. Returns nil if the index path cannot
     be resolved. Callers must not parse stamps or persist them across runs.
+
+==============================================================================
+Files changed by other programs                  *rvim-live* *vim.rvim.live*
+
+What another program, such as an AI agent, writes to an open file appears in
+its buffer at once, also in a hidden one. Only the lines that changed are
+changed in the buffer: marks, extmarks, folds, the cursor and the view of each
+window stay on their lines, and the undo history stays. "u" gives back the
+text before the change; changes without an edit of yours between them are one
+undo step.
+
+A buffer with changes of your own is not touched. That is a conflict, and it
+is shown, see |:RvimConflict|. |:write| asks, as always when a file is newer.
+
+A file that became shorter or is gone can be one that is being written. It is
+looked at again until it stays the same for 0.6 seconds.
+
+'noautoread', global or for the buffer, |--clean| and "-u NONE" switch this
+off: then files are checked only at the moments in |timestamp|.
+
+|FileChangedShellPost| comes after each change. |FileChangedShell| comes for a
+conflict and for a file that is gone, and |v:fcs_choice| counts. |BufReadPost|
+comes only when the whole file has to be read again: with 'binary', or with
+another encoding or other line endings than before.
+
+The buffer variable `b:rvim_file` is "conflict" or "gone" as long as there is
+such a problem, for example for 'statusline'.
+
+								*:RvimConflict*
+:RvimConflict [{choice}]
+    Ends the conflict of the current buffer. Exists after the first conflict.
+    Without {choice} it asks. {choice} is one of:
+	mine	Keep the text of the buffer. The next |:write| does not ask.
+	file	Take the text of the file. "u" gives the text of the buffer
+		back.
+	merge	Put the changes of both into the buffer. Where both changed
+		the same lines, both texts are there between "<<<<<<<" and
+		">>>>>>>", and so on for each such place.
+	compare	Show the file beside the buffer, in |diff-mode|.
+
+						     *vim.rvim.live.status()*
+vim.rvim.live.status([{buf}])
+    Returns nil when nobody looks for changes of the file of {buf} (default:
+    the current buffer). Otherwise a table:
+	shown		"conflict", "gone" or nil
+	settled		false while a change is looked at or waits
+	can_merge	whether the text that both came from is known. It is
+			not for files of 16 MiB and more.
+	version		the version of the file that was seen last: time, size
+			and inode, and whether the file is watched or its
+			times are compared. To look for a fault.
+	applied		number of changes that were put into the lines
+	reloaded	number of times that the whole file was read again
+	conflicts	number of conflicts
+	repaired	number of times that the lines were not those of the
+			file after a change, so that all of it was read again
+	last_us		microseconds from the message of the system to the
+			lines of the buffer, for the last change
+
+						    *vim.rvim.live.resolve()*
+vim.rvim.live.resolve({buf}, {choice})
+    Does what |:RvimConflict| does. {choice} is "mine", "file" or "merge".
+    Returns the number of places with both texts, or nil and what is wrong.
+
+==============================================================================
+Comments on code                               *rvim-comments* *vim.rvim.comments*
+
+Comments on lines of code that an AI agent, or a person, is to read. They do
+not change the text of a buffer or a file. They are in one file for each
+project in the state folder: "$XDG_STATE_HOME/rvim/comments", or
+"~/.local/state/rvim/comments". $NVIM_APPNAME does not count, so that an agent
+in another terminal finds them. Only the user can read them.
+
+A project is the Git working folder around a file. Without Git it is the
+|current-directory| if the file is in it, else the folder of the file.
+
+A comment follows its code. In a loaded buffer |extmarks| do that. Otherwise,
+and after a buffer was read again, the code is looked for: a comment is where
+the only copy of its code is, else at the only copy with the same three lines
+before and after it, else at what is now between these lines. A file that is
+gone is looked for under the new name that Git detects. If none of this gives
+exactly one place, the position is lost: the comment stays, with its code, and
+no place is guessed.
+
+A comment is a table with: ~
+  id        number; the comment is called "c" and this number
+  file      name of the file from the root of the project on
+  first     first line of the code, counted from 1
+  last      last line of the code
+  found     true, false if the position is lost, nil if nobody looked
+  state     "draft", "sent", "changed" (sent, and the code is another one
+            now), "answered" or "resolved"
+  changed   whether the code is another one than when it was sent
+  text      what the user wrote
+  code      the code that it is about
+  current   the code when it was seen the last time
+  session   the session that it belongs to, or nil
+  batch     number of the batch in which it was sent, or nil
+  created   seconds since 1970
+  replies   list of { by = "user" or "agent", text, time }
+
+{opts} says which project is meant: `buf`, a buffer, or `path`, a file or a
+folder. Default: the file of the current buffer, else the working directory.
+The functions raise an error when they cannot do their work.
+
+                                                     *vim.rvim.comments.add()*
+vim.rvim.comments.add({text} [, {opts}])
+    Adds a draft and returns it. {opts}: `buf`, `first` and `last` (default:
+    the line of the cursor) and `session`.
+
+                                                    *vim.rvim.comments.list()*
+vim.rvim.comments.list([{opts}])
+    Returns the comments of the project, or with `buf` those of a buffer.
+    Does not look into files that are not loaded.
+
+                                                  *vim.rvim.comments.locate()*
+vim.rvim.comments.locate({opts}, {callback})
+    Looks for the code in the files that are not loaded too, without blocking,
+    and remembers where it is. Calls {callback}(err, comments).
+
+                                                    *vim.rvim.comments.edit()*
+vim.rvim.comments.edit({id}, {text} [, {opts}])
+    Changes the text of a draft.
+
+                                                   *vim.rvim.comments.reply()*
+vim.rvim.comments.reply({id}, {text} [, {opts}])
+    Adds a reply of the user.
+
+                                                    *vim.rvim.comments.sent()*
+vim.rvim.comments.sent({ids}, {session} [, {opts}])
+    Writes down that the comments were sent to {session}, and returns the
+    number of the batch. This function sends nothing itself.
+
+                                                  *vim.rvim.comments.assign()*
+vim.rvim.comments.assign({ids}, {session} [, {opts}])
+    Gives the comments to another session.
+
+                                                 *vim.rvim.comments.resolve()*
+vim.rvim.comments.resolve({id} [, {resolved} [, {opts}]])
+    Marks a comment as resolved, or as open again if {resolved} is false.
+
+                                                  *vim.rvim.comments.delete()*
+vim.rvim.comments.delete({id} [, {opts}])
+    Removes a comment. Nothing else removes one.
+
+                                                 *vim.rvim.comments.project()*
+vim.rvim.comments.project([{opts}])
+    Returns the `root` of the project and `log`, the file that changes with
+    every comment, reply and state, also when another process writes it.
+
+                                                             *rvim---comments*
+rvim --comments [list] [--json] [--batch {number}]
+rvim --comments reply {number} {text}
+    Shows the comments on the project in the working directory, or adds an
+    answer to one. No editor has to run. "--comments" must be the first
+    argument. With "--batch" only the comments of one batch are shown.
+
+==============================================================================
+Restore points                                *rvim-restore* *vim.rvim.restore*
+
+A restore point has the files of a project as they were at a moment, so that
+what an AI agent did to them can be taken back. The repository of the project
+stays as it is: its index, objects, branches and commits are only read. The
+points are in "restore" in the same folder as the comments, |rvim-comments|.
+Only the user can read them. They can contain secrets, such as a file ".env"
+that Git does not ignore, and are removed after 14 days.
+
+Recorded are the files that Git knows or would add, as they are on the disk,
+with their permissions and symbolic links. Files that Git ignores are neither
+recorded nor removed. Without Git the files of the loaded buffers are
+recorded, and restoring removes nothing. Files larger than 10 MiB and other
+repositories in the project are not recorded, but listed in `left_out`, a list
+of { file, reason }.
+
+Content that is in the repository is not copied. When Git has removed it there
+later, for example after a commit was undone, that file cannot be restored.
+
+{opts} says which project is meant, as for the comments. All functions work in
+a thread and then call {callback}(err, result). File names in results start at
+the root of the project, and can be given like this too.
+
+                                                   *vim.rvim.restore.record()*
+vim.rvim.restore.record({opts}, {callback})
+    Records the project. {opts}: `label`, a text for the point. The result is
+    the point, a table with `id`, `time` (seconds since 1970), `label`, `head`
+    (the commit that was checked out), `undoes` and `left_out`.
+
+                                                     *vim.rvim.restore.list()*
+vim.rvim.restore.list({opts}, {callback})
+    The result has the `root` of the project and `points`, the newest first.
+
+                                                  *vim.rvim.restore.changes()*
+vim.rvim.restore.changes({id}, {opts}, {callback})
+    The result has the `root` of the project, `changes`, a list of
+    { file, status } with the files that are not as they were at the point
+    (`status` is "added", "modified" or "deleted"), and `left_out`, a list of
+    { file, reason } for files that were not compared.
+
+                                                     *vim.rvim.restore.read()*
+vim.rvim.restore.read({id}, {file}, {opts}, {callback})
+    The result has the `content` of a file at the point, or none if there was
+    no such file.
+
+                                                  *vim.rvim.restore.restore()*
+vim.rvim.restore.restore({id}, {opts}, {callback})
+    Brings the files back to the point, or only those in the list `files` in
+    {opts}. Records before how they are: the result has the `root` of the
+    project, the number of that point in `undo` (restoring it undoes this),
+    and the lists `written`, `removed` and `skipped`, a list of
+    { file, reason }. Skipped are files with changes in a buffer that are not
+    saved, files that were not recorded, and files that change at the same
+    time.
+
+==============================================================================
+Clipboard                                                     *rvim-clipboard*
+
+As long as 'clipboard' is not set, every yank without a register, and every
+selection made by dragging the mouse, goes to the clipboard of the screen
+where a key was pressed last.  Other registers, |d|, |x| and |c| leave the
+clipboard alone.  |p|, |P|, |gp|, |gP| and |]p| put what was copied last, in
+the editor or outside: the own register unless something was copied outside
+after the last yank, delete, change or |setreg()| to the unnamed register
+(with no answer in 200 ms or an empty clipboard, the own register is used).
+Scripts, |""|p, |:put|, |i_CTRL-R|, |getreg()| and |:normal| stay as in Nvim;
+mappings ending in |p| count as typed and |.| repeats the same put.
+
+When 'clipboard' is set, its value says what happens, as in Nvim:
+	"unnamedplus"	yanks, |d|, |x| and |c| go to the clipboard, and |p|
+			puts what is in it.  "unnamed" does the same with "*.
+	"" (empty)	only "+ and "* use the clipboard.
+`:set clipboard&` brings back what happens when it is not set.
+
+"+p asks for the clipboard; if the terminal does not answer, it puts what was
+yanked last and says so.  No external program is needed, whatever 'clipboard'
+is.
+
+With SSH, or in a pane of herdr, the terminal gets the text (OSC 52).  In tmux
+that needs "set -g set-clipboard on".  When a text is too large for the
+terminal the editor says so and sends nothing.  With SSH only "+p and "*p ask
+the terminal, and |p| puts the text of the editor.
+
+The clipboard is the one of |provider-clipboard| when |g:clipboard| or another
+provider is set, and with |--clean| and "-u NONE".  A |TextYankPost|
+autocommand that writes OSC 52 with |nvim_ui_send()| goes first: the editor
+does not send the text again.
+
+					*rvim-ui-clipboard*
+A |ui| with the option "rvim_clipboard" gets these events:
+
+	["clipboard_set", [selection, text, regtype]]
+	["clipboard_get", [selection, id, named]]
+
+"selection" is "clipboard" or "primary", "regtype" is as for |getregtype()|.
+"named" is true when the user asked for "+ or "*, and false for a plain |p|: a
+screen that would have to ask its user then answers without a text, and the
+editor puts its own.  The answer to "clipboard_get" is >
+	nvim_ui_term_event("clipboard", [id, text, nil])
+	nvim_ui_term_event("clipboard", [id, nil, reason])
+With the id 0, `[0, nil, "changed"]` notifies the editor that this screen's
+clipboard changed outside the editor (send before the next key); any other
+reason is a message for the user.
+
+==============================================================================
+Explorer primitives                    *lua-rvim-explorer* *vim.rvim.explorer*
+
+Low-level helpers for file-explorer buffers backed by Rust primitives.
+
+                                                *vim.rvim.explorer.scan_dir()*
+vim.rvim.explorer.scan_dir({dir} [, {opts}])
+    Scans {dir} (byte-exact on Unix) and returns a list of entries sorted
+    directories-first. {opts} is a table with `hidden` (boolean, default
+    true), `sort` ("name", "size" or "mtime", default "name") and `reverse`
+    (boolean, default false). Each entry is a table with `name`, `path`,
+    `key` ("<type>:<dev>:<ino>" as from |uv.fs_lstat()|), `size`, `mtime`
+    (seconds), `directory` (true for symlinks to directories too) and
+    `symlink`. Returns an empty list if {dir} is missing or unreadable.
+
+                                             *vim.rvim.explorer.render_rows()*
+vim.rvim.explorer.render_rows({buf}, {rows}, {row_ns} [, {tree_ns}])
+    Writes {rows} into {buf} if the lines changed (clearing 'modified' and
+    preserving 'modifiable' and 'undolevels'), sets row-tracking extmarks in
+    {row_ns} and, when {tree_ns} is given and lines changed, draws tree
+    guides and dimmed highlights. Each item in {rows} has `line` and optional
+    `id`, `prefix_len`, `label`, `indent` (default 0), `depth` (default
+    indent / 2), `dimmed` (default false) and `path`; `id`, `prefix_len` and
+    `label` are parsed from a "/<id> " prefix when omitted. Returns
+    `{ changed, line_count }`.
+
+                                                  *vim.rvim.explorer.render()*
+vim.rvim.explorer.render({buf}, {opts})
+    Scans `opts.root` recursively over `opts.expanded` (a `{ [path] = true }`
+    set) and renders into {buf} via |vim.rvim.explorer.render_rows()|.
+    Other fields of {opts}: `hidden` (default true), `show_ignored` (default
+    true), `sort` (default "name"), `reverse` (default false), `ignored`
+    (`{ [path] = boolean }`), `row_ns` (default 0), `tree_ns` and `reveal`
+    (optional path). Returns `{ changed, line_count }`, plus 1-based
+    `reveal_row` and 0-based `reveal_col` when `reveal` matched a row, or nil
+    if {opts} or `opts.root` is missing.
+
+                                               *vim.rvim.explorer.draw_tree()*
+vim.rvim.explorer.draw_tree({buf}, {first}, {last}, {tree_ns}, {row_ns},
+                            {root} [, {ignored}])
+    Clears {tree_ns} over 0-based lines [{first}, {last}) (`-1` for end) and
+    draws indent guides and dimmed highlights for dot-entries and paths
+    marked true in {ignored} (`{ [path] = boolean }`). Returns nothing.
+
+                                             *vim.rvim.explorer.name_column()*
+vim.rvim.explorer.name_column({buf}, {row}, {row_ns})
+    Returns the 0-based byte column where the entry name starts on 1-based
+    {row}, or nil if {row} is out of range or has no "/<id> " prefix.
+
+                                            *vim.rvim.explorer.clamp_cursor()*
+vim.rvim.explorer.clamp_cursor({buf}, {win}, {row_ns})
+    Moves {win}'s cursor to |vim.rvim.explorer.name_column()| if it is left
+    of the entry name. Returns true if the cursor was moved, false otherwise.
+
+                                               *vim.rvim.explorer.track_row()*
+vim.rvim.explorer.track_row({buf}, {idx}, {line}, {indent}, {row_ns})
+    Places a row-tracking extmark in {row_ns} at 0-based line {idx} for
+    {line} (which must start with "/<id> ") with {indent}. Returns the
+    extmark id, or nil.
+
+                                                *vim.rvim.explorer.path_row()*
+vim.rvim.explorer.path_row({buf}, {path})
+    Returns the 1-based row recorded for {path} by the last `render_rows()`
+    or `render()` on {buf}, or nil.
+
+==============================================================================
+Which-key primitives                   *lua-rvim-whichkey* *vim.rvim.whichkey*
+
+Helpers for leader-key guide popups backed by Rust primitives.
+
+                                       *vim.rvim.whichkey.collect_mappings()*
+vim.rvim.whichkey.collect_mappings({buf} [, {leader}])
+    Collects global and {buf}-local Normal-mode mappings starting with
+    {leader} (default `"<leader>"`, expanded with |nvim_replace_termcodes()|;
+    buffer-local overrides global). Returns a table mapping each raw `lhsraw`
+    string to `{ lhs, desc }` (`desc` omitted when absent).
+
+                                                *vim.rvim.whichkey.choices()*
+vim.rvim.whichkey.choices({buf}, {suffix} [, {groups} [, {leader}]])
+    Computes next-key choices under `{leader}{suffix}` for {buf} ({suffix}
+    defaults to "", {leader} to `"<leader>"`). {groups} is an optional
+    `{ [prefix] = label }` map for multi-key prefixes, shown as `"+ <label>"`.
+    Returns a sorted list of `"<key>  <label>"` strings.
+
+                                            *vim.rvim.whichkey.layout_grid()*
+vim.rvim.whichkey.layout_grid({entries}, {width} [, {max_height}])
+    Arranges the list of strings {entries} into 1 to 3 columns within
+    {width} cells and at most {max_height} rows (default 20), truncating
+    long cells with `"…"`. Returns a list of padded line strings.
+
+                                           *vim.rvim.whichkey.render_popup()*
+vim.rvim.whichkey.render_popup({win}, {entries} [, {leader} [, {suffix}
+                               [, {border} [, {zindex}]]]])
+    Opens or updates a non-focusable floating window at the bottom of the
+    editor showing {entries} laid out by `layout_grid()` and redraws. Pass a
+    positive window handle {win} to reuse it, or nil to open a new one.
+    Defaults: {leader} `"<leader>"`, {suffix} "", {border} `"rounded"`,
+    {zindex} 80. Returns the window handle, or nil.
+
+                                            *vim.rvim.whichkey.close_popup()*
+vim.rvim.whichkey.close_popup({win})
+    Closes floating window {win} if it is a positive, valid window handle.
+    Returns nothing.
+
+==============================================================================
+Worker threads                                          *$RVIM_SEARCH_THREADS*
+
+The editor uses a shared background worker pool for parallel buffer search and
+background parsing. The environment variable `$RVIM_SEARCH_THREADS` sets the
+thread count when it is a positive integer, clamped to at most 8. When unset
+or not a positive integer, the available CPU count (clamped to 8) is used.
+Setting `RVIM_SEARCH_THREADS=1` runs parallel buffer search on one thread and
+limits the shared worker pool to one worker thread.
 
  vim:tw=78:ts=8:noet:ft=help:norl:

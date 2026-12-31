@@ -107,10 +107,11 @@ mod read_report;
 use reovim_storage::fileio_read_stream as read_stream;
 pub(crate) mod read_support;
 mod reload;
+pub use reload::reload as reload_buffer;
 pub mod retired;
 pub use reovim_storage::fileio_stdio as stdio;
 pub use retired::rename;
-mod timestamps;
+pub mod timestamps;
 pub(crate) mod upcall_exports;
 
 extern "C" fn reovim_fileio_time_differs(
@@ -124,7 +125,7 @@ extern "C" fn reovim_fileio_time_differs(
 }
 
 /// Pure Safe Rust metadata writer storing file mtime, size, and mode onto a live buffer.
-pub(super) fn store_buffer_metadata(
+pub fn store_buffer_metadata(
     buf: &mut reovim_base::typed_refs::LiveBufferMut<'_>,
     time: i64,
     nsec: i64,

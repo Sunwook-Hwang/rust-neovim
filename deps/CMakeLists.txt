@@ -1,3 +1,4 @@
+# rvim: modified (Apache-2.0 4(b)): only libuv, LuaJIT, Tree-sitter and its parsers are built
 cmake_minimum_required(VERSION 3.16)
 project(RVI_DEPS C)
 

@@ -32,17 +32,12 @@ pub type Owner = u32;
 #[cfg(windows)]
 pub(crate) type Owner = u8;
 
-pub(crate) fn reovim_os_fsync(fd: i32, calls: &mut i64) -> i32 {
-    let status = UvError::status(fs::fsync(fd));
-    *calls += 1;
-    status
-}
 pub extern "C" fn os_fsync(fd: i32) -> i32 {
     use core::sync::atomic::Ordering;
-    let stats = &crate::startup::globals_retired::g_stats;
-    let mut calls = stats.fsync.load(Ordering::Relaxed);
-    let status = reovim_os_fsync(fd, &mut calls);
-    stats.fsync.store(calls, Ordering::Relaxed);
+    let status = UvError::status(fs::fsync(fd));
+    crate::startup::globals_retired::g_stats
+        .fsync
+        .fetch_add(1, Ordering::Relaxed);
     status
 }
 pub extern "C" fn reovim_os_fchown(fd: i32, uid: Owner, gid: Owner) -> i32 {

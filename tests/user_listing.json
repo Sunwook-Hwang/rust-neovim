@@ -1,0 +1,11 @@
+[
+  {
+    "file": "usercmd.c",
+    "function": "uc_list",
+    "rust_symbol": "reovim_uc_list",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

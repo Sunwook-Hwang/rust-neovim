@@ -1,7 +1,7 @@
 --- @brief This Lua |treesitter-query| interface allows you to create queries and use them to parse
 --- text. See |vim.treesitter.query.parse()| for a working example.
 
-local api = vim.api
+local api = vim.api -- rvim: modified (Apache-2.0 4(b)): keeps nvim's own Query functions and remembers whether a predicate or directive is overridden
 local language = require('vim.treesitter.language')
 local memoize = vim.func._memoize
 local cmp_ge = require('vim.treesitter._range').cmp_pos.ge

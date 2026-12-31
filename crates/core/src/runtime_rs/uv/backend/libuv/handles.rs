@@ -1,5 +1,6 @@
 //! Owned libuv handles and requests. The legacy editor loop drives completion.
 
+pub(in crate::runtime_rs::uv) mod fs_event;
 pub(in crate::runtime_rs::uv) mod pipe;
 pub(crate) mod process;
 pub(in crate::runtime_rs::uv) mod signal;
@@ -9,8 +10,8 @@ pub(in crate::runtime_rs::uv) mod wakeup;
 
 use super::{
     ffi::{
-        self, ClosedHandle, ClosingHandle, Idle, Loop, Native, OpenHandle, Pipe, Process, Signal,
-        Stream, Tcp, Timer, Tty,
+        self, ClosedHandle, ClosingHandle, FsEvent, Idle, Loop, Native, OpenHandle, Pipe, Process,
+        Signal, Stream, Tcp, Timer, Tty,
     },
     raw_main_loop,
 };
@@ -18,7 +19,10 @@ use crate::runtime_rs::uv::{
     error::{UvError, UvResult},
     registry::{HandleId, UvRegistry},
 };
-use core::{ffi::c_void, ptr};
+use core::{
+    ffi::{CStr, c_void},
+    ptr,
+};
 use std::{
     cell::RefCell,
     io::Write as _,
@@ -43,6 +47,7 @@ pub fn status(code: i32) -> UvResult<()> {
 #[repr(i32)]
 pub(in crate::runtime_rs::uv) enum HandleKind {
     Async = 1,
+    FsEvent = 3,
     Idle = 6,
     Pipe = 7,
     Process = 10,
@@ -58,6 +63,18 @@ pub(in crate::runtime_rs::uv) trait HandleMeta: Sized {
     fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>>;
 }
 
+impl HandleMeta for FsEvent {
+    const KIND: HandleKind = HandleKind::FsEvent;
+    fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
+        LiveHandle::FsEvent(handle)
+    }
+    fn borrow_live(handle: &LiveHandle) -> Option<&OpenHandle<Self>> {
+        match handle {
+            LiveHandle::FsEvent(h) => Some(h),
+            _ => None,
+        }
+    }
+}
 impl HandleMeta for Idle {
     const KIND: HandleKind = HandleKind::Idle;
     fn into_live(handle: OpenHandle<Self>) -> LiveHandle {
@@ -144,6 +161,7 @@ impl HandleMeta for Signal {
 }
 
 pub(in crate::runtime_rs::uv) enum LiveHandle {
+    FsEvent(OpenHandle<FsEvent>),
     Async(ffi::AsyncHandle),
     Idle(OpenHandle<Idle>),
     Pipe(OpenHandle<Pipe>),
@@ -159,6 +177,7 @@ impl LiveHandle {
     fn active_kind(&self) -> Option<HandleKind> {
         match self {
             Self::Async(_) => Some(HandleKind::Async),
+            Self::FsEvent(_) => Some(HandleKind::FsEvent),
             Self::Idle(_) => Some(HandleKind::Idle),
             Self::Pipe(_) => Some(HandleKind::Pipe),
             Self::Process(_) => Some(HandleKind::Process),
@@ -173,6 +192,7 @@ impl LiveHandle {
     fn as_ptr(&self) -> Option<*mut c_void> {
         match self {
             Self::Async(h) => Some(h.as_ptr()),
+            Self::FsEvent(h) => Some(h.as_ptr()),
             Self::Idle(h) => Some(h.as_ptr()),
             Self::Pipe(h) => Some(h.as_ptr()),
             Self::Process(h) => Some(h.as_ptr()),
@@ -196,6 +216,7 @@ impl LiveHandle {
     fn begin_close(self, cb: ffi::OnClose) -> ClosingHandle {
         match self {
             Self::Async(h) => h.begin_close(cb),
+            Self::FsEvent(h) => h.begin_close(cb),
             Self::Idle(h) => h.begin_close(cb),
             Self::Pipe(h) => h.begin_close(cb),
             Self::Process(h) => h.begin_close(cb),
@@ -233,10 +254,14 @@ impl<T> CallbackSlot<T> {
     }
 }
 
+/// Gets the name of the file that changed, if the system says it.
+type FsCallback = Box<dyn FnMut(Option<&CStr>)>;
+
 enum EventCallback {
     Timer(Box<dyn FnMut()>),
     Signal(Box<dyn FnMut(i32)>),
     Wakeup(Box<dyn FnMut()>),
+    FsEvent(FsCallback),
     Exit(Box<dyn FnOnce(i64, i32)>),
 }
 

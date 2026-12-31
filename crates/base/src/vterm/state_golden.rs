@@ -716,8 +716,7 @@ impl StateCallbacks for NoopHost {
 }
 
 /// Resize keeps line info for grown rows when the host has no resize
-/// callback, on both the primary and the alternate screen. The C side of the
-/// same scenario runs in `tests/terminal_state_stability_verify.py`.
+/// callback, on both the primary and the alternate screen.
 #[test]
 fn resize_keeps_line_info_for_grown_rows() {
     let mut host = NoopHost;

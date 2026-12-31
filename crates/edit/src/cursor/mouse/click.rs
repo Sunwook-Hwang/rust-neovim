@@ -126,6 +126,16 @@ use crate::storage::memline::with_buf_line;
 use crate::value::expression::text::is_word_char as word_character;
 /// `do_mouse()`: acts on the mouse key `c`. Whether the cursor may have moved.
 pub fn do_mouse(
+    oap: Option<&mut OperatorArguments>,
+    c: i32,
+    dir: i32,
+    count: i32,
+    fixindent: bool,
+) -> bool {
+    super::copy::after(c, || act_on_mouse(oap, c, dir, count, fixindent))
+}
+
+fn act_on_mouse(
     mut oap: Option<&mut OperatorArguments>,
     c: i32,
     mut dir: i32,

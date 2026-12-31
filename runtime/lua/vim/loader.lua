@@ -1,5 +1,5 @@
 local fs = vim.fs -- "vim.fs" is a dependency, so must be loaded early.
-local uv = vim.uv
+local uv = vim.uv -- rvim: modified (Apache-2.0 4(b)): a file of the runtime comes from the program, unless loadfile is wrapped
 local uri_encode = vim.uri_encode --- @type function
 
 --- @type (fun(modename: string): fun()|string)[]

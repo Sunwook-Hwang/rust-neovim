@@ -1,0 +1,72 @@
+[
+  {
+    "file": "quickfix.c",
+    "function": "qf_msg",
+    "rust_symbol": "reovim_qf_history_message",
+    "rust_file": "crates/core/src/quickfix/navigation.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "bbe16aafa00ff65338dd4f1734c237c465dca2dd9ae05aab1a9f1e94fa7d9849",
+    "verification_scope": "Seven pinned navigation/history parents on real windows/buffers/lists with shared canonical children. All command switch cases,range/count/force/current/empty/missing location,file groups,nearby columns/lines,history titles and display widths,split/current view. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. ABI8,public OFF/ON204,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_history",
+    "rust_symbol": "reovim_qf_history",
+    "rust_file": "crates/core/src/quickfix/navigation.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "98f60d3942ca756d2ba16e2adca34451957f7585ca25cf380afd530f5ee9fa38",
+    "verification_scope": "Seven pinned navigation/history parents on real windows/buffers/lists with shared canonical children. All command switch cases,range/count/force/current/empty/missing location,file groups,nearby columns/lines,history titles and display widths,split/current view. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. ABI8,public OFF/ON204,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_age",
+    "rust_symbol": "reovim_qf_age",
+    "rust_file": "crates/core/src/quickfix/navigation.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "26c56962983aaf62527f4041ff6a6cd015e2b5a70819073ec7c1d047d9d6f9a8",
+    "verification_scope": "Seven pinned navigation/history parents on real windows/buffers/lists with shared canonical children. All command switch cases,range/count/force/current/empty/missing location,file groups,nearby columns/lines,history titles and display widths,split/current view. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. ABI8,public OFF/ON204,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_cc",
+    "rust_symbol": "reovim_qf_select",
+    "rust_file": "crates/core/src/quickfix/navigation.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "126dcf523f44313ea71115b83daea34827aa76c6dfc0609f835f6813c9bc99c0",
+    "verification_scope": "Seven pinned navigation/history parents on real windows/buffers/lists with shared canonical children. All command switch cases,range/count/force/current/empty/missing location,file groups,nearby columns/lines,history titles and display widths,split/current view. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. ABI8,public OFF/ON204,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_cnext",
+    "rust_symbol": "reovim_qf_next",
+    "rust_file": "crates/core/src/quickfix/navigation.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "05e8e9c77fe749e36b1cf529457728f3aabaad02f33518741663062c50a156df",
+    "verification_scope": "Seven pinned navigation/history parents on real windows/buffers/lists with shared canonical children. All command switch cases,range/count/force/current/empty/missing location,file groups,nearby columns/lines,history titles and display widths,split/current view. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. ABI8,public OFF/ON204,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_cbelow",
+    "rust_symbol": "reovim_qf_nearby",
+    "rust_file": "crates/core/src/quickfix/navigation.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "c2fbf6c7a296945cb943cea024335006cebcb227602fa293401f5b0901d9e275",
+    "verification_scope": "Seven pinned navigation/history parents on real windows/buffers/lists with shared canonical children. All command switch cases,range/count/force/current/empty/missing location,file groups,nearby columns/lines,history titles and display widths,split/current view. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. ABI8,public OFF/ON204,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_view_result",
+    "rust_symbol": "reovim_qf_view",
+    "rust_file": "crates/core/src/quickfix/navigation.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "760d83435ec122bfefacffefbe8d4c684ab0baa0b1a1d936555f8c65da2befbb",
+    "verification_scope": "Seven pinned navigation/history parents on real windows/buffers/lists with shared canonical children. All command switch cases,range/count/force/current/empty/missing location,file groups,nearby columns/lines,history titles and display widths,split/current view. No timing,terminal E2E,all locale/OOM/reentrancy/platform proof. ABI8,public OFF/ON204,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  }
+]

@@ -6230,7 +6230,7 @@ pub fn do_window(command: i32, mut count: i32, mut extra: i32) {
             if super::host::curwin_live().is_some_and(|cw| super::one_window(cw, None)) {
                 super::host::close_others_message(1);
             } else if live_state::DrawnExpression::runs_for(super::host::curwin_live()) {
-                // As for the commands that close a window.
+                // As for the commands that close a window: the window is being drawn.
                 crate::message::emsg_cstr(reovim_base::errors::E_TEXTLOCK);
             } else {
                 let old_ref = reovim_base::live_state::current_tab();

@@ -1,0 +1,38 @@
+[
+  {
+    "file": "option.c",
+    "function": "set_init_1",
+    "rust_symbol": "reovim_set_init_1",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_init_2",
+    "rust_symbol": "reovim_set_init_2",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "set_init_3",
+    "rust_symbol": "reovim_set_init_3",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "option.c",
+    "function": "free_all_options",
+    "rust_symbol": "reovim_free_all_options",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

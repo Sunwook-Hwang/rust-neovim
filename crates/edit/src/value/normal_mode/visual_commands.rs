@@ -232,6 +232,32 @@ pub(super) fn nv_object(cap: &mut Command) {
     set_curswant_later(true);
 }
 
+thread_local! {
+    /// Whether the last interactive plain put took its text from the outside clipboard, so `.` repeats
+    /// the same put.
+    static LAST_PUT_OUTSIDE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Pure decision for whether a normal/visual put (`p`, `P`, `gp`, `gP`, `]p`, `[p`, `zp`) asks the
+/// screen's clipboard instead of the editor's own unnamed register.
+fn should_use_outside_clipboard(
+    reg: i32,
+    ex_normal_busy: i32,
+    reg_executing: i32,
+    key_stuffed: bool,
+    outside_newer: bool,
+    last_put_outside: bool,
+) -> bool {
+    if reg != 0 || ex_normal_busy != 0 || reg_executing != 0 {
+        return false;
+    }
+    if key_stuffed {
+        last_put_outside
+    } else {
+        outside_newer
+    }
+}
+
 pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
     {
         let view = cap.view();
@@ -281,13 +307,33 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             flags |= PUT_BLOCK_INNER;
         }
         let mut saved = None;
+        let stuffed = reovim_base::editor_globals::key_stuffed();
+        let try_outside = should_use_outside_clipboard(
+            cap.operator.register,
+            reovim_base::editor_globals::ex_normal_busy(),
+            reovim_base::editor_globals::reg_executing(),
+            stuffed,
+            reovim_base::clipboard_screens::outside_is_newer(),
+            LAST_PUT_OUTSIDE.get(),
+        );
+        if try_outside
+            && crate::input::clipboard::shared_by_default()
+            && let Some(outside) = crate::input::clipboard::screen::paste_outside()
+        {
+            saved = Some(std::rc::Rc::new(outside));
+        }
+        if !stuffed && cap.operator.register == 0 {
+            LAST_PUT_OUTSIDE.set(saved.is_some());
+        }
         let mut empty = false;
         let visual = reovim_base::editor_globals::visual_active();
         if visual {
             let name = cap.operator.register;
             let clip = matches!(u8::try_from(name), Ok(b'+' | b'*'))
                 && crate::input::clipboard::unnamed_clipboard_active();
-            if matches!(u8::try_from(name), Ok(0 | b'"' | b'-' | b'0'..=b'9')) || clip {
+            if saved.is_none()
+                && (matches!(u8::try_from(name), Ok(0 | b'"' | b'-' | b'0'..=b'9')) || clip)
+            {
                 // What the deletion below writes does not change the register that is held.
                 saved = Some(registers::get(register::yank_register(name, 0)));
             }
@@ -364,5 +410,48 @@ pub(super) fn nv_put_opt(cap: &mut Command, fix_indent: bool) {
             }
         }
         (crate::value::operators::retired::reovim_ops_auto_format)();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_use_outside_clipboard;
+
+    #[test]
+    fn outside_clipboard_applies_only_to_interactive_plain_puts_and_dot_repeat() {
+        // Plain typed/mapped p when outside is newer.
+        assert!(should_use_outside_clipboard(0, 0, 0, false, true, false));
+        // Plain p when outside is not newer.
+        assert!(!should_use_outside_clipboard(0, 0, 0, false, false, true));
+        // Explicit registers (`""p`, `"+p`, `"ap`) never go through plain-put override.
+        assert!(!should_use_outside_clipboard(
+            i32::from(b'"'),
+            0,
+            0,
+            false,
+            true,
+            true
+        ));
+        assert!(!should_use_outside_clipboard(
+            i32::from(b'+'),
+            0,
+            0,
+            false,
+            true,
+            true
+        ));
+        // Scripts (`:normal p`, `feedkeys(..., 'x')`) and macros (`@a`) stay nvim.
+        assert!(!should_use_outside_clipboard(0, 1, 0, false, true, true));
+        assert!(!should_use_outside_clipboard(
+            0,
+            0,
+            i32::from(b'a'),
+            false,
+            true,
+            true
+        ));
+        // `.` repeats the same put (outside or own), independent of current outside_newer.
+        assert!(should_use_outside_clipboard(0, 0, 0, true, false, true));
+        assert!(!should_use_outside_clipboard(0, 0, 0, true, true, false));
     }
 }

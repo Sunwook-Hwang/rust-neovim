@@ -119,6 +119,11 @@ pub fn reovim_getout(mut status: i32) -> i32 {
     if reovim_base::editor_globals::v_dying() <= 1 {
         leave_buffers();
         vim_leave(true);
+        if reovim_base::live_files::is_allowed() {
+            crate::upcalls_l6_api::reovim_upcall_l6a_live_files(
+                reovim_base::live_files::Event::Exiting,
+            );
+        }
     }
     if exit_shada_enabled() {
         shada_write_file(None, false);

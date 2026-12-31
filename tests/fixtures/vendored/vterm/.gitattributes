@@ -1,0 +1,3 @@
+# Byte-exact fixtures: no EOL conversion. Raw pty recordings are binary.
+* -text
+*.raw binary

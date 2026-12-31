@@ -1,3 +1,4 @@
+# rvim: modified (Apache-2.0 4(b)): a static library, with a folder for its search path that can be chosen
 function(BuildLuajit)
   cmake_parse_arguments(_luajit
     ""

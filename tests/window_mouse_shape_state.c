@@ -1,0 +1,11 @@
+// Production state observers; static algorithms come from the pinned C bodies.
+int fixture_snapshot(win_T *w,int64_t *out){int64_t data[]={w->w_cursor.lnum,w->w_cursor.col,w->w_cursor.coladd,w->w_leftcol,w->w_topline,w->w_botline,w->w_topfill,w->w_skipcol,w->w_set_curswant,w->w_virtcol,w->w_redr_type};memcpy(out,data,sizeof(data));return sizeof(data)/sizeof(*data);}
+void fixture_bounds(win_T *w,int top,int bot){w->w_topline=top;w->w_botline=bot;}
+void fixture_mouse(int grid,int row,int col){mouse_grid=grid;mouse_row=row;mouse_col=col;}
+int fixture_winid(win_T *w){return w?w->handle:0;}
+void fixture_word(pos_T *p,bool end){if(end)fixture_find_end_of_word(p);else fixture_find_start_of_word(p);}
+const char *fixture_parse(const char *value,int what){char *saved=p_guicursor;p_guicursor=(char *)value;const char *err=parse_shape_opt(what);p_guicursor=saved;return err;}
+int fixture_shapes(int *out){int n=0;for(int i=0;i<SHAPE_IDX_COUNT;i++){cursorentry_T *p=&shape_table[i];int values[]={p->shape,p->mshape,p->percentage,p->blinkwait,p->blinkon,p->blinkoff,p->id,p->id_lm,p->used_for};memcpy(out+n,values,sizeof(values));n+=9;}return n;}
+int fixture_mode(int state,bool finish,bool visual,bool exclusive){int old=State;bool fo=finish_op,va=VIsual_active;char *sel=p_sel;State=state;finish_op=finish;VIsual_active=visual;p_sel=exclusive?"exclusive":"inclusive";int mode=cursor_get_mode_idx();State=old;finish_op=fo;VIsual_active=va;p_sel=sel;return mode;}
+void fixture_styles(char *out){Arena arena=ARENA_EMPTY;Array all=mode_style_array(&arena);char *p=out;for(size_t i=0;i<all.size;i++){Dict d=all.items[i].data.dict;p+=sprintf(p,"%zu:",i);for(size_t j=0;j<d.size;j++){KeyValuePair *v=&d.items[j];p+=sprintf(p,"%.*s=",(int)v->key.size,v->key.data);if(v->value.type==kObjectTypeString){String t=v->value.data.string;p+=sprintf(p,"%.*s;",(int)t.size,t.data);}else{p+=sprintf(p,"%lld;",(long long)v->value.data.integer);}}}arena_mem_free(arena_finish(&arena));}
+void fixture_grid_cell(win_T *w,int row,int col,int v){win_grid_alloc(w);int r=0,c=0;ScreenGrid *g=grid_adjust(&w->w_grid,&r,&c);w->w_redr_type=0;if(g->vcols==NULL)g->vcols=calloc((size_t)g->rows*(size_t)g->cols,sizeof(*g->vcols));row+=r;col+=c;if(g->chars&&row>=0&&row<g->rows&&col>=0&&col<g->cols)g->vcols[g->line_offset[row]+(size_t)col]=v;}

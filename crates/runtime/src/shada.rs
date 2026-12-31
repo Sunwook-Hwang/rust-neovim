@@ -296,7 +296,7 @@ fn reovim_shada_sd_reader_skip(fp: &mut File, n: usize) -> Status {
 }
 fn reovim_shada_close_file(fp: &mut File) {
     let fsync = reovim_base::option_values::FSYNC.get();
-    let error = fp.close(fsync);
+    let error = fp.close_barrier(fsync);
     if error != 0 {
         report_semsg(
             msg(Message::CloseError),

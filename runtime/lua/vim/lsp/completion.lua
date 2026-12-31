@@ -33,7 +33,7 @@
 
 local M = {}
 
-local api = vim.api
+local api, quick = vim.api, {} -- rvim: modified (Apache-2.0 4(b)) for batched LSP completion conversion; helpers at EOF keep upstream line numbers
 local lsp = vim.lsp
 local protocol = lsp.protocol
 local isnil = require('vim._core.util').isnil
@@ -249,10 +249,10 @@ end
 local function get_items(result)
   if result.items then
     -- When we have a list, apply the defaults and return an array of items.
-    for _, item in ipairs(result.items) do
+    if result.itemDefaults or type(result.items) ~= 'table' then for _, item in ipairs(result.items) do -- rvim
       ---@diagnostic disable-next-line: param-type-mismatch
       apply_defaults(item, result.itemDefaults)
-    end
+    end end -- rvim
     return result.items
   else
     -- Else just return the items as they are.
@@ -370,9 +370,9 @@ function M._lsp_to_complete_items(
   encoding
 )
   local items = get_items(result)
-  if vim.tbl_isempty(items) then
-    return {}
-  end
+  if vim.tbl_isempty(items) then return {} end -- rvim
+  local fast = quick.to_complete_items(result, items, prefix, client_id, server_start_boundary, line, lnum, encoding, buf_handles); if fast then return fast end -- rvim
+  -- rvim: fast path above; original nvim fallback below
 
   ---@type fun(item: lsp.CompletionItem):boolean
   local matches
@@ -1026,7 +1026,7 @@ local function trigger(bufnr, clients, ctx)
         )
 
         server_start_boundary = tmp_server_start_boundary or server_start_boundary
-        vim.list_extend(matches, client_matches)
+        if #matches == 0 then matches = client_matches else vim.list_extend(matches, client_matches) end -- rvim
       end
     end
 
@@ -1042,7 +1042,7 @@ local function trigger(bufnr, clients, ctx)
       return vim.tbl_get(prev_match, 'match')
     end, prev_matches)
 
-    matches = vim.list_extend(prev_matches, matches)
+    if #prev_matches > 0 then matches = vim.list_extend(prev_matches, matches) end -- rvim
     local user_cmp = vim.tbl_get(buf_handles, bufnr, 'cmp')
     if user_cmp then
       table.sort(matches, user_cmp)
@@ -1302,6 +1302,201 @@ function M._omnifunc(findstart, base)
   -- Return -2 to signal that we should continue completion so that we can
   -- async complete.
   return -2
+end
+
+-- rvim local modification (Apache-2.0 section 4(b)):
+-- Parses completion options once, batches matchfuzzypos() into one call, and sorts
+-- precomputed keys by index while preserving exact Neovim 0.12.6 parity.
+do
+  local ok_tnew, table_new = pcall(require, 'table.new')
+  if not ok_tnew then table_new = function() return {} end end
+  local RANGE_KEYS = { 'range', 'insert' }
+
+  local function is_orig_fn(name, cur)
+    local orig = vim.rvim and vim.rvim.original
+    return orig ~= nil and cur ~= nil and cur == orig[name]
+  end
+
+  local function opt_str(v) return v == nil or type(v) == 'string' end
+
+  local function range_start_char(te, lnum)
+    for k = 1, 2 do
+      local r = te[RANGE_KEYS[k]]
+      if r ~= nil then
+        if type(r) ~= 'table' or type(r.start) ~= 'table' then return false end
+        if r.start.line == lnum then return true, r.start.character end
+      end
+    end
+    return true, nil
+  end
+
+  function quick.to_complete_items(
+    result, items, prefix, client_id, server_start_boundary, line, lnum, encoding, handles
+  )
+    if type(prefix) ~= 'string' then return nil end
+    -- What nvim's way calls for each item has to be the runtime's own; the functions of one option only are asked for below.
+    if not (is_orig_fn('vim.startswith', vim.startswith) and is_orig_fn('vim.list_contains', vim.list_contains)
+      and is_orig_fn('vim.tbl_get', vim.tbl_get) and is_orig_fn('vim.o', vim.o) and is_orig_fn('vim.opt', vim.opt)
+      and is_orig_fn('vim.api.nvim_get_option_value', api.nvim_get_option_value)) then return nil end
+    local handle = handles[api.nvim_get_current_buf()]
+    if handle and (handle.convert or handle.cmp) then return nil end
+
+    local opt_wrapped = ',' .. vim.o.completeopt .. ','
+    local has_fuzzy = opt_wrapped:find(',fuzzy,', 1, true) ~= nil
+    local has_nosort = opt_wrapped:find(',nosort,', 1, true) ~= nil
+    local orig_matchfuzzypos = nil
+    if has_fuzzy then
+      if not (is_orig_fn('vim.fn', vim.fn) and is_orig_fn('vim.call', vim.call)) then return nil end
+      orig_matchfuzzypos = vim.fn.matchfuzzypos
+      if not is_orig_fn('vim.fn.matchfuzzypos', orig_matchfuzzypos) then return nil end
+    end
+
+    local prefix_len, has_word_prefix = #prefix, prefix:find('%w') ~= nil
+    if has_fuzzy and has_word_prefix and prefix:find('\0', 1, true) then return nil end
+    local case_insensitive = vim.o.ignorecase
+      and (not vim.o.smartcase or prefix_len == 0 or not prefix:find('%u'))
+    local lower_prefix = case_insensitive and prefix:lower() or nil
+
+    local check_boundary = server_start_boundary and line and lnum and encoding
+    if check_boundary and (type(server_start_boundary) ~= 'number' or type(line) ~= 'string'
+      or type(lnum) ~= 'number' or type(encoding) ~= 'string'
+      or not is_orig_fn('vim.str_byteindex', vim.str_byteindex)) then return nil end
+
+    local SNIPPET_FORMAT = protocol.InsertTextFormat.Snippet
+    local CompletionItemKind = protocol.CompletionItemKind
+    local COLOR_KIND, DEPRECATED_TAG = CompletionItemKind.Color, protocol.CompletionTag.Deprecated
+
+    -- Pre-scan: any non-plain or malformed item sends the whole answer to the original body.
+    local want_batch_fuzzy = has_fuzzy and has_word_prefix
+    local unique, fuzzy_seen, n_unique = want_batch_fuzzy and {} or nil, want_batch_fuzzy and {} or nil, 0
+    local mp_cache, idx = check_boundary and {} or nil, 1
+    while true do
+      local item = items[idx]
+      if item == nil then break end
+      if type(item) ~= 'table' or getmetatable(item) ~= nil then return nil end
+      local label, ft, te, ld, doc = item.label, item.filterText, item.textEdit, item.labelDetails, item.documentation
+      if type(label) ~= 'string' or not opt_str(ft) or not opt_str(item.sortText)
+        or not opt_str(item.insertText) or not opt_str(item.detail)
+        or (item.tags ~= nil and type(item.tags) ~= 'table')
+        or (ld ~= nil and (type(ld) ~= 'table' or not opt_str(ld.detail) or not opt_str(ld.description)))
+        or (doc ~= nil and type(doc) ~= 'string' and not (type(doc) == 'table' and type(doc.value) == 'string'))
+      then return nil end
+      if te ~= nil then
+        if type(te) ~= 'table' or type(te.newText) ~= 'string' then return nil end
+        if check_boundary then
+          local ok_r, sc = range_start_char(te, lnum)
+          if not ok_r or (sc ~= nil and type(sc) ~= 'number') then return nil end
+          if sc ~= nil and mp_cache[sc] == nil then
+            local ok_bi, b = pcall(vim.str_byteindex, line, encoding, sc, false)
+            if not ok_bi then return nil end
+            mp_cache[sc] = b > server_start_boundary and line:sub(server_start_boundary + 1, b) or false
+          end
+        end
+      end
+      if want_batch_fuzzy then
+        local target = ft or label
+        if target:find('\0', 1, true) then return nil end
+        if not fuzzy_seen[target] then
+          fuzzy_seen[target], n_unique = true, n_unique + 1
+          unique[n_unique] = target
+        end
+      end
+      idx = idx + 1
+    end
+
+    local n_items = idx - 1
+    local fuzzy_scores = want_batch_fuzzy and table_new(0, n_unique) or nil
+    if want_batch_fuzzy and n_unique > 0 then
+      local res = orig_matchfuzzypos(unique, prefix)
+      local matched_strs, matched_scores = res[1], res[3]
+      for k = 1, #matched_strs do fuzzy_scores[matched_strs[k]] = matched_scores[k] end
+    end
+
+    local function fast_match_one(value, p)
+      if p == '' then return true, nil end
+      if has_fuzzy then
+        if fuzzy_scores and fuzzy_seen[value] then local sc = fuzzy_scores[value]; return sc ~= nil, sc end
+        local sc = orig_matchfuzzypos({ value }, p)[3]
+        return #sc > 0, sc[1]
+      end
+      if case_insensitive then
+        return #value >= prefix_len
+          and (value:sub(1, prefix_len) == p or value:sub(1, prefix_len):lower() == lower_prefix), nil
+      end
+      return value:sub(1, prefix_len) == p, nil
+    end
+
+    local candidates, sort_keys = table_new(n_items, 0), table_new(n_items, 0)
+    local sort_scores, n_candidates = has_fuzzy and table_new(n_items, 0) or nil, 0
+    for i = 1, n_items do
+      local item = items[i]
+      local label, matched, score = item.label, true, nil
+      if has_word_prefix then
+        local target = item.filterText or label
+        if has_fuzzy then
+          score = fuzzy_scores[target]; matched = score ~= nil
+        elseif case_insensitive then
+          matched = #target >= prefix_len
+            and (target:sub(1, prefix_len) == prefix or target:sub(1, prefix_len):lower() == lower_prefix)
+        else
+          matched = target:sub(1, prefix_len) == prefix
+        end
+      end
+      if matched then
+        local word, te = nil, item.textEdit
+        if item.insertTextFormat == SNIPPET_FORMAT then
+          word = get_completion_word(item, prefix, fast_match_one)
+        elseif te then
+          local nt = te.newText; local eol = nt:find('[\r\n]')
+          word = eol and nt:sub(1, eol - 1) or nt
+        else
+          word = (item.insertText and item.insertText ~= '') and item.insertText or label
+        end
+        if check_boundary and te then
+          local _, sc = range_start_char(te, lnum)
+          local mp = sc and mp_cache[sc]
+          if mp then word = mp .. word end
+        end
+        local hl_group = item.deprecated and 'DiagnosticDeprecated' or ''
+        if hl_group == '' and item.tags then
+          for _, tag in ipairs(item.tags) do
+            if tag == DEPRECATED_TAG then hl_group = 'DiagnosticDeprecated'; break end
+          end
+        end
+        local kind, kind_hlgroup
+        if item.kind == COLOR_KIND then kind, kind_hlgroup = generate_kind(item)
+        else kind = (item.kind ~= nil and CompletionItemKind[item.kind]) or 'Unknown' end
+        local ld, doc = item.labelDetails, item.documentation
+        n_candidates = n_candidates + 1
+        candidates[n_candidates] = {
+          word = word,
+          abbr = (ld and ld.detail and ld.detail ~= '') and (label .. ld.detail) or label,
+          kind = kind, menu = (ld and ld.description) or item.detail or '',
+          info = not doc and '' or (type(doc) == 'string' and doc or doc.value),
+          icase = 1, dup = 1, empty = 1, abbr_hlgroup = hl_group, kind_hlgroup = kind_hlgroup,
+          user_data = { nvim = { lsp = { completion_item = item, client_id = client_id } } },
+          _fuzzy_score = score,
+        }
+        sort_keys[n_candidates] = item.sortText or label
+        if sort_scores then sort_scores[n_candidates] = score or 0 end
+      end
+    end
+
+    if n_candidates > 1 then
+      local use_fuzzy_sort = has_fuzzy and not has_nosort and not result.isIncomplete and prefix_len > 0
+      local order = table_new(n_candidates, 0)
+      for k = 1, n_candidates do order[k] = k end
+      table.sort(order, use_fuzzy_sort and function(a, b)
+        local sa, sb = sort_scores[a], sort_scores[b]
+        if sa ~= sb then return sa > sb end
+        return sort_keys[a] < sort_keys[b]
+      end or function(a, b) return sort_keys[a] < sort_keys[b] end)
+      local sorted = table_new(n_candidates, 0)
+      for k = 1, n_candidates do sorted[k] = candidates[order[k]] end
+      return sorted
+    end
+    return candidates
+  end
 end
 
 return M

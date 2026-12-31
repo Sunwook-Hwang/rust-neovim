@@ -1,0 +1,722 @@
+[
+  {
+    "file": "memfile.c",
+    "function": "mf_open",
+    "rust_symbol": "reovim_mf_open",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_open_file",
+    "rust_symbol": "reovim_mf_open_file",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_close",
+    "rust_symbol": "reovim_mf_close",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_close_file",
+    "rust_symbol": "reovim_mf_close_file",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_new_page_size",
+    "rust_symbol": "reovim_mf_page_size",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_new",
+    "rust_symbol": "reovim_mf_new",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_get",
+    "rust_symbol": "reovim_mf_get",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_put",
+    "rust_symbol": "reovim_mf_put",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_free",
+    "rust_symbol": "reovim_mf_free",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_sync",
+    "rust_symbol": "reovim_mf_sync",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_set_dirty",
+    "rust_symbol": "reovim_mf_set_dirty",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_release_all",
+    "rust_symbol": "reovim_mf_release_all",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_alloc_bhdr",
+    "rust_symbol": "reovim_mf_alloc_block",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_free_bhdr",
+    "rust_symbol": "reovim_mf_free_block",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_ins_free",
+    "rust_symbol": "reovim_mf_insert_free",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_rem_free",
+    "rust_symbol": "reovim_mf_remove_free",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_read",
+    "rust_symbol": "reovim_mf_read",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_write",
+    "rust_symbol": "reovim_mf_write",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_trans_add",
+    "rust_symbol": "reovim_mf_translate_add",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_trans_del",
+    "rust_symbol": "reovim_mf_translate_delete",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_free_fnames",
+    "rust_symbol": "reovim_mf_free_names",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_set_fnames",
+    "rust_symbol": "reovim_mf_set_names",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_fullname",
+    "rust_symbol": "reovim_mf_fullname",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_need_trans",
+    "rust_symbol": "reovim_mf_need_translation",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memfile.c",
+    "function": "mf_do_open",
+    "rust_symbol": "reovim_mf_do_open",
+    "module": "storage/memfile",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_get_buf_impl",
+    "rust_symbol": "reovim_ml_get_impl",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_get_buf_len",
+    "rust_symbol": "reovim_ml_get_length",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_add_deleted_len_buf",
+    "rust_symbol": "reovim_ml_deleted_len",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_flush_deleted_bytes",
+    "rust_symbol": "reovim_ml_flush_deleted",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_find_line",
+    "rust_symbol": "reovim_ml_find",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_add_stack",
+    "rust_symbol": "reovim_ml_add_stack",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_lineadd",
+    "rust_symbol": "reovim_ml_lineadd",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_flush_line",
+    "rust_symbol": "reovim_ml_flush",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_new_data",
+    "rust_symbol": "reovim_ml_new_data",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_new_ptr",
+    "rust_symbol": "reovim_ml_new_pointer",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_replace_buf_len",
+    "rust_symbol": "reovim_ml_replace",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_setmarked",
+    "rust_symbol": "reovim_ml_mark",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_firstmarked",
+    "rust_symbol": "reovim_ml_first_marked",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_clearmarked",
+    "rust_symbol": "reovim_ml_clear_marked",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "long_to_char",
+    "rust_symbol": "reovim_ml_long_to_bytes",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "char_to_long",
+    "rust_symbol": "reovim_ml_bytes_to_long",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_check_b0_id",
+    "rust_symbol": "reovim_ml_check_id",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_check_b0_strings",
+    "rust_symbol": "reovim_ml_check_strings",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "b0_magic_wrong",
+    "rust_symbol": "reovim_ml_magic_wrong",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_get",
+    "rust_symbol": "reovim_ml_get",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_get_buf",
+    "rust_symbol": "reovim_ml_get_buf",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_get_buf_mut",
+    "rust_symbol": "reovim_ml_get_mut",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_get_len",
+    "rust_symbol": "reovim_ml_length",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_line_alloced",
+    "rust_symbol": "reovim_ml_allocated",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_add_deleted_len",
+    "rust_symbol": "reovim_ml_current_deleted",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_replace_buf",
+    "rust_symbol": "reovim_ml_replace_buf",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_replace",
+    "rust_symbol": "reovim_ml_replace_current",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_replace_len",
+    "rust_symbol": "reovim_ml_replace_current_len",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_append_int",
+    "rust_symbol": "reovim_ml_append_impl",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_delete_int",
+    "rust_symbol": "reovim_ml_delete_impl",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_updatechunk",
+    "rust_symbol": "reovim_ml_update_chunk",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_find_line_or_offset",
+    "rust_symbol": "reovim_ml_find_offset",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "buffer.c",
+    "function": "bt_help",
+    "rust_symbol": "reovim_buffer_type",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "bt_normal",
+    "rust_symbol": "reovim_buffer_type",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "bt_quickfix",
+    "rust_symbol": "reovim_buffer_type",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "bt_terminal",
+    "rust_symbol": "reovim_buffer_type",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "bt_prompt",
+    "rust_symbol": "reovim_buffer_type",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "bt_nofile",
+    "rust_symbol": "reovim_buffer_type",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "set_bufref",
+    "rust_symbol": "reovim_buffer_reference",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "buffer.c",
+    "function": "buf_inc_changedtick",
+    "rust_symbol": "reovim_buffer_increment_tick",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "buf_init_changedtick",
+    "rust_symbol": "reovim_storage_buffer_init_tick",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "buffer.c",
+    "function": "buf_is_empty",
+    "rust_symbol": "reovim_buffer_empty",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "buflist_altfpos",
+    "rust_symbol": "reovim_buffer_alt_position",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "buflist_findlnum",
+    "rust_symbol": "reovim_buffer_find_line",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "do_buffer",
+    "rust_symbol": "reovim_buffer_dispatch",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "free_titles",
+    "rust_symbol": "reovim_buffer_free_titles",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "get_highest_fnum",
+    "rust_symbol": "reovim_buffer_highest_number",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "no_write_message",
+    "rust_symbol": "reovim_buffer_current_no_write",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "buffer.c",
+    "function": "no_write_message_nobang",
+    "rust_symbol": "reovim_buffer_no_write",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "buffer.c",
+    "function": "otherfile",
+    "rust_symbol": "reovim_buffer_otherfile",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "buffer.c",
+    "function": "resettitle",
+    "rust_symbol": "reovim_buffer_reset_title",
+    "module": "storage/buffer",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "decl",
+    "rust_symbol": "reovim_ml_decrement_skip",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "dec",
+    "rust_symbol": "reovim_ml_decrement",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "incl",
+    "rust_symbol": "reovim_ml_increment_skip",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "inc",
+    "rust_symbol": "reovim_ml_increment",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_delete_flags",
+    "rust_symbol": "reovim_ml_delete_current",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_delete",
+    "rust_symbol": "reovim_ml_delete_current",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_delete_buf",
+    "rust_symbol": "reovim_ml_delete_buffer",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_append_buf",
+    "rust_symbol": "reovim_ml_append_buffer",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_append_flags",
+    "rust_symbol": "reovim_ml_append_current",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_append",
+    "rust_symbol": "reovim_ml_append_current",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_append_flush",
+    "rust_symbol": "reovim_ml_append_flush",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "gchar_pos",
+    "rust_symbol": "reovim_ml_position_char",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": true
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_get_pos_len",
+    "rust_symbol": "reovim_ml_position_length",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  },
+  {
+    "file": "memline.c",
+    "function": "ml_get_pos",
+    "rust_symbol": "reovim_ml_position",
+    "module": "storage/memline",
+    "status": "verified",
+    "credited": false
+  }
+]

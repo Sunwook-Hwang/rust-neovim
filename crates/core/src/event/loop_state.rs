@@ -25,6 +25,10 @@ struct EventLoop {
     resize_events: Cell<Option<Queue>>,
     before_blocking: Cell<Option<Queue>>,
     timers: Cell<Option<Timers>>,
+    /// One-shot callback to resume throttle-paused `:terminal` PTYs on the next loop poll,
+    /// independent of `events` so non-main-queue waits (`jobwait`, `rpcrequest`, `system()`,
+    /// `vim.wait(..., true)`, `:sleep`, hit-enter) keep draining paused PTYs without deadlock.
+    terminal_resume: Cell<Option<fn()>>,
     /// Whether the timer of the running poll ran.
     poll_expired: Cell<bool>,
     /// When the last wait for an event ended; `None` before the first.
@@ -50,6 +54,7 @@ thread_local! {
             resize_events: Cell::new(None),
             before_blocking: Cell::new(None),
             timers: Cell::new(None),
+            terminal_resume: Cell::new(None),
             poll_expired: Cell::new(false),
             woke: Cell::new(None),
             closing: Cell::new(false),
@@ -219,6 +224,7 @@ fn init_live() {
     LOOP.with(|state| {
         state.closing.set(false);
         state.timers.set(Some(timers));
+        state.terminal_resume.set(None);
         state.resize_events.set(Some(events.child()));
         state.before_blocking.set(Some(events.child()));
         state.events.set(Some(events));
@@ -319,6 +325,7 @@ fn poll_uv(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
     if ms != 0 {
         give_memory_back();
     }
+    reovim_base::terminal_throttle::begin_loop_turn();
     main_loop::run(poll_run_mode(ms));
     if ms != 0 {
         LOOP.with(|state| state.woke.set(Some(Instant::now())));
@@ -332,18 +339,28 @@ fn poll_uv(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
     Polled::Turned { expired }
 }
 
-fn poll_and_run(lp: MainLoop, ms: i64, may_know: bool) -> Polled {
-    let polled = poll_uv(lp, ms, may_know);
+fn poll_and_run(lp: MainLoop, ms: i64, may_know: bool, run_terminal_resume: bool) -> Polled {
+    let resume = if run_terminal_resume {
+        LOOP.with(|state| state.terminal_resume.take())
+    } else {
+        None
+    };
+    let has_resume = resume.is_some();
+    let effective_ms = if has_resume { 0 } else { ms };
+    let polled = poll_uv(lp, effective_ms, may_know && !has_resume);
     let had_events = run_waiting(lp.fast_events());
+    if let Some(resume) = resume {
+        resume();
+    }
     match polled {
-        Polled::NothingDue(_) if had_events => Polled::Turned { expired: false },
+        Polled::NothingDue(_) if had_events || has_resume => Polled::Turned { expired: false },
         polled => polled,
     }
 }
 
 pub(crate) fn poll_live(lp: MainLoop, ms: i64) -> bool {
     matches!(
-        poll_and_run(lp, ms, false),
+        poll_and_run(lp, ms, false, true),
         Polled::Turned { expired: true }
     )
 }
@@ -444,10 +461,23 @@ impl NothingDue {
 
 /// Polls the main loop for what is due before a key.
 pub fn poll_due() -> Option<NothingDue> {
-    match poll_and_run(main_loop()?, 0, true) {
+    match poll_and_run(main_loop()?, 0, true, false) {
         Polled::NothingDue(due) => Some(due),
         Polled::Turned { .. } => None,
     }
+}
+
+/// Schedules `call` to run once on the next loop poll after libuv polling and `fast_events`,
+/// regardless of which wait loop (`jobwait`, `rpcrequest`, `system()`, `vim.wait`, `:sleep`,
+/// hit-enter, or the main input loop) is polling.
+pub fn schedule_terminal_resume(call: fn()) {
+    LOOP.with(|state| state.terminal_resume.set(Some(call)));
+    on_put();
+}
+
+/// Cancels any scheduled terminal resume callback.
+pub fn clear_terminal_resume() {
+    LOOP.with(|state| state.terminal_resume.set(None));
 }
 
 /// Wakes the main loop, which then runs `call`. Any thread may do this.
@@ -534,6 +564,7 @@ fn close_live(wait: bool) -> bool {
     // From here on there is no main loop, see `main_loop`.
     let queues = LOOP.with(|state| {
         state.timers.set(None);
+        state.terminal_resume.set(None);
         [
             state.fast_events.take(),
             state.resize_events.take(),
@@ -569,6 +600,10 @@ pub fn close_main_loop(wait: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, PoisonError};
+
+    /// The process has one main loop: the tests that start it take turns.
+    static ONE_LOOP: Mutex<()> = Mutex::new(());
 
     #[test]
     fn poll_and_close_run_modes_and_timeout_match_contract() {
@@ -583,6 +618,7 @@ mod tests {
 
     #[test]
     fn the_loop_takes_the_calls_of_another_thread_and_ends() {
+        let _turn = ONE_LOOP.lock().unwrap_or_else(PoisonError::into_inner);
         start_main_loop();
         let (done, waits) = std::sync::mpsc::channel();
         std::thread::spawn(move || schedule_fast(move || done.send(()).unwrap()))
@@ -593,6 +629,79 @@ mod tests {
         assert!(poll_main_loop(1));
         assert!(close_main_loop(true));
         assert!(main_events().is_none());
+        assert!(close_main_loop(true));
+    }
+
+    #[test]
+    fn terminal_resume_runs_across_every_wait_loop_without_serving_main_events() {
+        thread_local! {
+            static CALLS: Cell<u32> = const { Cell::new(0) };
+            static REMAINING: Cell<u32> = const { Cell::new(0) };
+            static MAIN_RAN: Cell<u32> = const { Cell::new(0) };
+        }
+        fn resume_step() {
+            CALLS.set(CALLS.get() + 1);
+            let left = REMAINING.get().saturating_sub(1);
+            REMAINING.set(left);
+            if left > 0 {
+                schedule_terminal_resume(resume_step);
+            }
+        }
+
+        let _turn = ONE_LOOP.lock().unwrap_or_else(PoisonError::into_inner);
+        start_main_loop();
+        CALLS.set(0);
+        MAIN_RAN.set(0);
+
+        // Leave an event unserved in `main_events()` to verify non-main-queue waits still resume
+        // paused PTYs without touching `main_events()`.
+        queue(|| MAIN_RAN.set(MAIN_RAN.get() + 1));
+
+        // 1. `jobwait` / `system()` wait pattern (`poll_live` with a long timeout):
+        // must not block for 10s, must resume across multiple turns, and must not drain main_events.
+        let lp = main_loop().expect("main loop is live");
+        REMAINING.set(2);
+        schedule_terminal_resume(resume_step);
+        // `poll_due()` (breakcheck) must leave `terminal_resume` for wait polls.
+        let _ = poll_due();
+        assert_eq!(CALLS.get(), 0);
+        assert!(!poll_live(lp, 10_000));
+        assert_eq!(CALLS.get(), 1);
+        assert!(!poll_live(lp, 10_000));
+        assert_eq!(CALLS.get(), 2);
+        assert_eq!(MAIN_RAN.get(), 0);
+
+        // 2. `rpcrequest` / hit-enter wait pattern (`poll_main_loop(-1)` with infinite timeout):
+        REMAINING.set(2);
+        schedule_terminal_resume(resume_step);
+        assert!(!poll_main_loop(-1));
+        assert_eq!(CALLS.get(), 3);
+        assert!(!poll_main_loop(-1));
+        assert_eq!(CALLS.get(), 4);
+        assert_eq!(MAIN_RAN.get(), 0);
+
+        // 3. `vim.wait(..., fast_only = true)` pattern (`run_fast_or_poll` with long timeout):
+        REMAINING.set(1);
+        schedule_terminal_resume(resume_step);
+        run_fast_or_poll(10_000);
+        assert_eq!(CALLS.get(), 5);
+        assert_eq!(MAIN_RAN.get(), 0);
+
+        // 4. `:sleep` pattern (`run_or_poll` drains main_events then polls & resumes):
+        REMAINING.set(1);
+        schedule_terminal_resume(resume_step);
+        run_or_poll(10_000); // drains the queued main event
+        assert_eq!(MAIN_RAN.get(), 1);
+        run_or_poll(10_000); // main_events is empty -> polls & runs resume_step without blocking 10s
+        assert_eq!(CALLS.get(), 6);
+
+        // 5. `clear_terminal_resume()` cancels pending resume so timeout expires cleanly (no spin).
+        REMAINING.set(3);
+        schedule_terminal_resume(resume_step);
+        clear_terminal_resume();
+        assert!(poll_main_loop(1));
+        assert_eq!(CALLS.get(), 6);
+
         assert!(close_main_loop(true));
     }
 }

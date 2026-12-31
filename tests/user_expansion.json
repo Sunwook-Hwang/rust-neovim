@@ -1,0 +1,20 @@
+[
+  {
+    "file": "usercmd.c",
+    "function": "uc_split_args",
+    "rust_symbol": "reovim_uc_split_args",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "uc_check_code",
+    "rust_symbol": "reovim_uc_check_code",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

@@ -1,0 +1,887 @@
+# Libvterm Phase C screen golden output.
+# Captured from C libvterm (build/stable) via /private/tmp/vterm-rec/run_screen.sh.
+> init 25 80
+> wantscreen ac
+> screen_reset
+> push 414243
+movecursor 0,3
+> ?screen_chars 0 0 1 3
+screen_chars 414243
+> ?screen_chars 0 0 1 80
+screen_chars 414243
+> ?screen_text 0 0 1 3
+screen_text 41,42,43
+> ?screen_text 0 0 1 80
+screen_text 41,42,43
+> ?screen_cell 0 0
+screen_cell 0,0 {41} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 0 1
+screen_cell 0,1 {42} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 0 2
+screen_cell 0,2 {43} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_row 0
+screen_row 0 414243
+> ?screen_eol 0 0
+screen_eol 0,0 0
+> ?screen_eol 0 2
+screen_eol 0,2 0
+> ?screen_eol 0 3
+screen_eol 0,3 1
+> push 1b5b48
+movecursor 0,0
+> ?screen_row 0
+screen_row 0 414243
+> ?screen_text 0 0 1 80
+screen_text 41,42,43
+> push 45
+movecursor 0,1
+> ?screen_row 0
+screen_row 0 454243
+> ?screen_text 0 0 1 80
+screen_text 45,42,43
+> wantscreen a
+> screen_reset
+> push 41424344451b5b481b5b4b
+> ?screen_text 0 0 1 80
+screen_text -
+> screen_reset
+> push 4142431b5b481b5b40
+> push 31
+> ?screen_row 0
+screen_row 0 31414243
+> screen_reset
+> push 4142431b5b481b5b50
+> ?screen_chars 0 0 1 1
+screen_chars 42
+> ?screen_chars 0 1 1 2
+screen_chars 43
+> ?screen_chars 0 0 1 80
+screen_chars 4243
+> screen_reset
+> push 48656c6c6f1b5b43576f726c64
+> ?screen_row 0
+screen_row 0 48656c6c6f20576f726c64
+> ?screen_text 0 0 1 80
+screen_text 48,65,6c,6c,6f,20,57,6f,72,6c,64
+> screen_reset
+> push 48656c6c6f0d0a576f726c64
+> ?screen_chars 0 0 2 80
+screen_chars 48656c6c6f0a576f726c64
+> ?screen_text 0 0 2 80
+screen_text 48,65,6c,6c,6f,0a,57,6f,72,6c,64
+> screen_reset
+> push 50
+> ?screen_row 0
+screen_row 0 50
+> init 25 80
+> wantscreen -
+> screen_reset
+> push c381c3a9
+> ?screen_row 0
+screen_row 0 c381c3a9
+> ?screen_text 0 0 1 80
+screen_text c3,81,c3,a9
+> ?screen_cell 0 0
+screen_cell 0,0 {c1} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 303132331b5b48
+> push efbc90
+> ?screen_row 0
+screen_row 0 efbc903233
+> ?screen_text 0 0 1 80
+screen_text ef,bc,90,32,33
+> ?screen_cell 0 0
+screen_cell 0,0 {ff10} width=2 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 303132331b5b48
+> push 65cc81
+> ?screen_row 0
+screen_row 0 65cc81313233
+> ?screen_text 0 0 1 80
+screen_text 65,cc,81,31,32,33
+> ?screen_cell 0 0
+screen_cell 0,0 {65,301} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 65cc81cc82cc83cc84cc85cc86cc87cc88cc89cc8a
+> ?screen_cell 0 0
+screen_cell 0,0 {65,301,302,303,304,305,306,307,308,309,30a} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 65cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81
+> push cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81
+> ?screen_cell 0 0
+screen_cell 0,0 {65,301,301,301,301,301,301,301,301,301,301,301,301,301,301} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 1b5b383047efbc90
+> ?screen_cell 0 79
+screen_cell 0,79 {} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 1 0
+screen_cell 1,0 {ff10} width=2 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push f09f8fb3efb88fe2808df09f8c88f09f8fb3efb88fe2808de29aa7efb88ff09f8fb4e2808de298a0efb88f
+> ?screen_cell 0 0
+screen_cell 0,0 {1f3f3,fe0f,200d,1f308} width=2 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 0 2
+screen_cell 0,2 {1f3f3,fe0f,200d,26a7,fe0f} width=2 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 0 4
+screen_cell 0,4 {1f3f4,200d,2620,fe0f} width=2 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> init 25 80
+> wantstate -
+> wantscreen -
+> reset
+> screen_reset
+> resize 25 80
+> push 41420d0a4344
+> ?screen_chars 0 0 1 80
+screen_chars 4142
+> ?screen_chars 1 0 2 80
+screen_chars 4344
+> resize 25 100
+> ?screen_chars 0 0 1 100
+screen_chars 4142
+> ?screen_chars 1 0 2 100
+screen_chars 4344
+> reset
+> screen_reset
+> resize 25 80
+> push 41421b5b3739474344
+> ?screen_chars 0 0 1 2
+screen_chars 4142
+> ?screen_chars 0 78 1 80
+screen_chars 4344
+> resize 25 100
+> ?screen_chars 0 0 1 2
+screen_chars 4142
+> ?screen_chars 0 78 1 80
+screen_chars 4344
+> push 45
+> ?screen_chars 0 78 1 81
+screen_chars 434445
+> reset
+> screen_reset
+> resize 25 80
+> push 546f701b5b3130484c696e65203130
+> ?screen_row 0
+screen_row 0 546f70
+> ?screen_row 9
+screen_row 9 4c696e65203130
+> ?cursor
+cursor 9,7
+> resize 20 80
+> ?screen_row 0
+screen_row 0 546f70
+> ?screen_row 9
+screen_row 9 4c696e65203130
+> ?cursor
+cursor 9,7
+> reset
+> screen_reset
+> resize 25 80
+> push 546f701b5b3235484c696e652032351b5b313548
+> ?screen_row 0
+screen_row 0 546f70
+> ?screen_row 24
+screen_row 24 4c696e65203235
+> ?cursor
+cursor 14,0
+> wantscreen b
+> resize 20 80
+> ?screen_row 19
+screen_row 19 -
+> ?cursor
+cursor 0,0
+> reset
+> screen_reset
+> wantscreen -
+> resize 25 80
+> wantscreen b
+> push 1b5b3234484c696e652032340d0a4c696e652032350d0a
+sb_pushline 80 =
+> ?screen_row 23
+screen_row 23 4c696e65203235
+> ?cursor
+cursor 24,0
+> resize 24 80
+sb_pushline 80 =
+> ?screen_row 22
+screen_row 22 4c696e65203235
+> ?cursor
+cursor 23,0
+> reset
+> screen_reset
+> wantscreen -
+> resize 25 80
+> wantscreen b
+> push 1b5b3234484c696e652032340d0a4c696e652032351b5b48
+> ?cursor
+cursor 0,0
+> resize 20 80
+sb_pushline 80 =
+sb_pushline 80 =
+sb_pushline 80 =
+sb_pushline 80 =
+sb_pushline 80 =
+> ?cursor
+cursor 0,0
+> reset
+> screen_reset
+> wantscreen -
+> resize 25 80
+> push 4c696e6520311b5b323548426f74746f6d1b5b313548
+> ?screen_row 0
+screen_row 0 4c696e652031
+> ?screen_row 24
+screen_row 24 426f74746f6d
+> ?cursor
+cursor 14,0
+> wantscreen b
+> resize 30 80
+sb_popline 80
+sb_popline 80
+sb_popline 80
+sb_popline 80
+sb_popline 80
+> ?screen_row 0
+screen_row 0 4142434445
+> ?screen_row 5
+screen_row 5 -
+> ?screen_row 29
+screen_row 29 -
+> ?cursor
+cursor 5,0
+> wantscreen -
+> reset
+> screen_reset
+> wantscreen a
+> resize 25 80
+> push 4d61696e2073637265656e1b5b3f31303439681b5b48416c742073637265656e
+> resize 30 80
+> ?screen_row 0
+screen_row 0 416c742073637265656e
+> push 1b5b3f313034396c
+> ?screen_row 0
+screen_row 0 4d61696e2073637265656e
+> init 25 80
+> wantscreen -
+> screen_reset
+> push 41
+> ?screen_cell 0 0
+screen_cell 0,0 {41} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b316d42
+> ?screen_cell 0 1
+screen_cell 0,1 {42} width=1 attrs={B} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b336d43
+> ?screen_cell 0 2
+screen_cell 0,2 {43} width=1 attrs={BI} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b346d44
+> ?screen_cell 0 3
+screen_cell 0,3 {44} width=1 attrs={BU1I} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b6d45
+> ?screen_cell 0 4
+screen_cell 0,4 {45} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b31316d461b5b6d
+> ?screen_cell 0 5
+screen_cell 0,5 {46} width=1 attrs={F1} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b33316d471b5b6d
+> ?screen_cell 0 6
+screen_cell 0,6 {47} width=1 attrs={} fg=rgb(224,0,0) bg=rgb(0,0,0)
+> push 1b5b34326d481b5b6d
+> ?screen_cell 0 7
+screen_cell 0,7 {48} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,224,0)
+> push 781b5b37346d301b5b37336d321b5b6d
+> ?screen_cell 0 8
+screen_cell 0,8 {78} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 0 9
+screen_cell 0,9 {30} width=1 attrs={S_} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 0 10
+screen_cell 0,10 {32} width=1 attrs={S^} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b326d491b5b6d
+> ?screen_cell 0 11
+screen_cell 0,11 {49} width=1 attrs={D} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b35336d4a1b5b6d
+> ?screen_cell 0 12
+screen_cell 0,12 {4a} width=1 attrs={O} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b481b5b373b33333b34346d1b5b4b
+> ?screen_cell 0 0
+screen_cell 0,0 {} width=1 attrs={} fg=rgb(224,224,0) bg=rgb(0,0,224)
+> ?screen_cell 0 79
+screen_cell 0,79 {} width=1 attrs={} fg=rgb(224,224,0) bg=rgb(0,0,224)
+> push 521b5b3f3568
+> ?screen_cell 0 0
+screen_cell 0,0 {52} width=1 attrs={} fg=rgb(224,224,0) bg=rgb(0,0,224)
+> ?screen_cell 1 0
+screen_cell 1,0 {} width=1 attrs={R} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b3f352470
+output 1b,5b,3f,35,3b,31,24,79
+> push 1b5b3f356c
+> ?screen_cell 0 0
+screen_cell 0,0 {52} width=1 attrs={R} fg=rgb(224,224,0) bg=rgb(0,0,224)
+> ?screen_cell 1 0
+screen_cell 1,0 {} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 4142431b5b33316d4445461b5b6d
+> ?screen_cell 0 0
+screen_cell 0,0 {41} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 0 3
+screen_cell 0,3 {44} width=1 attrs={} fg=rgb(224,0,0) bg=rgb(0,0,0)
+> init 25 80
+> wantscreen -
+> screen_reset
+> push 411b5b312271421b5b227143
+> ?screen_row 0
+screen_row 0 414243
+> push 1b5b471b5b3f4a
+> ?screen_row 0
+screen_row 0 2042
+> screen_reset
+> push 411b5b312271421b5b227143
+> ?screen_row 0
+screen_row 0 414243
+> init 25 80
+> wantscreen -
+> screen_reset
+> push 41421b5b316d43441b5b6d45
+> ?screen_attrs_extent 0 0 1
+screen_attrs_extent 0,0 0,0-1,1
+> ?screen_attrs_extent 0 1 1
+screen_attrs_extent 0,1 0,0-1,1
+> ?screen_attrs_extent 0 2 1
+screen_attrs_extent 0,2 0,2-1,3
+> ?screen_attrs_extent 0 3 1
+screen_attrs_extent 0,3 0,2-1,3
+> ?screen_attrs_extent 0 4 1
+screen_attrs_extent 0,4 0,4-1,79
+> init 25 80
+> wantscreen -
+> screen_reset
+> screen_reset
+> push 1b2335
+> push 6162636465
+> ?screen_cell 0 0
+screen_cell 0,0 {61} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 1b2336
+> push 6162636465
+> ?screen_cell 0 0
+screen_cell 0,0 {61} width=1 attrs={} dwl fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 1b2333
+> push 6162636465
+> push 0d0a1b2334
+> push 6162636465
+> ?screen_cell 0 0
+screen_cell 0,0 {61} width=1 attrs={} dwl dhl-top fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 1 0
+screen_cell 1,0 {61} width=1 attrs={} dwl dhl-bottom fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 6162636465
+> ?screen_cell 0 0
+screen_cell 0,0 {61} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b2336
+> ?screen_cell 0 0
+screen_cell 0,0 {61} width=1 attrs={} dwl fg=rgb(240,240,240) bg=rgb(0,0,0)
+> screen_reset
+> push 1b5b3235481b233646696e616c0d0a
+> ?screen_cell 23 0
+screen_cell 23,0 {46} width=1 attrs={} dwl fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 24 0
+screen_cell 24,0 {} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> init 25 80
+> wantscreen p
+> screen_reset
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+> push 1b5b3f323568
+settermprop 1 true
+> push 1b5b3f32356c
+settermprop 1 false
+> push 1b5d323b48657265206973206d79207469746c6507
+settermprop 4 ["Here is my title"]
+> init 25 80
+> resize 5 10
+> wantstate -
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+> wantscreen r
+> reset
+> screen_reset
+> reset
+> screen_reset
+> push 414141414141414141414141
+> ?screen_row 0
+screen_row 0 41414141414141414141
+> ?screen_row 1
+screen_row 1 4141
+> ?lineinfo 1
+lineinfo 1 0 0 1
+> ?cursor
+cursor 1,2
+> resize 5 15
+> ?screen_row 0
+screen_row 0 414141414141414141414141
+> ?lineinfo 1
+lineinfo 1 0 0 0
+> ?cursor
+cursor 0,12
+> resize 5 20
+> ?screen_row 0
+screen_row 0 414141414141414141414141
+> ?lineinfo 1
+lineinfo 1 0 0 0
+> ?cursor
+cursor 0,12
+> reset
+> screen_reset
+> resize 5 10
+> push 414243444546474849
+> ?screen_row 0
+screen_row 0 414243444546474849
+> ?lineinfo 1
+lineinfo 1 0 0 0
+> ?cursor
+cursor 0,9
+> resize 5 8
+> ?screen_row 1
+screen_row 1 49
+> ?lineinfo 1
+lineinfo 1 0 0 1
+> ?cursor
+cursor 1,1
+> resize 5 6
+> ?screen_row 0
+screen_row 0 414243444546
+> ?screen_row 1
+screen_row 1 474849
+> ?lineinfo 1
+lineinfo 1 0 0 1
+> ?cursor
+cursor 1,3
+> reset
+> screen_reset
+> resize 5 10
+> push 50524f4d505420474f455320484552450d0a3e200d0a0d0a50524f4d505420474f455320484552450d0a3e20
+> ?screen_row 0
+screen_row 0 3e20
+> ?screen_row 2
+screen_row 2 50524f4d505420474f45
+> ?screen_row 3
+screen_row 3 532048455245
+> ?lineinfo 3
+lineinfo 3 0 0 1
+> ?screen_row 4
+screen_row 4 3e20
+> ?cursor
+cursor 4,2
+> resize 5 11
+> ?screen_row 0
+screen_row 0 3e20
+> ?screen_row 2
+screen_row 2 50524f4d505420474f4553
+> ?screen_row 3
+screen_row 3 2048455245
+> ?lineinfo 3
+lineinfo 3 0 0 1
+> ?screen_row 4
+screen_row 4 3e20
+> ?cursor
+cursor 4,2
+> resize 5 12
+> ?screen_row 0
+screen_row 0 3e20
+> ?screen_row 2
+screen_row 2 50524f4d505420474f455320
+> ?screen_row 3
+screen_row 3 48455245
+> ?lineinfo 3
+lineinfo 3 0 0 1
+> ?screen_row 4
+screen_row 4 3e20
+> ?cursor
+cursor 4,2
+> resize 5 16
+> ?screen_row 0
+screen_row 0 3e20
+> ?lineinfo 3
+lineinfo 3 0 0 0
+> ?screen_row 3
+screen_row 3 3e20
+> ?cursor
+cursor 3,2
+> reset
+> screen_reset
+> resize 5 5
+> resize 3 1
+> push 1b5b323b31486162630d0a1b5b48
+> resize 1 1
+> ?cursor
+cursor 0,0
+> init 25 80
+> wantstate -
+> wantscreen -
+> reset
+> screen_reset
+> push 4120422043204420452046204720482049
+> push 0d0a
+> push 411b5b320843421b5b320843431b5b320843441b5b320843451b5b320843461b5b320843471b5b320843481b5b32084349
+> push 0d0a
+> push 41201b5b0d3243421b5b0d3443431b5b0d3643441b5b0d3843451b5b0d313043461b5b0d313243471b5b0d313443481b5b0d31364349
+> push 0d0a
+> push 41201b5b310b4142201b5b310b4143201b5b310b4144201b5b310b4145201b5b310b4146201b5b310b4147201b5b310b4148201b5b310b4149201b5b310b41
+> ?screen_row 0
+screen_row 0 4120422043204420452046204720482049
+> ?screen_row 1
+screen_row 1 4120422043204420452046204720482049
+> ?screen_row 2
+screen_row 2 4120422043204420452046204720482049
+> ?screen_row 3
+screen_row 3 412042204320442045204620472048204920
+> ?cursor
+cursor 3,18
+> init 25 80
+> wantscreen -
+> screen_reset
+> push 1b5b30303030303030303030343b3030303030303030314854
+> push 1b5b30303030303030303030343b3030303030303030324868
+> push 1b5b30303030303030303030343b3030303030303030334869
+> push 1b5b30303030303030303030343b3030303030303030344873
+> push 1b5b30303030303030303030343b3030303030303030354820
+> push 1b5b30303030303030303030343b3030303030303030364869
+> push 1b5b30303030303030303030343b3030303030303030374873
+> push 1b5b30303030303030303030343b3030303030303030384820
+> push 1b5b30303030303030303030343b3030303030303030394861
+> push 1b5b30303030303030303030343b303030303030303031304820
+> push 1b5b30303030303030303030343b303030303030303031314863
+> push 1b5b30303030303030303030343b30303030303030303132486f
+> push 1b5b30303030303030303030343b303030303030303031334872
+> push 1b5b30303030303030303030343b303030303030303031344872
+> push 1b5b30303030303030303030343b303030303030303031354865
+> push 1b5b30303030303030303030343b303030303030303031364863
+> push 1b5b30303030303030303030343b303030303030303031374874
+> push 1b5b30303030303030303030343b303030303030303031384820
+> push 1b5b30303030303030303030343b303030303030303031394873
+> push 1b5b30303030303030303030343b303030303030303032304865
+> push 1b5b30303030303030303030343b30303030303030303231486e
+> push 1b5b30303030303030303030343b303030303030303032324874
+> push 1b5b30303030303030303030343b303030303030303032334865
+> push 1b5b30303030303030303030343b30303030303030303234486e
+> push 1b5b30303030303030303030343b303030303030303032354863
+> push 1b5b30303030303030303030343b303030303030303032364865
+> ?screen_row 3
+screen_row 3 54686973206973206120636f72726563742073656e74656e6365
+> init 25 80
+> wantscreen -
+> screen_reset
+> push 1b5b3f3668
+> push 1b5b32333b323472
+> push 0a
+> push 426f74746f6d
+> push 1b5b313b3148
+> push 41626f7665
+> ?screen_row 22
+screen_row 22 41626f7665
+> ?screen_row 23
+screen_row 23 426f74746f6d
+> init 25 80
+> wantscreen -
+> screen_reset
+> push 1b5b3f366c
+> push 1b5b32333b323472
+> push 1b5b32343b3148
+> push 426f74746f6d
+> push 1b5b313b3148
+> push 546f70
+> ?screen_row 23
+screen_row 23 426f74746f6d
+> ?screen_row 0
+screen_row 0 546f70
+> init 5 10
+> wantscreen abcrR
+> screen_reset
+> push 3031323334353637383941424344454647480d0a4c696e65325f746578740d0a4c696e65330d0a4c696e65340d0a4c696e65350d0a4c696e65360d0a
+movecursor 1,8
+movecursor 1,0
+movecursor 2,0
+movecursor 2,9
+movecursor 2,0
+movecursor 3,0
+movecursor 3,5
+movecursor 3,0
+movecursor 4,0
+movecursor 4,5
+movecursor 4,0
+sb_pushline 10 = 30 31 32 33 34 35 36 37 38 39
+movecursor 4,5
+movecursor 4,0
+sb_pushline 10 = 41 42 43 44 45 46 47 48
+movecursor 4,5
+movecursor 4,0
+sb_pushline 10 = 4c 69 6e 65 32 5f 74 65 78 74
+> ?screen_row 0 10
+screen_row 0 4c696e6533
+> ?screen_row 1 10
+screen_row 1 4c696e6534
+> ?screen_row 2 10
+screen_row 2 4c696e6535
+> ?screen_row 3 10
+screen_row 3 4c696e6536
+> ?screen_row 4 10
+screen_row 4 -
+> resize 5 6
+resize 5 6
+> ?screen_row 0 6
+screen_row 0 4c696e6533
+> ?screen_row 1 6
+screen_row 1 4c696e6534
+> ?screen_row 2 6
+screen_row 2 4c696e6535
+> ?screen_row 3 6
+screen_row 3 4c696e6536
+> ?screen_row 4 6
+screen_row 4 -
+> resize 5 14
+resize 5 14
+> ?screen_row 0 14
+screen_row 0 4c696e6533
+> ?screen_row 1 14
+screen_row 1 4c696e6534
+> ?screen_row 2 14
+screen_row 2 4c696e6535
+> ?screen_row 3 14
+screen_row 3 4c696e6536
+> ?screen_row 4 14
+screen_row 4 -
+> resize 3 14
+sb_pushline 14 = 4c 69 6e 65 33
+sb_pushline 14 = 4c 69 6e 65 34
+resize 3 14
+movecursor 2,0
+> ?screen_row 0 14
+screen_row 0 4c696e6535
+> ?screen_row 1 14
+screen_row 1 4c696e6536
+> ?screen_row 2 14
+screen_row 2 -
+> resize 7 14
+sb_popline 14
+sb_popline 14
+sb_popline 14
+sb_popline 14
+resize 7 14
+movecursor 6,0
+> ?screen_row 0 14
+screen_row 0 4142434445
+> ?screen_row 1 14
+screen_row 1 4142434445
+> ?screen_row 2 14
+screen_row 2 4142434445
+> ?screen_row 3 14
+screen_row 3 4142434445
+> ?screen_row 4 14
+screen_row 4 4c696e6535
+> ?screen_row 5 14
+screen_row 5 4c696e6536
+> ?screen_row 6 14
+screen_row 6 -
+> init 4 12
+> wantscreen admpR
+> screen_reset
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+damage 0..4,0..12
+> push 5052494d4152595f310d0a5052494d4152595f320d0a
+damage 0..1,0..1
+damage 0..1,1..2
+damage 0..1,2..3
+damage 0..1,3..4
+damage 0..1,4..5
+damage 0..1,5..6
+damage 0..1,6..7
+damage 0..1,7..8
+damage 0..1,8..9
+damage 1..2,0..1
+damage 1..2,1..2
+damage 1..2,2..3
+damage 1..2,3..4
+damage 1..2,4..5
+damage 1..2,5..6
+damage 1..2,6..7
+damage 1..2,7..8
+damage 1..2,8..9
+> ?screen_row 0 12
+screen_row 0 5052494d4152595f31
+> ?screen_row 1 12
+screen_row 1 5052494d4152595f32
+> push 1b5b3f3130343968414c545f4c494e455f410d0a414c545f4c494e455f42
+settermprop 3 true
+damage 0..4,0..12
+damage 2..3,0..1
+damage 2..3,1..2
+damage 2..3,2..3
+damage 2..3,3..4
+damage 2..3,4..5
+damage 2..3,5..6
+damage 2..3,6..7
+damage 2..3,7..8
+damage 2..3,8..9
+damage 2..3,9..10
+damage 3..4,0..1
+damage 3..4,1..2
+damage 3..4,2..3
+damage 3..4,3..4
+damage 3..4,4..5
+damage 3..4,5..6
+damage 3..4,6..7
+damage 3..4,7..8
+damage 3..4,8..9
+damage 3..4,9..10
+> ?screen_row 0 12
+screen_row 0 -
+> ?screen_row 1 12
+screen_row 1 -
+> resize 6 16
+damage 0..6,0..16
+resize 6 16
+> push 1b5b363b3148424f54544f4d5f414c54
+damage 5..6,0..1
+damage 5..6,1..2
+damage 5..6,2..3
+damage 5..6,3..4
+damage 5..6,4..5
+damage 5..6,5..6
+damage 5..6,6..7
+damage 5..6,7..8
+damage 5..6,8..9
+damage 5..6,9..10
+> ?screen_row 5 16
+screen_row 5 424f54544f4d5f414c54
+> push 1b5b3f313034396c
+damage 0..6,0..16
+settermprop 3 false
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+> ?screen_row 0 16
+screen_row 0 5052494d4152595f31
+> ?screen_row 1 16
+screen_row 1 5052494d4152595f32
+> ?screen_eol 0 9
+screen_eol 0,9 1
+> ?screen_eol 0 8
+screen_eol 0,8 0
+> init 4 8
+> wantscreen dm
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+damage 0..4,0..8
+> screen_reset
+damage 0..4,0..8
+> push 31323334353637ed959c
+damage 0..1,0..1
+damage 0..1,1..2
+damage 0..1,2..3
+damage 0..1,3..4
+damage 0..1,4..5
+damage 0..1,5..6
+damage 0..1,6..7
+damage 1..2,0..2
+> ?screen_row 0 8
+screen_row 0 31323334353637
+> ?screen_row 1 8
+screen_row 1 ed959c
+> ?screen_cell 0 6
+screen_cell 0,6 {37} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 0 7
+screen_cell 0,7 {} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 1 0
+screen_cell 1,0 {d55c} width=2 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 1 1
+screen_cell 1,1 {} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b333b3748f09f988065cc81
+damage 2..3,6..8
+damage 3..4,0..1
+> ?screen_cell 2 6
+screen_cell 2,6 {1f600} width=2 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 2 7
+screen_cell 2,7 {} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 3 0
+screen_cell 3,0 {65,301} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b323b324858
+damage 1..2,1..2
+> ?screen_cell 1 0
+screen_cell 1,0 {d55c} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 1 1
+screen_cell 1,1 {58} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> push 1b5b333b374859
+damage 2..3,6..7
+> ?screen_cell 2 6
+screen_cell 2,6 {59} width=2 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> ?screen_cell 2 7
+screen_cell 2,7 {} width=1 attrs={} fg=rgb(240,240,240) bg=rgb(0,0,0)
+> init 4 10
+> wantscreen dm
+damage 0..4,0..10
+> damage_merge 0
+> screen_reset
+damage 0..4,0..10
+> push 41421b5b323b334843441b5b343b31480d0a4546
+damage 0..1,0..1
+damage 0..1,1..2
+damage 1..2,2..3
+damage 1..2,3..4
+moverect 1..4,0..10 -> 0..3,0..10
+damage 3..4,0..10
+damage 3..4,0..1
+damage 3..4,1..2
+> flush_damage
+> ?screen_row 0 10
+screen_row 0 20204344
+> ?screen_row 3 10
+screen_row 3 4546
+> init 4 10
+> wantscreen dm
+damage 0..4,0..10
+> damage_merge 1
+> screen_reset
+damage 0..4,0..10
+> push 41421b5b323b334843441b5b343b31480d0a4546
+damage 0..1,0..2
+damage 1..2,2..4
+moverect 1..4,0..10 -> 0..3,0..10
+> flush_damage
+damage 3..4,0..10
+> ?screen_row 0 10
+screen_row 0 20204344
+> ?screen_row 3 10
+screen_row 3 4546
+> init 4 10
+> wantscreen dm
+damage 0..4,0..10
+> damage_merge 2
+> screen_reset
+damage 0..4,0..10
+> push 41421b5b323b334843441b5b343b31480d0a4546
+damage 0..2,0..4
+moverect 1..4,0..10 -> 0..3,0..10
+> flush_damage
+damage 3..4,0..10
+> ?screen_row 0 10
+screen_row 0 20204344
+> ?screen_row 3 10
+screen_row 3 4546
+> init 4 10
+> wantscreen dm
+damage 0..4,0..10
+> damage_merge 3
+> screen_reset
+damage 0..4,0..10
+> push 41421b5b323b334843441b5b343b31480d0a4546
+> flush_damage
+moverect 1..4,0..10 -> 0..3,0..10
+damage 0..4,0..10
+> ?screen_row 0 10
+screen_row 0 20204344
+> ?screen_row 3 10
+screen_row 3 4546

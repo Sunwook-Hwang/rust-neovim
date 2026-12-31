@@ -1,0 +1,1684 @@
+# libvterm phase B inputs (state + pen). Directives:
+#   init <rows> <cols>       new VTerm (utf8 on, output callback) and its state
+#   wantstate <flags|->      install state callbacks like vterm_spec.lua wantstate(): selection
+#                            buffer 16, bold_highbright 1, hard reset. Flags print callbacks:
+#                            g putglyph, m moverect, s scrollrect, e erase, p settermprop,
+#                            b sb_clear, f fallbacks, c movecursor, B bell, l setlineinfo
+#   push <hex>               vterm_input_write(bytes); '-' is empty
+#   pushfile <file> <chunk>  vterm_input_write of inputs/<file> in <chunk>-byte writes
+#   resize <rows> <cols>     vterm_set_size
+#   utf8 <0|1>               vterm_set_utf8
+#   reset                    vterm_state_reset(state, 1)
+#   focus <in|out>           vterm_state_focus_in/out
+#   ?cursor  ?lineinfo <row>  ?pen <attr>  ?getpen   state queries
+# Sections from vterm_spec.lua come first (mouse/keyboard tests are phase C), then extra cases.
+# === vterm_spec.lua 10state_putglyph ===
+init 25 80
+wantstate g
+reset
+push 414243
+reset
+push c381c3a9
+reset
+push c3
+push 81
+reset
+push efbc9020
+reset
+push f09f988020
+reset
+push 65cc815a
+reset
+push 65
+push cc815a
+reset
+push 65cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81cc81
+reset
+push 65
+push cc81
+push cc82
+reset
+push 1b5b353b383048
+push 65
+push cc81
+push cc825a
+reset
+push 1b5b353b373748
+push f09f87a6
+push f09f87a9
+push f09f87b1
+push f09f87ae
+push f09f87b2
+push f09f87a8
+reset
+push f09f8fb3efb88fe2808df09f8c88f09f8fb3efb88fe2808de29aa7efb88ff09f8fb4e2808de298a0efb88f
+reset
+push f09f8fb3
+push efb88f
+push e2808d
+push f09f8c88
+push e29da4
+push efb88f
+push e29da4efb88f
+reset
+push 411b5b312271421b5b32227143
+# === vterm_spec.lua 11state_movecursor ===
+init 25 80
+wantstate -
+push 414243
+?cursor
+push 08
+?cursor
+push 09
+?cursor
+push 0d
+?cursor
+push 0a
+?cursor
+push 1b5b343b3248
+?cursor
+push 08
+?cursor
+push 08
+?cursor
+push 1b5b343b383048
+?cursor
+push 58
+?cursor
+push 08
+?cursor
+push 1b5b313b373848
+?cursor
+push 09
+?cursor
+push 09
+?cursor
+reset
+push 4142431b44
+?cursor
+push 1b4d
+?cursor
+push 1b45
+?cursor
+reset
+push 1b5b42
+?cursor
+push 1b5b3342
+?cursor
+push 1b5b3042
+?cursor
+push 1b5b43
+?cursor
+push 1b5b3343
+?cursor
+push 1b5b3043
+?cursor
+push 1b5b41
+?cursor
+push 1b5b3341
+?cursor
+push 1b5b3041
+?cursor
+push 1b5b44
+?cursor
+push 1b5b3344
+?cursor
+push 1b5b3044
+?cursor
+push 202020
+?cursor
+push 1b5b45
+?cursor
+push 202020
+?cursor
+push 1b5b3245
+?cursor
+push 1b5b3045
+?cursor
+push 202020
+?cursor
+push 1b5b46
+?cursor
+push 202020
+?cursor
+push 1b5b3246
+?cursor
+push 1b5b3046
+?cursor
+push 0a
+?cursor
+push 1b5b323047
+?cursor
+push 1b5b47
+?cursor
+push 1b5b31303b3548
+?cursor
+push 1b5b3848
+?cursor
+push 1b5b48
+?cursor
+push 1b5b31303b373848
+?cursor
+push 414243
+?cursor
+push 1b5b31303b383048
+push 43
+?cursor
+push 58
+?cursor
+reset
+push 1b5b41
+?cursor
+push 1b5b44
+?cursor
+push 1b5b32353b383048
+?cursor
+push 1b5b42
+?cursor
+push 1b5b43
+?cursor
+push 1b5b45
+?cursor
+push 1b5b48
+?cursor
+push 1b5b46
+?cursor
+push 1b5b39393947
+?cursor
+push 1b5b39393b393948
+?cursor
+reset
+push 1b5b3560
+?cursor
+push 1b5b3361
+?cursor
+push 1b5b336a
+?cursor
+push 1b5b333b3366
+?cursor
+push 1b5b3564
+?cursor
+push 1b5b3265
+?cursor
+push 1b5b326b
+?cursor
+reset
+push 09
+?cursor
+push 202020
+?cursor
+push 09
+?cursor
+push 20202020202020
+?cursor
+push 09
+?cursor
+push 2020202020202020
+?cursor
+push 09
+?cursor
+push 1b5b49
+?cursor
+push 1b5b3249
+?cursor
+push 1b5b5a
+?cursor
+push 1b5b325a
+?cursor
+# === vterm_spec.lua 12state_scroll ===
+init 25 80
+wantstate s
+push 0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a
+?cursor
+push 0a
+?cursor
+reset
+push 1b5b323548
+push 1b44
+reset
+push 1b4d
+reset
+push 1b5b313b313072
+?cursor
+push 0a0a0a0a0a0a0a0a0a
+?cursor
+push 0a
+?cursor
+push 1b5b323048
+?cursor
+push 0a
+?cursor
+push 1b5b393b313072
+push 1b5b313048
+push 1b4d
+?cursor
+push 1b4d
+push 1b5b323548
+?cursor
+push 0a
+?cursor
+push 1b5b3f363968
+push 1b5b333b3130721b5b31303b343073
+push 1b5b31303b3130480a
+push 1b44
+push 1b5b333b3130481b4d
+push 1b502471721b5c
+push 1b502471731b5c
+push 1b5b3f36396c1b5b3b30731b5b3f363968
+reset
+push 1b5b53
+?cursor
+push 1b5b3253
+?cursor
+push 1b5b31303053
+push 1b5b54
+?cursor
+push 1b5b3254
+?cursor
+push 1b5b31303054
+push 1b5b353b323072
+push 1b5b53
+push 1b5b54
+reset
+push 1b5b3f363968
+push 1b5b333b3130721b5b31303b343073
+?cursor
+push 1b5b333b313048
+?cursor
+push 1b5b53
+push 1b5b3f36396c
+push 1b5b53
+reset
+push 1b5b3130303b313035721b44
+push 1b5b353b32721b44
+reset
+wantstate me
+push 1b5b53
+?cursor
+push 1b5b3253
+?cursor
+push 1b5b54
+?cursor
+push 1b5b3254
+?cursor
+push 1b5b353b3548
+?cursor
+push 1b5b72
+?cursor
+# === vterm_spec.lua 13state_edit ===
+init 25 80
+wantstate seb
+reset
+?cursor
+push 414344
+push 1b5b3244
+?cursor
+push 1b5b40
+?cursor
+push 42
+?cursor
+push 1b5b3340
+push 1b5b3f363968
+push 1b5b3b353073
+push 1b5b3230471b5b40
+push 1b5b3730471b5b40
+reset
+?cursor
+push 41424243
+push 1b5b3344
+?cursor
+push 1b5b50
+?cursor
+push 1b5b3350
+?cursor
+push 1b5b3f363968
+push 1b5b3b353073
+push 1b5b3230471b5b50
+push 1b5b3730471b5b50
+reset
+?cursor
+push 414243
+push 1b5b3244
+?cursor
+push 1b5b58
+?cursor
+push 1b5b3358
+?cursor
+push 1b5b31303058
+reset
+?cursor
+push 410d0a43
+?cursor
+push 1b5b4c
+?cursor
+push 0d42
+?cursor
+push 1b5b334c
+push 1b5b353b313572
+push 1b5b35481b5b4c
+push 1b5b3230481b5b4c
+push 1b5b3f363968
+push 1b5b31303b353073
+push 1b5b353b3130481b5b4c
+reset
+?cursor
+push 410d0a420d0a420d0a43
+?cursor
+push 1b5b3248
+?cursor
+push 1b5b4d
+?cursor
+push 1b5b334d
+?cursor
+push 1b5b353b313572
+push 1b5b35481b5b4d
+push 1b5b3230481b5b4d
+push 1b5b3f363968
+push 1b5b31303b353073
+push 1b5b353b3130481b5b4d
+reset
+push 1b5b3230471b5b35277d
+push 1b5b3f363968
+push 1b5b343b3230721b5b32303b363073
+push 1b5b343b3230481b5b33277d
+push 1b5b3730471b5b277d
+reset
+push 1b5b3230471b5b35277e
+push 1b5b3f363968
+push 1b5b343b3230721b5b32303b363073
+push 1b5b343b3230481b5b33277e
+push 1b5b3730471b5b277e
+reset
+?cursor
+push 4142434445
+push 1b5b3344
+?cursor
+push 1b5b304b
+?cursor
+reset
+?cursor
+push 4142434445
+push 1b5b3344
+?cursor
+push 1b5b314b
+?cursor
+reset
+?cursor
+push 4142434445
+push 1b5b3344
+?cursor
+push 1b5b324b
+?cursor
+reset
+?cursor
+push 1b5b313147
+?cursor
+push 1b5b3f304b
+?cursor
+push 1b5b3f314b
+?cursor
+push 1b5b3f324b
+?cursor
+reset
+?cursor
+push 1b5b323b3248
+?cursor
+push 1b5b304a
+?cursor
+reset
+?cursor
+push 1b5b323b3248
+?cursor
+push 1b5b314a
+?cursor
+reset
+?cursor
+push 1b5b323b3248
+?cursor
+push 1b5b324a
+?cursor
+push 1b5b334a
+reset
+push 1b5b353b3548
+?cursor
+push 1b5b3f304a
+?cursor
+push 1b5b3f314a
+?cursor
+push 1b5b3f324a
+?cursor
+push 1b5b322271
+push 1b50247122711b5c
+wantstate meb
+reset
+?cursor
+push 414344
+push 1b5b3244
+?cursor
+push 1b5b40
+?cursor
+push 42
+?cursor
+push 1b5b3340
+reset
+?cursor
+push 41424243
+push 1b5b3344
+?cursor
+push 1b5b50
+?cursor
+push 1b5b3350
+?cursor
+# === vterm_spec.lua 14state_encoding ===
+init 25 80
+utf8 0
+wantstate g
+reset
+push 23
+reset
+push 1b2830
+push 61
+reset
+push 1b2930
+push 61
+push 0e
+push 61
+push 0f
+push 61
+push 1b2a30
+push 61
+push 1b6e
+push 61
+push 0f
+push 61
+push 1b2b30
+push 61
+push 1b6f
+push 61
+push 0f
+push 61
+push 618e6161
+push 618f6161
+reset
+push 1b7e
+push e1
+push 1b2930
+push e1
+reset
+push 1b7d
+push e1
+push 1b2a30
+push e1
+reset
+push 1b7c
+push e1
+push 1b2b30
+push e1
+utf8 1
+reset
+push 1b2842
+push 4142c48844
+reset
+push 4142c4
+push 8844
+# === vterm_spec.lua 15state_mode ===
+init 25 80
+wantstate gme
+reset
+?cursor
+push 41431b5b4442
+push 1b5b3468
+push 1b5b47
+push 41431b5b4442
+push 65
+push cc81
+reset
+?cursor
+push 1b5b35470a
+?cursor
+push 1b5b323068
+push 1b5b35470a
+?cursor
+reset
+?cursor
+push 1b5b353b313572
+push 1b5b48
+?cursor
+push 1b5b333b3348
+?cursor
+push 1b5b3f3668
+push 1b5b48
+?cursor
+push 1b5b333b3348
+?cursor
+push 1b5b3f3668
+push 1b5b3f362470
+push 1b5b3f366c
+push 1b5b3f362470
+push 1b5b3f3668
+push 1b5b3f363968
+push 1b5b32303b363073
+push 1b5b48
+?cursor
+push 1b5b3f36396c
+push 1b5b48
+push 1b5b313041
+?cursor
+push 1b5b323042
+?cursor
+push 1b5b3f366c
+push 1b5b721b5b3f3668
+?cursor
+# === vterm_spec.lua 16state_resize ===
+init 25 80
+wantstate g
+reset
+push 41421b5b373947434445
+reset
+resize 27 85
+push 41421b5b373947434445
+?cursor
+resize 28 90
+?cursor
+push 46474849
+?cursor
+resize 25 80
+?cursor
+reset
+push 1b5b3739474142
+?cursor
+resize 30 100
+?cursor
+push 43
+?cursor
+# === vterm_spec.lua 18state_termprops ===
+init 25 80
+wantstate p
+reset
+push 1b5b3f323568
+push 1b5b3f32352470
+push 1b5b3f32356c
+push 1b5b3f32352470
+push 1b5b3f313268
+push 1b5b3f31322470
+push 1b5b3f31326c
+push 1b5b3f31322470
+push 1b5b332071
+push 1b5d323b48657265206973206d79207469746c6507
+push 1b5d323b48657265206973
+push 20616e6f74686572207469746c6507
+# === vterm_spec.lua 20state_wrapping ===
+init 25 80
+wantstate gm
+push 1b5b373547
+push 4141414141
+?cursor
+push 41
+?cursor
+push 42
+?cursor
+push 1b5b373847
+push 4242424343
+?cursor
+reset
+push 1b5b3f376c
+push 1b5b373547
+push 444444444444
+?cursor
+push 44
+?cursor
+push 1b5b3f3768
+push 1b5b32353b373848414243
+?cursor
+push 44
+push 1b5b32353b373848414243
+?cursor
+push 1b5b32353b314844
+# === vterm_spec.lua 21state_tabstops ===
+init 25 80
+wantstate g
+reset
+push 0958
+push 0958
+?cursor
+push 1b5b35471b48
+push 1b5b470958
+?cursor
+push 1b5b39471b5b67
+push 1b5b4709580958
+?cursor
+push 1b5b33671b5b3530471b481b5b47
+?cursor
+push 0958
+?cursor
+reset
+resize 30 100
+push 0958
+push 0958
+push 0958
+push 0958
+push 0958
+push 0958
+push 0958
+push 0958
+push 0958
+push 0958
+push 0958
+push 0958
+?cursor
+# === vterm_spec.lua 22state_save ===
+init 25 80
+wantstate p
+reset
+push 1b5b323b3248
+?cursor
+push 1b5b316d
+?pen 1
+push 1b5b3f3130343868
+push 1b5b353b3548
+?cursor
+push 1b5b342071
+push 1b5b32323b346d
+?pen 1
+?pen 2
+push 1b5b3f313034386c
+?cursor
+?pen 1
+?pen 2
+push 1b5b323b32481b37
+?cursor
+push 1b5b353b3548
+?cursor
+push 1b38
+?cursor
+push 1b5b323b3130481b5b3f31303438681b5b363b3130481b5b3f3130343868
+push 1b5b48
+?cursor
+push 1b5b3f313034386c
+?cursor
+push 1b5b48
+?cursor
+push 1b5b3f313034386c
+?cursor
+# === vterm_spec.lua 26state_query ===
+init 25 80
+wantstate -
+reset
+push 1b5b63
+reset
+push 1b5b3e71
+reset
+push 1b5b356e
+push 1b5b366e
+push 1b5b31303b3130481b5b366e
+push 1b5b3f366e
+push 1b5b332071
+push 1b50247120711b5c
+push 1b5b313b353b376d
+push 1b5024716d1b5c
+push 1b5b303b33313b34326d
+push 1b5024716d1b5c
+push 1b5b303b39333b3130346d
+push 1b5024716d1b5c
+push 1b5b303b33383a353a35363b34383a353a37386d
+push 1b5024716d1b5c
+push 1b5b303b33383a323a32343a36383a3131323b34383a323a31333a35373a3130316d
+push 1b5024716d1b5c
+push 1b2047
+push 1b5b356e
+push 1b2046
+# === vterm_spec.lua 27state_reset ===
+init 25 80
+wantstate -
+reset
+push 1b5b353b3548
+?cursor
+wantstate m
+push 1b63
+?cursor
+wantstate -
+push 1b5b353b313072
+wantstate s
+push 1b631b5b3235480a
+wantstate -
+push 4142434445
+wantstate e
+push 1b63
+wantstate -
+push 1b5b35471b481b5b4709
+?cursor
+push 1b6309
+?cursor
+# === vterm_spec.lua 28state_dbl_wh ===
+init 25 80
+wantstate g
+reset
+push 1b2335
+push 48656c6c6f
+reset
+push 1b2336
+push 48656c6c6f
+?cursor
+push 1b5b3430474142
+?cursor
+reset
+push 1b2333
+push 48656c6c6f
+?cursor
+push 0d0a1b2334
+push 48656c6c6f
+?cursor
+reset
+push 1b5b3230481b2336414243
+push 1b5b3235480a
+push 1b5b31393b34484445
+push 1b5b481b4d
+push 1b5b32303b36484647
+# === vterm_spec.lua 29state_fallback ===
+init 25 80
+wantstate f
+reset
+push 03
+push 1b5b3f31353b327a
+push 1b5d32373b536f6d657468696e671b5c
+push 1b507a3132331b5c
+push 1b5f7a3132331b5c
+push 1b5e7a3132331b5c
+push 1b587a3132331b5c
+# === vterm_spec.lua 30state_pen ===
+init 25 80
+wantstate -
+push 1b5b6d
+?pen 1
+?pen 2
+?pen 3
+?pen 4
+?pen 5
+?pen 8
+push 1b5b316d
+?pen 1
+push 1b5b32326d
+?pen 1
+push 1b5b316d1b5b6d
+?pen 1
+push 1b5b346d
+?pen 2
+push 1b5b32316d
+?pen 2
+push 1b5b32346d
+?pen 2
+push 1b5b346d1b5b343a306d
+?pen 2
+push 1b5b343a316d
+?pen 2
+push 1b5b343a326d
+?pen 2
+push 1b5b343a336d
+?pen 2
+push 1b5b346d1b5b6d
+?pen 2
+push 1b5b336d
+?pen 3
+push 1b5b32336d
+?pen 3
+push 1b5b336d1b5b6d
+?pen 3
+push 1b5b356d
+?pen 4
+push 1b5b32356d
+?pen 4
+push 1b5b356d1b5b6d
+?pen 4
+push 1b5b376d
+?pen 5
+push 1b5b32376d
+?pen 5
+push 1b5b376d1b5b6d
+?pen 5
+push 1b5b31316d
+?pen 8
+push 1b5b31396d
+?pen 8
+push 1b5b31306d
+?pen 8
+push 1b5b31316d1b5b6d
+?pen 8
+push 1b5b326d
+?pen 14
+push 1b5b32326d
+?pen 14
+push 1b5b326d1b5b6d
+?pen 14
+push 1b5b313b326d
+?pen 1
+?pen 14
+push 1b5b32326d
+?pen 1
+?pen 14
+push 1b5b35336d
+?pen 15
+push 1b5b35356d
+?pen 15
+push 1b5b35336d1b5b6d
+?pen 15
+# === vterm_spec.lua 31state_rep ===
+init 25 80
+wantstate g
+reset
+push 611b5b62
+reset
+push 611b5b3062
+reset
+push 611b5b3262
+reset
+push c3a91b5b62
+reset
+push efbc901b5b62
+reset
+push 65cc811b5b62
+reset
+push 611b5b313030306262
+# === vterm_spec.lua 32state_flow ===
+init 25 80
+wantstate -
+reset
+push 41414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141
+push 0d0a
+?lineinfo 0
+?lineinfo 1
+reset
+push 4242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242424242
+push 0d0a
+push 4242424242424242424242424242424242424242
+push 0d0a
+?lineinfo 0
+?lineinfo 1
+reset
+push 44444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444444
+?lineinfo 1
+push 1b4d1b5b3739471b5b4b
+?lineinfo 1
+# === vterm_spec.lua 40state_selection ===
+init 25 80
+wantstate -
+push 1b5d35323b633b53475673624738731b5c
+push 1b5d35323b633b53475673624738734948633d1b5c
+push 1b5d35323b633b534756736247387349486476636d786b43673d3d1b5c
+push 1b5d35323b633b53475673
+push 624738731b5c
+push 1b5d35323b633b534756736247
+push 38731b5c
+push 1b5d35323b633b
+push 53475673624738731b5c
+push 1b5d35323b633b5347567362473873
+push 1b5c
+push 1b5d35323b633b4c5330744c5330744c5330744c5330744c5330744c5330744c5330744c5330744c5330744c5330741b5c
+push 1b5d35323b633b1b5c
+push 1b5d35323b633b534756732a53475673624738731b5c
+push 1b5d35323b633b3f1b5c
+# === last column: wide, emoji, combining ===
+init 25 80
+wantstate gpc
+push 1b5b313b373848efbca1
+?cursor
+push 1b5b313b373948efbca1
+?cursor
+push 1b5b313b383048efbca1
+?cursor
+push 1b5b313b383048ef
+push bca1
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b313b373848f09f918d
+?cursor
+push 1b5b313b373948f09f918d
+?cursor
+push 1b5b313b383048f09f918d
+?cursor
+push 1b5b313b383048f0
+push 9f918d
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b313b373848f09f91a9e2808df09f92bb
+?cursor
+push 1b5b313b373948f09f91a9e2808df09f92bb
+?cursor
+push 1b5b313b383048f09f91a9e2808df09f92bb
+?cursor
+push 1b5b313b383048f0
+push 9f91a9e2808df09f92bb
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b313b373848f09f87b0f09f87b7
+?cursor
+push 1b5b313b373948f09f87b0f09f87b7
+?cursor
+push 1b5b313b383048f09f87b0f09f87b7
+?cursor
+push 1b5b313b383048f0
+push 9f87b0f09f87b7
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b313b373848e29da4efb88f
+?cursor
+push 1b5b313b373948e29da4efb88f
+?cursor
+push 1b5b313b383048e29da4efb88f
+?cursor
+push 1b5b313b383048e2
+push 9da4efb88f
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b313b37384865cc81
+?cursor
+push 1b5b313b37394865cc81
+?cursor
+push 1b5b313b38304865cc81
+?cursor
+push 1b5b313b38304865
+push cc81
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b313b373848ed959c
+?cursor
+push 1b5b313b373948ed959c
+?cursor
+push 1b5b313b383048ed959c
+?cursor
+push 1b5b313b383048ed
+push 959c
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b313b373848e18480e185a1e186a8
+?cursor
+push 1b5b313b373948e18480e185a1e186a8
+?cursor
+push 1b5b313b383048e18480e185a1e186a8
+?cursor
+push 1b5b313b383048e1
+push 8480e185a1e186a8
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b313b373848e0b881e0b8b3
+?cursor
+push 1b5b313b373948e0b881e0b8b3
+?cursor
+push 1b5b313b383048e0b881e0b8b3
+?cursor
+push 1b5b313b383048e0
+push b881e0b8b3
+?cursor
+push 1b5b323b38304878
+push cc81
+?cursor
+push 1b5b3f376c
+push 1b5b333b373948efbca1efbca1
+?cursor
+push 1b5b333b373948f09f918df09f918d
+?cursor
+push 1b5b333b37394865cc8165cc81
+?cursor
+push 1b5b3f3768
+push 1b5b343b383048efbca11b5b62
+push 1b5b353b3148f09f918d1b5b3362
+?cursor
+# === DECSTBM / DECSLRM scrolling ===
+init 25 80
+wantstate gmsepc
+push 1b5b353b313072
+?cursor
+push 1b5b31303b31480a0a0a
+push 1b5b353b31481b4d1b4d
+push 1b5b373b31481b5b324c1b5b334d1b5b32531b5b3454
+push 1b5b3f3668
+?cursor
+push 1b5b32303b3148
+?cursor
+push 1b5b3f366c1b5b3f3639681b5b31303b3430731b5b353b3130721b5b363b323048
+push 1b5b32401b5b33501b5b32277d1b5b31277e1b5b4c1b5b4d
+push 1b5b31303b3430480a0a0a0a0a0a
+push 1b5b3f36396c1b5b721b5b731b5b303b30721b5b33303b32721b5b333b3272
+?cursor
+push 1b5b32353b31480a1b441b458485
+# === alternate screen and save/restore ===
+init 25 80
+wantstate gmsepcl
+push 1b5b313b33313b346d411b5b353b35481b5b3f3130343968
+?cursor
+?getpen
+push 1b5b306d421b23361b5b3f313034396c
+?cursor
+?getpen
+?lineinfo 0
+push 1b5b3f31303437681b5b333b33481b5b3f31303438681b5b393b39481b5b3f313034386c
+?cursor
+push 1b5b3f313034376c1b371b5b32303b3230481b5b3f32356c1b38
+?cursor
+push 1b5b3f31303439681b63
+?cursor
+?lineinfo 0
+# === resize ===
+init 25 80
+wantstate gmsepc
+push 1b5b353b3230721b5b3f3639681b5b353b3730731b5b32353b383048
+resize 20 60
+?cursor
+push 78797a0a0a
+resize 25 100
+?cursor
+push 1b5b313b39354809091b5b33671b5b313b314809
+?cursor
+resize 10 10
+push 1b5b313b39484142434445
+?cursor
+resize 0 10
+resize 10 -1
+?cursor
+# === OSC 8 / OSC 133 split at every byte ===
+init 25 80
+wantstate gpf
+push 1b
+push 5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d
+push 383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d38
+push 3b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b
+push 69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69
+push 643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b6964
+push 3d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d
+push 313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d31
+push 3b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b
+push 68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68
+push 747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b6874
+push 7470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b687474
+push 70733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470
+push 733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b6874747073
+push 3a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a
+push 2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f
+push 2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f
+push 6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f65
+push 78616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578
+push 616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f657861
+push 6d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d
+push 706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d70
+push 6c652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c
+push 652e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c65
+push 2e636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e
+push 636f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e63
+push 6f6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f
+push 6d2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d
+push 2f611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f
+push 611b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f61
+push 1b5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b
+push 5c6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c
+push 6c696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c
+push 696e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c69
+push 6e6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e
+push 6b1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b
+push 1b5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b
+push 5d383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d
+push 383b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d38
+push 3b3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b
+push 3b1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b
+push 1b5c
+push 1b5d383b69643d313b68747470733a2f2f6578616d706c652e636f6d2f611b5c6c696e6b1b5d383b3b1b
+push 5c
+push 1b
+push 5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d
+push 3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d31
+push 33333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133
+push 333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d313333
+push 3b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b
+push 410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b41
+push 0724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b4107
+push 24201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724
+push 201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b41072420
+push 1b5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b
+push 5d3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d
+push 3133333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d31
+push 33333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133
+push 333b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d313333
+push 3b42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b
+push 42076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42
+push 076c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b4207
+push 6c731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c
+push 731b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c73
+push 1b5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b
+push 5d3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d
+push 3133333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d31
+push 33333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133
+push 333b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d313333
+push 3b43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b
+push 43071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43
+push 071b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b4307
+push 1b5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b
+push 5d3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d
+push 3133333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d31
+push 33333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133
+push 333b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d313333
+push 3b443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b
+push 443b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b44
+push 3b3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b
+push 3007
+push 1b5d3133333b410724201b5d3133333b42076c731b5d3133333b43071b5d3133333b443b30
+push 07
+push 1b
+push 5d303b74c3ad746c6507
+push 1b5d
+push 303b74c3ad746c6507
+push 1b5d30
+push 3b74c3ad746c6507
+push 1b5d303b
+push 74c3ad746c6507
+push 1b5d303b74
+push c3ad746c6507
+push 1b5d303b74c3
+push ad746c6507
+push 1b5d303b74c3ad
+push 746c6507
+push 1b5d303b74c3ad74
+push 6c6507
+push 1b5d303b74c3ad746c
+push 6507
+push 1b5d303b74c3ad746c65
+push 07
+push 1b
+push 5d323b789c
+push 1b5d
+push 323b789c
+push 1b5d32
+push 3b789c
+push 1b5d323b
+push 789c
+push 1b5d323b78
+push 9c
+# === SGR edge cases ===
+init 25 80
+wantstate p
+push 1b5b33386d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b34386d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33383b356d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b34383b326d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33383b323b316d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33383b323b313b326d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33383b353b3330306d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33383a353a3130306d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33383a323a313a323a336d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b34383b353b3b316d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b343a336d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b343a306d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b343a396d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b32316d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b37336d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b37343b37356d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b31303b31393b32306d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b313b33316d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33313b316d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b313b33303b32326d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b39303b3130303b33393b34396d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b323b333b353b373b383b393b35336d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b32323b32333b32343b32353b32373b32383b32393b35356d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33383b353b353b34383b353b3235306d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b33383b323b31303b32303b33303b34383b323b34303b35303b36306d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b306d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b6d
+?getpen
+?pen 1
+?pen 2
+?pen 8
+?pen 9
+?pen 10
+push 1b5b3f346d1b5b3f356d1b5b3f32346d
+?getpen
+push 1b5024716d1b5c
+push 1b5b313b343a333b33383b353b3130303b34383b323b313b323b333b35333b37336d1b5024716d1b5c
+# === queries and reports ===
+init 25 80
+wantstate p
+push 1b5b63
+push 1b5b3063
+push 1b5b3e63
+push 1b5b356e
+push 1b5b366e
+push 1b5b3f366e
+push 1b5b3939366e
+push 1b5b3e71
+push 1b5b3f75
+push 1b5b3e3575
+push 1b5b3f75
+push 1b5b3d333b3275
+push 1b5b3f75
+push 1b5b3c75
+push 1b5b3f75
+push 1b5b3c3975
+push 1b5b3f75
+push 1b5b3d3175
+push 1b5b3f75
+push 1b5b2170
+push 1b5b3f31681b5b3f312470
+push 1b5b3f316c1b5b3f312470
+push 1b5b3f35681b5b3f352470
+push 1b5b3f356c1b5b3f352470
+push 1b5b3f36681b5b3f362470
+push 1b5b3f366c1b5b3f362470
+push 1b5b3f37681b5b3f372470
+push 1b5b3f376c1b5b3f372470
+push 1b5b3f3132681b5b3f31322470
+push 1b5b3f31326c1b5b3f31322470
+push 1b5b3f3235681b5b3f32352470
+push 1b5b3f32356c1b5b3f32352470
+push 1b5b3f3639681b5b3f36392470
+push 1b5b3f36396c1b5b3f36392470
+push 1b5b3f31303030681b5b3f313030302470
+push 1b5b3f313030306c1b5b3f313030302470
+push 1b5b3f31303032681b5b3f313030322470
+push 1b5b3f313030326c1b5b3f313030322470
+push 1b5b3f31303033681b5b3f313030332470
+push 1b5b3f313030336c1b5b3f313030332470
+push 1b5b3f31303034681b5b3f313030342470
+push 1b5b3f313030346c1b5b3f313030342470
+push 1b5b3f31303035681b5b3f313030352470
+push 1b5b3f313030356c1b5b3f313030352470
+push 1b5b3f31303036681b5b3f313030362470
+push 1b5b3f313030366c1b5b3f313030362470
+push 1b5b3f31303135681b5b3f313031352470
+push 1b5b3f313031356c1b5b3f313031352470
+push 1b5b3f31303437681b5b3f313034372470
+push 1b5b3f313034376c1b5b3f313034372470
+push 1b5b3f32303034681b5b3f323030342470
+push 1b5b3f323030346c1b5b3f323030342470
+push 1b5b3f32303236681b5b3f323032362470
+push 1b5b3f323032366c1b5b3f323032362470
+push 1b5b3f32303331681b5b3f323033312470
+push 1b5b3f323033316c1b5b3f323033312470
+push 1b5b3f39681b5b3f392470
+push 1b5b3f396c1b5b3f392470
+push 1b502471721b5c
+push 1b502471731b5c
+push 1b50247120711b5c
+push 1b50247122711b5c
+push 1b502471781b5c
+push 1b5024711b5c
+push 1b5b3320711b50247120711b5c1b5b3122711b50247122711b5c
+push 1b20471b5b631b5b366e1b502471721b5c1b2046
+push 1b5b3f3130303468
+focus in
+focus out
+# === OSC 52 selection ===
+init 25 80
+wantstate f
+push 1b
+push 5d35323b633b5347567362473867643239796247516807
+push 1b5d3532
+push 3b633b5347567362473867643239796247516807
+push 1b5d35323b633b
+push 5347567362473867643239796247516807
+push 1b5d35323b633b534756
+push 7362473867643239796247516807
+push 1b5d35323b633b534756736247
+push 3867643239796247516807
+push 1b5d35323b633b534756736247386764
+push 3239796247516807
+push 1b5d35323b633b534756736247386764323979
+push 6247516807
+push 1b5d35323b633b534756736247386764323979624751
+push 6807
+push 1b
+push 5d35323b3b3f07
+push 1b5d3532
+push 3b3b3f07
+push 1b5d35323b3b3f
+push 07
+push 1b
+push 5d35323b703b212107
+push 1b5d3532
+push 3b703b212107
+push 1b5d35323b703b
+push 212107
+push 1b
+push 5d35323b73303b51554a44524556475230684a536b744d545535505546465355315256566c645957566f3d07
+push 1b5d3532
+push 3b73303b51554a44524556475230684a536b744d545535505546465355315256566c645957566f3d07
+push 1b5d35323b7330
+push 3b51554a44524556475230684a536b744d545535505546465355315256566c645957566f3d07
+push 1b5d35323b73303b5155
+push 4a44524556475230684a536b744d545535505546465355315256566c645957566f3d07
+push 1b5d35323b73303b51554a4452
+push 4556475230684a536b744d545535505546465355315256566c645957566f3d07
+push 1b5d35323b73303b51554a4452455647
+push 5230684a536b744d545535505546465355315256566c645957566f3d07
+push 1b5d35323b73303b51554a4452455647523068
+push 4a536b744d545535505546465355315256566c645957566f3d07
+push 1b5d35323b73303b51554a44524556475230684a536b
+push 744d545535505546465355315256566c645957566f3d07
+push 1b5d35323b73303b51554a44524556475230684a536b744d54
+push 5535505546465355315256566c645957566f3d07
+push 1b5d35323b73303b51554a44524556475230684a536b744d54553550
+push 5546465355315256566c645957566f3d07
+push 1b5d35323b73303b51554a44524556475230684a536b744d54553550554646
+push 5355315256566c645957566f3d07
+push 1b5d35323b73303b51554a44524556475230684a536b744d54553550554646535531
+push 5256566c645957566f3d07
+push 1b5d35323b73303b51554a44524556475230684a536b744d54553550554646535531525656
+push 6c645957566f3d07
+push 1b5d35323b73303b51554a44524556475230684a536b744d545535505546465355315256566c6459
+push 57566f3d07
+push 1b5d35323b73303b51554a44524556475230684a536b744d545535505546465355315256566c645957566f
+push 3d07
+push 1b
+push 5d35323b633b51513d3d07
+push 1b5d3532
+push 3b633b51513d3d07
+push 1b5d35323b633b
+push 51513d3d07
+push 1b5d35323b633b51513d
+push 3d07
+push 1b
+push 5d35323b633b5155493d07
+push 1b5d3532
+push 3b633b5155493d07
+push 1b5d35323b633b
+push 5155493d07
+push 1b5d35323b633b515549
+push 3d07
+push 1b
+push 5d35323b6307
+push 1b5d3532
+push 3b6307
+push 1b
+push 5d35323b633b07
+push 1b5d3532
+push 3b633b07
+push 1b5d35323b633b
+push 07
+# === misc: DECALN, DECSCA/DECSEL, IRM, LNM, charsets, REP ===
+init 25 80
+wantstate gsepcB
+push 1b2338
+push 1b5b31227141421b5b302271431b5b313b31481b5b3f4b1b5b3f324a1b5b324a
+push 1b5b346858591b5b346c1b5b3230680a1b5b32306c07080b0c
+utf8 0
+push 1b28306c716b0e1b29306a780f1b2a301b6e711b2b421b6f71
+push 8e718f711b7ef11b7df11b7cf1
+utf8 1
+push 511b5b35621b5b313b3148511b5b3231343734383336343662
+?cursor
+push 1b5b313b31481b5b32313437343833363436421b5b32313437343833363436411b5b32313437343833363436431b5b393939393939393939393944
+?cursor
+push 1b5b313b31481b5b32313437343833363436581b5b32313437343833363436491b5b323134373438333634365a
+?cursor
+# === pty recording nvim.raw in 4096-byte writes ===
+init 24 80
+wantstate gmsepc
+pushfile nvim.raw 4096
+?cursor
+?getpen
+# === pty recording nvim.raw in 13-byte writes ===
+init 24 80
+wantstate gmsepc
+pushfile nvim.raw 13
+?cursor
+?getpen
+# === pty recording vim.raw in 4096-byte writes ===
+init 24 80
+wantstate gmsepc
+pushfile vim.raw 4096
+?cursor
+?getpen
+# === pty recording htop.raw in 4096-byte writes ===
+init 24 80
+wantstate gmsepc
+pushfile htop.raw 4096
+?cursor
+?getpen
+# === pty recording less.raw in 4096-byte writes ===
+init 24 80
+wantstate gmsepc
+pushfile less.raw 4096
+?cursor
+?getpen

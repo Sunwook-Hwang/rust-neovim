@@ -11,6 +11,7 @@ use super::{
 };
 use crate::{
     decoration::MarkPos,
+    search::ahead::Follow,
     storage::{
         memline::{buf_line_len, replace_current_line, with_buf_line},
         undo::reovim_undo_save_range,
@@ -189,6 +190,12 @@ impl LineEdit {
 impl Matches<'_> {
     /// Replaces the matches from line `first` on.
     pub(super) fn substitute(&mut self, first: i32) {
+        let follow = if self.flags.do_all {
+            Follow::Substitute
+        } else {
+            Follow::First
+        };
+        self.pattern.look_ahead(self.last, follow);
         let mut edit = LineEdit::default();
         let mut line = first;
         while line <= self.last
@@ -196,6 +203,7 @@ impl Matches<'_> {
             && !reovim_aborting()
             && self.preview.as_ref().is_none_or(|p| p.has_room(line))
         {
+            self.pattern.moved_last(self.last);
             let touched = self.pattern.matches_at(line, 0, &mut self.deadline);
             if touched != 0 {
                 edit.begin(line, touched);

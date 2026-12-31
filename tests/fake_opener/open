@@ -1,0 +1,10 @@
+#!/bin/sh
+# `make test` puts this directory first on PATH. A test that reaches the system opener
+# (vim.ui.open, :Open, gx) records the call here instead of opening Finder or a browser, and
+# tests/check_no_real_opener.py fails the run. The log sits under the repo's build/, found from
+# this script's own path, so a test that rebuilds its environment still records here.
+root=$(cd "$(dirname "$0")/../.." && pwd)
+mkdir -p "$root/build"
+printf '%s cwd=%s HOME=%s %s %s\n' "$(date +%T)" "$PWD" "$HOME" "$(basename "$0")" "$*" \
+    >> "$root/build/test-opener-calls.log"
+exit 1

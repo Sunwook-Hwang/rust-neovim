@@ -103,6 +103,7 @@ fn reovim_tinput_flush(input: &TermInput) {
             state.paste.set(2);
         }
     } else if !keys.is_empty() {
+        reovim_base::clipboard_screens::before_key_send();
         send(c"nvim_input", &[Item::Text(&keys)]);
     }
     keys.clear();
@@ -132,6 +133,9 @@ fn focus(data: &[u8]) -> bool {
     let Some(gained) = detect_focus_event(data) else {
         return false;
     };
+    if gained {
+        reovim_base::clipboard_screens::focus_gained();
+    }
     send(c"nvim_ui_set_focus", &[Item::Boolean(gained)]);
     true
 }

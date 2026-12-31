@@ -1,0 +1,58 @@
+#pragma once
+#include "nvim/reovim_editing_defs.h"
+typedef struct ReovimWriteControllerHost ReovimWriteControllerHost;
+#include "nvim/reovim_commandline_defs.h"
+typedef struct {
+ const ReovimEditingHost *editing;
+ const ReovimWriteControllerHost *write;
+ const ReovimCommandlineHost *commandline;
+ const size_t *offsets;
+ const int *ids;
+ bool insensitive;
+ int64_t *scrolloff;
+ const int *startofline;
+ const int64_t *undo_reload;
+ const bool *keep_help;
+ int *swap_action;
+ const bool *skip_redraw;
+ bool *message_scrolled_ignore;
+ int *command_window_type;
+ buf_T *const *command_window_buffer;
+ win_T **command_window,**command_window_old;
+ bufref_T *new_autocmd_buffer;
+ void (*fix_case)(char *);
+ void (*reset_visual)(void);
+ bool (*valid_any_window)(win_T *);
+ bool (*valid_buffer)(buf_T *);
+ void (*alternate_position)(win_T *);
+ pos_T (*last_position)(buf_T *);
+ void (*deleted_message)(char *);
+ void (*copy_options)(buf_T *,int);
+ bool (*close)(win_T *,buf_T *,int,bool,bool);
+ bool (*terminal_running)(const Terminal *);
+ void (*file_options)(bool,exarg_T *);
+ void (*force_encoding)(exarg_T *);
+ void (*window_options)(buf_T *);
+ void (*prepare_help)(void);
+ bool (*is_help)(const buf_T *);
+ void (*free_buffer)(buf_T *,int);
+ void (*clear_file)(buf_T *);
+ void (*window_init)(void);
+ void (*update_folds)(win_T *);
+ void (*autocmd_retval)(int,buf_T *,int *);
+ char *(*cursor_line)(void);
+ void (*changed_above)(void);
+ void (*diff_add)(buf_T *);
+ void (*diff_invalidate)(buf_T *);
+ char *(*parse_spell)(win_T *);
+ void (*check_line)(win_T *);
+ void (*check_column)(win_T *);
+ void (*check_lines)(bool);
+ bool (*shortmess)(int);
+ void (*fileinfo)(int,int,bool);
+ char *(*keymap_init)(void);
+ int (*filled_lines)(win_T *,int32_t,int32_t);
+ void (*terminal_size)(Terminal *);
+} ReovimFileEditHost;
+extern const ReovimFileEditHost reovim_file_edit_host;
+extern int reovim_do_ecmd(int,char *,char *,exarg_T *,int32_t,int,win_T *,const ReovimFileEditHost *);

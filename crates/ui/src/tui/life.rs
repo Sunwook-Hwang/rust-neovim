@@ -100,6 +100,7 @@ impl Tui {
     fn terminal_start(&mut self) {
         self.print_attr_id = -1;
         self.terminfo_start();
+        self.clipboard.install_hooks();
         self.input.init(&self.ti.key_strings(retired::erase_text()));
         self.guess_size();
         self.input.start();
@@ -108,6 +109,7 @@ impl Tui {
     fn terminal_after_startup(&mut self) {
         self.out(self.enable_focus_reporting);
         self.flush_buf();
+        self.clipboard.on_startup();
     }
 
     fn terminfo_disable(&mut self) {
@@ -165,6 +167,8 @@ impl Tui {
             self.stopped = true;
             return false;
         }
+        // The time to answer starts when the terminal has everything.
+        self.tty.settle();
         self.input.on_primary_attributes(stop_cb);
         self.terminfo_disable();
         true
@@ -173,6 +177,7 @@ impl Tui {
     fn finish_stop(&mut self) {
         self.stopped = true;
         self.terminal_stop();
+        self.clipboard.finish();
         retired::set_blocking(true);
         if let Some(timer) = self.startup_delay_timer.take() {
             uv_timer::timer_close(timer);

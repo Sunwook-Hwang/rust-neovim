@@ -470,6 +470,9 @@ accordingly, proceeding as follows:
      - Unix                  ~/.config/nvim/init.vim         (or init.lua)
      - Windows               ~/AppData/Local/nvim/init.vim   (or init.lua)
      - |$XDG_CONFIG_HOME|      $XDG_CONFIG_HOME/nvim/init.vim  (or init.lua)
+     In rust-neovim these paths have "rvim" in place of "nvim":
+     ~/.config/rvim/init.vim (or init.lua), see |rvim-names|.
+     (rust-neovim: changed from upstream (its paths added).)
 
    - If Nvim was started with "-u {file}" then {file} is used as the config
      and all initializations until 8. are skipped. $MYVIMRC is not set.

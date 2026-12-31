@@ -1,0 +1,11 @@
+[
+  {
+    "file": "menu.c",
+    "function": "ex_menutranslate",
+    "rust_symbol": "reovim_ex_menutranslate",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

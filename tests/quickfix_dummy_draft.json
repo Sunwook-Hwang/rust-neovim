@@ -1,0 +1,72 @@
+[
+  {
+    "file": "quickfix.c",
+    "function": "existing_swapfile",
+    "rust_symbol": "reovim_qf_dummy_swap",
+    "rust_file": "crates/core/src/quickfix/dummy.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "c66c0a6a647ae8d3ddf39c500a9607f97cea7ecb33588b198e2cc579c610552c",
+    "verification_scope": "Seven SHA-pinned original parents25,actual OFF/ON46,ownership61,Host ABI11,releaseON/OFF,EXITFREEsyntaxON/OFF,strictreleaseClippy,396-file replay,237OFForiginal hashes. EXITFREE body executed once in frozen live fixture,not full EXITFREE editor build/E2E/timing/OOM/all-platform proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "restore_start_dir",
+    "rust_symbol": "reovim_qf_dummy_restore",
+    "rust_file": "crates/core/src/quickfix/dummy.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "24bf7117ecb0f037a128bfa0dedda2f9283404b82ef885d8535037cd97f0de38",
+    "verification_scope": "Seven SHA-pinned original parents25,actual OFF/ON46,ownership61,Host ABI11,releaseON/OFF,EXITFREEsyntaxON/OFF,strictreleaseClippy,396-file replay,237OFForiginal hashes. EXITFREE body executed once in frozen live fixture,not full EXITFREE editor build/E2E/timing/OOM/all-platform proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "load_dummy_buffer",
+    "rust_symbol": "reovim_qf_dummy_load",
+    "rust_file": "crates/core/src/quickfix/dummy.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "968aea74e4feccd3e022bf27271cb0a7fbc5d1c22f22c6b1ef18fe9770ddf2ee",
+    "verification_scope": "Seven SHA-pinned original parents25,actual OFF/ON46,ownership61,Host ABI11,releaseON/OFF,EXITFREEsyntaxON/OFF,strictreleaseClippy,396-file replay,237OFForiginal hashes. EXITFREE body executed once in frozen live fixture,not full EXITFREE editor build/E2E/timing/OOM/all-platform proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "wipe_dummy_buffer",
+    "rust_symbol": "reovim_qf_dummy_wipe",
+    "rust_file": "crates/core/src/quickfix/dummy.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "2d44419c61876ee8b6e0e88e8cf27bc2356763d8b38a75aba0addab533a7f079",
+    "verification_scope": "Seven SHA-pinned original parents25,actual OFF/ON46,ownership61,Host ABI11,releaseON/OFF,EXITFREEsyntaxON/OFF,strictreleaseClippy,396-file replay,237OFForiginal hashes. EXITFREE body executed once in frozen live fixture,not full EXITFREE editor build/E2E/timing/OOM/all-platform proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "unload_dummy_buffer",
+    "rust_symbol": "reovim_qf_dummy_unload",
+    "rust_file": "crates/core/src/quickfix/dummy.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "dad1afcfb2fd508e3d89581cb7a3044772f0c75a6df3844cdee7249f1470ccf5",
+    "verification_scope": "Seven SHA-pinned original parents25,actual OFF/ON46,ownership61,Host ABI11,releaseON/OFF,EXITFREEsyntaxON/OFF,strictreleaseClippy,396-file replay,237OFForiginal hashes. EXITFREE body executed once in frozen live fixture,not full EXITFREE editor build/E2E/timing/OOM/all-platform proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "wipe_qf_buffer",
+    "rust_symbol": "reovim_qf_dummy_wipe_stack",
+    "rust_file": "crates/core/src/quickfix/dummy.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "c16e1683611bce72c32106055e9c0cab7aacebbf30543d2933673a51b5a4d55c",
+    "verification_scope": "Seven SHA-pinned original parents25,actual OFF/ON46,ownership61,Host ABI11,releaseON/OFF,EXITFREEsyntaxON/OFF,strictreleaseClippy,396-file replay,237OFForiginal hashes. EXITFREE body executed once in frozen live fixture,not full EXITFREE editor build/E2E/timing/OOM/all-platform proof."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "free_quickfix",
+    "rust_symbol": "reovim_qf_dummy_free_all",
+    "rust_file": "crates/core/src/quickfix/dummy.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "8b48f9229059a70ee0d29b2c228b76a809356c9c347839d640b3349bff2fb102",
+    "verification_scope": "Seven SHA-pinned original parents25,actual OFF/ON46,ownership61,Host ABI11,releaseON/OFF,EXITFREEsyntaxON/OFF,strictreleaseClippy,396-file replay,237OFForiginal hashes. EXITFREE body executed once in frozen live fixture,not full EXITFREE editor build/E2E/timing/OOM/all-platform proof."
+  }
+]

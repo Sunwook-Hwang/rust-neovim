@@ -1,0 +1,1034 @@
+idx:empty_both:myers:ih=0:none	
+idx:empty_both:myers:ih=0:iwhiteall	
+idx:empty_both:myers:ih=0:iwhite	
+idx:empty_both:myers:ih=0:iwhiteeol	
+idx:empty_both:myers:ih=0:iblank	
+idx:empty_both:myers:ih=0:icr	
+idx:empty_both:myers:ih=0:iwhite_iblank	
+idx:empty_both:myers:ih=0:iwhiteeol_icr	
+idx:empty_both:myers:ih=1:none	
+idx:empty_both:myers:ih=1:iwhiteall	
+idx:empty_both:myers:ih=1:iwhite	
+idx:empty_both:myers:ih=1:iwhiteeol	
+idx:empty_both:myers:ih=1:iblank	
+idx:empty_both:myers:ih=1:icr	
+idx:empty_both:myers:ih=1:iwhite_iblank	
+idx:empty_both:myers:ih=1:iwhiteeol_icr	
+idx:empty_both:minimal:ih=0:none	
+idx:empty_both:minimal:ih=0:iwhiteall	
+idx:empty_both:minimal:ih=0:iwhite	
+idx:empty_both:minimal:ih=0:iwhiteeol	
+idx:empty_both:minimal:ih=0:iblank	
+idx:empty_both:minimal:ih=0:icr	
+idx:empty_both:minimal:ih=0:iwhite_iblank	
+idx:empty_both:minimal:ih=0:iwhiteeol_icr	
+idx:empty_both:minimal:ih=1:none	
+idx:empty_both:minimal:ih=1:iwhiteall	
+idx:empty_both:minimal:ih=1:iwhite	
+idx:empty_both:minimal:ih=1:iwhiteeol	
+idx:empty_both:minimal:ih=1:iblank	
+idx:empty_both:minimal:ih=1:icr	
+idx:empty_both:minimal:ih=1:iwhite_iblank	
+idx:empty_both:minimal:ih=1:iwhiteeol_icr	
+idx:empty_both:patience:ih=0:none	
+idx:empty_both:patience:ih=0:iwhiteall	
+idx:empty_both:patience:ih=0:iwhite	
+idx:empty_both:patience:ih=0:iwhiteeol	
+idx:empty_both:patience:ih=0:iblank	
+idx:empty_both:patience:ih=0:icr	
+idx:empty_both:patience:ih=0:iwhite_iblank	
+idx:empty_both:patience:ih=0:iwhiteeol_icr	
+idx:empty_both:patience:ih=1:none	
+idx:empty_both:patience:ih=1:iwhiteall	
+idx:empty_both:patience:ih=1:iwhite	
+idx:empty_both:patience:ih=1:iwhiteeol	
+idx:empty_both:patience:ih=1:iblank	
+idx:empty_both:patience:ih=1:icr	
+idx:empty_both:patience:ih=1:iwhite_iblank	
+idx:empty_both:patience:ih=1:iwhiteeol_icr	
+idx:empty_both:histogram:ih=0:none	
+idx:empty_both:histogram:ih=0:iwhiteall	
+idx:empty_both:histogram:ih=0:iwhite	
+idx:empty_both:histogram:ih=0:iwhiteeol	
+idx:empty_both:histogram:ih=0:iblank	
+idx:empty_both:histogram:ih=0:icr	
+idx:empty_both:histogram:ih=0:iwhite_iblank	
+idx:empty_both:histogram:ih=0:iwhiteeol_icr	
+idx:empty_both:histogram:ih=1:none	
+idx:empty_both:histogram:ih=1:iwhiteall	
+idx:empty_both:histogram:ih=1:iwhite	
+idx:empty_both:histogram:ih=1:iwhiteeol	
+idx:empty_both:histogram:ih=1:iblank	
+idx:empty_both:histogram:ih=1:icr	
+idx:empty_both:histogram:ih=1:iwhite_iblank	
+idx:empty_both:histogram:ih=1:iwhiteeol_icr	
+idx:empty_a:myers:ih=0:none	0,0,1,2
+idx:empty_a:myers:ih=0:iwhiteall	0,0,1,2
+idx:empty_a:myers:ih=0:iwhite	0,0,1,2
+idx:empty_a:myers:ih=0:iwhiteeol	0,0,1,2
+idx:empty_a:myers:ih=0:iblank	0,0,1,2
+idx:empty_a:myers:ih=0:icr	0,0,1,2
+idx:empty_a:myers:ih=0:iwhite_iblank	0,0,1,2
+idx:empty_a:myers:ih=0:iwhiteeol_icr	0,0,1,2
+idx:empty_a:myers:ih=1:none	0,0,1,2
+idx:empty_a:myers:ih=1:iwhiteall	0,0,1,2
+idx:empty_a:myers:ih=1:iwhite	0,0,1,2
+idx:empty_a:myers:ih=1:iwhiteeol	0,0,1,2
+idx:empty_a:myers:ih=1:iblank	0,0,1,2
+idx:empty_a:myers:ih=1:icr	0,0,1,2
+idx:empty_a:myers:ih=1:iwhite_iblank	0,0,1,2
+idx:empty_a:myers:ih=1:iwhiteeol_icr	0,0,1,2
+idx:empty_a:minimal:ih=0:none	0,0,1,2
+idx:empty_a:minimal:ih=0:iwhiteall	0,0,1,2
+idx:empty_a:minimal:ih=0:iwhite	0,0,1,2
+idx:empty_a:minimal:ih=0:iwhiteeol	0,0,1,2
+idx:empty_a:minimal:ih=0:iblank	0,0,1,2
+idx:empty_a:minimal:ih=0:icr	0,0,1,2
+idx:empty_a:minimal:ih=0:iwhite_iblank	0,0,1,2
+idx:empty_a:minimal:ih=0:iwhiteeol_icr	0,0,1,2
+idx:empty_a:minimal:ih=1:none	0,0,1,2
+idx:empty_a:minimal:ih=1:iwhiteall	0,0,1,2
+idx:empty_a:minimal:ih=1:iwhite	0,0,1,2
+idx:empty_a:minimal:ih=1:iwhiteeol	0,0,1,2
+idx:empty_a:minimal:ih=1:iblank	0,0,1,2
+idx:empty_a:minimal:ih=1:icr	0,0,1,2
+idx:empty_a:minimal:ih=1:iwhite_iblank	0,0,1,2
+idx:empty_a:minimal:ih=1:iwhiteeol_icr	0,0,1,2
+idx:empty_a:patience:ih=0:none	0,0,1,2
+idx:empty_a:patience:ih=0:iwhiteall	0,0,1,2
+idx:empty_a:patience:ih=0:iwhite	0,0,1,2
+idx:empty_a:patience:ih=0:iwhiteeol	0,0,1,2
+idx:empty_a:patience:ih=0:iblank	0,0,1,2
+idx:empty_a:patience:ih=0:icr	0,0,1,2
+idx:empty_a:patience:ih=0:iwhite_iblank	0,0,1,2
+idx:empty_a:patience:ih=0:iwhiteeol_icr	0,0,1,2
+idx:empty_a:patience:ih=1:none	0,0,1,2
+idx:empty_a:patience:ih=1:iwhiteall	0,0,1,2
+idx:empty_a:patience:ih=1:iwhite	0,0,1,2
+idx:empty_a:patience:ih=1:iwhiteeol	0,0,1,2
+idx:empty_a:patience:ih=1:iblank	0,0,1,2
+idx:empty_a:patience:ih=1:icr	0,0,1,2
+idx:empty_a:patience:ih=1:iwhite_iblank	0,0,1,2
+idx:empty_a:patience:ih=1:iwhiteeol_icr	0,0,1,2
+idx:empty_a:histogram:ih=0:none	0,0,1,2
+idx:empty_a:histogram:ih=0:iwhiteall	0,0,1,2
+idx:empty_a:histogram:ih=0:iwhite	0,0,1,2
+idx:empty_a:histogram:ih=0:iwhiteeol	0,0,1,2
+idx:empty_a:histogram:ih=0:iblank	0,0,1,2
+idx:empty_a:histogram:ih=0:icr	0,0,1,2
+idx:empty_a:histogram:ih=0:iwhite_iblank	0,0,1,2
+idx:empty_a:histogram:ih=0:iwhiteeol_icr	0,0,1,2
+idx:empty_a:histogram:ih=1:none	0,0,1,2
+idx:empty_a:histogram:ih=1:iwhiteall	0,0,1,2
+idx:empty_a:histogram:ih=1:iwhite	0,0,1,2
+idx:empty_a:histogram:ih=1:iwhiteeol	0,0,1,2
+idx:empty_a:histogram:ih=1:iblank	0,0,1,2
+idx:empty_a:histogram:ih=1:icr	0,0,1,2
+idx:empty_a:histogram:ih=1:iwhite_iblank	0,0,1,2
+idx:empty_a:histogram:ih=1:iwhiteeol_icr	0,0,1,2
+idx:empty_b:myers:ih=0:none	1,2,0,0
+idx:empty_b:myers:ih=0:iwhiteall	1,2,0,0
+idx:empty_b:myers:ih=0:iwhite	1,2,0,0
+idx:empty_b:myers:ih=0:iwhiteeol	1,2,0,0
+idx:empty_b:myers:ih=0:iblank	1,2,0,0
+idx:empty_b:myers:ih=0:icr	1,2,0,0
+idx:empty_b:myers:ih=0:iwhite_iblank	1,2,0,0
+idx:empty_b:myers:ih=0:iwhiteeol_icr	1,2,0,0
+idx:empty_b:myers:ih=1:none	1,2,0,0
+idx:empty_b:myers:ih=1:iwhiteall	1,2,0,0
+idx:empty_b:myers:ih=1:iwhite	1,2,0,0
+idx:empty_b:myers:ih=1:iwhiteeol	1,2,0,0
+idx:empty_b:myers:ih=1:iblank	1,2,0,0
+idx:empty_b:myers:ih=1:icr	1,2,0,0
+idx:empty_b:myers:ih=1:iwhite_iblank	1,2,0,0
+idx:empty_b:myers:ih=1:iwhiteeol_icr	1,2,0,0
+idx:empty_b:minimal:ih=0:none	1,2,0,0
+idx:empty_b:minimal:ih=0:iwhiteall	1,2,0,0
+idx:empty_b:minimal:ih=0:iwhite	1,2,0,0
+idx:empty_b:minimal:ih=0:iwhiteeol	1,2,0,0
+idx:empty_b:minimal:ih=0:iblank	1,2,0,0
+idx:empty_b:minimal:ih=0:icr	1,2,0,0
+idx:empty_b:minimal:ih=0:iwhite_iblank	1,2,0,0
+idx:empty_b:minimal:ih=0:iwhiteeol_icr	1,2,0,0
+idx:empty_b:minimal:ih=1:none	1,2,0,0
+idx:empty_b:minimal:ih=1:iwhiteall	1,2,0,0
+idx:empty_b:minimal:ih=1:iwhite	1,2,0,0
+idx:empty_b:minimal:ih=1:iwhiteeol	1,2,0,0
+idx:empty_b:minimal:ih=1:iblank	1,2,0,0
+idx:empty_b:minimal:ih=1:icr	1,2,0,0
+idx:empty_b:minimal:ih=1:iwhite_iblank	1,2,0,0
+idx:empty_b:minimal:ih=1:iwhiteeol_icr	1,2,0,0
+idx:empty_b:patience:ih=0:none	1,2,0,0
+idx:empty_b:patience:ih=0:iwhiteall	1,2,0,0
+idx:empty_b:patience:ih=0:iwhite	1,2,0,0
+idx:empty_b:patience:ih=0:iwhiteeol	1,2,0,0
+idx:empty_b:patience:ih=0:iblank	1,2,0,0
+idx:empty_b:patience:ih=0:icr	1,2,0,0
+idx:empty_b:patience:ih=0:iwhite_iblank	1,2,0,0
+idx:empty_b:patience:ih=0:iwhiteeol_icr	1,2,0,0
+idx:empty_b:patience:ih=1:none	1,2,0,0
+idx:empty_b:patience:ih=1:iwhiteall	1,2,0,0
+idx:empty_b:patience:ih=1:iwhite	1,2,0,0
+idx:empty_b:patience:ih=1:iwhiteeol	1,2,0,0
+idx:empty_b:patience:ih=1:iblank	1,2,0,0
+idx:empty_b:patience:ih=1:icr	1,2,0,0
+idx:empty_b:patience:ih=1:iwhite_iblank	1,2,0,0
+idx:empty_b:patience:ih=1:iwhiteeol_icr	1,2,0,0
+idx:empty_b:histogram:ih=0:none	1,2,0,0
+idx:empty_b:histogram:ih=0:iwhiteall	1,2,0,0
+idx:empty_b:histogram:ih=0:iwhite	1,2,0,0
+idx:empty_b:histogram:ih=0:iwhiteeol	1,2,0,0
+idx:empty_b:histogram:ih=0:iblank	1,2,0,0
+idx:empty_b:histogram:ih=0:icr	1,2,0,0
+idx:empty_b:histogram:ih=0:iwhite_iblank	1,2,0,0
+idx:empty_b:histogram:ih=0:iwhiteeol_icr	1,2,0,0
+idx:empty_b:histogram:ih=1:none	1,2,0,0
+idx:empty_b:histogram:ih=1:iwhiteall	1,2,0,0
+idx:empty_b:histogram:ih=1:iwhite	1,2,0,0
+idx:empty_b:histogram:ih=1:iwhiteeol	1,2,0,0
+idx:empty_b:histogram:ih=1:iblank	1,2,0,0
+idx:empty_b:histogram:ih=1:icr	1,2,0,0
+idx:empty_b:histogram:ih=1:iwhite_iblank	1,2,0,0
+idx:empty_b:histogram:ih=1:iwhiteeol_icr	1,2,0,0
+idx:identical:myers:ih=0:none	
+idx:identical:myers:ih=0:iwhiteall	
+idx:identical:myers:ih=0:iwhite	
+idx:identical:myers:ih=0:iwhiteeol	
+idx:identical:myers:ih=0:iblank	
+idx:identical:myers:ih=0:icr	
+idx:identical:myers:ih=0:iwhite_iblank	
+idx:identical:myers:ih=0:iwhiteeol_icr	
+idx:identical:myers:ih=1:none	
+idx:identical:myers:ih=1:iwhiteall	
+idx:identical:myers:ih=1:iwhite	
+idx:identical:myers:ih=1:iwhiteeol	
+idx:identical:myers:ih=1:iblank	
+idx:identical:myers:ih=1:icr	
+idx:identical:myers:ih=1:iwhite_iblank	
+idx:identical:myers:ih=1:iwhiteeol_icr	
+idx:identical:minimal:ih=0:none	
+idx:identical:minimal:ih=0:iwhiteall	
+idx:identical:minimal:ih=0:iwhite	
+idx:identical:minimal:ih=0:iwhiteeol	
+idx:identical:minimal:ih=0:iblank	
+idx:identical:minimal:ih=0:icr	
+idx:identical:minimal:ih=0:iwhite_iblank	
+idx:identical:minimal:ih=0:iwhiteeol_icr	
+idx:identical:minimal:ih=1:none	
+idx:identical:minimal:ih=1:iwhiteall	
+idx:identical:minimal:ih=1:iwhite	
+idx:identical:minimal:ih=1:iwhiteeol	
+idx:identical:minimal:ih=1:iblank	
+idx:identical:minimal:ih=1:icr	
+idx:identical:minimal:ih=1:iwhite_iblank	
+idx:identical:minimal:ih=1:iwhiteeol_icr	
+idx:identical:patience:ih=0:none	
+idx:identical:patience:ih=0:iwhiteall	
+idx:identical:patience:ih=0:iwhite	
+idx:identical:patience:ih=0:iwhiteeol	
+idx:identical:patience:ih=0:iblank	
+idx:identical:patience:ih=0:icr	
+idx:identical:patience:ih=0:iwhite_iblank	
+idx:identical:patience:ih=0:iwhiteeol_icr	
+idx:identical:patience:ih=1:none	
+idx:identical:patience:ih=1:iwhiteall	
+idx:identical:patience:ih=1:iwhite	
+idx:identical:patience:ih=1:iwhiteeol	
+idx:identical:patience:ih=1:iblank	
+idx:identical:patience:ih=1:icr	
+idx:identical:patience:ih=1:iwhite_iblank	
+idx:identical:patience:ih=1:iwhiteeol_icr	
+idx:identical:histogram:ih=0:none	
+idx:identical:histogram:ih=0:iwhiteall	
+idx:identical:histogram:ih=0:iwhite	
+idx:identical:histogram:ih=0:iwhiteeol	
+idx:identical:histogram:ih=0:iblank	
+idx:identical:histogram:ih=0:icr	
+idx:identical:histogram:ih=0:iwhite_iblank	
+idx:identical:histogram:ih=0:iwhiteeol_icr	
+idx:identical:histogram:ih=1:none	
+idx:identical:histogram:ih=1:iwhiteall	
+idx:identical:histogram:ih=1:iwhite	
+idx:identical:histogram:ih=1:iwhiteeol	
+idx:identical:histogram:ih=1:iblank	
+idx:identical:histogram:ih=1:icr	
+idx:identical:histogram:ih=1:iwhite_iblank	
+idx:identical:histogram:ih=1:iwhiteeol_icr	
+idx:single_line_no_nl:myers:ih=0:none	1,1,1,1
+idx:single_line_no_nl:myers:ih=0:iwhiteall	1,1,1,1
+idx:single_line_no_nl:myers:ih=0:iwhite	1,1,1,1
+idx:single_line_no_nl:myers:ih=0:iwhiteeol	1,1,1,1
+idx:single_line_no_nl:myers:ih=0:iblank	1,1,1,1
+idx:single_line_no_nl:myers:ih=0:icr	1,1,1,1
+idx:single_line_no_nl:myers:ih=0:iwhite_iblank	1,1,1,1
+idx:single_line_no_nl:myers:ih=0:iwhiteeol_icr	1,1,1,1
+idx:single_line_no_nl:myers:ih=1:none	1,1,1,1
+idx:single_line_no_nl:myers:ih=1:iwhiteall	1,1,1,1
+idx:single_line_no_nl:myers:ih=1:iwhite	1,1,1,1
+idx:single_line_no_nl:myers:ih=1:iwhiteeol	1,1,1,1
+idx:single_line_no_nl:myers:ih=1:iblank	1,1,1,1
+idx:single_line_no_nl:myers:ih=1:icr	1,1,1,1
+idx:single_line_no_nl:myers:ih=1:iwhite_iblank	1,1,1,1
+idx:single_line_no_nl:myers:ih=1:iwhiteeol_icr	1,1,1,1
+idx:single_line_no_nl:minimal:ih=0:none	1,1,1,1
+idx:single_line_no_nl:minimal:ih=0:iwhiteall	1,1,1,1
+idx:single_line_no_nl:minimal:ih=0:iwhite	1,1,1,1
+idx:single_line_no_nl:minimal:ih=0:iwhiteeol	1,1,1,1
+idx:single_line_no_nl:minimal:ih=0:iblank	1,1,1,1
+idx:single_line_no_nl:minimal:ih=0:icr	1,1,1,1
+idx:single_line_no_nl:minimal:ih=0:iwhite_iblank	1,1,1,1
+idx:single_line_no_nl:minimal:ih=0:iwhiteeol_icr	1,1,1,1
+idx:single_line_no_nl:minimal:ih=1:none	1,1,1,1
+idx:single_line_no_nl:minimal:ih=1:iwhiteall	1,1,1,1
+idx:single_line_no_nl:minimal:ih=1:iwhite	1,1,1,1
+idx:single_line_no_nl:minimal:ih=1:iwhiteeol	1,1,1,1
+idx:single_line_no_nl:minimal:ih=1:iblank	1,1,1,1
+idx:single_line_no_nl:minimal:ih=1:icr	1,1,1,1
+idx:single_line_no_nl:minimal:ih=1:iwhite_iblank	1,1,1,1
+idx:single_line_no_nl:minimal:ih=1:iwhiteeol_icr	1,1,1,1
+idx:single_line_no_nl:patience:ih=0:none	1,1,1,1
+idx:single_line_no_nl:patience:ih=0:iwhiteall	1,1,1,1
+idx:single_line_no_nl:patience:ih=0:iwhite	1,1,1,1
+idx:single_line_no_nl:patience:ih=0:iwhiteeol	1,1,1,1
+idx:single_line_no_nl:patience:ih=0:iblank	1,1,1,1
+idx:single_line_no_nl:patience:ih=0:icr	1,1,1,1
+idx:single_line_no_nl:patience:ih=0:iwhite_iblank	1,1,1,1
+idx:single_line_no_nl:patience:ih=0:iwhiteeol_icr	1,1,1,1
+idx:single_line_no_nl:patience:ih=1:none	1,1,1,1
+idx:single_line_no_nl:patience:ih=1:iwhiteall	1,1,1,1
+idx:single_line_no_nl:patience:ih=1:iwhite	1,1,1,1
+idx:single_line_no_nl:patience:ih=1:iwhiteeol	1,1,1,1
+idx:single_line_no_nl:patience:ih=1:iblank	1,1,1,1
+idx:single_line_no_nl:patience:ih=1:icr	1,1,1,1
+idx:single_line_no_nl:patience:ih=1:iwhite_iblank	1,1,1,1
+idx:single_line_no_nl:patience:ih=1:iwhiteeol_icr	1,1,1,1
+idx:single_line_no_nl:histogram:ih=0:none	1,1,1,1
+idx:single_line_no_nl:histogram:ih=0:iwhiteall	1,1,1,1
+idx:single_line_no_nl:histogram:ih=0:iwhite	1,1,1,1
+idx:single_line_no_nl:histogram:ih=0:iwhiteeol	1,1,1,1
+idx:single_line_no_nl:histogram:ih=0:iblank	1,1,1,1
+idx:single_line_no_nl:histogram:ih=0:icr	1,1,1,1
+idx:single_line_no_nl:histogram:ih=0:iwhite_iblank	1,1,1,1
+idx:single_line_no_nl:histogram:ih=0:iwhiteeol_icr	1,1,1,1
+idx:single_line_no_nl:histogram:ih=1:none	1,1,1,1
+idx:single_line_no_nl:histogram:ih=1:iwhiteall	1,1,1,1
+idx:single_line_no_nl:histogram:ih=1:iwhite	1,1,1,1
+idx:single_line_no_nl:histogram:ih=1:iwhiteeol	1,1,1,1
+idx:single_line_no_nl:histogram:ih=1:iblank	1,1,1,1
+idx:single_line_no_nl:histogram:ih=1:icr	1,1,1,1
+idx:single_line_no_nl:histogram:ih=1:iwhite_iblank	1,1,1,1
+idx:single_line_no_nl:histogram:ih=1:iwhiteeol_icr	1,1,1,1
+idx:no_eof_nl_a:myers:ih=0:none	3,1,3,1
+idx:no_eof_nl_a:myers:ih=0:iwhiteall	
+idx:no_eof_nl_a:myers:ih=0:iwhite	
+idx:no_eof_nl_a:myers:ih=0:iwhiteeol	
+idx:no_eof_nl_a:myers:ih=0:iblank	3,1,3,1
+idx:no_eof_nl_a:myers:ih=0:icr	
+idx:no_eof_nl_a:myers:ih=0:iwhite_iblank	
+idx:no_eof_nl_a:myers:ih=0:iwhiteeol_icr	
+idx:no_eof_nl_a:myers:ih=1:none	3,1,3,1
+idx:no_eof_nl_a:myers:ih=1:iwhiteall	
+idx:no_eof_nl_a:myers:ih=1:iwhite	
+idx:no_eof_nl_a:myers:ih=1:iwhiteeol	
+idx:no_eof_nl_a:myers:ih=1:iblank	3,1,3,1
+idx:no_eof_nl_a:myers:ih=1:icr	
+idx:no_eof_nl_a:myers:ih=1:iwhite_iblank	
+idx:no_eof_nl_a:myers:ih=1:iwhiteeol_icr	
+idx:no_eof_nl_a:minimal:ih=0:none	3,1,3,1
+idx:no_eof_nl_a:minimal:ih=0:iwhiteall	
+idx:no_eof_nl_a:minimal:ih=0:iwhite	
+idx:no_eof_nl_a:minimal:ih=0:iwhiteeol	
+idx:no_eof_nl_a:minimal:ih=0:iblank	3,1,3,1
+idx:no_eof_nl_a:minimal:ih=0:icr	
+idx:no_eof_nl_a:minimal:ih=0:iwhite_iblank	
+idx:no_eof_nl_a:minimal:ih=0:iwhiteeol_icr	
+idx:no_eof_nl_a:minimal:ih=1:none	3,1,3,1
+idx:no_eof_nl_a:minimal:ih=1:iwhiteall	
+idx:no_eof_nl_a:minimal:ih=1:iwhite	
+idx:no_eof_nl_a:minimal:ih=1:iwhiteeol	
+idx:no_eof_nl_a:minimal:ih=1:iblank	3,1,3,1
+idx:no_eof_nl_a:minimal:ih=1:icr	
+idx:no_eof_nl_a:minimal:ih=1:iwhite_iblank	
+idx:no_eof_nl_a:minimal:ih=1:iwhiteeol_icr	
+idx:no_eof_nl_a:patience:ih=0:none	3,1,3,1
+idx:no_eof_nl_a:patience:ih=0:iwhiteall	
+idx:no_eof_nl_a:patience:ih=0:iwhite	
+idx:no_eof_nl_a:patience:ih=0:iwhiteeol	
+idx:no_eof_nl_a:patience:ih=0:iblank	3,1,3,1
+idx:no_eof_nl_a:patience:ih=0:icr	
+idx:no_eof_nl_a:patience:ih=0:iwhite_iblank	
+idx:no_eof_nl_a:patience:ih=0:iwhiteeol_icr	
+idx:no_eof_nl_a:patience:ih=1:none	3,1,3,1
+idx:no_eof_nl_a:patience:ih=1:iwhiteall	
+idx:no_eof_nl_a:patience:ih=1:iwhite	
+idx:no_eof_nl_a:patience:ih=1:iwhiteeol	
+idx:no_eof_nl_a:patience:ih=1:iblank	3,1,3,1
+idx:no_eof_nl_a:patience:ih=1:icr	
+idx:no_eof_nl_a:patience:ih=1:iwhite_iblank	
+idx:no_eof_nl_a:patience:ih=1:iwhiteeol_icr	
+idx:no_eof_nl_a:histogram:ih=0:none	3,1,3,1
+idx:no_eof_nl_a:histogram:ih=0:iwhiteall	
+idx:no_eof_nl_a:histogram:ih=0:iwhite	
+idx:no_eof_nl_a:histogram:ih=0:iwhiteeol	
+idx:no_eof_nl_a:histogram:ih=0:iblank	3,1,3,1
+idx:no_eof_nl_a:histogram:ih=0:icr	
+idx:no_eof_nl_a:histogram:ih=0:iwhite_iblank	
+idx:no_eof_nl_a:histogram:ih=0:iwhiteeol_icr	
+idx:no_eof_nl_a:histogram:ih=1:none	3,1,3,1
+idx:no_eof_nl_a:histogram:ih=1:iwhiteall	
+idx:no_eof_nl_a:histogram:ih=1:iwhite	
+idx:no_eof_nl_a:histogram:ih=1:iwhiteeol	
+idx:no_eof_nl_a:histogram:ih=1:iblank	3,1,3,1
+idx:no_eof_nl_a:histogram:ih=1:icr	
+idx:no_eof_nl_a:histogram:ih=1:iwhite_iblank	
+idx:no_eof_nl_a:histogram:ih=1:iwhiteeol_icr	
+idx:no_eof_nl_b:myers:ih=0:none	3,1,3,1
+idx:no_eof_nl_b:myers:ih=0:iwhiteall	
+idx:no_eof_nl_b:myers:ih=0:iwhite	
+idx:no_eof_nl_b:myers:ih=0:iwhiteeol	
+idx:no_eof_nl_b:myers:ih=0:iblank	3,1,3,1
+idx:no_eof_nl_b:myers:ih=0:icr	
+idx:no_eof_nl_b:myers:ih=0:iwhite_iblank	
+idx:no_eof_nl_b:myers:ih=0:iwhiteeol_icr	
+idx:no_eof_nl_b:myers:ih=1:none	3,1,3,1
+idx:no_eof_nl_b:myers:ih=1:iwhiteall	
+idx:no_eof_nl_b:myers:ih=1:iwhite	
+idx:no_eof_nl_b:myers:ih=1:iwhiteeol	
+idx:no_eof_nl_b:myers:ih=1:iblank	3,1,3,1
+idx:no_eof_nl_b:myers:ih=1:icr	
+idx:no_eof_nl_b:myers:ih=1:iwhite_iblank	
+idx:no_eof_nl_b:myers:ih=1:iwhiteeol_icr	
+idx:no_eof_nl_b:minimal:ih=0:none	3,1,3,1
+idx:no_eof_nl_b:minimal:ih=0:iwhiteall	
+idx:no_eof_nl_b:minimal:ih=0:iwhite	
+idx:no_eof_nl_b:minimal:ih=0:iwhiteeol	
+idx:no_eof_nl_b:minimal:ih=0:iblank	3,1,3,1
+idx:no_eof_nl_b:minimal:ih=0:icr	
+idx:no_eof_nl_b:minimal:ih=0:iwhite_iblank	
+idx:no_eof_nl_b:minimal:ih=0:iwhiteeol_icr	
+idx:no_eof_nl_b:minimal:ih=1:none	3,1,3,1
+idx:no_eof_nl_b:minimal:ih=1:iwhiteall	
+idx:no_eof_nl_b:minimal:ih=1:iwhite	
+idx:no_eof_nl_b:minimal:ih=1:iwhiteeol	
+idx:no_eof_nl_b:minimal:ih=1:iblank	3,1,3,1
+idx:no_eof_nl_b:minimal:ih=1:icr	
+idx:no_eof_nl_b:minimal:ih=1:iwhite_iblank	
+idx:no_eof_nl_b:minimal:ih=1:iwhiteeol_icr	
+idx:no_eof_nl_b:patience:ih=0:none	3,1,3,1
+idx:no_eof_nl_b:patience:ih=0:iwhiteall	
+idx:no_eof_nl_b:patience:ih=0:iwhite	
+idx:no_eof_nl_b:patience:ih=0:iwhiteeol	
+idx:no_eof_nl_b:patience:ih=0:iblank	3,1,3,1
+idx:no_eof_nl_b:patience:ih=0:icr	
+idx:no_eof_nl_b:patience:ih=0:iwhite_iblank	
+idx:no_eof_nl_b:patience:ih=0:iwhiteeol_icr	
+idx:no_eof_nl_b:patience:ih=1:none	3,1,3,1
+idx:no_eof_nl_b:patience:ih=1:iwhiteall	
+idx:no_eof_nl_b:patience:ih=1:iwhite	
+idx:no_eof_nl_b:patience:ih=1:iwhiteeol	
+idx:no_eof_nl_b:patience:ih=1:iblank	3,1,3,1
+idx:no_eof_nl_b:patience:ih=1:icr	
+idx:no_eof_nl_b:patience:ih=1:iwhite_iblank	
+idx:no_eof_nl_b:patience:ih=1:iwhiteeol_icr	
+idx:no_eof_nl_b:histogram:ih=0:none	3,1,3,1
+idx:no_eof_nl_b:histogram:ih=0:iwhiteall	
+idx:no_eof_nl_b:histogram:ih=0:iwhite	
+idx:no_eof_nl_b:histogram:ih=0:iwhiteeol	
+idx:no_eof_nl_b:histogram:ih=0:iblank	3,1,3,1
+idx:no_eof_nl_b:histogram:ih=0:icr	
+idx:no_eof_nl_b:histogram:ih=0:iwhite_iblank	
+idx:no_eof_nl_b:histogram:ih=0:iwhiteeol_icr	
+idx:no_eof_nl_b:histogram:ih=1:none	3,1,3,1
+idx:no_eof_nl_b:histogram:ih=1:iwhiteall	
+idx:no_eof_nl_b:histogram:ih=1:iwhite	
+idx:no_eof_nl_b:histogram:ih=1:iwhiteeol	
+idx:no_eof_nl_b:histogram:ih=1:iblank	3,1,3,1
+idx:no_eof_nl_b:histogram:ih=1:icr	
+idx:no_eof_nl_b:histogram:ih=1:iwhite_iblank	
+idx:no_eof_nl_b:histogram:ih=1:iwhiteeol_icr	
+idx:no_eof_nl_both_diff:myers:ih=0:none	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=0:iwhiteall	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=0:iwhite	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=0:iwhiteeol	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=0:iblank	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=0:icr	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=0:iwhite_iblank	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=0:iwhiteeol_icr	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=1:none	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=1:iwhiteall	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=1:iwhite	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=1:iwhiteeol	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=1:iblank	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=1:icr	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=1:iwhite_iblank	2,1,2,1
+idx:no_eof_nl_both_diff:myers:ih=1:iwhiteeol_icr	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=0:none	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=0:iwhiteall	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=0:iwhite	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=0:iwhiteeol	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=0:iblank	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=0:icr	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=0:iwhite_iblank	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=0:iwhiteeol_icr	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=1:none	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=1:iwhiteall	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=1:iwhite	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=1:iwhiteeol	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=1:iblank	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=1:icr	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=1:iwhite_iblank	2,1,2,1
+idx:no_eof_nl_both_diff:minimal:ih=1:iwhiteeol_icr	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=0:none	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=0:iwhiteall	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=0:iwhite	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=0:iwhiteeol	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=0:iblank	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=0:icr	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=0:iwhite_iblank	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=0:iwhiteeol_icr	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=1:none	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=1:iwhiteall	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=1:iwhite	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=1:iwhiteeol	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=1:iblank	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=1:icr	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=1:iwhite_iblank	2,1,2,1
+idx:no_eof_nl_both_diff:patience:ih=1:iwhiteeol_icr	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=0:none	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=0:iwhiteall	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=0:iwhite	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=0:iwhiteeol	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=0:iblank	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=0:icr	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=0:iwhite_iblank	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=0:iwhiteeol_icr	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=1:none	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=1:iwhiteall	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=1:iwhite	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=1:iwhiteeol	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=1:iblank	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=1:icr	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=1:iwhite_iblank	2,1,2,1
+idx:no_eof_nl_both_diff:histogram:ih=1:iwhiteeol_icr	2,1,2,1
+idx:repeated_lines:myers:ih=0:none	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=0:iwhiteall	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=0:iwhite	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=0:iwhiteeol	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=0:iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=0:icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=0:iwhite_iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=0:iwhiteeol_icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=1:none	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=1:iwhiteall	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=1:iwhite	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=1:iwhiteeol	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=1:iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=1:icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=1:iwhite_iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:myers:ih=1:iwhiteeol_icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=0:none	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=0:iwhiteall	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=0:iwhite	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=0:iwhiteeol	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=0:iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=0:icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=0:iwhite_iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=0:iwhiteeol_icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=1:none	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=1:iwhiteall	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=1:iwhite	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=1:iwhiteeol	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=1:iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=1:icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=1:iwhite_iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:minimal:ih=1:iwhiteeol_icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=0:none	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=0:iwhiteall	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=0:iwhite	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=0:iwhiteeol	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=0:iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=0:icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=0:iwhite_iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=0:iwhiteeol_icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=1:none	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=1:iwhiteall	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=1:iwhite	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=1:iwhiteeol	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=1:iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=1:icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=1:iwhite_iblank	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:patience:ih=1:iwhiteeol_icr	2,0,3,1;5,3,6,1;11,0,11,1
+idx:repeated_lines:histogram:ih=0:none	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=0:iwhiteall	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=0:iwhite	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=0:iwhiteeol	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=0:iblank	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=0:icr	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=0:iwhite_iblank	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=0:iwhiteeol_icr	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=1:none	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=1:iwhiteall	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=1:iwhite	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=1:iwhiteeol	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=1:iblank	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=1:icr	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=1:iwhite_iblank	3,4,2,0;9,0,6,1;11,0,9,3
+idx:repeated_lines:histogram:ih=1:iwhiteeol_icr	3,4,2,0;9,0,6,1;11,0,9,3
+idx:patience_vs_myers:myers:ih=0:none	5,0,6,5
+idx:patience_vs_myers:myers:ih=0:iwhiteall	5,0,6,5
+idx:patience_vs_myers:myers:ih=0:iwhite	5,0,6,5
+idx:patience_vs_myers:myers:ih=0:iwhiteeol	5,0,6,5
+idx:patience_vs_myers:myers:ih=0:iblank	5,0,6,5
+idx:patience_vs_myers:myers:ih=0:icr	5,0,6,5
+idx:patience_vs_myers:myers:ih=0:iwhite_iblank	5,0,6,5
+idx:patience_vs_myers:myers:ih=0:iwhiteeol_icr	5,0,6,5
+idx:patience_vs_myers:myers:ih=1:none	5,0,6,5
+idx:patience_vs_myers:myers:ih=1:iwhiteall	5,0,6,5
+idx:patience_vs_myers:myers:ih=1:iwhite	5,0,6,5
+idx:patience_vs_myers:myers:ih=1:iwhiteeol	5,0,6,5
+idx:patience_vs_myers:myers:ih=1:iblank	5,0,6,5
+idx:patience_vs_myers:myers:ih=1:icr	5,0,6,5
+idx:patience_vs_myers:myers:ih=1:iwhite_iblank	5,0,6,5
+idx:patience_vs_myers:myers:ih=1:iwhiteeol_icr	5,0,6,5
+idx:patience_vs_myers:minimal:ih=0:none	5,0,6,5
+idx:patience_vs_myers:minimal:ih=0:iwhiteall	5,0,6,5
+idx:patience_vs_myers:minimal:ih=0:iwhite	5,0,6,5
+idx:patience_vs_myers:minimal:ih=0:iwhiteeol	5,0,6,5
+idx:patience_vs_myers:minimal:ih=0:iblank	5,0,6,5
+idx:patience_vs_myers:minimal:ih=0:icr	5,0,6,5
+idx:patience_vs_myers:minimal:ih=0:iwhite_iblank	5,0,6,5
+idx:patience_vs_myers:minimal:ih=0:iwhiteeol_icr	5,0,6,5
+idx:patience_vs_myers:minimal:ih=1:none	5,0,6,5
+idx:patience_vs_myers:minimal:ih=1:iwhiteall	5,0,6,5
+idx:patience_vs_myers:minimal:ih=1:iwhite	5,0,6,5
+idx:patience_vs_myers:minimal:ih=1:iwhiteeol	5,0,6,5
+idx:patience_vs_myers:minimal:ih=1:iblank	5,0,6,5
+idx:patience_vs_myers:minimal:ih=1:icr	5,0,6,5
+idx:patience_vs_myers:minimal:ih=1:iwhite_iblank	5,0,6,5
+idx:patience_vs_myers:minimal:ih=1:iwhiteeol_icr	5,0,6,5
+idx:patience_vs_myers:patience:ih=0:none	5,0,6,5
+idx:patience_vs_myers:patience:ih=0:iwhiteall	5,0,6,5
+idx:patience_vs_myers:patience:ih=0:iwhite	5,0,6,5
+idx:patience_vs_myers:patience:ih=0:iwhiteeol	5,0,6,5
+idx:patience_vs_myers:patience:ih=0:iblank	5,0,6,5
+idx:patience_vs_myers:patience:ih=0:icr	5,0,6,5
+idx:patience_vs_myers:patience:ih=0:iwhite_iblank	5,0,6,5
+idx:patience_vs_myers:patience:ih=0:iwhiteeol_icr	5,0,6,5
+idx:patience_vs_myers:patience:ih=1:none	5,0,6,5
+idx:patience_vs_myers:patience:ih=1:iwhiteall	5,0,6,5
+idx:patience_vs_myers:patience:ih=1:iwhite	5,0,6,5
+idx:patience_vs_myers:patience:ih=1:iwhiteeol	5,0,6,5
+idx:patience_vs_myers:patience:ih=1:iblank	5,0,6,5
+idx:patience_vs_myers:patience:ih=1:icr	5,0,6,5
+idx:patience_vs_myers:patience:ih=1:iwhite_iblank	5,0,6,5
+idx:patience_vs_myers:patience:ih=1:iwhiteeol_icr	5,0,6,5
+idx:patience_vs_myers:histogram:ih=0:none	5,0,6,5
+idx:patience_vs_myers:histogram:ih=0:iwhiteall	5,0,6,5
+idx:patience_vs_myers:histogram:ih=0:iwhite	5,0,6,5
+idx:patience_vs_myers:histogram:ih=0:iwhiteeol	5,0,6,5
+idx:patience_vs_myers:histogram:ih=0:iblank	5,0,6,5
+idx:patience_vs_myers:histogram:ih=0:icr	5,0,6,5
+idx:patience_vs_myers:histogram:ih=0:iwhite_iblank	5,0,6,5
+idx:patience_vs_myers:histogram:ih=0:iwhiteeol_icr	5,0,6,5
+idx:patience_vs_myers:histogram:ih=1:none	5,0,6,5
+idx:patience_vs_myers:histogram:ih=1:iwhiteall	5,0,6,5
+idx:patience_vs_myers:histogram:ih=1:iwhite	5,0,6,5
+idx:patience_vs_myers:histogram:ih=1:iwhiteeol	5,0,6,5
+idx:patience_vs_myers:histogram:ih=1:iblank	5,0,6,5
+idx:patience_vs_myers:histogram:ih=1:icr	5,0,6,5
+idx:patience_vs_myers:histogram:ih=1:iwhite_iblank	5,0,6,5
+idx:patience_vs_myers:histogram:ih=1:iwhiteeol_icr	5,0,6,5
+idx:indent_slide:myers:ih=0:none	4,0,5,3
+idx:indent_slide:myers:ih=0:iwhiteall	4,0,5,3
+idx:indent_slide:myers:ih=0:iwhite	4,0,5,3
+idx:indent_slide:myers:ih=0:iwhiteeol	4,0,5,3
+idx:indent_slide:myers:ih=0:iblank	4,0,5,3
+idx:indent_slide:myers:ih=0:icr	4,0,5,3
+idx:indent_slide:myers:ih=0:iwhite_iblank	4,0,5,3
+idx:indent_slide:myers:ih=0:iwhiteeol_icr	4,0,5,3
+idx:indent_slide:myers:ih=1:none	4,0,5,3
+idx:indent_slide:myers:ih=1:iwhiteall	4,0,5,3
+idx:indent_slide:myers:ih=1:iwhite	4,0,5,3
+idx:indent_slide:myers:ih=1:iwhiteeol	4,0,5,3
+idx:indent_slide:myers:ih=1:iblank	4,0,5,3
+idx:indent_slide:myers:ih=1:icr	4,0,5,3
+idx:indent_slide:myers:ih=1:iwhite_iblank	4,0,5,3
+idx:indent_slide:myers:ih=1:iwhiteeol_icr	4,0,5,3
+idx:indent_slide:minimal:ih=0:none	4,0,5,3
+idx:indent_slide:minimal:ih=0:iwhiteall	4,0,5,3
+idx:indent_slide:minimal:ih=0:iwhite	4,0,5,3
+idx:indent_slide:minimal:ih=0:iwhiteeol	4,0,5,3
+idx:indent_slide:minimal:ih=0:iblank	4,0,5,3
+idx:indent_slide:minimal:ih=0:icr	4,0,5,3
+idx:indent_slide:minimal:ih=0:iwhite_iblank	4,0,5,3
+idx:indent_slide:minimal:ih=0:iwhiteeol_icr	4,0,5,3
+idx:indent_slide:minimal:ih=1:none	4,0,5,3
+idx:indent_slide:minimal:ih=1:iwhiteall	4,0,5,3
+idx:indent_slide:minimal:ih=1:iwhite	4,0,5,3
+idx:indent_slide:minimal:ih=1:iwhiteeol	4,0,5,3
+idx:indent_slide:minimal:ih=1:iblank	4,0,5,3
+idx:indent_slide:minimal:ih=1:icr	4,0,5,3
+idx:indent_slide:minimal:ih=1:iwhite_iblank	4,0,5,3
+idx:indent_slide:minimal:ih=1:iwhiteeol_icr	4,0,5,3
+idx:indent_slide:patience:ih=0:none	4,0,5,3
+idx:indent_slide:patience:ih=0:iwhiteall	4,0,5,3
+idx:indent_slide:patience:ih=0:iwhite	4,0,5,3
+idx:indent_slide:patience:ih=0:iwhiteeol	4,0,5,3
+idx:indent_slide:patience:ih=0:iblank	4,0,5,3
+idx:indent_slide:patience:ih=0:icr	4,0,5,3
+idx:indent_slide:patience:ih=0:iwhite_iblank	4,0,5,3
+idx:indent_slide:patience:ih=0:iwhiteeol_icr	4,0,5,3
+idx:indent_slide:patience:ih=1:none	4,0,5,3
+idx:indent_slide:patience:ih=1:iwhiteall	4,0,5,3
+idx:indent_slide:patience:ih=1:iwhite	4,0,5,3
+idx:indent_slide:patience:ih=1:iwhiteeol	4,0,5,3
+idx:indent_slide:patience:ih=1:iblank	4,0,5,3
+idx:indent_slide:patience:ih=1:icr	4,0,5,3
+idx:indent_slide:patience:ih=1:iwhite_iblank	4,0,5,3
+idx:indent_slide:patience:ih=1:iwhiteeol_icr	4,0,5,3
+idx:indent_slide:histogram:ih=0:none	4,0,5,3
+idx:indent_slide:histogram:ih=0:iwhiteall	4,0,5,3
+idx:indent_slide:histogram:ih=0:iwhite	4,0,5,3
+idx:indent_slide:histogram:ih=0:iwhiteeol	4,0,5,3
+idx:indent_slide:histogram:ih=0:iblank	4,0,5,3
+idx:indent_slide:histogram:ih=0:icr	4,0,5,3
+idx:indent_slide:histogram:ih=0:iwhite_iblank	4,0,5,3
+idx:indent_slide:histogram:ih=0:iwhiteeol_icr	4,0,5,3
+idx:indent_slide:histogram:ih=1:none	4,0,5,3
+idx:indent_slide:histogram:ih=1:iwhiteall	4,0,5,3
+idx:indent_slide:histogram:ih=1:iwhite	4,0,5,3
+idx:indent_slide:histogram:ih=1:iwhiteeol	4,0,5,3
+idx:indent_slide:histogram:ih=1:iblank	4,0,5,3
+idx:indent_slide:histogram:ih=1:icr	4,0,5,3
+idx:indent_slide:histogram:ih=1:iwhite_iblank	4,0,5,3
+idx:indent_slide:histogram:ih=1:iwhiteeol_icr	4,0,5,3
+idx:crlf_vs_lf:myers:ih=0:none	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:myers:ih=0:iwhiteall	4,1,4,1
+idx:crlf_vs_lf:myers:ih=0:iwhite	4,1,4,1
+idx:crlf_vs_lf:myers:ih=0:iwhiteeol	4,1,4,1
+idx:crlf_vs_lf:myers:ih=0:iblank	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:myers:ih=0:icr	2,1,2,1;4,1,4,1
+idx:crlf_vs_lf:myers:ih=0:iwhite_iblank	4,1,4,1
+idx:crlf_vs_lf:myers:ih=0:iwhiteeol_icr	4,1,4,1
+idx:crlf_vs_lf:myers:ih=1:none	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:myers:ih=1:iwhiteall	4,1,4,1
+idx:crlf_vs_lf:myers:ih=1:iwhite	4,1,4,1
+idx:crlf_vs_lf:myers:ih=1:iwhiteeol	4,1,4,1
+idx:crlf_vs_lf:myers:ih=1:iblank	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:myers:ih=1:icr	2,1,2,1;4,1,4,1
+idx:crlf_vs_lf:myers:ih=1:iwhite_iblank	4,1,4,1
+idx:crlf_vs_lf:myers:ih=1:iwhiteeol_icr	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=0:none	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:minimal:ih=0:iwhiteall	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=0:iwhite	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=0:iwhiteeol	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=0:iblank	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:minimal:ih=0:icr	2,1,2,1;4,1,4,1
+idx:crlf_vs_lf:minimal:ih=0:iwhite_iblank	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=0:iwhiteeol_icr	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=1:none	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:minimal:ih=1:iwhiteall	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=1:iwhite	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=1:iwhiteeol	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=1:iblank	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:minimal:ih=1:icr	2,1,2,1;4,1,4,1
+idx:crlf_vs_lf:minimal:ih=1:iwhite_iblank	4,1,4,1
+idx:crlf_vs_lf:minimal:ih=1:iwhiteeol_icr	4,1,4,1
+idx:crlf_vs_lf:patience:ih=0:none	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:patience:ih=0:iwhiteall	4,1,4,1
+idx:crlf_vs_lf:patience:ih=0:iwhite	4,1,4,1
+idx:crlf_vs_lf:patience:ih=0:iwhiteeol	4,1,4,1
+idx:crlf_vs_lf:patience:ih=0:iblank	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:patience:ih=0:icr	2,1,2,1;4,1,4,1
+idx:crlf_vs_lf:patience:ih=0:iwhite_iblank	4,1,4,1
+idx:crlf_vs_lf:patience:ih=0:iwhiteeol_icr	4,1,4,1
+idx:crlf_vs_lf:patience:ih=1:none	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:patience:ih=1:iwhiteall	4,1,4,1
+idx:crlf_vs_lf:patience:ih=1:iwhite	4,1,4,1
+idx:crlf_vs_lf:patience:ih=1:iwhiteeol	4,1,4,1
+idx:crlf_vs_lf:patience:ih=1:iblank	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:patience:ih=1:icr	2,1,2,1;4,1,4,1
+idx:crlf_vs_lf:patience:ih=1:iwhite_iblank	4,1,4,1
+idx:crlf_vs_lf:patience:ih=1:iwhiteeol_icr	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=0:none	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:histogram:ih=0:iwhiteall	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=0:iwhite	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=0:iwhiteeol	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=0:iblank	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:histogram:ih=0:icr	2,1,2,1;4,1,4,1
+idx:crlf_vs_lf:histogram:ih=0:iwhite_iblank	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=0:iwhiteeol_icr	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=1:none	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:histogram:ih=1:iwhiteall	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=1:iwhite	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=1:iwhiteeol	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=1:iblank	1,2,1,2;4,1,4,1
+idx:crlf_vs_lf:histogram:ih=1:icr	2,1,2,1;4,1,4,1
+idx:crlf_vs_lf:histogram:ih=1:iwhite_iblank	4,1,4,1
+idx:crlf_vs_lf:histogram:ih=1:iwhiteeol_icr	4,1,4,1
+idx:whitespace_tabs_blanks:myers:ih=0:none	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:myers:ih=0:iwhiteall	2,1,1,0;3,0,3,1
+idx:whitespace_tabs_blanks:myers:ih=0:iwhite	2,1,1,0;4,1,3,2
+idx:whitespace_tabs_blanks:myers:ih=0:iwhiteeol	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:myers:ih=0:iblank	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:myers:ih=0:icr	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:myers:ih=0:iwhite_iblank	4,1,3,2
+idx:whitespace_tabs_blanks:myers:ih=0:iwhiteeol_icr	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:myers:ih=1:none	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:myers:ih=1:iwhiteall	2,1,1,0;3,0,3,1
+idx:whitespace_tabs_blanks:myers:ih=1:iwhite	2,1,1,0;4,1,3,2
+idx:whitespace_tabs_blanks:myers:ih=1:iwhiteeol	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:myers:ih=1:iblank	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:myers:ih=1:icr	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:myers:ih=1:iwhite_iblank	4,1,3,2
+idx:whitespace_tabs_blanks:myers:ih=1:iwhiteeol_icr	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:minimal:ih=0:none	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:minimal:ih=0:iwhiteall	2,1,1,0;3,0,3,1
+idx:whitespace_tabs_blanks:minimal:ih=0:iwhite	2,1,1,0;4,1,3,2
+idx:whitespace_tabs_blanks:minimal:ih=0:iwhiteeol	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:minimal:ih=0:iblank	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:minimal:ih=0:icr	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:minimal:ih=0:iwhite_iblank	4,1,3,2
+idx:whitespace_tabs_blanks:minimal:ih=0:iwhiteeol_icr	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:minimal:ih=1:none	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:minimal:ih=1:iwhiteall	2,1,1,0;3,0,3,1
+idx:whitespace_tabs_blanks:minimal:ih=1:iwhite	2,1,1,0;4,1,3,2
+idx:whitespace_tabs_blanks:minimal:ih=1:iwhiteeol	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:minimal:ih=1:iblank	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:minimal:ih=1:icr	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:minimal:ih=1:iwhite_iblank	4,1,3,2
+idx:whitespace_tabs_blanks:minimal:ih=1:iwhiteeol_icr	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:patience:ih=0:none	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:patience:ih=0:iwhiteall	2,1,1,0;3,0,3,1
+idx:whitespace_tabs_blanks:patience:ih=0:iwhite	2,1,1,0;4,1,3,2
+idx:whitespace_tabs_blanks:patience:ih=0:iwhiteeol	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:patience:ih=0:iblank	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:patience:ih=0:icr	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:patience:ih=0:iwhite_iblank	4,1,3,2
+idx:whitespace_tabs_blanks:patience:ih=0:iwhiteeol_icr	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:patience:ih=1:none	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:patience:ih=1:iwhiteall	2,1,1,0;3,0,3,1
+idx:whitespace_tabs_blanks:patience:ih=1:iwhite	2,1,1,0;4,1,3,2
+idx:whitespace_tabs_blanks:patience:ih=1:iwhiteeol	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:patience:ih=1:iblank	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:patience:ih=1:icr	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:patience:ih=1:iwhite_iblank	4,1,3,2
+idx:whitespace_tabs_blanks:patience:ih=1:iwhiteeol_icr	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:histogram:ih=0:none	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:histogram:ih=0:iwhiteall	2,1,1,0;3,0,3,1
+idx:whitespace_tabs_blanks:histogram:ih=0:iwhite	2,1,1,0;4,1,3,2
+idx:whitespace_tabs_blanks:histogram:ih=0:iwhiteeol	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:histogram:ih=0:iblank	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:histogram:ih=0:icr	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:histogram:ih=0:iwhite_iblank	4,1,3,2
+idx:whitespace_tabs_blanks:histogram:ih=0:iwhiteeol_icr	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:histogram:ih=1:none	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:histogram:ih=1:iwhiteall	2,1,1,0;3,0,3,1
+idx:whitespace_tabs_blanks:histogram:ih=1:iwhite	2,1,1,0;4,1,3,2
+idx:whitespace_tabs_blanks:histogram:ih=1:iwhiteeol	1,2,1,1;4,1,3,2
+idx:whitespace_tabs_blanks:histogram:ih=1:iblank	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:histogram:ih=1:icr	1,1,1,2;3,4,4,3
+idx:whitespace_tabs_blanks:histogram:ih=1:iwhite_iblank	4,1,3,2
+idx:whitespace_tabs_blanks:histogram:ih=1:iwhiteeol_icr	1,2,1,1;4,1,3,2
+idx:unicode_utf8:myers:ih=0:none	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=0:iwhiteall	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=0:iwhite	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=0:iwhiteeol	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=0:iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=0:icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=0:iwhite_iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=0:iwhiteeol_icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=1:none	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=1:iwhiteall	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=1:iwhite	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=1:iwhiteeol	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=1:iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=1:icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=1:iwhite_iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:myers:ih=1:iwhiteeol_icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=0:none	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=0:iwhiteall	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=0:iwhite	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=0:iwhiteeol	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=0:iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=0:icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=0:iwhite_iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=0:iwhiteeol_icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=1:none	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=1:iwhiteall	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=1:iwhite	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=1:iwhiteeol	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=1:iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=1:icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=1:iwhite_iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:minimal:ih=1:iwhiteeol_icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=0:none	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=0:iwhiteall	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=0:iwhite	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=0:iwhiteeol	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=0:iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=0:icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=0:iwhite_iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=0:iwhiteeol_icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=1:none	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=1:iwhiteall	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=1:iwhite	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=1:iwhiteeol	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=1:iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=1:icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=1:iwhite_iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:patience:ih=1:iwhiteeol_icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=0:none	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=0:iwhiteall	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=0:iwhite	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=0:iwhiteeol	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=0:iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=0:icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=0:iwhite_iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=0:iwhiteeol_icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=1:none	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=1:iwhiteall	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=1:iwhite	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=1:iwhiteeol	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=1:iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=1:icr	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=1:iwhite_iblank	2,2,2,2;4,0,5,1
+idx:unicode_utf8:histogram:ih=1:iwhiteeol_icr	2,2,2,2;4,0,5,1
+idx:large_2k:myers:ih=0:none	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1698,1,1383,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:myers:ih=0:iwhite	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1698,1,1383,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:myers:ih=0:iblank	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1698,1,1383,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:myers:ih=1:none	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1696,1,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:myers:ih=1:iwhite	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1696,1,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:myers:ih=1:iblank	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1696,1,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:minimal:ih=0:none	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1698,1,1383,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:minimal:ih=0:iwhite	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1698,1,1383,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:minimal:ih=0:iblank	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1698,1,1383,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:minimal:ih=1:none	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1696,1,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:minimal:ih=1:iwhite	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1696,1,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:minimal:ih=1:iblank	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,1,777,0;963,1,779,0;966,2,781,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,2,1380,0;1696,1,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:patience:ih=0:none	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,2,777,0;963,1,778,0;968,1,782,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,1,1380,0;1695,2,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,6,1480,0;1826,1,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:patience:ih=0:iwhite	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,2,777,0;963,1,778,0;968,1,782,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,1,1380,0;1695,2,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,6,1480,0;1826,1,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:patience:ih=0:iblank	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,2,219,0;268,1,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,2,379,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,2,777,0;963,1,778,0;968,1,782,0;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,1,1380,0;1695,2,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,6,1480,0;1826,1,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:patience:ih=1:none	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;959,2,776,0;963,1,778,0;968,1,782,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,1,1380,0;1695,2,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1818,6,1479,0;1826,1,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:patience:ih=1:iwhite	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;959,2,776,0;963,1,778,0;968,1,782,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,1,1380,0;1695,2,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1818,6,1479,0;1826,1,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:patience:ih=1:iblank	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,2,219,0;268,1,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;333,1,273,0;337,1,276,0;339,1,277,0;342,1,279,0;346,1,282,0;348,1,283,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;461,2,378,0;466,1,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;862,1,695,0;865,1,697,0;876,1,707,0;880,1,710,0;885,5,714,0;893,1,717,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;959,2,776,0;963,1,778,0;968,1,782,0;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1050,1,846,0;1054,1,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,1,1223,0;1510,1,1233,0;1516,1,1238,0;1519,1,1240,0;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1687,2,1377,0;1691,1,1379,0;1693,1,1380,0;1695,2,1381,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1818,6,1479,0;1826,1,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:histogram:ih=0:none	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,1,219,0;267,2,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;332,0,274,9;337,15,286,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,1,379,0;465,2,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;861,0,696,18;865,28,716,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,4,777,0;967,1,781,1;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1049,0,847,1;1052,3,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,14,1223,0;1517,1,1228,3;1520,0,1234,8;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1686,0,1378,1;1691,7,1382,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:histogram:ih=0:iwhite	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,1,219,0;267,2,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;332,0,274,9;337,15,286,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,1,379,0;465,2,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;861,0,696,18;865,28,716,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,4,777,0;967,1,781,1;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1049,0,847,1;1052,3,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,14,1223,0;1517,1,1228,3;1520,0,1234,8;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1686,0,1378,1;1691,7,1382,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:histogram:ih=0:iblank	12,2,11,0;26,1,23,0;34,1,30,0;38,1,33,0;49,1,43,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;94,1,81,0;102,1,88,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;195,3,163,0;200,1,165,0;208,1,172,0;210,3,173,0;241,1,201,0;246,1,205,0;250,1,208,0;253,2,210,0;262,1,217,0;265,1,219,0;267,2,220,0;274,1,225,0;279,1,229,0;285,1,234,0;288,2,236,0;296,1,242,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;332,0,274,9;337,15,286,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;404,1,333,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;450,2,370,0;459,1,377,0;462,1,379,0;465,2,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;599,2,490,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;629,1,513,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;664,1,541,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;703,2,572,0;709,1,576,0;712,1,578,0;716,1,581,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;773,1,630,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;830,1,672,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;861,0,696,18;865,28,716,0;924,1,747,0;931,2,753,0;936,1,756,0;938,1,757,0;954,1,772,0;960,4,777,0;967,1,781,1;973,1,786,0;978,2,790,0;985,1,795,0;988,1,797,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1049,0,847,1;1052,3,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1090,1,879,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1166,1,942,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1192,2,964,0;1202,2,972,0;1211,2,979,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1304,1,1058,0;1309,1,1062,0;1314,1,1065,0;1322,1,1072,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1499,14,1223,0;1517,1,1228,3;1520,0,1234,8;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1624,2,1324,0;1628,1,1326,0;1631,1,1328,0;1641,1,1337,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1686,0,1378,1;1691,7,1382,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1747,1,1423,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1801,3,1467,0;1813,2,1476,0;1819,5,1480,0;1825,2,1481,0;1834,1,1488,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1881,1,1530,0;1887,3,1535,0;1896,1,1541,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:histogram:ih=1:none	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,1,219,0;267,2,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;332,0,274,9;336,15,285,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;462,1,379,0;465,2,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;860,0,695,18;865,28,716,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,4,777,0;967,1,781,1;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1049,0,847,1;1052,3,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1498,14,1222,0;1517,1,1228,3;1519,0,1233,8;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1686,0,1378,1;1691,7,1382,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:histogram:ih=1:iwhite	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,1,219,0;267,2,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;332,0,274,9;336,15,285,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;462,1,379,0;465,2,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;860,0,695,18;865,28,716,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,4,777,0;967,1,781,1;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1049,0,847,1;1052,3,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1312,1,1064,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1498,14,1222,0;1517,1,1228,3;1519,0,1233,8;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1686,0,1378,1;1691,7,1382,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+idx:large_2k:histogram:ih=1:iblank	12,2,11,0;26,1,23,0;34,1,30,0;37,1,32,0;48,1,42,0;57,1,50,0;61,1,53,0;76,1,67,0;80,1,70,0;85,2,74,0;93,1,80,0;101,1,87,0;106,1,91,0;111,2,95,0;116,5,98,0;126,3,103,0;151,1,125,0;171,1,144,0;179,1,151,0;181,1,152,0;190,2,160,0;194,3,162,0;200,1,165,0;207,1,171,0;210,3,173,0;241,1,201,0;246,1,205,0;249,1,207,0;252,2,209,0;262,1,217,0;265,1,219,0;267,2,220,0;273,1,224,0;279,1,229,0;285,1,234,0;288,2,236,0;295,1,241,0;301,2,246,0;310,1,253,0;313,1,255,0;323,1,264,0;332,0,274,9;336,15,285,0;357,1,291,0;376,1,309,0;385,1,317,0;391,1,322,0;398,1,328,0;403,1,332,0;411,1,339,0;415,1,342,0;420,2,346,0;425,1,349,0;428,1,351,0;434,1,356,0;438,1,359,0;449,2,369,0;459,1,377,0;462,1,379,0;465,2,381,0;473,1,387,0;476,2,389,0;490,1,401,0;492,1,402,0;501,1,410,0;503,1,411,0;516,1,423,0;528,1,434,0;531,2,436,0;536,1,439,0;540,1,442,0;548,3,449,0;560,1,458,0;568,1,465,0;571,1,467,0;581,2,476,0;589,1,482,0;591,1,483,0;598,2,489,0;602,2,491,0;610,1,497,0;622,1,508,0;626,1,511,0;628,1,512,0;631,1,514,0;635,3,517,0;642,1,521,0;659,1,537,0;663,1,540,0;666,2,542,0;670,1,544,0;675,1,548,0;680,1,552,0;689,2,560,0;702,2,571,0;709,1,576,0;712,1,578,0;715,1,580,0;721,1,585,0;732,1,595,0;734,1,596,0;762,1,623,0;766,1,626,0;769,2,628,0;772,1,629,0;776,1,632,0;780,3,635,0;785,1,637,0;790,1,641,0;796,1,646,0;800,2,649,0;804,1,651,0;813,1,659,0;822,1,667,0;825,1,669,0;827,1,670,0;829,1,671,0;833,1,674,0;837,1,677,0;845,1,684,0;848,1,686,0;850,2,687,0;856,2,691,0;860,0,695,18;865,28,716,0;923,1,746,0;931,2,753,0;936,1,756,0;938,1,757,0;953,1,771,0;960,4,777,0;967,1,781,1;973,1,786,0;978,2,790,0;985,1,795,0;987,1,796,0;993,1,801,0;1001,2,808,0;1012,1,817,0;1016,1,820,0;1023,2,826,0;1028,1,829,0;1032,1,832,0;1039,1,838,0;1044,1,842,0;1047,1,844,0;1049,0,847,1;1052,3,849,0;1059,1,853,0;1061,1,854,0;1068,1,860,0;1070,1,861,0;1079,1,869,0;1089,1,878,0;1097,2,885,0;1101,1,887,0;1121,2,906,0;1137,3,920,0;1149,2,929,0;1159,1,937,0;1163,1,940,0;1165,1,941,0;1176,1,951,0;1183,1,957,0;1189,1,962,0;1191,2,963,0;1202,2,972,0;1210,2,978,0;1215,1,981,0;1227,2,992,0;1233,1,996,0;1244,1,1006,0;1253,1,1014,0;1262,2,1022,0;1266,1,1024,0;1272,1,1029,0;1286,1,1042,0;1297,1,1052,0;1303,1,1057,0;1309,1,1062,0;1314,1,1065,0;1321,1,1071,0;1328,1,1077,0;1331,1,1079,0;1336,3,1083,0;1348,1,1092,0;1351,1,1094,0;1357,2,1099,0;1360,1,1100,0;1362,1,1101,0;1382,1,1120,0;1388,1,1125,0;1409,1,1145,0;1412,1,1147,0;1432,1,1166,0;1437,0,1172,1;1450,2,1184,0;1461,1,1193,0;1463,1,1194,0;1473,1,1203,0;1480,3,1209,0;1492,1,1218,0;1495,1,1220,0;1498,14,1222,0;1517,1,1228,3;1519,0,1233,8;1529,4,1249,0;1538,1,1254,0;1545,1,1260,0;1560,1,1274,0;1570,1,1283,0;1575,2,1287,0;1582,1,1292,0;1584,1,1293,0;1593,4,1301,0;1612,2,1316,0;1618,2,1320,0;1622,2,1322,0;1628,1,1326,0;1631,1,1328,0;1640,1,1336,0;1643,1,1338,0;1665,1,1359,0;1673,1,1366,0;1675,1,1367,0;1684,1,1375,0;1686,0,1378,1;1691,7,1382,0;1703,1,1387,0;1711,1,1394,0;1721,2,1403,0;1726,1,1406,0;1732,3,1411,0;1746,1,1422,0;1756,1,1431,0;1764,1,1438,0;1780,1,1453,0;1783,1,1455,0;1786,1,1457,0;1789,2,1459,0;1792,2,1460,0;1798,3,1464,0;1812,2,1475,0;1819,5,1480,0;1825,2,1481,0;1833,1,1487,0;1840,1,1493,0;1847,1,1499,0;1854,1,1505,0;1869,1,1519,0;1880,1,1529,0;1887,3,1535,0;1895,1,1540,0;1903,1,1547,0;1909,2,1552,0;1914,1,1555,0;1935,2,1575,0;1945,1,1583,0;1951,1,1588,0;1957,1,1593,0;1959,1,1594,0;1962,1,1596,0;1968,1,1601,0;1980,2,1612,0;1991,2,1621,0
+uni:empty_a:ctx=0:ihc=0	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=0:ihc=1	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=0:ihc=5	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=1:ihc=0	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=1:ihc=1	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=1:ihc=5	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=3:ihc=0	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=3:ihc=1	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=3:ihc=5	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=10:ihc=0	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=10:ihc=1	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:empty_a:ctx=10:ihc=5	4040202d302c30202b312c322040400a2b6f6e650a2b74776f0a
+uni:no_eof_nl_a:ctx=0:ihc=0	4040202d33202b332040400a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=0:ihc=1	4040202d33202b332040400a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=0:ihc=5	4040202d33202b332040400a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=1:ihc=0	4040202d322c32202b322c322040400a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=1:ihc=1	4040202d322c32202b322c322040400a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=1:ihc=5	4040202d322c32202b322c322040400a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=3:ihc=0	4040202d312c33202b312c332040400a20610a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=3:ihc=1	4040202d312c33202b312c332040400a20610a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=3:ihc=5	4040202d312c33202b312c332040400a20610a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=10:ihc=0	4040202d312c33202b312c332040400a20610a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=10:ihc=1	4040202d312c33202b312c332040400a20610a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_a:ctx=10:ihc=5	4040202d312c33202b312c332040400a20610a20620a2d630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a2b630a
+uni:no_eof_nl_b:ctx=0:ihc=0	4040202d33202b332040400a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=0:ihc=1	4040202d33202b332040400a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=0:ihc=5	4040202d33202b332040400a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=1:ihc=0	4040202d322c32202b322c322040400a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=1:ihc=1	4040202d322c32202b322c322040400a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=1:ihc=5	4040202d322c32202b322c322040400a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=3:ihc=0	4040202d312c33202b312c332040400a20610a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=3:ihc=1	4040202d312c33202b312c332040400a20610a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=3:ihc=5	4040202d312c33202b312c332040400a20610a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=10:ihc=0	4040202d312c33202b312c332040400a20610a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=10:ihc=1	4040202d312c33202b312c332040400a20610a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_b:ctx=10:ihc=5	4040202d312c33202b312c332040400a20610a20620a2d630a2b630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=0:ihc=0	4040202d32202b322040400a2d620a2b780a
+uni:no_eof_nl_both_diff:ctx=0:ihc=1	4040202d32202b322040400a2d620a2b780a
+uni:no_eof_nl_both_diff:ctx=0:ihc=5	4040202d32202b322040400a2d620a2b780a
+uni:no_eof_nl_both_diff:ctx=1:ihc=0	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=1:ihc=1	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=1:ihc=5	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=3:ihc=0	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=3:ihc=1	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=3:ihc=5	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=10:ihc=0	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=10:ihc=1	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:no_eof_nl_both_diff:ctx=10:ihc=5	4040202d312c33202b312c332040400a20610a2d620a2b780a20630a5c204e6f206e65776c696e6520617420656e64206f662066696c650a
+uni:indent_slide:ctx=0:ihc=0	4040202d342c30202b352c332040400a2b2020202063203d20330a2b2020202064203d20340a2b0a
+uni:indent_slide:ctx=0:ihc=1	4040202d342c30202b352c332040400a2b2020202063203d20330a2b2020202064203d20340a2b0a
+uni:indent_slide:ctx=0:ihc=5	4040202d342c30202b352c332040400a2b2020202063203d20330a2b2020202064203d20340a2b0a
+uni:indent_slide:ctx=1:ihc=0	4040202d342c32202b342c352040400a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a
+uni:indent_slide:ctx=1:ihc=1	4040202d342c32202b342c352040400a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a
+uni:indent_slide:ctx=1:ihc=5	4040202d342c32202b342c352040400a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a
+uni:indent_slide:ctx=3:ihc=0	4040202d322c36202b322c392040400a202020202061203d20310a202020202062203d20320a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a200a206465662062617228293a0a
+uni:indent_slide:ctx=3:ihc=1	4040202d322c36202b322c392040400a202020202061203d20310a202020202062203d20320a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a200a206465662062617228293a0a
+uni:indent_slide:ctx=3:ihc=5	4040202d322c36202b322c392040400a202020202061203d20310a202020202062203d20320a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a200a206465662062617228293a0a
+uni:indent_slide:ctx=10:ihc=0	4040202d312c38202b312c31312040400a2064656620666f6f28293a0a202020202061203d20310a202020202062203d20320a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a200a206465662062617228293a0a202020202072657475726e20300a
+uni:indent_slide:ctx=10:ihc=1	4040202d312c38202b312c31312040400a2064656620666f6f28293a0a202020202061203d20310a202020202062203d20320a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a200a206465662062617228293a0a202020202072657475726e20300a
+uni:indent_slide:ctx=10:ihc=5	4040202d312c38202b312c31312040400a2064656620666f6f28293a0a202020202061203d20310a202020202062203d20320a200a2b2020202063203d20330a2b2020202064203d20340a2b0a202020202072657475726e2061202b20620a200a206465662062617228293a0a202020202072657475726e20300a
+uni:crlf_vs_lf:ctx=0:ihc=0	4040202d312c32202b312c322040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a4040202d34202b342040400a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=0:ihc=1	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=0:ihc=5	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=1:ihc=0	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=1:ihc=1	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=1:ihc=5	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=3:ihc=0	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=3:ihc=1	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=3:ihc=5	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=10:ihc=0	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=10:ihc=1	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:crlf_vs_lf:ctx=10:ihc=5	4040202d312c34202b312c342040400a2d6c696e65310d0a2d6c696e65320d0a2b6c696e65310a2b6c696e653220200a206c696e65330d0a2d6c696e65340d0a2b6368616e6765640a
+uni:whitespace_tabs_blanks:ctx=0:ihc=0	4040202d31202b312c322040400a2d61206209630a2b6120206220630a2b2020666f6f0a4040202d332c34202b342c332040400a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=0:ihc=1	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=0:ihc=5	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=1:ihc=0	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=1:ihc=1	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=1:ihc=5	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=3:ihc=0	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=3:ihc=1	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=3:ihc=5	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=10:ihc=0	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=10:ihc=1	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:whitespace_tabs_blanks:ctx=10:ihc=5	4040202d312c36202b312c362040400a2d61206209630a2b6120206220630a2b2020666f6f0a200a2d2020666f6f20200a2d09626172090a2d2020200a2d62617a0a2b6261720a2b0a2b62617a200a
+uni:unicode_utf8:ctx=0:ihc=0	4040202d322c32202b322c322040400a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a4040202d342c30202b352040400a2becb694eab0800a
+uni:unicode_utf8:ctx=0:ihc=1	4040202d322c33202b322c342040400a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=0:ihc=5	4040202d322c33202b322c342040400a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=1:ihc=0	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=1:ihc=1	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=1:ihc=5	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=3:ihc=0	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=3:ihc=1	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=3:ihc=5	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=10:ihc=0	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=10:ihc=1	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+uni:unicode_utf8:ctx=10:ihc=5	4040202d312c34202b312c352040400a20eab080eb8298eb8ba40a2df09f9880f09f9881f09f98820a2d65cc810a2bf09f9880f09f9a80f09f98820a2bc3a90a20eb819d0a2becb694eab0800a
+on_hunk:all	2,0,3,1;5,3,6,1;11,0,11,1
+on_hunk:abort_first	false|diff operation failed|2,0,3,1
+lm:patience_vs_myers:lm=true:iw=0	5,0,6,5
+lm:patience_vs_myers:lm=true:iw=1	5,0,6,5
+lm:patience_vs_myers:lm=60:iw=0	5,0,6,5
+lm:patience_vs_myers:lm=60:iw=1	5,0,6,5
+lm:indent_slide:lm=true:iw=0	4,0,5,3
+lm:indent_slide:lm=true:iw=1	4,0,5,3
+lm:indent_slide:lm=60:iw=0	4,0,5,3
+lm:indent_slide:lm=60:iw=1	4,0,5,3
+lm:whitespace_tabs_blanks:lm=true:iw=0	1,1,1,1;1,0,2,1;3,1,3,0;4,3,4,3
+lm:whitespace_tabs_blanks:lm=true:iw=1	2,1,1,0;3,0,3,1
+lm:whitespace_tabs_blanks:lm=60:iw=0	1,1,1,1;1,0,2,1;3,1,3,0;4,3,4,3
+lm:whitespace_tabs_blanks:lm=60:iw=1	2,1,1,0;3,0,3,1
+lm:unicode_utf8:lm=true:iw=0	2,2,2,2;4,0,5,1
+lm:unicode_utf8:lm=true:iw=1	2,2,2,2;4,0,5,1
+lm:unicode_utf8:lm=60:iw=0	2,2,2,2;4,0,5,1
+lm:unicode_utf8:lm=60:iw=1	2,2,2,2;4,0,5,1

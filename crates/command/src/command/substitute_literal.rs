@@ -42,12 +42,12 @@ struct Candidates<'a> {
 }
 
 impl<'a> Candidates<'a> {
-    fn new(text: &'a [u8], first: i32, last: i32) -> Self {
+    fn new(replace: &LiteralReplace<'a>, first: i32, last: i32) -> Self {
         Self {
             pattern: SimplePattern {
                 kind: SimplePatKind::Contains,
-                needle: text,
-                ignore_case: false,
+                needle: replace.old(),
+                ignore_case: replace.ignores_case(),
             },
             next: first,
             last,
@@ -104,7 +104,7 @@ pub(super) fn substitute_text(replace: &LiteralReplace<'_>, first: i32, matches:
     let last = matches.last;
     let old = Extent::in_line(replace.old().len());
     let new = Extent::in_line(replace.new_text().len());
-    let mut candidates = Candidates::new(replace.old(), first, last);
+    let mut candidates = Candidates::new(replace, first, last);
     let mut out = ReplacedLine::default();
     while !reovim_aborting()
         && let Some(line) = candidates.next()

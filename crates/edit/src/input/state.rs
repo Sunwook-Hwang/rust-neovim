@@ -113,7 +113,10 @@ pub fn reovim_state_handle_k_event() {
             return;
         }
         super::os::reovim_os_breakcheck();
-        if super::os::reovim_input_available() != 0 || reovim_base::editor_globals::got_int() {
+        if super::os::reovim_input_available() != 0
+            || reovim_base::editor_globals::got_int()
+            || reovim_base::terminal_throttle::take_yield_to_loop()
+        {
             return;
         }
     }

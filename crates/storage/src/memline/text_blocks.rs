@@ -43,7 +43,7 @@ pub(crate) struct BlockView<'a> {
 impl<'a> BlockView<'a> {
     /// The block with the lines `lines`, of which `wanted` are to be scanned. `None` if `data` is not
     /// such a block.
-    fn new(
+    pub(crate) fn new(
         data: &'a [u8],
         lines: RangeInclusive<i32>,
         wanted: &RangeInclusive<i32>,

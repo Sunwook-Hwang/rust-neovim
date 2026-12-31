@@ -1,0 +1,102 @@
+[
+  {
+    "file": "quickfix.c",
+    "function": "qf_find_help_win",
+    "rust_symbol": "reovim_qf_open_find_help",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "228858d34e7a3d7ef3d834129e98af1551075d816fdf8bb84732dde4c47be65c",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_find_win_with_normal_buf",
+    "rust_symbol": "reovim_qf_open_find_normal",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "21b1ab5caf225f058a3a28fcacc872967a9abee241756e24c4eb6a88deaa19fd",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_goto_cwindow",
+    "rust_symbol": "reovim_qf_open_goto",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "3171dcff2fed7265c0351a0aa7ccf7a44869b161ef7aa28b53846d0652e18823",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_goto_tabwin_with_file",
+    "rust_symbol": "reovim_qf_open_tab_file",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "e65e812ad386bea5150d2678580fef3a44d5ebfab2a74ac607ffe43d5124b8c0",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_goto_win_with_ll_file",
+    "rust_symbol": "reovim_qf_open_location_file",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "87e473e313e6313735ebe6065e6029f9ec14cb2a400457f9bf499b3f1086e736",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_goto_win_with_qfl_file",
+    "rust_symbol": "reovim_qf_open_quick_file",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "0cb224256a92c33210fa5f2eaaafe14e52bb508c8de6663f15a0e3989dc191cb",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_open_new_file_win",
+    "rust_symbol": "reovim_qf_open_file",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "069c3315becacc2cef2bcf4c926d079bc72c15949636a17440c0907f4b708fb9",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_set_cwindow_options",
+    "rust_symbol": "reovim_qf_open_options",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "2dd38fec89785435d5d354099192cc99cc8433302adca3b099dcbcf6af1bdbd6",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "qf_open_new_cwindow",
+    "rust_symbol": "reovim_qf_open_new",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "102489b9cb69d5b27db70c90373fad8936b81b746f49e3195b69e16778bba22d",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  },
+  {
+    "file": "quickfix.c",
+    "function": "ex_copen",
+    "rust_symbol": "reovim_qf_open",
+    "rust_file": "crates/core/src/quickfix/open.rs",
+    "scope": "full",
+    "status": "verified",
+    "original_body_sha256": "66732811864ebbbd12902c104df53ebf8c6afbe1d4621446537cc844b8297b56",
+    "verification_scope": "Pinned10 original parents versus actual Rust parents on real Native editor windows/buffers,canonical external window/option/file-edit/cursor/Quickfix children. Selection,split/edit/options/refcount,modifiers,existing/recreated/hidden buffers,errors and controlled autocmd actions. Not isolated CPU,all-reentrancy/OOM/all-platform/terminal E2E proof. Actual public OFF/ON260 plus command431/buffer114/render90;OpenHost ABI9,release ON/OFF,strict Clippy,396-file replay,237 OFF hashes."
+  }
+]

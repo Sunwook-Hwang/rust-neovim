@@ -1,0 +1,1668 @@
+# Libvterm Phase C keyboard/mouse golden input cases.
+# Includes vterm_spec.lua 17state_mouse & 25state_input plus exhaustive extra matrix.
+# === vterm_spec.lua 17state_mouse ===
+init 25 80
+wantstate p
+push 1b5b3f313030302470
+push 1b5b3f313030322470
+push 1b5b3f313030332470
+reset
+push 1b5b3f3130303068
+mousemove 0 0 0
+mousebtn d 1 0
+mousebtn u 1 0
+mousebtn d 1 4
+mousebtn u 1 4
+mousebtn d 2 0
+mousebtn u 2 0
+mousemove 10 20 0
+mousebtn d 1 0
+mousebtn u 1 0
+mousemove 10 21 0
+mousebtn d 4 0
+mousebtn d 4 0
+mousebtn d 5 0
+mousebtn d 6 0
+mousebtn d 7 0
+push 1b5b3f313030302470
+push 1b5b3f313030322470
+push 1b5b3f313030332470
+reset
+push 1b5b3f3130303268
+mousemove 5 5 0
+mousebtn d 1 0
+mousemove 5 6 0
+mousemove 6 6 0
+mousemove 6 6 0
+mousebtn u 1 0
+mousemove 6 7 0
+push 1b5b3f313030302470
+push 1b5b3f313030322470
+push 1b5b3f313030332470
+push 1b5b3f3130303368
+mousemove 6 8 0
+push 1b5b3f313030302470
+push 1b5b3f313030322470
+push 1b5b3f313030332470
+mousemove 300 300 0
+mousebtn d 1 0
+mousebtn u 1 0
+push 1b5b3f313030352470
+push 1b5b3f313030362470
+push 1b5b3f313031352470
+push 1b5b3f3130303568
+mousebtn d 1 0
+mousebtn u 1 0
+push 1b5b3f313030352470
+push 1b5b3f313030362470
+push 1b5b3f313031352470
+push 1b5b3f3130303668
+mousebtn d 1 0
+mousebtn u 1 0
+mousebtn d 8 0
+mousebtn u 8 0
+mousebtn d 9 0
+mousebtn u 9 0
+push 1b5b3f313030352470
+push 1b5b3f313030362470
+push 1b5b3f313031352470
+push 1b5b3f3130313568
+mousebtn d 1 0
+mousebtn u 1 0
+mousebtn d 8 0
+mousebtn u 8 0
+mousebtn d 9 0
+mousebtn u 9 0
+push 1b5b3f313030352470
+push 1b5b3f313030362470
+push 1b5b3f313031352470
+reset
+mousemove 0 0 0
+mousebtn d 1 0
+mousebtn u 1 0
+push 1b5b3f313030323b3130303668
+mousebtn d 1 0
+# === vterm_spec.lua 25state_input ===
+init 25 80
+wantstate -
+push 1b5b3e3175
+inchar 41 0
+inchar 61 0
+inchar 41 4
+inchar 61 4
+inchar 41 2
+inchar 61 2
+inchar 41 6
+inchar 61 6
+inchar 49 0
+inchar 69 0
+inchar 49 4
+inchar 69 4
+inchar 49 2
+inchar 69 2
+inchar 49 6
+inchar 69 6
+inchar 30 0
+inchar 30 4
+inchar 30 5
+inchar 30 6
+inchar 30 7
+inchar 31 0
+inchar 31 4
+inchar 31 5
+inchar 31 6
+inchar 31 7
+inchar 32 0
+inchar 32 4
+inchar 32 5
+inchar 32 6
+inchar 32 7
+inchar 33 0
+inchar 33 4
+inchar 33 5
+inchar 33 6
+inchar 33 7
+inchar 34 0
+inchar 34 4
+inchar 34 5
+inchar 34 6
+inchar 34 7
+inchar 35 0
+inchar 35 4
+inchar 35 5
+inchar 35 6
+inchar 35 7
+inchar 36 0
+inchar 36 4
+inchar 36 5
+inchar 36 6
+inchar 36 7
+inchar 37 0
+inchar 37 4
+inchar 37 5
+inchar 37 6
+inchar 37 7
+inchar 38 0
+inchar 38 4
+inchar 38 5
+inchar 38 6
+inchar 38 7
+inchar 39 0
+inchar 39 4
+inchar 39 5
+inchar 39 6
+inchar 39 7
+inchar 20 0
+inchar 20 1
+inchar 20 4
+inchar 20 5
+inchar 20 2
+inchar 20 3
+inchar 20 6
+inchar 20 7
+inkey 5 0
+inkey 5 1
+inkey 5 4
+inkey 5 5
+inkey 5 2
+inkey 5 3
+inkey 5 6
+inkey 5 7
+push 1b5b3f3168
+inkey 5 0
+inkey 5 1
+inkey 5 4
+inkey 2 0
+inkey 2 1
+inkey 2 4
+inkey 2 2
+inkey 2 6
+inkey 3 0
+inkey 3 1
+inkey 3 4
+inkey 3 2
+inkey 3 6
+inkey 10 0
+inkey 10 1
+inkey 10 4
+inkey 10 2
+inkey 10 6
+inkey 4 0
+inkey 4 1
+inkey 4 4
+inkey 4 2
+inkey 4 6
+inkey 1 0
+inkey 1 1
+inkey 1 4
+inkey 1 2
+inkey 1 6
+push 1b5b323068
+inkey 1 0
+inkey 257 0
+inkey 257 1
+inkey 257 2
+inkey 257 4
+inkey 512 0
+push 1b3d
+inkey 512 0
+startpaste
+endpaste
+push 1b5b3f3230303468
+startpaste
+endpaste
+focus in
+focus out
+wantstate p
+push 1b5b3f3130303468
+focus in
+focus out
+push 1b5b3f3230323668
+push 1b5b3f323032366c
+push 1b5b3f3230323668
+push 1b5b3f323032362470
+push 1b5b3f323032366c
+push 1b5b3f323032362470
+push 1b5b3c75
+inchar 41 0
+inchar 61 0
+inchar 41 4
+inchar 61 4
+inchar 41 2
+inchar 61 2
+inchar 41 6
+inchar 61 6
+inchar 49 0
+inchar 69 0
+inchar 49 4
+inchar 69 4
+inchar 49 2
+inchar 69 2
+inchar 49 6
+inchar 69 6
+inchar 30 4
+inchar 31 4
+inchar 32 4
+inchar 33 4
+inchar 34 4
+inchar 35 4
+inchar 36 4
+inchar 37 4
+inchar 38 4
+inchar 39 4
+inchar 2f 4
+# === extra: all keys x mods x disambiguate x ctrl8bit x modes ===
+init 25 80
+wantstate -
+push 1b2046
+push 1b5b3c75
+inkey 0 0
+inkey 0 1
+inkey 0 2
+inkey 0 4
+inkey 0 5
+inkey 0 7
+inkey 1 0
+inkey 1 1
+inkey 1 2
+inkey 1 4
+inkey 1 5
+inkey 1 7
+inkey 2 0
+inkey 2 1
+inkey 2 2
+inkey 2 4
+inkey 2 5
+inkey 2 7
+inkey 3 0
+inkey 3 1
+inkey 3 2
+inkey 3 4
+inkey 3 5
+inkey 3 7
+inkey 4 0
+inkey 4 1
+inkey 4 2
+inkey 4 4
+inkey 4 5
+inkey 4 7
+inkey 5 0
+inkey 5 1
+inkey 5 2
+inkey 5 4
+inkey 5 5
+inkey 5 7
+inkey 6 0
+inkey 6 1
+inkey 6 2
+inkey 6 4
+inkey 6 5
+inkey 6 7
+inkey 7 0
+inkey 7 1
+inkey 7 2
+inkey 7 4
+inkey 7 5
+inkey 7 7
+inkey 8 0
+inkey 8 1
+inkey 8 2
+inkey 8 4
+inkey 8 5
+inkey 8 7
+inkey 9 0
+inkey 9 1
+inkey 9 2
+inkey 9 4
+inkey 9 5
+inkey 9 7
+inkey 10 0
+inkey 10 1
+inkey 10 2
+inkey 10 4
+inkey 10 5
+inkey 10 7
+inkey 11 0
+inkey 11 1
+inkey 11 2
+inkey 11 4
+inkey 11 5
+inkey 11 7
+inkey 12 0
+inkey 12 1
+inkey 12 2
+inkey 12 4
+inkey 12 5
+inkey 12 7
+inkey 13 0
+inkey 13 1
+inkey 13 2
+inkey 13 4
+inkey 13 5
+inkey 13 7
+inkey 14 0
+inkey 14 1
+inkey 14 2
+inkey 14 4
+inkey 14 5
+inkey 14 7
+inkey 256 0
+inkey 256 1
+inkey 256 2
+inkey 256 4
+inkey 256 5
+inkey 256 7
+inkey 257 0
+inkey 257 1
+inkey 257 2
+inkey 257 4
+inkey 257 5
+inkey 257 7
+inkey 258 0
+inkey 258 1
+inkey 258 2
+inkey 258 4
+inkey 258 5
+inkey 258 7
+inkey 259 0
+inkey 259 1
+inkey 259 2
+inkey 259 4
+inkey 259 5
+inkey 259 7
+inkey 260 0
+inkey 260 1
+inkey 260 2
+inkey 260 4
+inkey 260 5
+inkey 260 7
+inkey 261 0
+inkey 261 1
+inkey 261 2
+inkey 261 4
+inkey 261 5
+inkey 261 7
+inkey 262 0
+inkey 262 1
+inkey 262 2
+inkey 262 4
+inkey 262 5
+inkey 262 7
+inkey 263 0
+inkey 263 1
+inkey 263 2
+inkey 263 4
+inkey 263 5
+inkey 263 7
+inkey 264 0
+inkey 264 1
+inkey 264 2
+inkey 264 4
+inkey 264 5
+inkey 264 7
+inkey 265 0
+inkey 265 1
+inkey 265 2
+inkey 265 4
+inkey 265 5
+inkey 265 7
+inkey 266 0
+inkey 266 1
+inkey 266 2
+inkey 266 4
+inkey 266 5
+inkey 266 7
+inkey 267 0
+inkey 267 1
+inkey 267 2
+inkey 267 4
+inkey 267 5
+inkey 267 7
+inkey 268 0
+inkey 268 1
+inkey 268 2
+inkey 268 4
+inkey 268 5
+inkey 268 7
+inkey 512 0
+inkey 512 1
+inkey 512 2
+inkey 512 4
+inkey 512 5
+inkey 512 7
+inkey 513 0
+inkey 513 1
+inkey 513 2
+inkey 513 4
+inkey 513 5
+inkey 513 7
+inkey 514 0
+inkey 514 1
+inkey 514 2
+inkey 514 4
+inkey 514 5
+inkey 514 7
+inkey 515 0
+inkey 515 1
+inkey 515 2
+inkey 515 4
+inkey 515 5
+inkey 515 7
+inkey 516 0
+inkey 516 1
+inkey 516 2
+inkey 516 4
+inkey 516 5
+inkey 516 7
+inkey 517 0
+inkey 517 1
+inkey 517 2
+inkey 517 4
+inkey 517 5
+inkey 517 7
+inkey 518 0
+inkey 518 1
+inkey 518 2
+inkey 518 4
+inkey 518 5
+inkey 518 7
+inkey 519 0
+inkey 519 1
+inkey 519 2
+inkey 519 4
+inkey 519 5
+inkey 519 7
+inkey 520 0
+inkey 520 1
+inkey 520 2
+inkey 520 4
+inkey 520 5
+inkey 520 7
+inkey 521 0
+inkey 521 1
+inkey 521 2
+inkey 521 4
+inkey 521 5
+inkey 521 7
+inkey 522 0
+inkey 522 1
+inkey 522 2
+inkey 522 4
+inkey 522 5
+inkey 522 7
+inkey 523 0
+inkey 523 1
+inkey 523 2
+inkey 523 4
+inkey 523 5
+inkey 523 7
+inkey 524 0
+inkey 524 1
+inkey 524 2
+inkey 524 4
+inkey 524 5
+inkey 524 7
+inkey 525 0
+inkey 525 1
+inkey 525 2
+inkey 525 4
+inkey 525 5
+inkey 525 7
+inkey 526 0
+inkey 526 1
+inkey 526 2
+inkey 526 4
+inkey 526 5
+inkey 526 7
+inkey 527 0
+inkey 527 1
+inkey 527 2
+inkey 527 4
+inkey 527 5
+inkey 527 7
+inkey 528 0
+inkey 528 1
+inkey 528 2
+inkey 528 4
+inkey 528 5
+inkey 528 7
+inkey 529 0
+inkey 529 1
+inkey 529 2
+inkey 529 4
+inkey 529 5
+inkey 529 7
+inkey 20 0
+inkey 20 1
+inkey 20 2
+inkey 20 4
+inkey 20 5
+inkey 20 7
+inkey 280 0
+inkey 280 1
+inkey 280 2
+inkey 280 4
+inkey 280 5
+inkey 280 7
+inkey 550 0
+inkey 550 1
+inkey 550 2
+inkey 550 4
+inkey 550 5
+inkey 550 7
+push 1b5b3e3175
+inkey 0 0
+inkey 0 1
+inkey 0 2
+inkey 0 4
+inkey 0 5
+inkey 0 7
+inkey 1 0
+inkey 1 1
+inkey 1 2
+inkey 1 4
+inkey 1 5
+inkey 1 7
+inkey 2 0
+inkey 2 1
+inkey 2 2
+inkey 2 4
+inkey 2 5
+inkey 2 7
+inkey 3 0
+inkey 3 1
+inkey 3 2
+inkey 3 4
+inkey 3 5
+inkey 3 7
+inkey 4 0
+inkey 4 1
+inkey 4 2
+inkey 4 4
+inkey 4 5
+inkey 4 7
+inkey 5 0
+inkey 5 1
+inkey 5 2
+inkey 5 4
+inkey 5 5
+inkey 5 7
+inkey 6 0
+inkey 6 1
+inkey 6 2
+inkey 6 4
+inkey 6 5
+inkey 6 7
+inkey 7 0
+inkey 7 1
+inkey 7 2
+inkey 7 4
+inkey 7 5
+inkey 7 7
+inkey 8 0
+inkey 8 1
+inkey 8 2
+inkey 8 4
+inkey 8 5
+inkey 8 7
+inkey 9 0
+inkey 9 1
+inkey 9 2
+inkey 9 4
+inkey 9 5
+inkey 9 7
+inkey 10 0
+inkey 10 1
+inkey 10 2
+inkey 10 4
+inkey 10 5
+inkey 10 7
+inkey 11 0
+inkey 11 1
+inkey 11 2
+inkey 11 4
+inkey 11 5
+inkey 11 7
+inkey 12 0
+inkey 12 1
+inkey 12 2
+inkey 12 4
+inkey 12 5
+inkey 12 7
+inkey 13 0
+inkey 13 1
+inkey 13 2
+inkey 13 4
+inkey 13 5
+inkey 13 7
+inkey 14 0
+inkey 14 1
+inkey 14 2
+inkey 14 4
+inkey 14 5
+inkey 14 7
+inkey 256 0
+inkey 256 1
+inkey 256 2
+inkey 256 4
+inkey 256 5
+inkey 256 7
+inkey 257 0
+inkey 257 1
+inkey 257 2
+inkey 257 4
+inkey 257 5
+inkey 257 7
+inkey 258 0
+inkey 258 1
+inkey 258 2
+inkey 258 4
+inkey 258 5
+inkey 258 7
+inkey 259 0
+inkey 259 1
+inkey 259 2
+inkey 259 4
+inkey 259 5
+inkey 259 7
+inkey 260 0
+inkey 260 1
+inkey 260 2
+inkey 260 4
+inkey 260 5
+inkey 260 7
+inkey 261 0
+inkey 261 1
+inkey 261 2
+inkey 261 4
+inkey 261 5
+inkey 261 7
+inkey 262 0
+inkey 262 1
+inkey 262 2
+inkey 262 4
+inkey 262 5
+inkey 262 7
+inkey 263 0
+inkey 263 1
+inkey 263 2
+inkey 263 4
+inkey 263 5
+inkey 263 7
+inkey 264 0
+inkey 264 1
+inkey 264 2
+inkey 264 4
+inkey 264 5
+inkey 264 7
+inkey 265 0
+inkey 265 1
+inkey 265 2
+inkey 265 4
+inkey 265 5
+inkey 265 7
+inkey 266 0
+inkey 266 1
+inkey 266 2
+inkey 266 4
+inkey 266 5
+inkey 266 7
+inkey 267 0
+inkey 267 1
+inkey 267 2
+inkey 267 4
+inkey 267 5
+inkey 267 7
+inkey 268 0
+inkey 268 1
+inkey 268 2
+inkey 268 4
+inkey 268 5
+inkey 268 7
+inkey 512 0
+inkey 512 1
+inkey 512 2
+inkey 512 4
+inkey 512 5
+inkey 512 7
+inkey 513 0
+inkey 513 1
+inkey 513 2
+inkey 513 4
+inkey 513 5
+inkey 513 7
+inkey 514 0
+inkey 514 1
+inkey 514 2
+inkey 514 4
+inkey 514 5
+inkey 514 7
+inkey 515 0
+inkey 515 1
+inkey 515 2
+inkey 515 4
+inkey 515 5
+inkey 515 7
+inkey 516 0
+inkey 516 1
+inkey 516 2
+inkey 516 4
+inkey 516 5
+inkey 516 7
+inkey 517 0
+inkey 517 1
+inkey 517 2
+inkey 517 4
+inkey 517 5
+inkey 517 7
+inkey 518 0
+inkey 518 1
+inkey 518 2
+inkey 518 4
+inkey 518 5
+inkey 518 7
+inkey 519 0
+inkey 519 1
+inkey 519 2
+inkey 519 4
+inkey 519 5
+inkey 519 7
+inkey 520 0
+inkey 520 1
+inkey 520 2
+inkey 520 4
+inkey 520 5
+inkey 520 7
+inkey 521 0
+inkey 521 1
+inkey 521 2
+inkey 521 4
+inkey 521 5
+inkey 521 7
+inkey 522 0
+inkey 522 1
+inkey 522 2
+inkey 522 4
+inkey 522 5
+inkey 522 7
+inkey 523 0
+inkey 523 1
+inkey 523 2
+inkey 523 4
+inkey 523 5
+inkey 523 7
+inkey 524 0
+inkey 524 1
+inkey 524 2
+inkey 524 4
+inkey 524 5
+inkey 524 7
+inkey 525 0
+inkey 525 1
+inkey 525 2
+inkey 525 4
+inkey 525 5
+inkey 525 7
+inkey 526 0
+inkey 526 1
+inkey 526 2
+inkey 526 4
+inkey 526 5
+inkey 526 7
+inkey 527 0
+inkey 527 1
+inkey 527 2
+inkey 527 4
+inkey 527 5
+inkey 527 7
+inkey 528 0
+inkey 528 1
+inkey 528 2
+inkey 528 4
+inkey 528 5
+inkey 528 7
+inkey 529 0
+inkey 529 1
+inkey 529 2
+inkey 529 4
+inkey 529 5
+inkey 529 7
+inkey 20 0
+inkey 20 1
+inkey 20 2
+inkey 20 4
+inkey 20 5
+inkey 20 7
+inkey 280 0
+inkey 280 1
+inkey 280 2
+inkey 280 4
+inkey 280 5
+inkey 280 7
+inkey 550 0
+inkey 550 1
+inkey 550 2
+inkey 550 4
+inkey 550 5
+inkey 550 7
+push 1b5b3f3230303468
+startpaste
+endpaste
+push 1b5b3f323030346c
+push 1b2047
+push 1b5b3c75
+inkey 0 0
+inkey 0 1
+inkey 0 2
+inkey 0 4
+inkey 0 5
+inkey 0 7
+inkey 1 0
+inkey 1 1
+inkey 1 2
+inkey 1 4
+inkey 1 5
+inkey 1 7
+inkey 2 0
+inkey 2 1
+inkey 2 2
+inkey 2 4
+inkey 2 5
+inkey 2 7
+inkey 3 0
+inkey 3 1
+inkey 3 2
+inkey 3 4
+inkey 3 5
+inkey 3 7
+inkey 4 0
+inkey 4 1
+inkey 4 2
+inkey 4 4
+inkey 4 5
+inkey 4 7
+inkey 5 0
+inkey 5 1
+inkey 5 2
+inkey 5 4
+inkey 5 5
+inkey 5 7
+inkey 6 0
+inkey 6 1
+inkey 6 2
+inkey 6 4
+inkey 6 5
+inkey 6 7
+inkey 7 0
+inkey 7 1
+inkey 7 2
+inkey 7 4
+inkey 7 5
+inkey 7 7
+inkey 8 0
+inkey 8 1
+inkey 8 2
+inkey 8 4
+inkey 8 5
+inkey 8 7
+inkey 9 0
+inkey 9 1
+inkey 9 2
+inkey 9 4
+inkey 9 5
+inkey 9 7
+inkey 10 0
+inkey 10 1
+inkey 10 2
+inkey 10 4
+inkey 10 5
+inkey 10 7
+inkey 11 0
+inkey 11 1
+inkey 11 2
+inkey 11 4
+inkey 11 5
+inkey 11 7
+inkey 12 0
+inkey 12 1
+inkey 12 2
+inkey 12 4
+inkey 12 5
+inkey 12 7
+inkey 13 0
+inkey 13 1
+inkey 13 2
+inkey 13 4
+inkey 13 5
+inkey 13 7
+inkey 14 0
+inkey 14 1
+inkey 14 2
+inkey 14 4
+inkey 14 5
+inkey 14 7
+inkey 256 0
+inkey 256 1
+inkey 256 2
+inkey 256 4
+inkey 256 5
+inkey 256 7
+inkey 257 0
+inkey 257 1
+inkey 257 2
+inkey 257 4
+inkey 257 5
+inkey 257 7
+inkey 258 0
+inkey 258 1
+inkey 258 2
+inkey 258 4
+inkey 258 5
+inkey 258 7
+inkey 259 0
+inkey 259 1
+inkey 259 2
+inkey 259 4
+inkey 259 5
+inkey 259 7
+inkey 260 0
+inkey 260 1
+inkey 260 2
+inkey 260 4
+inkey 260 5
+inkey 260 7
+inkey 261 0
+inkey 261 1
+inkey 261 2
+inkey 261 4
+inkey 261 5
+inkey 261 7
+inkey 262 0
+inkey 262 1
+inkey 262 2
+inkey 262 4
+inkey 262 5
+inkey 262 7
+inkey 263 0
+inkey 263 1
+inkey 263 2
+inkey 263 4
+inkey 263 5
+inkey 263 7
+inkey 264 0
+inkey 264 1
+inkey 264 2
+inkey 264 4
+inkey 264 5
+inkey 264 7
+inkey 265 0
+inkey 265 1
+inkey 265 2
+inkey 265 4
+inkey 265 5
+inkey 265 7
+inkey 266 0
+inkey 266 1
+inkey 266 2
+inkey 266 4
+inkey 266 5
+inkey 266 7
+inkey 267 0
+inkey 267 1
+inkey 267 2
+inkey 267 4
+inkey 267 5
+inkey 267 7
+inkey 268 0
+inkey 268 1
+inkey 268 2
+inkey 268 4
+inkey 268 5
+inkey 268 7
+inkey 512 0
+inkey 512 1
+inkey 512 2
+inkey 512 4
+inkey 512 5
+inkey 512 7
+inkey 513 0
+inkey 513 1
+inkey 513 2
+inkey 513 4
+inkey 513 5
+inkey 513 7
+inkey 514 0
+inkey 514 1
+inkey 514 2
+inkey 514 4
+inkey 514 5
+inkey 514 7
+inkey 515 0
+inkey 515 1
+inkey 515 2
+inkey 515 4
+inkey 515 5
+inkey 515 7
+inkey 516 0
+inkey 516 1
+inkey 516 2
+inkey 516 4
+inkey 516 5
+inkey 516 7
+inkey 517 0
+inkey 517 1
+inkey 517 2
+inkey 517 4
+inkey 517 5
+inkey 517 7
+inkey 518 0
+inkey 518 1
+inkey 518 2
+inkey 518 4
+inkey 518 5
+inkey 518 7
+inkey 519 0
+inkey 519 1
+inkey 519 2
+inkey 519 4
+inkey 519 5
+inkey 519 7
+inkey 520 0
+inkey 520 1
+inkey 520 2
+inkey 520 4
+inkey 520 5
+inkey 520 7
+inkey 521 0
+inkey 521 1
+inkey 521 2
+inkey 521 4
+inkey 521 5
+inkey 521 7
+inkey 522 0
+inkey 522 1
+inkey 522 2
+inkey 522 4
+inkey 522 5
+inkey 522 7
+inkey 523 0
+inkey 523 1
+inkey 523 2
+inkey 523 4
+inkey 523 5
+inkey 523 7
+inkey 524 0
+inkey 524 1
+inkey 524 2
+inkey 524 4
+inkey 524 5
+inkey 524 7
+inkey 525 0
+inkey 525 1
+inkey 525 2
+inkey 525 4
+inkey 525 5
+inkey 525 7
+inkey 526 0
+inkey 526 1
+inkey 526 2
+inkey 526 4
+inkey 526 5
+inkey 526 7
+inkey 527 0
+inkey 527 1
+inkey 527 2
+inkey 527 4
+inkey 527 5
+inkey 527 7
+inkey 528 0
+inkey 528 1
+inkey 528 2
+inkey 528 4
+inkey 528 5
+inkey 528 7
+inkey 529 0
+inkey 529 1
+inkey 529 2
+inkey 529 4
+inkey 529 5
+inkey 529 7
+inkey 20 0
+inkey 20 1
+inkey 20 2
+inkey 20 4
+inkey 20 5
+inkey 20 7
+inkey 280 0
+inkey 280 1
+inkey 280 2
+inkey 280 4
+inkey 280 5
+inkey 280 7
+inkey 550 0
+inkey 550 1
+inkey 550 2
+inkey 550 4
+inkey 550 5
+inkey 550 7
+push 1b5b3e3175
+inkey 0 0
+inkey 0 1
+inkey 0 2
+inkey 0 4
+inkey 0 5
+inkey 0 7
+inkey 1 0
+inkey 1 1
+inkey 1 2
+inkey 1 4
+inkey 1 5
+inkey 1 7
+inkey 2 0
+inkey 2 1
+inkey 2 2
+inkey 2 4
+inkey 2 5
+inkey 2 7
+inkey 3 0
+inkey 3 1
+inkey 3 2
+inkey 3 4
+inkey 3 5
+inkey 3 7
+inkey 4 0
+inkey 4 1
+inkey 4 2
+inkey 4 4
+inkey 4 5
+inkey 4 7
+inkey 5 0
+inkey 5 1
+inkey 5 2
+inkey 5 4
+inkey 5 5
+inkey 5 7
+inkey 6 0
+inkey 6 1
+inkey 6 2
+inkey 6 4
+inkey 6 5
+inkey 6 7
+inkey 7 0
+inkey 7 1
+inkey 7 2
+inkey 7 4
+inkey 7 5
+inkey 7 7
+inkey 8 0
+inkey 8 1
+inkey 8 2
+inkey 8 4
+inkey 8 5
+inkey 8 7
+inkey 9 0
+inkey 9 1
+inkey 9 2
+inkey 9 4
+inkey 9 5
+inkey 9 7
+inkey 10 0
+inkey 10 1
+inkey 10 2
+inkey 10 4
+inkey 10 5
+inkey 10 7
+inkey 11 0
+inkey 11 1
+inkey 11 2
+inkey 11 4
+inkey 11 5
+inkey 11 7
+inkey 12 0
+inkey 12 1
+inkey 12 2
+inkey 12 4
+inkey 12 5
+inkey 12 7
+inkey 13 0
+inkey 13 1
+inkey 13 2
+inkey 13 4
+inkey 13 5
+inkey 13 7
+inkey 14 0
+inkey 14 1
+inkey 14 2
+inkey 14 4
+inkey 14 5
+inkey 14 7
+inkey 256 0
+inkey 256 1
+inkey 256 2
+inkey 256 4
+inkey 256 5
+inkey 256 7
+inkey 257 0
+inkey 257 1
+inkey 257 2
+inkey 257 4
+inkey 257 5
+inkey 257 7
+inkey 258 0
+inkey 258 1
+inkey 258 2
+inkey 258 4
+inkey 258 5
+inkey 258 7
+inkey 259 0
+inkey 259 1
+inkey 259 2
+inkey 259 4
+inkey 259 5
+inkey 259 7
+inkey 260 0
+inkey 260 1
+inkey 260 2
+inkey 260 4
+inkey 260 5
+inkey 260 7
+inkey 261 0
+inkey 261 1
+inkey 261 2
+inkey 261 4
+inkey 261 5
+inkey 261 7
+inkey 262 0
+inkey 262 1
+inkey 262 2
+inkey 262 4
+inkey 262 5
+inkey 262 7
+inkey 263 0
+inkey 263 1
+inkey 263 2
+inkey 263 4
+inkey 263 5
+inkey 263 7
+inkey 264 0
+inkey 264 1
+inkey 264 2
+inkey 264 4
+inkey 264 5
+inkey 264 7
+inkey 265 0
+inkey 265 1
+inkey 265 2
+inkey 265 4
+inkey 265 5
+inkey 265 7
+inkey 266 0
+inkey 266 1
+inkey 266 2
+inkey 266 4
+inkey 266 5
+inkey 266 7
+inkey 267 0
+inkey 267 1
+inkey 267 2
+inkey 267 4
+inkey 267 5
+inkey 267 7
+inkey 268 0
+inkey 268 1
+inkey 268 2
+inkey 268 4
+inkey 268 5
+inkey 268 7
+inkey 512 0
+inkey 512 1
+inkey 512 2
+inkey 512 4
+inkey 512 5
+inkey 512 7
+inkey 513 0
+inkey 513 1
+inkey 513 2
+inkey 513 4
+inkey 513 5
+inkey 513 7
+inkey 514 0
+inkey 514 1
+inkey 514 2
+inkey 514 4
+inkey 514 5
+inkey 514 7
+inkey 515 0
+inkey 515 1
+inkey 515 2
+inkey 515 4
+inkey 515 5
+inkey 515 7
+inkey 516 0
+inkey 516 1
+inkey 516 2
+inkey 516 4
+inkey 516 5
+inkey 516 7
+inkey 517 0
+inkey 517 1
+inkey 517 2
+inkey 517 4
+inkey 517 5
+inkey 517 7
+inkey 518 0
+inkey 518 1
+inkey 518 2
+inkey 518 4
+inkey 518 5
+inkey 518 7
+inkey 519 0
+inkey 519 1
+inkey 519 2
+inkey 519 4
+inkey 519 5
+inkey 519 7
+inkey 520 0
+inkey 520 1
+inkey 520 2
+inkey 520 4
+inkey 520 5
+inkey 520 7
+inkey 521 0
+inkey 521 1
+inkey 521 2
+inkey 521 4
+inkey 521 5
+inkey 521 7
+inkey 522 0
+inkey 522 1
+inkey 522 2
+inkey 522 4
+inkey 522 5
+inkey 522 7
+inkey 523 0
+inkey 523 1
+inkey 523 2
+inkey 523 4
+inkey 523 5
+inkey 523 7
+inkey 524 0
+inkey 524 1
+inkey 524 2
+inkey 524 4
+inkey 524 5
+inkey 524 7
+inkey 525 0
+inkey 525 1
+inkey 525 2
+inkey 525 4
+inkey 525 5
+inkey 525 7
+inkey 526 0
+inkey 526 1
+inkey 526 2
+inkey 526 4
+inkey 526 5
+inkey 526 7
+inkey 527 0
+inkey 527 1
+inkey 527 2
+inkey 527 4
+inkey 527 5
+inkey 527 7
+inkey 528 0
+inkey 528 1
+inkey 528 2
+inkey 528 4
+inkey 528 5
+inkey 528 7
+inkey 529 0
+inkey 529 1
+inkey 529 2
+inkey 529 4
+inkey 529 5
+inkey 529 7
+inkey 20 0
+inkey 20 1
+inkey 20 2
+inkey 20 4
+inkey 20 5
+inkey 20 7
+inkey 280 0
+inkey 280 1
+inkey 280 2
+inkey 280 4
+inkey 280 5
+inkey 280 7
+inkey 550 0
+inkey 550 1
+inkey 550 2
+inkey 550 4
+inkey 550 5
+inkey 550 7
+push 1b5b3f3230303468
+startpaste
+endpaste
+push 1b5b3f323030346c
+push 1b2046
+# === extra: modes & alt_screen key encoding stack ===
+push 1b5b3f3168
+inkey 5 0
+inkey 5 1
+inkey 6 0
+inkey 6 1
+inkey 7 0
+inkey 7 1
+inkey 8 0
+inkey 8 1
+inkey 11 0
+inkey 11 1
+inkey 12 0
+inkey 12 1
+push 1b5b3f316c
+push 1b3d
+inkey 512 0
+inkey 512 4
+inkey 513 0
+inkey 513 4
+inkey 514 0
+inkey 514 4
+inkey 515 0
+inkey 515 4
+inkey 516 0
+inkey 516 4
+inkey 517 0
+inkey 517 4
+inkey 518 0
+inkey 518 4
+inkey 519 0
+inkey 519 4
+inkey 520 0
+inkey 520 4
+inkey 521 0
+inkey 521 4
+inkey 522 0
+inkey 522 4
+inkey 523 0
+inkey 523 4
+inkey 524 0
+inkey 524 4
+inkey 525 0
+inkey 525 4
+inkey 526 0
+inkey 526 4
+inkey 527 0
+inkey 527 4
+inkey 528 0
+inkey 528 4
+inkey 529 0
+inkey 529 4
+push 1b3e
+push 1b5b323068
+inkey 1 0
+inkey 1 2
+push 1b5b32306c
+push 1b5b3f31303439681b5b3e3175
+inchar 61 4
+push 1b5b3f313034396c
+inchar 61 4
+# === extra: UTF-8 unichar & Ctrl specials ===
+inchar e9 0
+inchar e9 1
+inchar e9 2
+inchar e9 4
+inchar d55c 0
+inchar d55c 1
+inchar d55c 2
+inchar d55c 4
+inchar 1f600 0
+inchar 1f600 1
+inchar 1f600 2
+inchar 1f600 4
+push 1b5b3e3175
+inchar e9 2
+inchar e9 4
+inchar d55c 2
+inchar d55c 4
+inchar 1f600 2
+inchar 1f600 4
+push 1b5b3c75
+inchar 20 4
+inchar 20 6
+inchar 40 4
+inchar 40 6
+inchar 5b 4
+inchar 5b 6
+inchar 5c 4
+inchar 5c 6
+inchar 5d 4
+inchar 5d 6
+inchar 5e 4
+inchar 5e 6
+inchar 5f 4
+inchar 5f 6
+inchar 7e 4
+inchar 7e 6
+inchar 7f 4
+inchar 7f 6
+# === extra: mouse protocols, side buttons 8..11, multi-button drag, ctrl8bit ===
+init 25 80
+wantstate p
+push 1b5b3f3130303268
+push 1b5b3f313030366c1b5b3f313030356c1b5b3f313031356c
+push 1b2046
+mousemove 2 3 0
+mousebtn d 8 0
+mousemove 2 4 1
+mousebtn d 2 2
+mousemove 3 4 4
+mousebtn u 2 0
+mousemove 3 5 7
+mousebtn u 8 0
+mousebtn d 11 3
+mousemove 4 5 3
+mousebtn u 11 3
+mousebtn d 12 0
+mousebtn u 12 0
+push 1b2047
+mousemove 2 3 0
+mousebtn d 8 0
+mousemove 2 4 1
+mousebtn d 2 2
+mousemove 3 4 4
+mousebtn u 2 0
+mousemove 3 5 7
+mousebtn u 8 0
+mousebtn d 11 3
+mousemove 4 5 3
+mousebtn u 11 3
+mousebtn d 12 0
+mousebtn u 12 0
+push 1b5b3f3130303568
+push 1b2046
+mousemove 2 3 0
+mousebtn d 8 0
+mousemove 2 4 1
+mousebtn d 2 2
+mousemove 3 4 4
+mousebtn u 2 0
+mousemove 3 5 7
+mousebtn u 8 0
+mousebtn d 11 3
+mousemove 4 5 3
+mousebtn u 11 3
+mousebtn d 12 0
+mousebtn u 12 0
+push 1b2047
+mousemove 2 3 0
+mousebtn d 8 0
+mousemove 2 4 1
+mousebtn d 2 2
+mousemove 3 4 4
+mousebtn u 2 0
+mousemove 3 5 7
+mousebtn u 8 0
+mousebtn d 11 3
+mousemove 4 5 3
+mousebtn u 11 3
+mousebtn d 12 0
+mousebtn u 12 0
+push 1b5b3f3130303668
+push 1b2046
+mousemove 2 3 0
+mousebtn d 8 0
+mousemove 2 4 1
+mousebtn d 2 2
+mousemove 3 4 4
+mousebtn u 2 0
+mousemove 3 5 7
+mousebtn u 8 0
+mousebtn d 11 3
+mousemove 4 5 3
+mousebtn u 11 3
+mousebtn d 12 0
+mousebtn u 12 0
+push 1b2047
+mousemove 2 3 0
+mousebtn d 8 0
+mousemove 2 4 1
+mousebtn d 2 2
+mousemove 3 4 4
+mousebtn u 2 0
+mousemove 3 5 7
+mousebtn u 8 0
+mousebtn d 11 3
+mousemove 4 5 3
+mousebtn u 11 3
+mousebtn d 12 0
+mousebtn u 12 0
+push 1b5b3f3130313568
+push 1b2046
+mousemove 2 3 0
+mousebtn d 8 0
+mousemove 2 4 1
+mousebtn d 2 2
+mousemove 3 4 4
+mousebtn u 2 0
+mousemove 3 5 7
+mousebtn u 8 0
+mousebtn d 11 3
+mousemove 4 5 3
+mousebtn u 11 3
+mousebtn d 12 0
+mousebtn u 12 0
+push 1b2047
+mousemove 2 3 0
+mousebtn d 8 0
+mousemove 2 4 1
+mousebtn d 2 2
+mousemove 3 4 4
+mousebtn u 2 0
+mousemove 3 5 7
+mousebtn u 8 0
+mousebtn d 11 3
+mousemove 4 5 3
+mousebtn u 11 3
+mousebtn d 12 0
+mousebtn u 12 0
+push 1b2046

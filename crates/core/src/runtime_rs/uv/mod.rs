@@ -10,6 +10,7 @@ pub mod backend;
 mod connect;
 pub mod error;
 pub mod fs;
+pub mod fs_event;
 pub use reovim_base::uv_native as native;
 pub mod os;
 pub mod process;

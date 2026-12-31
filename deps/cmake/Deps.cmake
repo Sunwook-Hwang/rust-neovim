@@ -1,3 +1,4 @@
+# rvim: modified (Apache-2.0 4(b)): deps.txt is always the one of deps/, and empty lines in it are skipped
 set(DEPS_INSTALL_DIR "${CMAKE_BINARY_DIR}/usr")
 set(DEPS_BIN_DIR "${DEPS_INSTALL_DIR}/bin")
 set(DEPS_LIB_DIR "${DEPS_INSTALL_DIR}/lib")

@@ -1,0 +1,3 @@
+#pragma once
+typedef struct ReovimSpellNavigationHost ReovimSpellNavigationHost;
+extern const ReovimSpellNavigationHost reovim_spell_navigation_host;

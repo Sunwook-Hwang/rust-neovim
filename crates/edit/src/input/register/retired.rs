@@ -146,8 +146,13 @@ entry!(safe "op_reg_set_previous",entry_op_reg_set_previous,(name:c_char)->bool,
     super::set_previous_by_name(name as i8));
 entry!(safe "update_yankreg_width",entry_update_yankreg_width,(reg:&Cell<CRegister>)->(),
     CRegister::change(reg,super::widen_block));
-entry!(safe "get_yank_register",entry_get_yank_register,(regname:i32,mode:i32)->Register,
-    address(super::yank_register(regname,mode)));
+entry!(safe "get_yank_register",entry_get_yank_register,(regname:i32,mode:i32)->Register,{
+    let slot = super::yank_register(regname,mode);
+    if mode == 1 {
+        reovim_base::clipboard_screens::unnamed_written();
+    }
+    address(slot)
+});
 entry!(safe "yank_register_mline",entry_yank_register_mline,(regname:i32,reg:&mut Register)->bool,{
     *reg=ptr::null_mut();
     if (regname!=0 && !super::reovim_valid_yank_reg(regname,false)) || regname==95 {return false;}

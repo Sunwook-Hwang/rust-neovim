@@ -14,6 +14,7 @@ use reovim_base::globals_retired::{
 mod bt;
 mod compiled;
 pub mod exported;
+pub mod held;
 pub use compiled::SharedRegex;
 mod nfa;
 pub(crate) mod program;
@@ -23,7 +24,7 @@ use core::{
     ffi::{CStr, c_void},
     mem::size_of,
     ptr,
-    sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU16, AtomicU32, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicI32, AtomicU16, AtomicU32, AtomicU64, Ordering},
 };
 use reovim_base::{
     allocation::int_length,
@@ -166,6 +167,9 @@ pub fn sub_too_long() {
 /// The place of the mark `name` in the buffer of the match. Can read lines.
 #[inline]
 fn mark_position(rex: &Rex<'_>, name: i32) -> Option<Pos> {
+    if !rex.may_ask_editor() {
+        return None;
+    }
     let window = reovim_base::live_state::current_window().map(LiveWindow::raw);
     let mark = regex_mark_position(rex.buf?.raw(), window, name)?;
     Some(Pos {
@@ -269,7 +273,7 @@ pub struct ParseState {
 pub use crate::regex_types::Match;
 use crate::regex_types::group_len;
 pub use program::Program;
-use program::{BtProgram, Code, Compiled, NfaProgram};
+use program::{Asks, BtProgram, Code, Compiled, NfaProgram, Room};
 /// A pattern and the last match of it in the lines of a buffer.
 pub struct MultiMatch {
     pub prog: Option<Program>,
@@ -394,6 +398,19 @@ pub(crate) struct Rex<'a> {
     pub time_count: i32,
     /// The column up to which the line is known to have no overlong encoding, in this execution.
     pub clean: usize,
+    /// 1 for a match of the NFA engine, 0 for none, -1 when it gave up.
+    pub matched: i32,
+    /// Whether a look-around is matched, in the marks of the states.
+    pub level: usize,
+    /// Where the look-behind that is matched has to end.
+    pub end_position: Option<Pos>,
+    pub room: &'a Room,
+    /// Those of `room`, which every state looks at.
+    pub marks: &'a Marks,
+    /// See [`tick`].
+    pub ticks: &'a AtomicI32,
+    /// The text, when it is not that of the editor.
+    pub held: Option<&'a held::Held<'a>>,
 }
 
 impl Rex<'_> {
@@ -403,18 +420,31 @@ impl Rex<'_> {
     fn open_ends_matter(&self) -> bool {
         self.backref != 0 && !self.multi
     }
+
+    /// Whether the match can look at more of the editor than its text and options, or give a message.
+    /// One in a held text can not. Who asked has a no as the answer, and the match has no result.
+    #[inline]
+    fn may_ask_editor(&self) -> bool {
+        self.held.is_none_or(held::Held::refuse)
+    }
+
+    /// Whether a match in a held text ended without a result.
+    #[inline(always)]
+    fn is_given_up(&self) -> bool {
+        self.held.is_some_and(held::Held::is_given_up)
+    }
 }
 impl<'a> Rex<'a> {
     /// An execution in the string at `line`.
-    fn in_string(program: &Compiled, m: &'a mut Match, line: &'a CStr, linebreak: bool) -> Self {
+    fn in_string(program: &'a Program, m: &'a mut Match, line: &'a CStr, linebreak: bool) -> Self {
         Self {
             linebreak,
             first: LastFirstLine::get(),
             text: line.to_bytes(),
             ..Self::new(
                 reovim_base::live_state::current_buffer(),
-                program.flags,
-                program.re_flags,
+                program.compiled(),
+                program.room(),
                 m.ic,
                 &mut m.start,
                 &mut m.end,
@@ -424,7 +454,7 @@ impl<'a> Rex<'a> {
     }
 
     /// An execution in the lines of a buffer.
-    fn in_lines(program: &Compiled, m: &'a mut MultiMatch, place: Place<'a>) -> Self {
+    fn in_lines(program: &'a Program, m: &'a mut MultiMatch, place: Place<'a>) -> Self {
         LastFirstLine::matched_from(place.line);
         Self {
             multi: true,
@@ -434,8 +464,8 @@ impl<'a> Rex<'a> {
             maxcol: m.maxcol,
             ..Self::new(
                 Some(place.buf),
-                program.flags,
-                program.re_flags,
+                program.compiled(),
+                program.room(),
                 m.ic != 0,
                 &mut m.start,
                 &mut m.end,
@@ -447,8 +477,8 @@ impl<'a> Rex<'a> {
     /// The start of an execution. `ic` holds unless the pattern itself says otherwise.
     fn new(
         buf: Option<LiveBuffer<'a>>,
-        flags: u32,
-        re_flags: i32,
+        program: &Compiled,
+        room: &'a Room,
         ic: bool,
         start: &'a mut [Pos; 10],
         end: &'a mut [Pos; 10],
@@ -470,12 +500,12 @@ impl<'a> Rex<'a> {
             length: 0,
             clear: 0,
             clear_z: 0,
-            ic: match flags & 3 {
+            ic: match program.flags & 3 {
                 0 => ic,
                 own => own & 1 != 0,
             },
-            icombine: flags & 8 != 0,
-            nobreak: re_flags & 16 != 0,
+            icombine: program.flags & 8 != 0,
+            nobreak: program.re_flags & 16 != 0,
             maxcol: 0,
             zend: 0,
             backref: 0,
@@ -486,6 +516,13 @@ impl<'a> Rex<'a> {
             timed_out: false,
             time_count: 0,
             clean: 0,
+            matched: 0,
+            level: 0,
+            end_position: None,
+            room,
+            marks: &room.marks,
+            ticks: &REOVIM_BREAKCHECK_COUNT,
+            held: None,
         }
     }
 
@@ -496,7 +533,27 @@ impl<'a> Rex<'a> {
 
     /// The window of the match, or else the current one.
     fn live_window(&self) -> Option<LiveWindow<'a>> {
+        if !self.may_ask_editor() {
+            return None;
+        }
         self.win.or_else(reovim_base::live_state::current_window)
+    }
+
+    /// The cursor of the window of the match.
+    fn cursor(&self) -> Option<Position> {
+        if !self.may_ask_editor() {
+            return None;
+        }
+        Some(self.win?.read(reovim_base::typed_refs::win::CURSOR))
+    }
+
+    /// 'iskeyword' of the buffer of the match.
+    #[inline(always)]
+    fn keywords(&self) -> [u64; 4] {
+        match self.held {
+            None => keywords_of(self.buf),
+            Some(held) => held.keywords,
+        }
     }
 
     /// The place of the input.
@@ -517,14 +574,14 @@ impl<'a> Rex<'a> {
 
     #[inline]
     fn is_keyword(&self, c: i32) -> bool {
-        is_keyword(&keywords_of(self.buf), c)
+        is_keyword(&self.keywords(), c)
     }
 
     /// The class of the character that `text` starts with: 0 for white space and the end of the
     /// line, 1 for punctuation, more for a word.
     #[inline]
     fn class(&self, text: &[u8]) -> i32 {
-        let keywords = keywords_of(self.buf);
+        let keywords = self.keywords();
         match text.first() {
             Some(&byte) if byte < 0x80 => {
                 classify_ascii_regex_class(byte, &[keywords[0], keywords[1]])
@@ -644,7 +701,7 @@ fn text_group(start: Pos, end: Pos, text: &[u8]) -> Option<&[u8]> {
     tail.get(..group_len(from, to, || tail.len()))
 }
 mod states;
-pub(crate) use states::{State, StateId, StateRef, States};
+pub(crate) use states::{Marks, State, StateId, StateRef, States};
 /// A part of a pattern while its states are built: where it starts, and the ends in it that
 /// lead nowhere yet.
 #[derive(Clone, Copy)]
@@ -1137,26 +1194,6 @@ pub(crate) fn reg_toolong_get() -> i32 {
 pub(crate) fn reg_toolong_set(v: i32) {
     REG_TOOLONG.store(v, Ordering::Relaxed);
 }
-/// Adds `by` to a counter only the editor thread changes, and returns the new value. An atomic
-/// addition would make every state of a match wait for the one before.
-#[inline(always)]
-fn step(counter: &AtomicI32, by: i32) -> i32 {
-    let value = counter.load(Ordering::Relaxed).wrapping_add(by);
-    counter.store(value, Ordering::Relaxed);
-    value
-}
-#[inline(always)]
-pub(crate) fn nfa_ll_index_get() -> i32 {
-    NFA_LL_INDEX.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn nfa_ll_index_inc() {
-    step(&NFA_LL_INDEX, 1);
-}
-#[inline(always)]
-pub(crate) fn nfa_ll_index_dec() {
-    step(&NFA_LL_INDEX, -1);
-}
 #[inline(always)]
 pub(crate) fn wants_nfa_get() -> bool {
     WANTS_NFA.load(Ordering::Relaxed)
@@ -1379,6 +1416,8 @@ pub(crate) struct RegStack {
     behinds: Vec<Behind>,
     /// Where the loops of the pattern were the last time.
     pub(crate) backs: BackposStack,
+    /// How often the items with a `\{}` that is not simple have matched, by their number.
+    braces: Vec<Brace>,
     logical_bytes: usize,
 }
 
@@ -1407,6 +1446,7 @@ impl RegStack {
             stars: Vec::new(),
             behinds: Vec::new(),
             backs: BackposStack::new(),
+            braces: Vec::new(),
             logical_bytes: 0,
         }
     }
@@ -1429,6 +1469,14 @@ impl RegStack {
         self.behinds.clear();
         self.backs.reset();
         self.logical_bytes = 0;
+    }
+
+    #[inline]
+    fn start_brace(&mut self, number: usize, brace: Brace) {
+        if self.braces.len() <= number {
+            self.braces.resize(10, Brace::default());
+        }
+        self.braces[number] = brace;
     }
 
     #[inline]
@@ -1661,24 +1709,16 @@ pub(crate) fn clear_previous_sub() {
 pub fn meta_flags() -> *const u8 {
     META_FLAGS.as_ptr()
 }
+/// Counts one step of a match, of which every so many are due a look at what the user does. Only one
+/// thread changes `ticks`: an atomic addition would make every step wait for the one before.
 #[inline(always)]
-fn advance_breakcheck_atomic() -> bool {
-    let next = step(&REOVIM_BREAKCHECK_COUNT, 1);
-    if next >= 10_000 {
-        REOVIM_BREAKCHECK_COUNT.store(0, Ordering::Relaxed);
-        true
-    } else {
-        false
-    }
+fn tick(ticks: &AtomicI32) -> bool {
+    let next = ticks.load(Ordering::Relaxed) + 1;
+    let is_due = next >= TICKS;
+    ticks.store(if is_due { 0 } else { next }, Ordering::Relaxed);
+    is_due
 }
-#[inline(always)]
-pub(crate) fn end_position_get() -> Option<Pos> {
-    END_POSITION.get()
-}
-#[inline(always)]
-pub(crate) fn end_position_set(end: Option<Pos>) {
-    END_POSITION.set(end);
-}
+const TICKS: i32 = 10_000;
 /// Sets the `\z(...\)` groups that `\z1`..`\z9` match against.
 pub fn set_ext_in(groups: Option<Rc<ExtMatch>>) {
     RE_EXTMATCH_IN.with(|slot| *slot.borrow_mut() = groups);
@@ -1693,14 +1733,6 @@ fn set_ext_out(groups: Option<Rc<ExtMatch>>) {
 /// The groups set by [`set_ext_in`], for `\z1`..`\z9`.
 fn ext_in() -> Option<Rc<ExtMatch>> {
     RE_EXTMATCH_IN.with(|slot| slot.borrow().clone())
-}
-#[inline(always)]
-pub(crate) fn matched_get() -> i32 {
-    REOVIM_NFA_MATCH.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn matched_set(v: i32) {
-    REOVIM_NFA_MATCH.store(v, Ordering::Relaxed);
 }
 
 #[inline(always)]
@@ -1900,8 +1932,6 @@ impl BackposStack {
 }
 
 thread_local! {
-    /// Where a look-behind has to end.
-    static END_POSITION: core::cell::Cell<Option<Pos>> = const { core::cell::Cell::new(None) };
     static BEHIND_POS_CELL: core::cell::Cell<Saved> =
         const { core::cell::Cell::new(Saved::zeroed()) };
 }
@@ -1922,59 +1952,12 @@ pub(crate) fn with_one_exactly<T>(f: impl FnOnce() -> T) -> T {
     let _restore = Restore(ONE_EXACTLY.swap(1, Ordering::Relaxed));
     f()
 }
-/// Bounds-checked atomic storage for the 10 complex brace quantifier slots (`\{n,m\}`).
-pub(crate) struct ComplexBraceSlots {
-    min: [AtomicI64; 10],
-    max: [AtomicI64; 10],
-    count: [AtomicI32; 10],
-}
-
-impl ComplexBraceSlots {
-    const fn new() -> Self {
-        Self {
-            min: [const { AtomicI64::new(0) }; 10],
-            max: [const { AtomicI64::new(0) }; 10],
-            count: [const { AtomicI32::new(0) }; 10],
-        }
-    }
-
-    #[inline]
-    pub(crate) fn init(&self, slot: usize, min: i64, max: i64) {
-        self.min[slot].store(min, Ordering::Relaxed);
-        self.max[slot].store(max, Ordering::Relaxed);
-        self.count[slot].store(0, Ordering::Relaxed);
-    }
-
-    #[inline]
-    pub(crate) fn inc_and_bounds(&self, slot: usize) -> (i64, i64, i64) {
-        let count = i64::from(step(&self.count[slot], 1));
-        let min = self.min[slot].load(Ordering::Relaxed);
-        let max = self.max[slot].load(Ordering::Relaxed);
-        (count, min, max)
-    }
-
-    #[inline]
-    pub(crate) fn dec(&self, slot: usize) {
-        step(&self.count[slot], -1);
-    }
-}
-
-pub(crate) static COMPLEX_BRACES: ComplexBraceSlots = ComplexBraceSlots::new();
-#[inline(always)]
-pub(crate) fn brace_simple_min_get() -> i64 {
-    BL_MINVAL.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn brace_simple_min_set(v: i64) {
-    BL_MINVAL.store(v, Ordering::Relaxed);
-}
-#[inline(always)]
-pub(crate) fn brace_simple_max_get() -> i64 {
-    BL_MAXVAL.load(Ordering::Relaxed)
-}
-#[inline(always)]
-pub(crate) fn brace_simple_max_set(v: i64) {
-    BL_MAXVAL.store(v, Ordering::Relaxed);
+/// How often an item with `\{}` may match, and how often it has.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Brace {
+    pub min: i64,
+    pub max: i64,
+    pub count: i64,
 }
 #[inline(always)]
 pub(crate) fn behind_pos_get() -> Saved {
@@ -1985,28 +1968,23 @@ pub(crate) fn behind_pos_set(v: Saved) {
     BEHIND_POS_CELL.with(|c| c.set(v));
 }
 
-#[cfg(test)]
-#[inline]
-fn advance_breakcheck(count: &mut i32) -> bool {
-    *count += 1;
-    if *count >= 10_000 {
-        *count = 0;
-        true
-    } else {
-        false
-    }
-}
-
 #[inline]
 fn reg_breakcheck(rex: &Rex<'_>) {
     if poll_due(rex) {
-        poll_breakcheck();
+        poll(rex);
     }
 }
 /// Whether it is time to look at what the user does, which nobody does while a line is lent.
 #[inline(always)]
 fn poll_due(rex: &Rex<'_>) -> bool {
-    !rex.nobreak && advance_breakcheck_atomic()
+    !rex.nobreak && tick(rex.ticks)
+}
+/// Looks at what the user does. A match in a held text gives up after a while instead.
+fn poll(rex: &Rex<'_>) {
+    match rex.held {
+        None => poll_breakcheck(),
+        Some(held) => held.has_taken_ticks(),
+    }
 }
 #[inline]
 fn legacy_composing(c: i32) -> bool {
@@ -2475,6 +2453,14 @@ fn read_limits(min: &mut i32, max: &mut i32) -> i32 {
 }
 #[inline]
 fn line_len(rex: &Rex<'_>, n: i32) -> i32 {
+    if let Some(held) = rex.held {
+        let exists = rex.first + n >= 1 && n <= rex.maxline;
+        return if exists {
+            int_length(held.line(rex.first + n).len())
+        } else {
+            0
+        };
+    }
     match rex.buf {
         Some(buf) if rex.first + n >= 1 && n <= rex.maxline => {
             with_buffer_line(buf, rex.first + n, |line| line.len() as i32)
@@ -2619,14 +2605,17 @@ fn same_text(rex: &Rex<'_>, group: &[u8], text: &[u8], n: i32) -> Option<i32> {
     }
     (c1 == c2).then_some(length as i32)
 }
-static CSTRCHR_IC_SCALAR_BYTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+thread_local! {
+    /// For each thread by itself: they would wait for each other at every byte.
+    static CSTRCHR_IC_SCALAR_BYTES: Cell<u64> = const { Cell::new(0) };
+}
 
 /// Dump ignorecase scalar-byte scan count if `RVI_REGEX_IC_STATS_PATH` is set.
 pub fn dump_regex_ic_stats() {
     if let Ok(path) = std::env::var("RVI_REGEX_IC_STATS_PATH")
         && !path.is_empty()
     {
-        let count = CSTRCHR_IC_SCALAR_BYTES.load(std::sync::atomic::Ordering::Relaxed);
+        let count = CSTRCHR_IC_SCALAR_BYTES.get();
         let _ = std::fs::write(&path, format!("{{\"scalar_bytes\":{count}}}\n"));
     }
 }
@@ -2715,7 +2704,7 @@ fn find_char_known_len_slice(slice: &[u8], ic: bool, c: i32, arabic: bool) -> Op
     let mut pos = 0usize;
     while pos < len {
         while pos < len && slice[pos] < 128 {
-            CSTRCHR_IC_SCALAR_BYTES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            CSTRCHR_IC_SCALAR_BYTES.set(CSTRCHR_IC_SCALAR_BYTES.get() + 1);
             let byte = i32::from(slice[pos]);
             if literal_fold(byte) == lower {
                 return Some(pos);
@@ -2753,6 +2742,7 @@ pub(crate) fn regcomp_start_bytes(s: &[u8], flags: i32) {
     re_has_z_set(0);
     set_regex_program_embeds_state(false);
     bt_code_clear();
+    PATTERN_ASKS.set(Asks::default());
     reg_toolong_set(0);
     regflags_set(0);
     had_eol_set(0);
@@ -2775,7 +2765,18 @@ pub(crate) fn regmbc(c: i32) {
 pub(crate) fn reg_emit_u32(value: u32) {
     BT_CODE_BUF.with(|cell| cell.borrow_mut().extend_from_slice(&value.to_be_bytes()));
 }
+/// Notes what a node with `op` asks for besides the lines from the start of the match on.
+fn note_asks(op: i32) {
+    let mut asks = PATTERN_ASKS.get();
+    match op {
+        203 | 206..=208 | 131..=139 => asks.editor = true,
+        201 | 202 | 204 => asks.line_numbers = true,
+        _ => return,
+    }
+    PATTERN_ASKS.set(asks);
+}
 pub(crate) fn regnode(op: i32) -> Option<usize> {
+    note_asks(op);
     BT_CODE_BUF.with(|cell| {
         let mut code = cell.borrow_mut();
         let pos = code.len();
@@ -2836,6 +2837,7 @@ pub(crate) fn regoptail(pos: Option<usize>, value: usize) {
 }
 #[inline]
 fn insert_bt_bytes(op: i32, pos: usize, n: usize) {
+    note_asks(op);
     BT_CODE_BUF.with(|cell| {
         let mut code = cell.borrow_mut();
         let tail_len = code.len() - pos;
@@ -3214,16 +3216,16 @@ fn has_state_with_pos(
     false
 }
 fn state_in_list(rex: &Rex<'_>, l: &StateList, state: StateRef<'_>, subs: &Subs) -> bool {
-    state.last[nfa_ll_index_get() as usize].get() == l.id
+    rex.marks[state.id()][rex.level].get() == l.id
         && (rex.backref == 0 || has_state_with_pos(rex, l, state.id(), subs, None))
 }
-fn nfa_save_listids(p: &NfaProgram, list: &mut Vec<i32>) {
+fn nfa_save_listids(rex: &Rex<'_>, list: &mut Vec<i32>) {
     list.clear();
-    list.extend(p.states.iter().rev().map(|state| state.last[1].take()));
+    list.extend(rex.marks.iter().map(|marks| marks[1].take()));
 }
-fn nfa_restore_listids(p: &NfaProgram, list: &[i32]) {
-    for (state, &id) in p.states.iter().rev().zip(list) {
-        state.last[1].set(id);
+fn nfa_restore_listids(rex: &Rex<'_>, list: &[i32]) {
+    for (marks, &id) in rex.marks.iter().zip(list) {
+        marks[1].set(id);
     }
 }
 #[inline(always)]
@@ -4047,7 +4049,11 @@ fn with_line<'a, R: Default>(
     let buf = match rex.buf {
         Some(buf) if rex.multi => buf,
         _ => {
-            let text = rex.text;
+            let text = match rex.held {
+                None => rex.text,
+                Some(_) if rex.line_number > rex.maxline => b"",
+                Some(held) => stored_text(held.line(rex.first + rex.line_number)),
+            };
             rex.length = int_length(text.len());
             return read(rex, text);
         }
@@ -4065,6 +4071,9 @@ fn with_line<'a, R: Default>(
 /// Runs `read` on line `n` of the match, which is empty behind the last one. No line is lent here,
 /// and `read` may not read another one.
 fn read_line<R: Default>(rex: &Rex<'_>, n: i32, mut read: impl FnMut(&[u8]) -> R) -> R {
+    if let Some(held) = rex.held.filter(|_| n <= rex.maxline) {
+        return read(stored_text(held.line(rex.first + n)));
+    }
     match rex.buf {
         _ if !rex.multi => read(rex.text),
         Some(buf) if n <= rex.maxline => {
@@ -4472,24 +4481,28 @@ fn nfa_regexec_both(rex: &mut Rex<'_>, p: &NfaProgram, start: i32) -> i32 {
     };
     // List ids go on from the last execution, so its marks in the states mean nothing now and
     // the cost of an execution depends on the states it visits, not on the size of the pattern.
-    if p.used_lists.get() > i32::MAX / 2 {
-        for state in p.states.iter() {
-            state.last.iter().for_each(|last| last.set(0));
+    let used_lists = &rex.room.used_lists;
+    if used_lists.get() > i32::MAX / 2 {
+        for marks in rex.marks.iter() {
+            marks.iter().for_each(|mark| mark.set(0));
         }
-        p.used_lists.set(0);
+        used_lists.set(0);
     }
-    rex.listid = p.used_lists.get() + 1;
-    rex.alt_listid = p.used_lists.get() + 2;
-    if p.first == 0 {
+    rex.listid = used_lists.get() + 1;
+    rex.alt_listid = used_lists.get() + 2;
+    // Threads that count in the same place wait for each other.
+    if p.first == 0 && rex.held.is_none() {
         NFA_REGTRY_NO_FIRST_COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     }
     let result = nfa::nfa_regtry(rex, p, col);
-    p.used_lists.set(if result == -1 {
-        // Given up inside a look-around: marks of its lists may be left.
-        i32::MAX
-    } else {
-        rex.listid.max(rex.alt_listid) + 1
-    });
+    rex.room
+        .used_lists
+        .set(if result == -1 || rex.is_given_up() {
+            // Given up inside a look-around: marks of its lists may be left.
+            i32::MAX
+        } else {
+            rex.listid.max(rex.alt_listid) + 1
+        });
     if result > 0 {
         let (a, b) = (rex.start[0], rex.end[0]);
         if b.line < a.line || (b.line == a.line && b.col < a.col) {
@@ -4630,6 +4643,9 @@ fn visual_place(rex: &Rex<'_>, col: i32) -> VisualPlace {
         editor_globals::{VISUAL, visual_active, visual_mode},
         typed_refs::{buf, win},
     };
+    if !rex.may_ask_editor() {
+        return VisualPlace::Outside;
+    }
     let Some(buffer) = reovim_base::live_state::current_buffer() else {
         return VisualPlace::Outside;
     };
@@ -4805,7 +4821,8 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
         told |= options.verbose;
         code = bt::bt_regcomp(expr, flags);
     }
-    let (prog_flags, code) = code?;
+    let (prog_flags, mut asks, code) = code?;
+    asks.editor |= re_has_z_get() != 0;
     if told {
         set_regex_program_embeds_state(true);
     }
@@ -4813,7 +4830,7 @@ fn vim_regcomp(pattern: &CStr, flags: i32) -> Option<Program> {
         flags: prog_flags,
         engine_number: compiler_engine_get(),
         re_flags: flags,
-        in_use: Cell::new(false),
+        asks,
         code,
     });
     if can_cache && re_has_z_get() == 0 && !regex_program_embeds_state() {
@@ -4841,13 +4858,13 @@ fn vim_regexec_string(
     let Some(owner) = prog.as_ref() else {
         return false;
     };
-    let compiled = owner.compiled();
-    if compiled.in_use.replace(true) {
+    if owner.room().in_use.replace(true) {
         recursive_error();
         return false;
     }
-    let mut result = execute(Rex::in_string(compiled, m, line, nl), owner, col).lines;
-    compiled.in_use.set(false);
+    let mut result = execute(Rex::in_string(owner, m, line, nl), owner, col).lines;
+    owner.room().in_use.set(false);
+    let compiled = owner.compiled();
     if let Some(pattern) = pattern_to_retry(compiled, result) {
         let _submatch_buffer = SubmatchBufferGuard::enter();
         let option = reovim_base::option_values::REGEXPENGINE.get();
@@ -4855,10 +4872,9 @@ fn vim_regexec_string(
         report_re_switch(Some(pattern));
         let retry = vim_regcomp(pattern, compiled.re_flags);
         if let Some(retry) = &retry {
-            let compiled = retry.compiled();
-            compiled.in_use.set(true);
-            result = execute(Rex::in_string(compiled, m, line, nl), retry, col).lines;
-            compiled.in_use.set(false);
+            retry.room().in_use.set(true);
+            result = execute(Rex::in_string(retry, m, line, nl), retry, col).lines;
+            retry.room().in_use.set(false);
         }
         *prog = retry;
         reovim_base::option_values::REGEXPENGINE.set(option);
@@ -4867,10 +4883,14 @@ fn vim_regexec_string(
 }
 /// Runs the engine of `prog` on the match that `rex` is set up for.
 #[inline]
-fn execute(mut rex: Rex<'_>, prog: &Program, col: i32) -> Found {
-    let lines = match &prog.compiled().code {
+fn execute(rex: Rex<'_>, prog: &Program, col: i32) -> Found {
+    execute_code(rex, &prog.compiled().code, &prog.required, col)
+}
+#[inline]
+fn execute_code(mut rex: Rex<'_>, code: &Code, required: &Cell<i32>, col: i32) -> Found {
+    let lines = match code {
         Code::Nfa(nfa) => nfa_regexec_both(&mut rex, nfa, col),
-        Code::Bt(bt) => bt::bt_regexec_both(&mut rex, bt, &prog.required, col),
+        Code::Bt(bt) => bt::bt_regexec_both(&mut rex, bt, required, col),
     };
     Found {
         lines,
@@ -4884,7 +4904,7 @@ fn execute_multi(
     place: Place<'_>,
     deadline: Option<u64>,
 ) -> Found {
-    let mut rex = Rex::in_lines(prog.compiled(), m, place);
+    let mut rex = Rex::in_lines(prog, m, place);
     rex.deadline = deadline;
     if place.col > 0 && place.col > line_len(&rex, 0) {
         return Found::default();
@@ -4900,13 +4920,13 @@ fn vim_regexec_multi(
     let Some(owner) = prog.as_ref() else {
         return Found::default();
     };
-    let compiled = owner.compiled();
-    if compiled.in_use.replace(true) {
+    if owner.room().in_use.replace(true) {
         recursive_error();
         return Found::default();
     }
     let mut result = execute_multi(owner, m, place, deadline);
-    compiled.in_use.set(false);
+    owner.room().in_use.set(false);
+    let compiled = owner.compiled();
     if let Some(pattern) = pattern_to_retry(compiled, result.lines) {
         let _submatch_buffer = SubmatchBufferGuard::enter();
         let option = reovim_base::option_values::REGEXPENGINE.get();
@@ -4916,9 +4936,9 @@ fn vim_regexec_multi(
         let retry = vim_regcomp(pattern, compiled.re_flags);
         extmatch_flags_set(0);
         if let Some(retry) = retry {
-            retry.compiled().in_use.set(true);
+            retry.room().in_use.set(true);
             result = execute_multi(&retry, m, place, deadline);
-            retry.compiled().in_use.set(false);
+            retry.room().in_use.set(false);
             *prog = Some(retry);
         }
         reovim_base::option_values::REGEXPENGINE.set(option);
@@ -5305,13 +5325,16 @@ mod breakcheck_tests {
     #[test]
     fn shared_poll_counter_retains_fast_threshold_and_reset() {
         for initial in [0, 999, 9_998, 9_999, 10_000, 99_999] {
-            let mut count = initial;
+            let count = super::AtomicI32::new(initial);
             let mut polls = 0;
             for _ in 0..20_000 {
-                polls += usize::from(super::advance_breakcheck(&mut count));
+                polls += usize::from(super::tick(&count));
             }
             assert_eq!(polls, 2);
-            assert_eq!(count, if initial < 10_000 { initial } else { 9_999 });
+            assert_eq!(
+                count.into_inner(),
+                if initial < 10_000 { initial } else { 9_999 }
+            );
         }
     }
 }
@@ -5330,7 +5353,6 @@ static REG_STRING: AtomicI32 = AtomicI32::new(0);
 static REG_STRICT: AtomicI32 = AtomicI32::new(0);
 static NUM_COMPLEX_BRACES: AtomicI32 = AtomicI32::new(0);
 static REG_TOOLONG: AtomicI32 = AtomicI32::new(0);
-static NFA_LL_INDEX: AtomicI32 = AtomicI32::new(0);
 static WANTS_NFA: AtomicBool = AtomicBool::new(false);
 static REG_CPO_LIT: AtomicI32 = AtomicI32::new(0);
 static PATTERN_BACKREF: AtomicI32 = AtomicI32::new(0);
@@ -5340,12 +5362,9 @@ static HAD_ENDBRACE: AtomicU16 = AtomicU16::new(0);
 static CLASS_TAB: [i16; 256] = build_class_tab();
 static REOVIM_BREAKCHECK_COUNT: AtomicI32 = AtomicI32::new(0);
 static REGEXP_ENGINE: AtomicI32 = AtomicI32::new(0);
-static REOVIM_NFA_MATCH: AtomicI32 = AtomicI32::new(0);
 static NFA_RE_FLAGS: AtomicI32 = AtomicI32::new(0);
 static REOVIM_SUB_NESTING: AtomicI32 = AtomicI32::new(0);
 static ONE_EXACTLY: AtomicI32 = AtomicI32::new(0);
-static BL_MINVAL: AtomicI64 = AtomicI64::new(0);
-static BL_MAXVAL: AtomicI64 = AtomicI64::new(0);
 
 thread_local! {
     static HAD_EOL: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
@@ -5358,6 +5377,10 @@ thread_local! {
     static RE_EXTMATCH_OUT: core::cell::RefCell<Option<Rc<ExtMatch>>> =
         const { core::cell::RefCell::new(None) };
     static REG_DO_EXTMATCH: core::cell::Cell<i32> = const { core::cell::Cell::new(0) };
+    /// What the nodes of the pattern that is compiled ask for.
+    static PATTERN_ASKS: Cell<Asks> = const {
+        Cell::new(Asks { editor: false, line_numbers: false })
+    };
 }
 
 static META_FLAGS: [u8; 128] = [
@@ -6003,13 +6026,6 @@ mod posix_char_class_tests {
         assert!(super::had_endbrace_has(3));
         assert!(!super::had_endbrace_has(10));
         super::had_endbrace_clear();
-
-        let braces = super::ComplexBraceSlots::new();
-        braces.init(2, 1, 4);
-        assert_eq!(braces.inc_and_bounds(2), (1, 1, 4));
-        assert_eq!(braces.inc_and_bounds(2), (2, 1, 4));
-        braces.dec(2);
-        assert_eq!(braces.inc_and_bounds(2), (2, 1, 4));
     }
 
     #[test]
@@ -6236,7 +6252,6 @@ mod posix_char_class_tests {
 
         let mut states = super::States::with_room_for(1);
         let id = states.push(0, super::StateId::NONE, super::StateId::NONE);
-        states[id].last[0].set(7);
         let st = states.get(id).unwrap();
         let sl = super::StateList {
             threads: super::ThreadList::new(),
@@ -6250,7 +6265,21 @@ mod posix_char_class_tests {
         let subs = super::Subs::default();
         let (mut start, mut end) = ([super::Pos::UNSET; 10], [super::Pos::UNSET; 10]);
         let mut col = 0;
-        let mut rex = super::Rex::new(None, 0, 0, false, &mut start, &mut end, &mut col);
+        let program = crate::regex_cache::tests::program();
+        let room = super::Room {
+            marks: super::Marks::of(&states),
+            ..super::Room::new(program.compiled())
+        };
+        room.marks[id][0].set(7);
+        let mut rex = super::Rex::new(
+            None,
+            program.compiled(),
+            &room,
+            false,
+            &mut start,
+            &mut end,
+            &mut col,
+        );
         assert!(super::state_in_list(&rex, &sl, st, &subs));
 
         rex.clear_z = 1;

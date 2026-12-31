@@ -110,6 +110,8 @@ struct NamespaceStore {
     strings: Vec<u8>,
     /// The reference to a list with the table of the server for each diagnostic (`LspTable::Item`).
     lsp_items: Option<i32>,
+    /// No other list has had it. Lua keeps it with the tables of the list, and asks if it is still the one here.
+    id: isize,
 }
 
 #[derive(Clone, Copy)]
@@ -123,19 +125,37 @@ thread_local! {
     /// No borrow of it is held while Lua can run. Anything that Lua allocates can run a `__gc`, which can
     /// call `vim.diagnostic.set()`: whoever makes tables of a list holds the list, not the store.
     static STORE: RefCell<BTreeMap<(i32, i32), Rc<NamespaceStore>>> = const { RefCell::new(BTreeMap::new()) };
+    /// The `NamespaceStore::id` of the last list.
+    static LAST_ID: Cell<isize> = const { Cell::new(0) };
     /// Active zero-C-marshal `DiagnosticChanged` dispatch state.
     static DIAG_CHANGED_HOOK: Cell<Option<DiagHookState>> = const { Cell::new(None) };
 }
 
-/// Puts a list in the place of the one of `key`, which is the buffer and the namespace.
-fn replace_list(lua: LuaStack, key: (i32, i32), list: Option<NamespaceStore>) {
+/// Puts a list in the place of the one of `key`, which is the buffer and the namespace, and returns its id;
+/// 0 for no list.
+fn replace_list(lua: LuaStack, key: (i32, i32), list: Option<NamespaceStore>) -> isize {
+    let mut id = 0;
     let old = STORE.with_borrow_mut(|store| match list {
-        Some(list) => store.insert(key, Rc::new(list)),
+        Some(mut list) => {
+            id = LAST_ID.get() + 1;
+            LAST_ID.set(id);
+            list.id = id;
+            store.insert(key, Rc::new(list))
+        }
         None => store.remove(&key),
     });
     if let Some(items) = old.and_then(|old| old.lsp_items) {
         lua.unref_registry(LUA_REGISTRYINDEX, items);
     }
+    id
+}
+
+/// `vim.rvim.diag_list_id(bufnr, namespace) -> integer`: which list the store has now, 0 if none.
+extern "C-unwind" fn diag_list_id(lua: LuaStack) -> i32 {
+    let id = list_key(lua, 1)
+        .and_then(|key| STORE.with_borrow(|store| store.get(&key).map(|list| list.id)));
+    lua.push_integer(id.unwrap_or(0));
+    1
 }
 
 /// The buffer and the namespace in arguments `at` and `at + 1`.
@@ -293,6 +313,7 @@ pub(super) fn register(lua: LuaStack) {
         (c"lsp_diag_set", lsp_diag_set),
         (c"diag_show_bulk", diag_show_bulk),
         (c"diag_list", diag_list),
+        (c"diag_list_id", diag_list_id),
         (c"diag_count", diag_count),
         (c"diag_clear", diag_clear),
         (c"diag_ref_count", diag_ref_count),
@@ -497,10 +518,11 @@ extern "C-unwind" fn diag_set(lua: LuaStack) -> i32 {
         diags,
         ..NamespaceStore::default()
     });
-    replace_list(lua, key, list);
+    let id = replace_list(lua, key, list);
     lua.push_bool(true);
     lua.push_bool(extmarks_placed);
-    2
+    lua.push_integer(id);
+    3
 }
 
 /// Goes through the fields of the plain table on top of the stack: `known` gets each name with its value
@@ -681,6 +703,7 @@ extern "C-unwind" fn lsp_diag_set(lua: LuaStack) -> i32 {
             diags: Vec::with_capacity(count),
             strings: Vec::with_capacity(count.saturating_mul(32)),
             lsp_items: None,
+            id: 0,
         };
         let mut last_source = StrSpan::NONE;
         let mut ranges = Vec::with_capacity(count);
@@ -1080,9 +1103,9 @@ fn push_stored_diagnostic(
     names.set(b"user_data");
 }
 
-/// `vim.rvim.diag_list(bufnr, namespace, only_fresh) -> vim.Diagnostic[]?`
+/// `vim.rvim.diag_list(bufnr, namespace, only_fresh) -> vim.Diagnostic[]?, integer?`
 ///
-/// Makes the tables of a list from a language server. `only_fresh`: nil if a table in them is one that
+/// Makes the tables of a list from a language server, and returns its id too. `only_fresh`: nil if a table in them is one that
 /// something else has too.
 extern "C-unwind" fn diag_list(lua: LuaStack) -> i32 {
     let Some(key) = list_key(lua, 1) else {
@@ -1111,7 +1134,8 @@ extern "C-unwind" fn diag_list(lua: LuaStack) -> i32 {
         }
         // A `__gc` can have stored another list meanwhile.
         if stored().is_some_and(|now| Rc::ptr_eq(&now, &list)) {
-            return 1;
+            lua.push_integer(list.id);
+            return 2;
         }
         lua.set_top(first);
     }

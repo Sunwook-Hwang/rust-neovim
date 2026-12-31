@@ -1,0 +1,29 @@
+[
+  {
+    "file": "usercmd.c",
+    "function": "parse_addr_type_arg",
+    "rust_symbol": "reovim_parse_addr_type_arg",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "parse_compl_arg",
+    "rust_symbol": "reovim_parse_compl_arg",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  },
+  {
+    "file": "usercmd.c",
+    "function": "uc_scan_attr",
+    "rust_symbol": "reovim_uc_scan_attr",
+    "scope": "full",
+    "status": "verified",
+    "credited": true,
+    "credit_classification": "meaningful_original_body"
+  }
+]

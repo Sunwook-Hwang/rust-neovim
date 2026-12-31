@@ -43,16 +43,106 @@ use core::{
 };
 use reovim_base::errors::{E_INVCHAN, E_INVSTREAM, E_INVSTREAMRPC};
 use reovim_base::terminal_id::TerminalId;
+use reovim_base::terminal_throttle::{
+    TerminalThrottle, begin_loop_turn, input_waiting, loop_turn_gen, request_yield_to_loop,
+};
 use reovim_base::typed_refs::{LiveBufferMut, buf as buf_fields};
 use reovim_state::event::channel_facade::NO_REF;
 use reovim_state::option_callbacks::HeldCallback;
 use std::collections::BTreeMap;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 thread_local! {
     /// Nothing drops it at the end of the thread: a callback could not give its function back then.
     static CHANNELS: ManuallyDrop<RefCell<BTreeMap<u64, Rc<Channel>>>> =
         const { ManuallyDrop::new(RefCell::new(BTreeMap::new())) };
+    /// Shared per-turn time budget and round-robin paused list for `:terminal` PTY streams.
+    static TERM_THROTTLE: RefCell<TerminalThrottle> = const { RefCell::new(TerminalThrottle::new()) };
+    /// Guards against re-entrant `resume_throttled_terminals` if a watcher polls the loop.
+    static RESUMING_TERMINALS: Cell<bool> = const { Cell::new(false) };
+}
+
+struct TerminalResumeGuard;
+
+impl Drop for TerminalResumeGuard {
+    fn drop(&mut self) {
+        RESUMING_TERMINALS.set(false);
+    }
+}
+
+fn resume_throttled_terminals() {
+    if RESUMING_TERMINALS.replace(true) {
+        let needs_event = TERM_THROTTLE.with_borrow_mut(TerminalThrottle::schedule_if_needed);
+        if needs_event {
+            loop_state::schedule_terminal_resume(resume_throttled_terminals);
+        }
+        return;
+    }
+    let _guard = TerminalResumeGuard;
+    begin_loop_turn();
+    let turn = loop_turn_gen();
+    let now = reovim_base::uv_native::os::uv_hrtime();
+    let limit = TERM_THROTTLE.with_borrow_mut(|throttle| throttle.begin_resume_turn(turn, now));
+    for _ in 0..limit {
+        let now = reovim_base::uv_native::os::uv_hrtime();
+        let Some(id) = TERM_THROTTLE
+            .with_borrow_mut(|throttle| throttle.pop_next_to_resume(now, input_waiting()))
+        else {
+            break;
+        };
+        let Some(ch) = find(id) else {
+            continue;
+        };
+        if !ch.throttle_paused.replace(false) {
+            continue;
+        }
+        let Some(out) = ch.outstream().filter(|&s| !stream::is_closed(Some(s))) else {
+            continue;
+        };
+        out.resume_throttle();
+    }
+    let (has_more, needs_event) = TERM_THROTTLE.with_borrow_mut(|throttle| {
+        let needs_event = throttle.schedule_if_needed();
+        (!throttle.is_empty(), needs_event)
+    });
+    if needs_event {
+        loop_state::schedule_terminal_resume(resume_throttled_terminals);
+    }
+    if has_more {
+        request_yield_to_loop();
+    }
+}
+
+fn feed_terminal_budgeted(term: TerminalId, bytes: &[u8]) -> (usize, bool) {
+    if bytes.is_empty() {
+        return (0, false);
+    }
+    let turn = loop_turn_gen();
+    let mut offset = 0usize;
+    let mut should_pause = false;
+    while offset < bytes.len() {
+        let now = reovim_base::uv_native::os::uv_hrtime();
+        let (step, pause) = TERM_THROTTLE.with_borrow_mut(|throttle| {
+            throttle.next_slice(turn, now, bytes.len() - offset, input_waiting(), offset > 0)
+        });
+        if step == 0 {
+            should_pause = pause;
+            break;
+        }
+        reovim_terminal_receive(term, &bytes[offset..offset + step]);
+        offset += step;
+        if pause {
+            should_pause = true;
+            break;
+        }
+    }
+    if !should_pause && offset == bytes.len() {
+        let now = reovim_base::uv_native::os::uv_hrtime();
+        should_pause = TERM_THROTTLE
+            .with_borrow(|throttle| throttle.should_yield_after_chunk(turn, now, input_waiting()));
+    }
+    (offset, should_pause)
 }
 const LIST_LEN: isize = -3;
 const CHAN_OPEN: i32 = 24;
@@ -198,6 +288,8 @@ pub(super) struct Channel {
     exit_status: Cell<i32>,
     busy: Cell<bool>,
     scheduled: Cell<bool>,
+    /// True while this channel's id is queued in `TERM_THROTTLE` (O(1) duplicate guard).
+    throttle_paused: Cell<bool>,
 }
 
 impl Channel {
@@ -224,6 +316,7 @@ impl Channel {
             exit_status: Cell::new(-1),
             busy: Cell::new(false),
             scheduled: Cell::new(false),
+            throttle_paused: Cell::new(false),
         }
     }
 
@@ -438,26 +531,30 @@ fn free_event(ch: &Channel) {
         events.free();
     }
 }
-/// Gives a channel up that nobody knows yet, and its id with it.
+/// Recycles `next_id` back to `destroyed_id` only when no later channel took an id.
+#[inline]
+fn recycle_channel_id(next_id: u64, destroyed_id: u64) -> u64 {
+    let prev = next_id.wrapping_sub(1);
+    if destroyed_id != 0 && destroyed_id == prev {
+        prev
+    } else {
+        next_id
+    }
+}
+/// Gives a channel up that nobody knows yet, recycling its id when no newer channel took one.
 fn destroy_early(ch: &Rc<Channel>) {
-    let prev = next_id().wrapping_sub(1);
-    retired::set_next_chan_id(prev);
     let id = ch.id.replace(0);
-    if id != prev {
-        std::process::abort()
+    if id == 0 {
+        return;
     }
-    ch.refs.set(ch.refs.get().wrapping_sub(1));
-    if ch.refs.get() != 0 {
-        std::process::abort()
-    }
+    retired::set_next_chan_id(recycle_channel_id(next_id(), id));
     remove(id);
     // The garbage collector does not see them any more.
     ch.data.free();
     ch.err.free();
     let on_exit = ch.on_exit.take();
     drop(on_exit);
-    let ch = Rc::clone(ch);
-    loop_state::queue(move || free_event(&ch));
+    decref(ch);
 }
 pub(crate) fn close(id: u64, part: i32) -> Result<(), &'static CStr> {
     let Some(ch) = find(id) else {
@@ -541,12 +638,34 @@ pub(crate) fn close(id: u64, part: i32) -> Result<(), &'static CStr> {
     }
     Ok(())
 }
+/// Waits until the screen that got the last copy has it, as closing its channel drops what is not written. One that
+/// reads nothing for two seconds has no more time.
+fn finish_copy() {
+    let limit = Duration::from_secs(2);
+    let start = Instant::now();
+    let unwritten = || {
+        let input = find(reovim_base::clipboard_screens::copied_to()?)?.instream()?;
+        (input.unwritten() > 0).then_some(())
+    };
+    while unwritten().is_some() {
+        let left = limit.saturating_sub(start.elapsed());
+        if left.is_zero() {
+            break;
+        }
+        loop_state::run_fast_or_poll(left.as_millis().max(1) as i64);
+    }
+}
 pub(crate) fn teardown() {
+    finish_copy();
+    TERM_THROTTLE.with_borrow_mut(TerminalThrottle::reset);
+    loop_state::clear_terminal_resume();
     for id in sorted_ids() {
         let _ = close(id, ClosePart::All as i32);
     }
 }
 pub(crate) fn init() {
+    TERM_THROTTLE.with_borrow_mut(TerminalThrottle::reset);
+    loop_state::clear_terminal_resume();
     server::on_client(from_connection);
     alloc(ChannelKind::Stderr);
 }
@@ -559,7 +678,10 @@ pub(crate) fn send(id: u64, bytes: &[u8]) -> Result<usize, &'static CStr> {
     let ch = find(id).ok_or(E_INVCHAN)?;
     match ch.transport.get() {
         Transport::Stderr { closed: true } => Err(CLOSED_STREAM),
-        Transport::Stderr { closed: false } => Ok(retired::write_all(2, bytes)),
+        Transport::Stderr { closed: false } => {
+            reovim_base::clipboard_screens::script_sent(bytes);
+            Ok(retired::write_all(2, bytes))
+        }
         Transport::Internal { closed, .. } => {
             if ch.is_rpc() {
                 return Err(RAW_TO_RPC);
@@ -587,21 +709,49 @@ fn buffer_list(bytes: &[u8]) -> OwnedList {
     list
 }
 fn output(ch: &Rc<Channel>, bytes: &[u8], eof: bool, slot: ReaderSlot) -> usize {
+    let mut consumed = bytes.len();
+    let mut pause_after = false;
     if let Some(term) = ch.term.get() {
-        reovim_terminal_receive(term, bytes);
+        let flushing_exit = ch.outstream().is_some_and(StreamId::is_flushing_exit);
+        if flushing_exit {
+            if !bytes.is_empty() {
+                reovim_terminal_receive(term, bytes);
+            }
+        } else {
+            let (take, should_pause) = feed_terminal_budgeted(term, bytes);
+            consumed = take;
+            pause_after = should_pause;
+        }
+    }
+    let slice = &bytes[..consumed];
+    let eof_now = eof && consumed == bytes.len();
+    if pause_after
+        && !eof_now
+        && let Some(out) = ch.outstream().filter(|&s| !stream::is_closed(Some(s)))
+    {
+        out.pause_throttle(true);
+        if !ch.throttle_paused.replace(true) {
+            let schedule_resume =
+                TERM_THROTTLE.with_borrow_mut(|throttle| throttle.enqueue_paused(ch.id()));
+            if schedule_resume {
+                loop_state::schedule_terminal_resume(resume_throttled_terminals);
+            }
+        }
     }
     let reader = ch.reader(slot);
-    if eof {
+    if eof_now {
         reader.eof.set(true);
     }
-    if WINDOWS && reader.forward_error && !bytes.is_empty() {
-        return retired::write_all(1, bytes);
+    if WINDOWS && reader.forward_error && !slice.is_empty() {
+        return retired::write_all(1, slice);
     }
-    if reader.is_set() {
-        reader.buffer.borrow_mut().extend_from_slice(bytes);
+    if reader.is_set() && (!slice.is_empty() || eof_now) {
+        if !slice.is_empty() {
+            reader.buffer.borrow_mut().extend_from_slice(slice);
+        }
         schedule(ch);
     }
-    bytes.len()
+    slice.len()
 }
 /// Starts to read `stream`, called `name`, whose output goes to the reader at `slot` of the channel.
 fn read_into(ch: &Rc<Channel>, stream: Option<StreamId>, slot: ReaderSlot, name: &'static CStr) {
@@ -801,6 +951,11 @@ fn term_delayed(ch: Rc<Channel>) {
     decref(&ch);
 }
 fn destroy_terminal(ch: &Channel) {
+    if ch.throttle_paused.replace(false)
+        && TERM_THROTTLE.with_borrow_mut(|throttle| throttle.remove(ch.id()))
+    {
+        loop_state::clear_terminal_resume();
+    }
     if ch.term.get().is_some_and(retired::terminal_destroy) {
         ch.term.set(None);
     }
@@ -1125,6 +1280,17 @@ pub(crate) fn from_stdio(rpc_mode: bool, out: CallbackReader) -> Result<u64, &'s
     Ok(ch.id())
 }
 #[cfg(test)]
+pub(super) fn test_socket_channel(id: u64) -> Rc<Channel> {
+    Rc::new(Channel::new(
+        id,
+        ChannelKind::Socket,
+        None,
+        Default::default(),
+        HeldCallback::NONE,
+    ))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1173,6 +1339,31 @@ mod tests {
         assert_eq!(alloc_channel_id(ChannelKind::Stderr, 3), (2, 3));
         assert_eq!(alloc_channel_id(ChannelKind::Job, 3), (3, 4));
         assert_eq!(alloc_channel_id(ChannelKind::Socket, 10), (10, 11));
+    }
+
+    #[test]
+    fn recycle_channel_id_only_reclaims_latest_id() {
+        assert_eq!(recycle_channel_id(11, 10), 10);
+        assert_eq!(recycle_channel_id(12, 10), 12);
+        assert_eq!(recycle_channel_id(1, 0), 1);
+    }
+
+    #[test]
+    fn destroy_early_handles_concurrent_alloc_and_extra_refs_without_abort() {
+        let saved_next = next_id();
+        retired::set_next_chan_id(9102);
+        let ch = channel(9100, ChannelKind::Socket);
+        ch.incref();
+        put(Rc::clone(&ch));
+        destroy_early(&ch);
+        assert_eq!(ch.id(), 0);
+        assert!(find(9100).is_none());
+        assert_eq!(next_id(), 9102);
+        assert_eq!(ch.refs.get(), 1);
+        // Second call after id cleared is a safe no-op.
+        destroy_early(&ch);
+        assert_eq!(ch.refs.get(), 1);
+        retired::set_next_chan_id(saved_next);
     }
 
     fn channel(id: u64, kind: ChannelKind) -> Rc<Channel> {

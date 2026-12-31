@@ -1,0 +1,49 @@
+match.e0.p1	{ { 1, "foo1", "foo", "" }, { 2, "foo2", "foo", "" }, { 3, "foo3", "foo", "" }, { 4, "foo4", "foo", "" }, { 5, "foo5", "foo", "" }, { 6, "foo6", "foo", "" }, { 7, "foo7", "foo", "" }, { 8, "foo8", "foo", "" } }
+count.e0.p1	60
+match.e0.p2	{ { 1, "1", "foo", "" }, { 2, "2", "foo", "" }, { 3, "3", "foo", "" }, { 4, "4", "foo", "" }, { 5, "5", "foo", "" }, { 6, "6", "foo", "" }, { 7, "7", "foo", "" }, { 8, "8", "foo", "" } }
+count.e0.p2	60
+match.e0.p3	{ { 1, "1", "", "" }, { 2, "2", "", "" }, { 3, "3", "", "" }, { 4, "4", "", "" }, { 5, "5", "", "" }, { 6, "6", "", "" }, { 7, "7", "", "" }, { 8, "8", "", "" } }
+count.e0.p3	179
+match.e0.p4	{ { 1, "baz(1", "", "" }, { 2, "baz(2", "", "" }, { 3, "baz(3", "", "" }, { 4, "baz(4", "", "" }, { 5, "baz(0", "", "" }, { 6, "baz(1", "", "" }, { 7, "baz(2", "", "" }, { 8, "baz(3", "", "" } }
+count.e0.p4	60
+match.e0.p5	{ { 1, "1 ", "1", "" }, { 2, "2 ", "2", "" }, { 3, "3 ", "3", "" }, { 4, "4 ", "4", "" }, { 5, "5 ", "5", "" }, { 6, "6 ", "6", "" }, { 7, "7 ", "7", "" }, { 8, "8 ", "8", "" } }
+count.e0.p5	120
+match.e0.p6	{ { 1, "foo1", "", "" }, { 2, "foo2", "", "" }, { 3, "foo3", "", "" }, { 4, "foo4", "", "" }, { 5, "foo5", "", "" }, { 6, "foo6", "", "" }, { 7, "foo7", "", "" }, { 8, "foo8", "", "" } }
+count.e0.p6	60
+match.e0.p7	{ { 1, "foo1 bar_7 = baz(1)", "foo1", "bar_7" }, { 2, "foo2 bar_14 = baz(2)", "foo2", "bar_14" }, { 3, "foo3 bar_21 = baz(3)", "foo3", "bar_21" }, { 4, "foo4 bar_28 = baz(4)", "foo4", "bar_28" }, { 5, "foo5 bar_35 = baz(0)", "foo5", "bar_35" }, { 6, "foo6 bar_42 = baz(1)", "foo6", "bar_42" }, { 7, "foo7 bar_49 = baz(2)", "foo7", "bar_49" }, { 8, "foo8 bar_56 = baz(3)", "foo8", "bar_56" } }
+count.e0.p7	60
+match.e0.p8	{ { 1, "foo1", "", "" }, { 2, "foo2", "", "" }, { 3, "foo3", "", "" }, { 4, "foo4", "", "" }, { 5, "foo5", "", "" }, { 6, "foo6", "", "" }, { 7, "foo7", "", "" }, { 8, "foo8", "", "" } }
+count.e0.p8	60
+match.e0.p9	{ { 3, " foobar", "", "" }, { 6, " foobar", "", "" }, { 9, " foobar", "", "" }, { 12, " foobar", "", "" }, { 15, " foobar", "", "" }, { 18, " foobar", "", "" }, { 21, " foobar", "", "" }, { 24, " foobar", "", "" } }
+count.e0.p9	20
+match.e0.p10	{ { 1, "bar_7", "r", "" }, { 2, "bar_14", "r", "" }, { 3, "bar_21", "r", "" }, { 4, "bar_28", "r", "" }, { 5, "bar_35", "r", "" }, { 6, "bar_42", "r", "" }, { 7, "bar_49", "r", "" }, { 8, "bar_56", "r", "" } }
+count.e0.p10	60
+match.e0.p11	{ { 40, "foo40", "foo40", "" }, { 41, "foo41", "foo41", "" }, { 42, "foo42", "foo42", "" }, { 43, "foo43", "foo43", "" }, { 44, "foo44", "foo44", "" }, { 45, "foo45", "foo45", "" }, { 46, "foo46", "foo46", "" }, { 47, "foo47", "foo47", "" } }
+count.e0.p11	10
+alternate.e0	{ 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1 }
+match.e2.p1	{ { 1, "foo1", "foo", "" }, { 2, "foo2", "foo", "" }, { 3, "foo3", "foo", "" }, { 4, "foo4", "foo", "" }, { 5, "foo5", "foo", "" }, { 6, "foo6", "foo", "" }, { 7, "foo7", "foo", "" }, { 8, "foo8", "foo", "" } }
+count.e2.p1	60
+match.e2.p2	{ { 1, "1", "foo", "" }, { 2, "2", "foo", "" }, { 3, "3", "foo", "" }, { 4, "4", "foo", "" }, { 5, "5", "foo", "" }, { 6, "6", "foo", "" }, { 7, "7", "foo", "" }, { 8, "8", "foo", "" } }
+count.e2.p2	60
+match.e2.p3	{ { 1, "1", "", "" }, { 2, "2", "", "" }, { 3, "3", "", "" }, { 4, "4", "", "" }, { 5, "5", "", "" }, { 6, "6", "", "" }, { 7, "7", "", "" }, { 8, "8", "", "" } }
+count.e2.p3	179
+match.e2.p4	{ { 1, "baz(1", "", "" }, { 2, "baz(2", "", "" }, { 3, "baz(3", "", "" }, { 4, "baz(4", "", "" }, { 5, "baz(0", "", "" }, { 6, "baz(1", "", "" }, { 7, "baz(2", "", "" }, { 8, "baz(3", "", "" } }
+count.e2.p4	60
+match.e2.p5	{ { 1, "1 ", "1", "" }, { 2, "2 ", "2", "" }, { 3, "3 ", "3", "" }, { 4, "4 ", "4", "" }, { 5, "5 ", "5", "" }, { 6, "6 ", "6", "" }, { 7, "7 ", "7", "" }, { 8, "8 ", "8", "" } }
+count.e2.p5	120
+match.e2.p6	{ { 1, "foo1", "", "" }, { 2, "foo2", "", "" }, { 3, "foo3", "", "" }, { 4, "foo4", "", "" }, { 5, "foo5", "", "" }, { 6, "foo6", "", "" }, { 7, "foo7", "", "" }, { 8, "foo8", "", "" } }
+count.e2.p6	60
+match.e2.p7	{ { 1, "foo1 bar_7 = baz(1)", "foo1", "bar_7" }, { 2, "foo2 bar_14 = baz(2)", "foo2", "bar_14" }, { 3, "foo3 bar_21 = baz(3)", "foo3", "bar_21" }, { 4, "foo4 bar_28 = baz(4)", "foo4", "bar_28" }, { 5, "foo5 bar_35 = baz(0)", "foo5", "bar_35" }, { 6, "foo6 bar_42 = baz(1)", "foo6", "bar_42" }, { 7, "foo7 bar_49 = baz(2)", "foo7", "bar_49" }, { 8, "foo8 bar_56 = baz(3)", "foo8", "bar_56" } }
+count.e2.p7	60
+match.e2.p8	{ { 1, "foo1", "", "" }, { 2, "foo2", "", "" }, { 3, "foo3", "", "" }, { 4, "foo4", "", "" }, { 5, "foo5", "", "" }, { 6, "foo6", "", "" }, { 7, "foo7", "", "" }, { 8, "foo8", "", "" } }
+count.e2.p8	60
+match.e2.p9	{ { 3, " foobar", "", "" }, { 6, " foobar", "", "" }, { 9, " foobar", "", "" }, { 12, " foobar", "", "" }, { 15, " foobar", "", "" }, { 18, " foobar", "", "" }, { 21, " foobar", "", "" }, { 24, " foobar", "", "" } }
+count.e2.p9	20
+match.e2.p10	{ { 1, "bar_7", "r", "" }, { 2, "bar_14", "r", "" }, { 3, "bar_21", "r", "" }, { 4, "bar_28", "r", "" }, { 5, "bar_35", "r", "" }, { 6, "bar_42", "r", "" }, { 7, "bar_49", "r", "" }, { 8, "bar_56", "r", "" } }
+count.e2.p10	60
+match.e2.p11	{ { 40, "foo40", "foo40", "" }, { 41, "foo41", "foo41", "" }, { 42, "foo42", "foo42", "" }, { 43, "foo43", "foo43", "" }, { 44, "foo44", "foo44", "" }, { 45, "foo45", "foo45", "" }, { 46, "foo46", "foo46", "" }, { 47, "foo47", "foo47", "" } }
+count.e2.p11	10
+alternate.e2	{ 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1, 3, -1 }
+syntax	{ ",,,T2Num,,T2Call,,T2Comment,T2Comment", ",,,T2Num,,T2Call,,T2Comment,T2Comment", ",,,T2Num,,T2Call,,T2Comment,T2Comment,T2Comment,T2Tag,T2Tag", ",,,T2Num,,T2Call,,T2Comment,T2Comment", ",,,T2Num,,T2Call,,T2Comment,T2Comment", ",,,T2Num,,T2Call,,T2Comment,T2Comment,T2Comment,T2Tag,T2Tag", ",,,T2Num,,T2Call,,T2Comment,T2Comment", ",,,T2Num,,T2Call,,T2Comment,T2Comment", ",,,T2Num,,T2Call,,T2Comment,T2Comment,T2Comment,T2Tag,T2Tag", ",,,,,T2Call,,,T2Comment,T2Comment", ",,,,,T2Call,,,T2Comment,T2Comment", ",,,,,T2Call,,,T2Comment,T2Comment,T2Tag,T2Tag" }
+substitute	{ "foo<1> bar_7 = baz(1!) -- end", "foo<2> bar_14 = baz(2!) -- end", "foo<3> bar_21 = baz(3!) -- end foobar", "foo<4> bar_28 = baz(4!) -- end", "foo<5> bar_35 = baz(0!) -- end", "foo<6> bar_42 = baz(1!) -- end foobar", "foo<7> bar_49 = baz(2!) -- end", "foo<8> bar_56 = baz(3!) -- end" }
+searchpos	{ { 1, 12 }, { 2, 12 }, { 3, 12 }, { 4, 12 }, { 5, 12 }, { 6, 12 }, { 7, 12 }, { 8, 12 }, { 9, 12 }, { 10, 13 } }

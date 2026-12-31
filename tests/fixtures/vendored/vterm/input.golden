@@ -1,0 +1,3115 @@
+# Libvterm Phase C keyboard/mouse golden output.
+# Captured from C libvterm (build/stable) via tests/fixtures/vendored/vterm/inputs/input.cases.
+> init 25 80
+> wantstate p
+> push 1b5b3f313030302470
+output 1b,5b,3f,31,30,30,30,3b,32,24,79
+> push 1b5b3f313030322470
+output 1b,5b,3f,31,30,30,32,3b,32,24,79
+> push 1b5b3f313030332470
+output 1b,5b,3f,31,30,30,33,3b,32,24,79
+> reset
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+> push 1b5b3f3130303068
+settermprop 8 1
+> mousemove 0 0 0
+> mousebtn d 1 0
+output 1b,5b,4d,20,21,21
+> mousebtn u 1 0
+output 1b,5b,4d,23,21,21
+> mousebtn d 1 4
+output 1b,5b,4d,30,21,21
+> mousebtn u 1 4
+output 1b,5b,4d,33,21,21
+> mousebtn d 2 0
+output 1b,5b,4d,21,21,21
+> mousebtn u 2 0
+output 1b,5b,4d,23,21,21
+> mousemove 10 20 0
+> mousebtn d 1 0
+output 1b,5b,4d,20,35,2b
+> mousebtn u 1 0
+output 1b,5b,4d,23,35,2b
+> mousemove 10 21 0
+> mousebtn d 4 0
+output 1b,5b,4d,60,36,2b
+> mousebtn d 4 0
+output 1b,5b,4d,60,36,2b
+> mousebtn d 5 0
+output 1b,5b,4d,61,36,2b
+> mousebtn d 6 0
+output 1b,5b,4d,62,36,2b
+> mousebtn d 7 0
+output 1b,5b,4d,63,36,2b
+> push 1b5b3f313030302470
+output 1b,5b,3f,31,30,30,30,3b,31,24,79
+> push 1b5b3f313030322470
+output 1b,5b,3f,31,30,30,32,3b,32,24,79
+> push 1b5b3f313030332470
+output 1b,5b,3f,31,30,30,33,3b,32,24,79
+> reset
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+> push 1b5b3f3130303268
+settermprop 8 2
+> mousemove 5 5 0
+> mousebtn d 1 0
+output 1b,5b,4d,20,26,26
+> mousemove 5 6 0
+output 1b,5b,4d,40,27,26
+> mousemove 6 6 0
+output 1b,5b,4d,40,27,27
+> mousemove 6 6 0
+> mousebtn u 1 0
+output 1b,5b,4d,23,27,27
+> mousemove 6 7 0
+> push 1b5b3f313030302470
+output 1b,5b,3f,31,30,30,30,3b,32,24,79
+> push 1b5b3f313030322470
+output 1b,5b,3f,31,30,30,32,3b,31,24,79
+> push 1b5b3f313030332470
+output 1b,5b,3f,31,30,30,33,3b,32,24,79
+> push 1b5b3f3130303368
+settermprop 8 3
+> mousemove 6 8 0
+output 1b,5b,4d,43,29,27
+> push 1b5b3f313030302470
+output 1b,5b,3f,31,30,30,30,3b,32,24,79
+> push 1b5b3f313030322470
+output 1b,5b,3f,31,30,30,32,3b,32,24,79
+> push 1b5b3f313030332470
+output 1b,5b,3f,31,30,30,33,3b,31,24,79
+> mousemove 300 300 0
+output 1b,5b,4d,43,ff,ff
+> mousebtn d 1 0
+output 1b,5b,4d,20,ff,ff
+> mousebtn u 1 0
+output 1b,5b,4d,23,ff,ff
+> push 1b5b3f313030352470
+output 1b,5b,3f,31,30,30,35,3b,32,24,79
+> push 1b5b3f313030362470
+output 1b,5b,3f,31,30,30,36,3b,32,24,79
+> push 1b5b3f313031352470
+output 1b,5b,3f,31,30,31,35,3b,32,24,79
+> push 1b5b3f3130303568
+> mousebtn d 1 0
+output 1b,5b,4d,20,c5,8d,c5,8d
+> mousebtn u 1 0
+output 1b,5b,4d,23,c5,8d,c5,8d
+> push 1b5b3f313030352470
+output 1b,5b,3f,31,30,30,35,3b,31,24,79
+> push 1b5b3f313030362470
+output 1b,5b,3f,31,30,30,36,3b,32,24,79
+> push 1b5b3f313031352470
+output 1b,5b,3f,31,30,31,35,3b,32,24,79
+> push 1b5b3f3130303668
+> mousebtn d 1 0
+output 1b,5b,3c,30,3b,33,30,31,3b,33,30,31,4d
+> mousebtn u 1 0
+output 1b,5b,3c,30,3b,33,30,31,3b,33,30,31,6d
+> mousebtn d 8 0
+output 1b,5b,3c,31,32,38,3b,33,30,31,3b,33,30,31,4d
+> mousebtn u 8 0
+output 1b,5b,3c,31,32,38,3b,33,30,31,3b,33,30,31,6d
+> mousebtn d 9 0
+output 1b,5b,3c,31,32,39,3b,33,30,31,3b,33,30,31,4d
+> mousebtn u 9 0
+output 1b,5b,3c,31,32,39,3b,33,30,31,3b,33,30,31,6d
+> push 1b5b3f313030352470
+output 1b,5b,3f,31,30,30,35,3b,32,24,79
+> push 1b5b3f313030362470
+output 1b,5b,3f,31,30,30,36,3b,31,24,79
+> push 1b5b3f313031352470
+output 1b,5b,3f,31,30,31,35,3b,32,24,79
+> push 1b5b3f3130313568
+> mousebtn d 1 0
+output 1b,5b,30,3b,33,30,31,3b,33,30,31,4d
+> mousebtn u 1 0
+output 1b,5b,33,3b,33,30,31,3b,33,30,31,4d
+> mousebtn d 8 0
+output 1b,5b,31,32,38,3b,33,30,31,3b,33,30,31,4d
+> mousebtn u 8 0
+output 1b,5b,33,3b,33,30,31,3b,33,30,31,4d
+> mousebtn d 9 0
+output 1b,5b,31,32,39,3b,33,30,31,3b,33,30,31,4d
+> mousebtn u 9 0
+output 1b,5b,33,3b,33,30,31,3b,33,30,31,4d
+> push 1b5b3f313030352470
+output 1b,5b,3f,31,30,30,35,3b,32,24,79
+> push 1b5b3f313030362470
+output 1b,5b,3f,31,30,30,36,3b,32,24,79
+> push 1b5b3f313031352470
+output 1b,5b,3f,31,30,31,35,3b,31,24,79
+> reset
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+> mousemove 0 0 0
+> mousebtn d 1 0
+> mousebtn u 1 0
+> push 1b5b3f313030323b3130303668
+settermprop 8 2
+> mousebtn d 1 0
+output 1b,5b,3c,30,3b,31,3b,31,4d
+> init 25 80
+> wantstate -
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+> push 1b5b3e3175
+> inchar 41 0
+output 41
+> inchar 61 0
+output 61
+> inchar 41 4
+output 1b,5b,39,37,3b,36,75
+> inchar 61 4
+output 1b,5b,39,37,3b,35,75
+> inchar 41 2
+output 1b,5b,39,37,3b,34,75
+> inchar 61 2
+output 1b,5b,39,37,3b,33,75
+> inchar 41 6
+output 1b,5b,39,37,3b,38,75
+> inchar 61 6
+output 1b,5b,39,37,3b,37,75
+> inchar 49 0
+output 49
+> inchar 69 0
+output 69
+> inchar 49 4
+output 1b,5b,31,30,35,3b,36,75
+> inchar 69 4
+output 1b,5b,31,30,35,3b,35,75
+> inchar 49 2
+output 1b,5b,31,30,35,3b,34,75
+> inchar 69 2
+output 1b,5b,31,30,35,3b,33,75
+> inchar 49 6
+output 1b,5b,31,30,35,3b,38,75
+> inchar 69 6
+output 1b,5b,31,30,35,3b,37,75
+> inchar 30 0
+output 30
+> inchar 30 4
+output 1b,5b,34,38,3b,35,75
+> inchar 30 5
+output 1b,5b,34,38,3b,36,75
+> inchar 30 6
+output 1b,5b,34,38,3b,37,75
+> inchar 30 7
+output 1b,5b,34,38,3b,38,75
+> inchar 31 0
+output 31
+> inchar 31 4
+output 1b,5b,34,39,3b,35,75
+> inchar 31 5
+output 1b,5b,34,39,3b,36,75
+> inchar 31 6
+output 1b,5b,34,39,3b,37,75
+> inchar 31 7
+output 1b,5b,34,39,3b,38,75
+> inchar 32 0
+output 32
+> inchar 32 4
+output 1b,5b,35,30,3b,35,75
+> inchar 32 5
+output 1b,5b,35,30,3b,36,75
+> inchar 32 6
+output 1b,5b,35,30,3b,37,75
+> inchar 32 7
+output 1b,5b,35,30,3b,38,75
+> inchar 33 0
+output 33
+> inchar 33 4
+output 1b,5b,35,31,3b,35,75
+> inchar 33 5
+output 1b,5b,35,31,3b,36,75
+> inchar 33 6
+output 1b,5b,35,31,3b,37,75
+> inchar 33 7
+output 1b,5b,35,31,3b,38,75
+> inchar 34 0
+output 34
+> inchar 34 4
+output 1b,5b,35,32,3b,35,75
+> inchar 34 5
+output 1b,5b,35,32,3b,36,75
+> inchar 34 6
+output 1b,5b,35,32,3b,37,75
+> inchar 34 7
+output 1b,5b,35,32,3b,38,75
+> inchar 35 0
+output 35
+> inchar 35 4
+output 1b,5b,35,33,3b,35,75
+> inchar 35 5
+output 1b,5b,35,33,3b,36,75
+> inchar 35 6
+output 1b,5b,35,33,3b,37,75
+> inchar 35 7
+output 1b,5b,35,33,3b,38,75
+> inchar 36 0
+output 36
+> inchar 36 4
+output 1b,5b,35,34,3b,35,75
+> inchar 36 5
+output 1b,5b,35,34,3b,36,75
+> inchar 36 6
+output 1b,5b,35,34,3b,37,75
+> inchar 36 7
+output 1b,5b,35,34,3b,38,75
+> inchar 37 0
+output 37
+> inchar 37 4
+output 1b,5b,35,35,3b,35,75
+> inchar 37 5
+output 1b,5b,35,35,3b,36,75
+> inchar 37 6
+output 1b,5b,35,35,3b,37,75
+> inchar 37 7
+output 1b,5b,35,35,3b,38,75
+> inchar 38 0
+output 38
+> inchar 38 4
+output 1b,5b,35,36,3b,35,75
+> inchar 38 5
+output 1b,5b,35,36,3b,36,75
+> inchar 38 6
+output 1b,5b,35,36,3b,37,75
+> inchar 38 7
+output 1b,5b,35,36,3b,38,75
+> inchar 39 0
+output 39
+> inchar 39 4
+output 1b,5b,35,37,3b,35,75
+> inchar 39 5
+output 1b,5b,35,37,3b,36,75
+> inchar 39 6
+output 1b,5b,35,37,3b,37,75
+> inchar 39 7
+output 1b,5b,35,37,3b,38,75
+> inchar 20 0
+output 20
+> inchar 20 1
+output 1b,5b,33,32,3b,32,75
+> inchar 20 4
+output 1b,5b,33,32,3b,35,75
+> inchar 20 5
+output 1b,5b,33,32,3b,36,75
+> inchar 20 2
+output 1b,5b,33,32,3b,33,75
+> inchar 20 3
+output 1b,5b,33,32,3b,34,75
+> inchar 20 6
+output 1b,5b,33,32,3b,37,75
+> inchar 20 7
+output 1b,5b,33,32,3b,38,75
+> inkey 5 0
+output 1b,5b,41
+> inkey 5 1
+output 1b,5b,31,3b,32,41
+> inkey 5 4
+output 1b,5b,31,3b,35,41
+> inkey 5 5
+output 1b,5b,31,3b,36,41
+> inkey 5 2
+output 1b,5b,31,3b,33,41
+> inkey 5 3
+output 1b,5b,31,3b,34,41
+> inkey 5 6
+output 1b,5b,31,3b,37,41
+> inkey 5 7
+output 1b,5b,31,3b,38,41
+> push 1b5b3f3168
+> inkey 5 0
+output 1b,4f,41
+> inkey 5 1
+output 1b,5b,31,3b,32,41
+> inkey 5 4
+output 1b,5b,31,3b,35,41
+> inkey 2 0
+output 9
+> inkey 2 1
+output 1b,5b,39,3b,32,75
+> inkey 2 4
+output 1b,5b,39,3b,35,75
+> inkey 2 2
+output 1b,5b,39,3b,33,75
+> inkey 2 6
+output 1b,5b,39,3b,37,75
+> inkey 3 0
+output 7f
+> inkey 3 1
+output 1b,5b,31,32,37,3b,32,75
+> inkey 3 4
+output 1b,5b,31,32,37,3b,35,75
+> inkey 3 2
+output 1b,5b,31,32,37,3b,33,75
+> inkey 3 6
+output 1b,5b,31,32,37,3b,37,75
+> inkey 10 0
+output 1b,5b,33,7e
+> inkey 10 1
+output 1b,5b,33,3b,32,7e
+> inkey 10 4
+output 1b,5b,33,3b,35,7e
+> inkey 10 2
+output 1b,5b,33,3b,33,7e
+> inkey 10 6
+output 1b,5b,33,3b,37,7e
+> inkey 4 0
+output 1b,5b,32,37,3b,31,75
+> inkey 4 1
+output 1b,5b,32,37,3b,32,75
+> inkey 4 4
+output 1b,5b,32,37,3b,35,75
+> inkey 4 2
+output 1b,5b,32,37,3b,33,75
+> inkey 4 6
+output 1b,5b,32,37,3b,37,75
+> inkey 1 0
+output d
+> inkey 1 1
+output 1b,5b,31,33,3b,32,75
+> inkey 1 4
+output 1b,5b,31,33,3b,35,75
+> inkey 1 2
+output 1b,5b,31,33,3b,33,75
+> inkey 1 6
+output 1b,5b,31,33,3b,37,75
+> push 1b5b323068
+> inkey 1 0
+output d,a
+> inkey 257 0
+output 1b,4f,50
+> inkey 257 1
+output 1b,5b,31,3b,32,50
+> inkey 257 2
+output 1b,5b,31,3b,33,50
+> inkey 257 4
+output 1b,5b,31,3b,35,50
+> inkey 512 0
+output 1b,5b,35,37,33,39,39,3b,31,75
+> push 1b3d
+> inkey 512 0
+output 1b,4f,70
+> startpaste
+> endpaste
+> push 1b5b3f3230303468
+> startpaste
+output 1b,5b,32,30,30,7e
+> endpaste
+output 1b,5b,32,30,31,7e
+> focus in
+> focus out
+> wantstate p
+> push 1b5b3f3130303468
+settermprop 9 true
+> focus in
+output 1b,5b,49
+> focus out
+output 1b,5b,4f
+> push 1b5b3f3230323668
+settermprop 11 true
+> push 1b5b3f323032366c
+settermprop 11 false
+> push 1b5b3f3230323668
+settermprop 11 true
+> push 1b5b3f323032362470
+output 1b,5b,3f,32,30,32,36,3b,31,24,79
+> push 1b5b3f323032366c
+settermprop 11 false
+> push 1b5b3f323032362470
+output 1b,5b,3f,32,30,32,36,3b,32,24,79
+> push 1b5b3c75
+> inchar 41 0
+output 41
+> inchar 61 0
+output 61
+> inchar 41 4
+output 1
+> inchar 61 4
+output 1
+> inchar 41 2
+output 1b,41
+> inchar 61 2
+output 1b,61
+> inchar 41 6
+output 1b,1
+> inchar 61 6
+output 1b,1
+> inchar 49 0
+output 49
+> inchar 69 0
+output 69
+> inchar 49 4
+output 9
+> inchar 69 4
+output 9
+> inchar 49 2
+output 1b,49
+> inchar 69 2
+output 1b,69
+> inchar 49 6
+output 1b,9
+> inchar 69 6
+output 1b,9
+> inchar 30 4
+output 30
+> inchar 31 4
+output 31
+> inchar 32 4
+output 0
+> inchar 33 4
+output 1b
+> inchar 34 4
+output 1c
+> inchar 35 4
+output 1d
+> inchar 36 4
+output 1e
+> inchar 37 4
+output 1f
+> inchar 38 4
+output 7f
+> inchar 39 4
+output 39
+> inchar 2f 4
+output 1f
+> init 25 80
+> wantstate -
+settermprop 1 true
+settermprop 2 true
+settermprop 7 1
+> push 1b2046
+> push 1b5b3c75
+> inkey 0 0
+> inkey 0 1
+> inkey 0 2
+> inkey 0 4
+> inkey 0 5
+> inkey 0 7
+> inkey 1 0
+output d
+> inkey 1 1
+output d
+> inkey 1 2
+output 1b,d
+> inkey 1 4
+output d
+> inkey 1 5
+output d
+> inkey 1 7
+output 1b,d
+> inkey 2 0
+output 9
+> inkey 2 1
+output 1b,5b,5a
+> inkey 2 2
+output 1b,9
+> inkey 2 4
+output 9
+> inkey 2 5
+output 1b,5b,31,3b,36,5a
+> inkey 2 7
+output 1b,5b,31,3b,38,5a
+> inkey 3 0
+output 7f
+> inkey 3 1
+output 7f
+> inkey 3 2
+output 1b,7f
+> inkey 3 4
+output 7f
+> inkey 3 5
+output 7f
+> inkey 3 7
+output 1b,7f
+> inkey 4 0
+output 1b
+> inkey 4 1
+output 1b
+> inkey 4 2
+output 1b,1b
+> inkey 4 4
+output 1b
+> inkey 4 5
+output 1b
+> inkey 4 7
+output 1b,1b
+> inkey 5 0
+output 1b,5b,41
+> inkey 5 1
+output 1b,5b,31,3b,32,41
+> inkey 5 2
+output 1b,5b,31,3b,33,41
+> inkey 5 4
+output 1b,5b,31,3b,35,41
+> inkey 5 5
+output 1b,5b,31,3b,36,41
+> inkey 5 7
+output 1b,5b,31,3b,38,41
+> inkey 6 0
+output 1b,5b,42
+> inkey 6 1
+output 1b,5b,31,3b,32,42
+> inkey 6 2
+output 1b,5b,31,3b,33,42
+> inkey 6 4
+output 1b,5b,31,3b,35,42
+> inkey 6 5
+output 1b,5b,31,3b,36,42
+> inkey 6 7
+output 1b,5b,31,3b,38,42
+> inkey 7 0
+output 1b,5b,44
+> inkey 7 1
+output 1b,5b,31,3b,32,44
+> inkey 7 2
+output 1b,5b,31,3b,33,44
+> inkey 7 4
+output 1b,5b,31,3b,35,44
+> inkey 7 5
+output 1b,5b,31,3b,36,44
+> inkey 7 7
+output 1b,5b,31,3b,38,44
+> inkey 8 0
+output 1b,5b,43
+> inkey 8 1
+output 1b,5b,31,3b,32,43
+> inkey 8 2
+output 1b,5b,31,3b,33,43
+> inkey 8 4
+output 1b,5b,31,3b,35,43
+> inkey 8 5
+output 1b,5b,31,3b,36,43
+> inkey 8 7
+output 1b,5b,31,3b,38,43
+> inkey 9 0
+output 1b,5b,32,7e
+> inkey 9 1
+output 1b,5b,32,3b,32,7e
+> inkey 9 2
+output 1b,5b,32,3b,33,7e
+> inkey 9 4
+output 1b,5b,32,3b,35,7e
+> inkey 9 5
+output 1b,5b,32,3b,36,7e
+> inkey 9 7
+output 1b,5b,32,3b,38,7e
+> inkey 10 0
+output 1b,5b,33,7e
+> inkey 10 1
+output 1b,5b,33,3b,32,7e
+> inkey 10 2
+output 1b,5b,33,3b,33,7e
+> inkey 10 4
+output 1b,5b,33,3b,35,7e
+> inkey 10 5
+output 1b,5b,33,3b,36,7e
+> inkey 10 7
+output 1b,5b,33,3b,38,7e
+> inkey 11 0
+output 1b,5b,48
+> inkey 11 1
+output 1b,5b,31,3b,32,48
+> inkey 11 2
+output 1b,5b,31,3b,33,48
+> inkey 11 4
+output 1b,5b,31,3b,35,48
+> inkey 11 5
+output 1b,5b,31,3b,36,48
+> inkey 11 7
+output 1b,5b,31,3b,38,48
+> inkey 12 0
+output 1b,5b,46
+> inkey 12 1
+output 1b,5b,31,3b,32,46
+> inkey 12 2
+output 1b,5b,31,3b,33,46
+> inkey 12 4
+output 1b,5b,31,3b,35,46
+> inkey 12 5
+output 1b,5b,31,3b,36,46
+> inkey 12 7
+output 1b,5b,31,3b,38,46
+> inkey 13 0
+output 1b,5b,35,7e
+> inkey 13 1
+output 1b,5b,35,3b,32,7e
+> inkey 13 2
+output 1b,5b,35,3b,33,7e
+> inkey 13 4
+output 1b,5b,35,3b,35,7e
+> inkey 13 5
+output 1b,5b,35,3b,36,7e
+> inkey 13 7
+output 1b,5b,35,3b,38,7e
+> inkey 14 0
+output 1b,5b,36,7e
+> inkey 14 1
+output 1b,5b,36,3b,32,7e
+> inkey 14 2
+output 1b,5b,36,3b,33,7e
+> inkey 14 4
+output 1b,5b,36,3b,35,7e
+> inkey 14 5
+output 1b,5b,36,3b,36,7e
+> inkey 14 7
+output 1b,5b,36,3b,38,7e
+> inkey 256 0
+> inkey 256 1
+> inkey 256 2
+> inkey 256 4
+> inkey 256 5
+> inkey 256 7
+> inkey 257 0
+output 1b,4f,50
+> inkey 257 1
+output 1b,5b,31,3b,32,50
+> inkey 257 2
+output 1b,5b,31,3b,33,50
+> inkey 257 4
+output 1b,5b,31,3b,35,50
+> inkey 257 5
+output 1b,5b,31,3b,36,50
+> inkey 257 7
+output 1b,5b,31,3b,38,50
+> inkey 258 0
+output 1b,4f,51
+> inkey 258 1
+output 1b,5b,31,3b,32,51
+> inkey 258 2
+output 1b,5b,31,3b,33,51
+> inkey 258 4
+output 1b,5b,31,3b,35,51
+> inkey 258 5
+output 1b,5b,31,3b,36,51
+> inkey 258 7
+output 1b,5b,31,3b,38,51
+> inkey 259 0
+output 1b,4f,52
+> inkey 259 1
+output 1b,5b,31,3b,32,52
+> inkey 259 2
+output 1b,5b,31,3b,33,52
+> inkey 259 4
+output 1b,5b,31,3b,35,52
+> inkey 259 5
+output 1b,5b,31,3b,36,52
+> inkey 259 7
+output 1b,5b,31,3b,38,52
+> inkey 260 0
+output 1b,4f,53
+> inkey 260 1
+output 1b,5b,31,3b,32,53
+> inkey 260 2
+output 1b,5b,31,3b,33,53
+> inkey 260 4
+output 1b,5b,31,3b,35,53
+> inkey 260 5
+output 1b,5b,31,3b,36,53
+> inkey 260 7
+output 1b,5b,31,3b,38,53
+> inkey 261 0
+output 1b,5b,31,35,7e
+> inkey 261 1
+output 1b,5b,31,35,3b,32,7e
+> inkey 261 2
+output 1b,5b,31,35,3b,33,7e
+> inkey 261 4
+output 1b,5b,31,35,3b,35,7e
+> inkey 261 5
+output 1b,5b,31,35,3b,36,7e
+> inkey 261 7
+output 1b,5b,31,35,3b,38,7e
+> inkey 262 0
+output 1b,5b,31,37,7e
+> inkey 262 1
+output 1b,5b,31,37,3b,32,7e
+> inkey 262 2
+output 1b,5b,31,37,3b,33,7e
+> inkey 262 4
+output 1b,5b,31,37,3b,35,7e
+> inkey 262 5
+output 1b,5b,31,37,3b,36,7e
+> inkey 262 7
+output 1b,5b,31,37,3b,38,7e
+> inkey 263 0
+output 1b,5b,31,38,7e
+> inkey 263 1
+output 1b,5b,31,38,3b,32,7e
+> inkey 263 2
+output 1b,5b,31,38,3b,33,7e
+> inkey 263 4
+output 1b,5b,31,38,3b,35,7e
+> inkey 263 5
+output 1b,5b,31,38,3b,36,7e
+> inkey 263 7
+output 1b,5b,31,38,3b,38,7e
+> inkey 264 0
+output 1b,5b,31,39,7e
+> inkey 264 1
+output 1b,5b,31,39,3b,32,7e
+> inkey 264 2
+output 1b,5b,31,39,3b,33,7e
+> inkey 264 4
+output 1b,5b,31,39,3b,35,7e
+> inkey 264 5
+output 1b,5b,31,39,3b,36,7e
+> inkey 264 7
+output 1b,5b,31,39,3b,38,7e
+> inkey 265 0
+output 1b,5b,32,30,7e
+> inkey 265 1
+output 1b,5b,32,30,3b,32,7e
+> inkey 265 2
+output 1b,5b,32,30,3b,33,7e
+> inkey 265 4
+output 1b,5b,32,30,3b,35,7e
+> inkey 265 5
+output 1b,5b,32,30,3b,36,7e
+> inkey 265 7
+output 1b,5b,32,30,3b,38,7e
+> inkey 266 0
+output 1b,5b,32,31,7e
+> inkey 266 1
+output 1b,5b,32,31,3b,32,7e
+> inkey 266 2
+output 1b,5b,32,31,3b,33,7e
+> inkey 266 4
+output 1b,5b,32,31,3b,35,7e
+> inkey 266 5
+output 1b,5b,32,31,3b,36,7e
+> inkey 266 7
+output 1b,5b,32,31,3b,38,7e
+> inkey 267 0
+output 1b,5b,32,33,7e
+> inkey 267 1
+output 1b,5b,32,33,3b,32,7e
+> inkey 267 2
+output 1b,5b,32,33,3b,33,7e
+> inkey 267 4
+output 1b,5b,32,33,3b,35,7e
+> inkey 267 5
+output 1b,5b,32,33,3b,36,7e
+> inkey 267 7
+output 1b,5b,32,33,3b,38,7e
+> inkey 268 0
+output 1b,5b,32,34,7e
+> inkey 268 1
+output 1b,5b,32,34,3b,32,7e
+> inkey 268 2
+output 1b,5b,32,34,3b,33,7e
+> inkey 268 4
+output 1b,5b,32,34,3b,35,7e
+> inkey 268 5
+output 1b,5b,32,34,3b,36,7e
+> inkey 268 7
+output 1b,5b,32,34,3b,38,7e
+> inkey 512 0
+output 30
+> inkey 512 1
+output 30
+> inkey 512 2
+output 1b,30
+> inkey 512 4
+output 30
+> inkey 512 5
+output 30
+> inkey 512 7
+output 1b,30
+> inkey 513 0
+output 31
+> inkey 513 1
+output 31
+> inkey 513 2
+output 1b,31
+> inkey 513 4
+output 31
+> inkey 513 5
+output 31
+> inkey 513 7
+output 1b,31
+> inkey 514 0
+output 32
+> inkey 514 1
+output 32
+> inkey 514 2
+output 1b,32
+> inkey 514 4
+output 32
+> inkey 514 5
+output 32
+> inkey 514 7
+output 1b,32
+> inkey 515 0
+output 33
+> inkey 515 1
+output 33
+> inkey 515 2
+output 1b,33
+> inkey 515 4
+output 33
+> inkey 515 5
+output 33
+> inkey 515 7
+output 1b,33
+> inkey 516 0
+output 34
+> inkey 516 1
+output 34
+> inkey 516 2
+output 1b,34
+> inkey 516 4
+output 34
+> inkey 516 5
+output 34
+> inkey 516 7
+output 1b,34
+> inkey 517 0
+output 35
+> inkey 517 1
+output 35
+> inkey 517 2
+output 1b,35
+> inkey 517 4
+output 35
+> inkey 517 5
+output 35
+> inkey 517 7
+output 1b,35
+> inkey 518 0
+output 36
+> inkey 518 1
+output 36
+> inkey 518 2
+output 1b,36
+> inkey 518 4
+output 36
+> inkey 518 5
+output 36
+> inkey 518 7
+output 1b,36
+> inkey 519 0
+output 37
+> inkey 519 1
+output 37
+> inkey 519 2
+output 1b,37
+> inkey 519 4
+output 37
+> inkey 519 5
+output 37
+> inkey 519 7
+output 1b,37
+> inkey 520 0
+output 38
+> inkey 520 1
+output 38
+> inkey 520 2
+output 1b,38
+> inkey 520 4
+output 38
+> inkey 520 5
+output 38
+> inkey 520 7
+output 1b,38
+> inkey 521 0
+output 39
+> inkey 521 1
+output 39
+> inkey 521 2
+output 1b,39
+> inkey 521 4
+output 39
+> inkey 521 5
+output 39
+> inkey 521 7
+output 1b,39
+> inkey 522 0
+output 2a
+> inkey 522 1
+output 2a
+> inkey 522 2
+output 1b,2a
+> inkey 522 4
+output 2a
+> inkey 522 5
+output 2a
+> inkey 522 7
+output 1b,2a
+> inkey 523 0
+output 2b
+> inkey 523 1
+output 2b
+> inkey 523 2
+output 1b,2b
+> inkey 523 4
+output 2b
+> inkey 523 5
+output 2b
+> inkey 523 7
+output 1b,2b
+> inkey 524 0
+output 2c
+> inkey 524 1
+output 2c
+> inkey 524 2
+output 1b,2c
+> inkey 524 4
+output 2c
+> inkey 524 5
+output 2c
+> inkey 524 7
+output 1b,2c
+> inkey 525 0
+output 2d
+> inkey 525 1
+output 2d
+> inkey 525 2
+output 1b,2d
+> inkey 525 4
+output 2d
+> inkey 525 5
+output 2d
+> inkey 525 7
+output 1b,2d
+> inkey 526 0
+output 2e
+> inkey 526 1
+output 2e
+> inkey 526 2
+output 1b,2e
+> inkey 526 4
+output 2e
+> inkey 526 5
+output 2e
+> inkey 526 7
+output 1b,2e
+> inkey 527 0
+output 2f
+> inkey 527 1
+output 2f
+> inkey 527 2
+output 1b,2f
+> inkey 527 4
+output 2f
+> inkey 527 5
+output 2f
+> inkey 527 7
+output 1b,2f
+> inkey 528 0
+output a
+> inkey 528 1
+output a
+> inkey 528 2
+output 1b,a
+> inkey 528 4
+output a
+> inkey 528 5
+output a
+> inkey 528 7
+output 1b,a
+> inkey 529 0
+output 3d
+> inkey 529 1
+output 3d
+> inkey 529 2
+output 1b,3d
+> inkey 529 4
+output 3d
+> inkey 529 5
+output 3d
+> inkey 529 7
+output 1b,3d
+> inkey 20 0
+> inkey 20 1
+> inkey 20 2
+> inkey 20 4
+> inkey 20 5
+> inkey 20 7
+> inkey 280 0
+> inkey 280 1
+> inkey 280 2
+> inkey 280 4
+> inkey 280 5
+> inkey 280 7
+> inkey 550 0
+> inkey 550 1
+> inkey 550 2
+> inkey 550 4
+> inkey 550 5
+> inkey 550 7
+> push 1b5b3e3175
+> inkey 0 0
+> inkey 0 1
+> inkey 0 2
+> inkey 0 4
+> inkey 0 5
+> inkey 0 7
+> inkey 1 0
+output d
+> inkey 1 1
+output 1b,5b,31,33,3b,32,75
+> inkey 1 2
+output 1b,5b,31,33,3b,33,75
+> inkey 1 4
+output 1b,5b,31,33,3b,35,75
+> inkey 1 5
+output 1b,5b,31,33,3b,36,75
+> inkey 1 7
+output 1b,5b,31,33,3b,38,75
+> inkey 2 0
+output 9
+> inkey 2 1
+output 1b,5b,39,3b,32,75
+> inkey 2 2
+output 1b,5b,39,3b,33,75
+> inkey 2 4
+output 1b,5b,39,3b,35,75
+> inkey 2 5
+output 1b,5b,39,3b,36,75
+> inkey 2 7
+output 1b,5b,39,3b,38,75
+> inkey 3 0
+output 7f
+> inkey 3 1
+output 1b,5b,31,32,37,3b,32,75
+> inkey 3 2
+output 1b,5b,31,32,37,3b,33,75
+> inkey 3 4
+output 1b,5b,31,32,37,3b,35,75
+> inkey 3 5
+output 1b,5b,31,32,37,3b,36,75
+> inkey 3 7
+output 1b,5b,31,32,37,3b,38,75
+> inkey 4 0
+output 1b,5b,32,37,3b,31,75
+> inkey 4 1
+output 1b,5b,32,37,3b,32,75
+> inkey 4 2
+output 1b,5b,32,37,3b,33,75
+> inkey 4 4
+output 1b,5b,32,37,3b,35,75
+> inkey 4 5
+output 1b,5b,32,37,3b,36,75
+> inkey 4 7
+output 1b,5b,32,37,3b,38,75
+> inkey 5 0
+output 1b,5b,41
+> inkey 5 1
+output 1b,5b,31,3b,32,41
+> inkey 5 2
+output 1b,5b,31,3b,33,41
+> inkey 5 4
+output 1b,5b,31,3b,35,41
+> inkey 5 5
+output 1b,5b,31,3b,36,41
+> inkey 5 7
+output 1b,5b,31,3b,38,41
+> inkey 6 0
+output 1b,5b,42
+> inkey 6 1
+output 1b,5b,31,3b,32,42
+> inkey 6 2
+output 1b,5b,31,3b,33,42
+> inkey 6 4
+output 1b,5b,31,3b,35,42
+> inkey 6 5
+output 1b,5b,31,3b,36,42
+> inkey 6 7
+output 1b,5b,31,3b,38,42
+> inkey 7 0
+output 1b,5b,44
+> inkey 7 1
+output 1b,5b,31,3b,32,44
+> inkey 7 2
+output 1b,5b,31,3b,33,44
+> inkey 7 4
+output 1b,5b,31,3b,35,44
+> inkey 7 5
+output 1b,5b,31,3b,36,44
+> inkey 7 7
+output 1b,5b,31,3b,38,44
+> inkey 8 0
+output 1b,5b,43
+> inkey 8 1
+output 1b,5b,31,3b,32,43
+> inkey 8 2
+output 1b,5b,31,3b,33,43
+> inkey 8 4
+output 1b,5b,31,3b,35,43
+> inkey 8 5
+output 1b,5b,31,3b,36,43
+> inkey 8 7
+output 1b,5b,31,3b,38,43
+> inkey 9 0
+output 1b,5b,32,7e
+> inkey 9 1
+output 1b,5b,32,3b,32,7e
+> inkey 9 2
+output 1b,5b,32,3b,33,7e
+> inkey 9 4
+output 1b,5b,32,3b,35,7e
+> inkey 9 5
+output 1b,5b,32,3b,36,7e
+> inkey 9 7
+output 1b,5b,32,3b,38,7e
+> inkey 10 0
+output 1b,5b,33,7e
+> inkey 10 1
+output 1b,5b,33,3b,32,7e
+> inkey 10 2
+output 1b,5b,33,3b,33,7e
+> inkey 10 4
+output 1b,5b,33,3b,35,7e
+> inkey 10 5
+output 1b,5b,33,3b,36,7e
+> inkey 10 7
+output 1b,5b,33,3b,38,7e
+> inkey 11 0
+output 1b,5b,48
+> inkey 11 1
+output 1b,5b,31,3b,32,48
+> inkey 11 2
+output 1b,5b,31,3b,33,48
+> inkey 11 4
+output 1b,5b,31,3b,35,48
+> inkey 11 5
+output 1b,5b,31,3b,36,48
+> inkey 11 7
+output 1b,5b,31,3b,38,48
+> inkey 12 0
+output 1b,5b,46
+> inkey 12 1
+output 1b,5b,31,3b,32,46
+> inkey 12 2
+output 1b,5b,31,3b,33,46
+> inkey 12 4
+output 1b,5b,31,3b,35,46
+> inkey 12 5
+output 1b,5b,31,3b,36,46
+> inkey 12 7
+output 1b,5b,31,3b,38,46
+> inkey 13 0
+output 1b,5b,35,7e
+> inkey 13 1
+output 1b,5b,35,3b,32,7e
+> inkey 13 2
+output 1b,5b,35,3b,33,7e
+> inkey 13 4
+output 1b,5b,35,3b,35,7e
+> inkey 13 5
+output 1b,5b,35,3b,36,7e
+> inkey 13 7
+output 1b,5b,35,3b,38,7e
+> inkey 14 0
+output 1b,5b,36,7e
+> inkey 14 1
+output 1b,5b,36,3b,32,7e
+> inkey 14 2
+output 1b,5b,36,3b,33,7e
+> inkey 14 4
+output 1b,5b,36,3b,35,7e
+> inkey 14 5
+output 1b,5b,36,3b,36,7e
+> inkey 14 7
+output 1b,5b,36,3b,38,7e
+> inkey 256 0
+> inkey 256 1
+> inkey 256 2
+> inkey 256 4
+> inkey 256 5
+> inkey 256 7
+> inkey 257 0
+output 1b,4f,50
+> inkey 257 1
+output 1b,5b,31,3b,32,50
+> inkey 257 2
+output 1b,5b,31,3b,33,50
+> inkey 257 4
+output 1b,5b,31,3b,35,50
+> inkey 257 5
+output 1b,5b,31,3b,36,50
+> inkey 257 7
+output 1b,5b,31,3b,38,50
+> inkey 258 0
+output 1b,4f,51
+> inkey 258 1
+output 1b,5b,31,3b,32,51
+> inkey 258 2
+output 1b,5b,31,3b,33,51
+> inkey 258 4
+output 1b,5b,31,3b,35,51
+> inkey 258 5
+output 1b,5b,31,3b,36,51
+> inkey 258 7
+output 1b,5b,31,3b,38,51
+> inkey 259 0
+output 1b,4f,52
+> inkey 259 1
+output 1b,5b,31,3b,32,52
+> inkey 259 2
+output 1b,5b,31,3b,33,52
+> inkey 259 4
+output 1b,5b,31,3b,35,52
+> inkey 259 5
+output 1b,5b,31,3b,36,52
+> inkey 259 7
+output 1b,5b,31,3b,38,52
+> inkey 260 0
+output 1b,4f,53
+> inkey 260 1
+output 1b,5b,31,3b,32,53
+> inkey 260 2
+output 1b,5b,31,3b,33,53
+> inkey 260 4
+output 1b,5b,31,3b,35,53
+> inkey 260 5
+output 1b,5b,31,3b,36,53
+> inkey 260 7
+output 1b,5b,31,3b,38,53
+> inkey 261 0
+output 1b,5b,31,35,7e
+> inkey 261 1
+output 1b,5b,31,35,3b,32,7e
+> inkey 261 2
+output 1b,5b,31,35,3b,33,7e
+> inkey 261 4
+output 1b,5b,31,35,3b,35,7e
+> inkey 261 5
+output 1b,5b,31,35,3b,36,7e
+> inkey 261 7
+output 1b,5b,31,35,3b,38,7e
+> inkey 262 0
+output 1b,5b,31,37,7e
+> inkey 262 1
+output 1b,5b,31,37,3b,32,7e
+> inkey 262 2
+output 1b,5b,31,37,3b,33,7e
+> inkey 262 4
+output 1b,5b,31,37,3b,35,7e
+> inkey 262 5
+output 1b,5b,31,37,3b,36,7e
+> inkey 262 7
+output 1b,5b,31,37,3b,38,7e
+> inkey 263 0
+output 1b,5b,31,38,7e
+> inkey 263 1
+output 1b,5b,31,38,3b,32,7e
+> inkey 263 2
+output 1b,5b,31,38,3b,33,7e
+> inkey 263 4
+output 1b,5b,31,38,3b,35,7e
+> inkey 263 5
+output 1b,5b,31,38,3b,36,7e
+> inkey 263 7
+output 1b,5b,31,38,3b,38,7e
+> inkey 264 0
+output 1b,5b,31,39,7e
+> inkey 264 1
+output 1b,5b,31,39,3b,32,7e
+> inkey 264 2
+output 1b,5b,31,39,3b,33,7e
+> inkey 264 4
+output 1b,5b,31,39,3b,35,7e
+> inkey 264 5
+output 1b,5b,31,39,3b,36,7e
+> inkey 264 7
+output 1b,5b,31,39,3b,38,7e
+> inkey 265 0
+output 1b,5b,32,30,7e
+> inkey 265 1
+output 1b,5b,32,30,3b,32,7e
+> inkey 265 2
+output 1b,5b,32,30,3b,33,7e
+> inkey 265 4
+output 1b,5b,32,30,3b,35,7e
+> inkey 265 5
+output 1b,5b,32,30,3b,36,7e
+> inkey 265 7
+output 1b,5b,32,30,3b,38,7e
+> inkey 266 0
+output 1b,5b,32,31,7e
+> inkey 266 1
+output 1b,5b,32,31,3b,32,7e
+> inkey 266 2
+output 1b,5b,32,31,3b,33,7e
+> inkey 266 4
+output 1b,5b,32,31,3b,35,7e
+> inkey 266 5
+output 1b,5b,32,31,3b,36,7e
+> inkey 266 7
+output 1b,5b,32,31,3b,38,7e
+> inkey 267 0
+output 1b,5b,32,33,7e
+> inkey 267 1
+output 1b,5b,32,33,3b,32,7e
+> inkey 267 2
+output 1b,5b,32,33,3b,33,7e
+> inkey 267 4
+output 1b,5b,32,33,3b,35,7e
+> inkey 267 5
+output 1b,5b,32,33,3b,36,7e
+> inkey 267 7
+output 1b,5b,32,33,3b,38,7e
+> inkey 268 0
+output 1b,5b,32,34,7e
+> inkey 268 1
+output 1b,5b,32,34,3b,32,7e
+> inkey 268 2
+output 1b,5b,32,34,3b,33,7e
+> inkey 268 4
+output 1b,5b,32,34,3b,35,7e
+> inkey 268 5
+output 1b,5b,32,34,3b,36,7e
+> inkey 268 7
+output 1b,5b,32,34,3b,38,7e
+> inkey 512 0
+output 1b,5b,35,37,33,39,39,3b,31,75
+> inkey 512 1
+output 1b,5b,35,37,33,39,39,3b,32,75
+> inkey 512 2
+output 1b,5b,35,37,33,39,39,3b,33,75
+> inkey 512 4
+output 1b,5b,35,37,33,39,39,3b,35,75
+> inkey 512 5
+output 1b,5b,35,37,33,39,39,3b,36,75
+> inkey 512 7
+output 1b,5b,35,37,33,39,39,3b,38,75
+> inkey 513 0
+output 1b,5b,35,37,34,30,30,3b,31,75
+> inkey 513 1
+output 1b,5b,35,37,34,30,30,3b,32,75
+> inkey 513 2
+output 1b,5b,35,37,34,30,30,3b,33,75
+> inkey 513 4
+output 1b,5b,35,37,34,30,30,3b,35,75
+> inkey 513 5
+output 1b,5b,35,37,34,30,30,3b,36,75
+> inkey 513 7
+output 1b,5b,35,37,34,30,30,3b,38,75
+> inkey 514 0
+output 1b,5b,35,37,34,30,31,3b,31,75
+> inkey 514 1
+output 1b,5b,35,37,34,30,31,3b,32,75
+> inkey 514 2
+output 1b,5b,35,37,34,30,31,3b,33,75
+> inkey 514 4
+output 1b,5b,35,37,34,30,31,3b,35,75
+> inkey 514 5
+output 1b,5b,35,37,34,30,31,3b,36,75
+> inkey 514 7
+output 1b,5b,35,37,34,30,31,3b,38,75
+> inkey 515 0
+output 1b,5b,35,37,34,30,32,3b,31,75
+> inkey 515 1
+output 1b,5b,35,37,34,30,32,3b,32,75
+> inkey 515 2
+output 1b,5b,35,37,34,30,32,3b,33,75
+> inkey 515 4
+output 1b,5b,35,37,34,30,32,3b,35,75
+> inkey 515 5
+output 1b,5b,35,37,34,30,32,3b,36,75
+> inkey 515 7
+output 1b,5b,35,37,34,30,32,3b,38,75
+> inkey 516 0
+output 1b,5b,35,37,34,30,33,3b,31,75
+> inkey 516 1
+output 1b,5b,35,37,34,30,33,3b,32,75
+> inkey 516 2
+output 1b,5b,35,37,34,30,33,3b,33,75
+> inkey 516 4
+output 1b,5b,35,37,34,30,33,3b,35,75
+> inkey 516 5
+output 1b,5b,35,37,34,30,33,3b,36,75
+> inkey 516 7
+output 1b,5b,35,37,34,30,33,3b,38,75
+> inkey 517 0
+output 1b,5b,35,37,34,30,34,3b,31,75
+> inkey 517 1
+output 1b,5b,35,37,34,30,34,3b,32,75
+> inkey 517 2
+output 1b,5b,35,37,34,30,34,3b,33,75
+> inkey 517 4
+output 1b,5b,35,37,34,30,34,3b,35,75
+> inkey 517 5
+output 1b,5b,35,37,34,30,34,3b,36,75
+> inkey 517 7
+output 1b,5b,35,37,34,30,34,3b,38,75
+> inkey 518 0
+output 1b,5b,35,37,34,30,35,3b,31,75
+> inkey 518 1
+output 1b,5b,35,37,34,30,35,3b,32,75
+> inkey 518 2
+output 1b,5b,35,37,34,30,35,3b,33,75
+> inkey 518 4
+output 1b,5b,35,37,34,30,35,3b,35,75
+> inkey 518 5
+output 1b,5b,35,37,34,30,35,3b,36,75
+> inkey 518 7
+output 1b,5b,35,37,34,30,35,3b,38,75
+> inkey 519 0
+output 1b,5b,35,37,34,30,36,3b,31,75
+> inkey 519 1
+output 1b,5b,35,37,34,30,36,3b,32,75
+> inkey 519 2
+output 1b,5b,35,37,34,30,36,3b,33,75
+> inkey 519 4
+output 1b,5b,35,37,34,30,36,3b,35,75
+> inkey 519 5
+output 1b,5b,35,37,34,30,36,3b,36,75
+> inkey 519 7
+output 1b,5b,35,37,34,30,36,3b,38,75
+> inkey 520 0
+output 1b,5b,35,37,34,30,37,3b,31,75
+> inkey 520 1
+output 1b,5b,35,37,34,30,37,3b,32,75
+> inkey 520 2
+output 1b,5b,35,37,34,30,37,3b,33,75
+> inkey 520 4
+output 1b,5b,35,37,34,30,37,3b,35,75
+> inkey 520 5
+output 1b,5b,35,37,34,30,37,3b,36,75
+> inkey 520 7
+output 1b,5b,35,37,34,30,37,3b,38,75
+> inkey 521 0
+output 1b,5b,35,37,34,30,38,3b,31,75
+> inkey 521 1
+output 1b,5b,35,37,34,30,38,3b,32,75
+> inkey 521 2
+output 1b,5b,35,37,34,30,38,3b,33,75
+> inkey 521 4
+output 1b,5b,35,37,34,30,38,3b,35,75
+> inkey 521 5
+output 1b,5b,35,37,34,30,38,3b,36,75
+> inkey 521 7
+output 1b,5b,35,37,34,30,38,3b,38,75
+> inkey 522 0
+output 1b,5b,35,37,34,31,31,3b,31,75
+> inkey 522 1
+output 1b,5b,35,37,34,31,31,3b,32,75
+> inkey 522 2
+output 1b,5b,35,37,34,31,31,3b,33,75
+> inkey 522 4
+output 1b,5b,35,37,34,31,31,3b,35,75
+> inkey 522 5
+output 1b,5b,35,37,34,31,31,3b,36,75
+> inkey 522 7
+output 1b,5b,35,37,34,31,31,3b,38,75
+> inkey 523 0
+output 1b,5b,35,37,34,31,33,3b,31,75
+> inkey 523 1
+output 1b,5b,35,37,34,31,33,3b,32,75
+> inkey 523 2
+output 1b,5b,35,37,34,31,33,3b,33,75
+> inkey 523 4
+output 1b,5b,35,37,34,31,33,3b,35,75
+> inkey 523 5
+output 1b,5b,35,37,34,31,33,3b,36,75
+> inkey 523 7
+output 1b,5b,35,37,34,31,33,3b,38,75
+> inkey 524 0
+output 1b,5b,35,37,34,31,36,3b,31,75
+> inkey 524 1
+output 1b,5b,35,37,34,31,36,3b,32,75
+> inkey 524 2
+output 1b,5b,35,37,34,31,36,3b,33,75
+> inkey 524 4
+output 1b,5b,35,37,34,31,36,3b,35,75
+> inkey 524 5
+output 1b,5b,35,37,34,31,36,3b,36,75
+> inkey 524 7
+output 1b,5b,35,37,34,31,36,3b,38,75
+> inkey 525 0
+output 1b,5b,35,37,34,31,32,3b,31,75
+> inkey 525 1
+output 1b,5b,35,37,34,31,32,3b,32,75
+> inkey 525 2
+output 1b,5b,35,37,34,31,32,3b,33,75
+> inkey 525 4
+output 1b,5b,35,37,34,31,32,3b,35,75
+> inkey 525 5
+output 1b,5b,35,37,34,31,32,3b,36,75
+> inkey 525 7
+output 1b,5b,35,37,34,31,32,3b,38,75
+> inkey 526 0
+output 1b,5b,35,37,34,30,39,3b,31,75
+> inkey 526 1
+output 1b,5b,35,37,34,30,39,3b,32,75
+> inkey 526 2
+output 1b,5b,35,37,34,30,39,3b,33,75
+> inkey 526 4
+output 1b,5b,35,37,34,30,39,3b,35,75
+> inkey 526 5
+output 1b,5b,35,37,34,30,39,3b,36,75
+> inkey 526 7
+output 1b,5b,35,37,34,30,39,3b,38,75
+> inkey 527 0
+output 1b,5b,35,37,34,31,30,3b,31,75
+> inkey 527 1
+output 1b,5b,35,37,34,31,30,3b,32,75
+> inkey 527 2
+output 1b,5b,35,37,34,31,30,3b,33,75
+> inkey 527 4
+output 1b,5b,35,37,34,31,30,3b,35,75
+> inkey 527 5
+output 1b,5b,35,37,34,31,30,3b,36,75
+> inkey 527 7
+output 1b,5b,35,37,34,31,30,3b,38,75
+> inkey 528 0
+output 1b,5b,35,37,34,31,34,3b,31,75
+> inkey 528 1
+output 1b,5b,35,37,34,31,34,3b,32,75
+> inkey 528 2
+output 1b,5b,35,37,34,31,34,3b,33,75
+> inkey 528 4
+output 1b,5b,35,37,34,31,34,3b,35,75
+> inkey 528 5
+output 1b,5b,35,37,34,31,34,3b,36,75
+> inkey 528 7
+output 1b,5b,35,37,34,31,34,3b,38,75
+> inkey 529 0
+output 1b,5b,35,37,34,31,35,3b,31,75
+> inkey 529 1
+output 1b,5b,35,37,34,31,35,3b,32,75
+> inkey 529 2
+output 1b,5b,35,37,34,31,35,3b,33,75
+> inkey 529 4
+output 1b,5b,35,37,34,31,35,3b,35,75
+> inkey 529 5
+output 1b,5b,35,37,34,31,35,3b,36,75
+> inkey 529 7
+output 1b,5b,35,37,34,31,35,3b,38,75
+> inkey 20 0
+> inkey 20 1
+> inkey 20 2
+> inkey 20 4
+> inkey 20 5
+> inkey 20 7
+> inkey 280 0
+> inkey 280 1
+> inkey 280 2
+> inkey 280 4
+> inkey 280 5
+> inkey 280 7
+> inkey 550 0
+> inkey 550 1
+> inkey 550 2
+> inkey 550 4
+> inkey 550 5
+> inkey 550 7
+> push 1b5b3f3230303468
+> startpaste
+output 1b,5b,32,30,30,7e
+> endpaste
+output 1b,5b,32,30,31,7e
+> push 1b5b3f323030346c
+> push 1b2047
+> push 1b5b3c75
+> inkey 0 0
+> inkey 0 1
+> inkey 0 2
+> inkey 0 4
+> inkey 0 5
+> inkey 0 7
+> inkey 1 0
+output d
+> inkey 1 1
+output d
+> inkey 1 2
+output 1b,d
+> inkey 1 4
+output d
+> inkey 1 5
+output d
+> inkey 1 7
+output 1b,d
+> inkey 2 0
+output 9
+> inkey 2 1
+output 9b,5a
+> inkey 2 2
+output 1b,9
+> inkey 2 4
+output 9
+> inkey 2 5
+output 9b,31,3b,36,5a
+> inkey 2 7
+output 9b,31,3b,38,5a
+> inkey 3 0
+output 7f
+> inkey 3 1
+output 7f
+> inkey 3 2
+output 1b,7f
+> inkey 3 4
+output 7f
+> inkey 3 5
+output 7f
+> inkey 3 7
+output 1b,7f
+> inkey 4 0
+output 1b
+> inkey 4 1
+output 1b
+> inkey 4 2
+output 1b,1b
+> inkey 4 4
+output 1b
+> inkey 4 5
+output 1b
+> inkey 4 7
+output 1b,1b
+> inkey 5 0
+output 9b,41
+> inkey 5 1
+output 9b,31,3b,32,41
+> inkey 5 2
+output 9b,31,3b,33,41
+> inkey 5 4
+output 9b,31,3b,35,41
+> inkey 5 5
+output 9b,31,3b,36,41
+> inkey 5 7
+output 9b,31,3b,38,41
+> inkey 6 0
+output 9b,42
+> inkey 6 1
+output 9b,31,3b,32,42
+> inkey 6 2
+output 9b,31,3b,33,42
+> inkey 6 4
+output 9b,31,3b,35,42
+> inkey 6 5
+output 9b,31,3b,36,42
+> inkey 6 7
+output 9b,31,3b,38,42
+> inkey 7 0
+output 9b,44
+> inkey 7 1
+output 9b,31,3b,32,44
+> inkey 7 2
+output 9b,31,3b,33,44
+> inkey 7 4
+output 9b,31,3b,35,44
+> inkey 7 5
+output 9b,31,3b,36,44
+> inkey 7 7
+output 9b,31,3b,38,44
+> inkey 8 0
+output 9b,43
+> inkey 8 1
+output 9b,31,3b,32,43
+> inkey 8 2
+output 9b,31,3b,33,43
+> inkey 8 4
+output 9b,31,3b,35,43
+> inkey 8 5
+output 9b,31,3b,36,43
+> inkey 8 7
+output 9b,31,3b,38,43
+> inkey 9 0
+output 9b,32,7e
+> inkey 9 1
+output 9b,32,3b,32,7e
+> inkey 9 2
+output 9b,32,3b,33,7e
+> inkey 9 4
+output 9b,32,3b,35,7e
+> inkey 9 5
+output 9b,32,3b,36,7e
+> inkey 9 7
+output 9b,32,3b,38,7e
+> inkey 10 0
+output 9b,33,7e
+> inkey 10 1
+output 9b,33,3b,32,7e
+> inkey 10 2
+output 9b,33,3b,33,7e
+> inkey 10 4
+output 9b,33,3b,35,7e
+> inkey 10 5
+output 9b,33,3b,36,7e
+> inkey 10 7
+output 9b,33,3b,38,7e
+> inkey 11 0
+output 9b,48
+> inkey 11 1
+output 9b,31,3b,32,48
+> inkey 11 2
+output 9b,31,3b,33,48
+> inkey 11 4
+output 9b,31,3b,35,48
+> inkey 11 5
+output 9b,31,3b,36,48
+> inkey 11 7
+output 9b,31,3b,38,48
+> inkey 12 0
+output 9b,46
+> inkey 12 1
+output 9b,31,3b,32,46
+> inkey 12 2
+output 9b,31,3b,33,46
+> inkey 12 4
+output 9b,31,3b,35,46
+> inkey 12 5
+output 9b,31,3b,36,46
+> inkey 12 7
+output 9b,31,3b,38,46
+> inkey 13 0
+output 9b,35,7e
+> inkey 13 1
+output 9b,35,3b,32,7e
+> inkey 13 2
+output 9b,35,3b,33,7e
+> inkey 13 4
+output 9b,35,3b,35,7e
+> inkey 13 5
+output 9b,35,3b,36,7e
+> inkey 13 7
+output 9b,35,3b,38,7e
+> inkey 14 0
+output 9b,36,7e
+> inkey 14 1
+output 9b,36,3b,32,7e
+> inkey 14 2
+output 9b,36,3b,33,7e
+> inkey 14 4
+output 9b,36,3b,35,7e
+> inkey 14 5
+output 9b,36,3b,36,7e
+> inkey 14 7
+output 9b,36,3b,38,7e
+> inkey 256 0
+> inkey 256 1
+> inkey 256 2
+> inkey 256 4
+> inkey 256 5
+> inkey 256 7
+> inkey 257 0
+output 8f,50
+> inkey 257 1
+output 9b,31,3b,32,50
+> inkey 257 2
+output 9b,31,3b,33,50
+> inkey 257 4
+output 9b,31,3b,35,50
+> inkey 257 5
+output 9b,31,3b,36,50
+> inkey 257 7
+output 9b,31,3b,38,50
+> inkey 258 0
+output 8f,51
+> inkey 258 1
+output 9b,31,3b,32,51
+> inkey 258 2
+output 9b,31,3b,33,51
+> inkey 258 4
+output 9b,31,3b,35,51
+> inkey 258 5
+output 9b,31,3b,36,51
+> inkey 258 7
+output 9b,31,3b,38,51
+> inkey 259 0
+output 8f,52
+> inkey 259 1
+output 9b,31,3b,32,52
+> inkey 259 2
+output 9b,31,3b,33,52
+> inkey 259 4
+output 9b,31,3b,35,52
+> inkey 259 5
+output 9b,31,3b,36,52
+> inkey 259 7
+output 9b,31,3b,38,52
+> inkey 260 0
+output 8f,53
+> inkey 260 1
+output 9b,31,3b,32,53
+> inkey 260 2
+output 9b,31,3b,33,53
+> inkey 260 4
+output 9b,31,3b,35,53
+> inkey 260 5
+output 9b,31,3b,36,53
+> inkey 260 7
+output 9b,31,3b,38,53
+> inkey 261 0
+output 9b,31,35,7e
+> inkey 261 1
+output 9b,31,35,3b,32,7e
+> inkey 261 2
+output 9b,31,35,3b,33,7e
+> inkey 261 4
+output 9b,31,35,3b,35,7e
+> inkey 261 5
+output 9b,31,35,3b,36,7e
+> inkey 261 7
+output 9b,31,35,3b,38,7e
+> inkey 262 0
+output 9b,31,37,7e
+> inkey 262 1
+output 9b,31,37,3b,32,7e
+> inkey 262 2
+output 9b,31,37,3b,33,7e
+> inkey 262 4
+output 9b,31,37,3b,35,7e
+> inkey 262 5
+output 9b,31,37,3b,36,7e
+> inkey 262 7
+output 9b,31,37,3b,38,7e
+> inkey 263 0
+output 9b,31,38,7e
+> inkey 263 1
+output 9b,31,38,3b,32,7e
+> inkey 263 2
+output 9b,31,38,3b,33,7e
+> inkey 263 4
+output 9b,31,38,3b,35,7e
+> inkey 263 5
+output 9b,31,38,3b,36,7e
+> inkey 263 7
+output 9b,31,38,3b,38,7e
+> inkey 264 0
+output 9b,31,39,7e
+> inkey 264 1
+output 9b,31,39,3b,32,7e
+> inkey 264 2
+output 9b,31,39,3b,33,7e
+> inkey 264 4
+output 9b,31,39,3b,35,7e
+> inkey 264 5
+output 9b,31,39,3b,36,7e
+> inkey 264 7
+output 9b,31,39,3b,38,7e
+> inkey 265 0
+output 9b,32,30,7e
+> inkey 265 1
+output 9b,32,30,3b,32,7e
+> inkey 265 2
+output 9b,32,30,3b,33,7e
+> inkey 265 4
+output 9b,32,30,3b,35,7e
+> inkey 265 5
+output 9b,32,30,3b,36,7e
+> inkey 265 7
+output 9b,32,30,3b,38,7e
+> inkey 266 0
+output 9b,32,31,7e
+> inkey 266 1
+output 9b,32,31,3b,32,7e
+> inkey 266 2
+output 9b,32,31,3b,33,7e
+> inkey 266 4
+output 9b,32,31,3b,35,7e
+> inkey 266 5
+output 9b,32,31,3b,36,7e
+> inkey 266 7
+output 9b,32,31,3b,38,7e
+> inkey 267 0
+output 9b,32,33,7e
+> inkey 267 1
+output 9b,32,33,3b,32,7e
+> inkey 267 2
+output 9b,32,33,3b,33,7e
+> inkey 267 4
+output 9b,32,33,3b,35,7e
+> inkey 267 5
+output 9b,32,33,3b,36,7e
+> inkey 267 7
+output 9b,32,33,3b,38,7e
+> inkey 268 0
+output 9b,32,34,7e
+> inkey 268 1
+output 9b,32,34,3b,32,7e
+> inkey 268 2
+output 9b,32,34,3b,33,7e
+> inkey 268 4
+output 9b,32,34,3b,35,7e
+> inkey 268 5
+output 9b,32,34,3b,36,7e
+> inkey 268 7
+output 9b,32,34,3b,38,7e
+> inkey 512 0
+output 30
+> inkey 512 1
+output 30
+> inkey 512 2
+output 1b,30
+> inkey 512 4
+output 30
+> inkey 512 5
+output 30
+> inkey 512 7
+output 1b,30
+> inkey 513 0
+output 31
+> inkey 513 1
+output 31
+> inkey 513 2
+output 1b,31
+> inkey 513 4
+output 31
+> inkey 513 5
+output 31
+> inkey 513 7
+output 1b,31
+> inkey 514 0
+output 32
+> inkey 514 1
+output 32
+> inkey 514 2
+output 1b,32
+> inkey 514 4
+output 32
+> inkey 514 5
+output 32
+> inkey 514 7
+output 1b,32
+> inkey 515 0
+output 33
+> inkey 515 1
+output 33
+> inkey 515 2
+output 1b,33
+> inkey 515 4
+output 33
+> inkey 515 5
+output 33
+> inkey 515 7
+output 1b,33
+> inkey 516 0
+output 34
+> inkey 516 1
+output 34
+> inkey 516 2
+output 1b,34
+> inkey 516 4
+output 34
+> inkey 516 5
+output 34
+> inkey 516 7
+output 1b,34
+> inkey 517 0
+output 35
+> inkey 517 1
+output 35
+> inkey 517 2
+output 1b,35
+> inkey 517 4
+output 35
+> inkey 517 5
+output 35
+> inkey 517 7
+output 1b,35
+> inkey 518 0
+output 36
+> inkey 518 1
+output 36
+> inkey 518 2
+output 1b,36
+> inkey 518 4
+output 36
+> inkey 518 5
+output 36
+> inkey 518 7
+output 1b,36
+> inkey 519 0
+output 37
+> inkey 519 1
+output 37
+> inkey 519 2
+output 1b,37
+> inkey 519 4
+output 37
+> inkey 519 5
+output 37
+> inkey 519 7
+output 1b,37
+> inkey 520 0
+output 38
+> inkey 520 1
+output 38
+> inkey 520 2
+output 1b,38
+> inkey 520 4
+output 38
+> inkey 520 5
+output 38
+> inkey 520 7
+output 1b,38
+> inkey 521 0
+output 39
+> inkey 521 1
+output 39
+> inkey 521 2
+output 1b,39
+> inkey 521 4
+output 39
+> inkey 521 5
+output 39
+> inkey 521 7
+output 1b,39
+> inkey 522 0
+output 2a
+> inkey 522 1
+output 2a
+> inkey 522 2
+output 1b,2a
+> inkey 522 4
+output 2a
+> inkey 522 5
+output 2a
+> inkey 522 7
+output 1b,2a
+> inkey 523 0
+output 2b
+> inkey 523 1
+output 2b
+> inkey 523 2
+output 1b,2b
+> inkey 523 4
+output 2b
+> inkey 523 5
+output 2b
+> inkey 523 7
+output 1b,2b
+> inkey 524 0
+output 2c
+> inkey 524 1
+output 2c
+> inkey 524 2
+output 1b,2c
+> inkey 524 4
+output 2c
+> inkey 524 5
+output 2c
+> inkey 524 7
+output 1b,2c
+> inkey 525 0
+output 2d
+> inkey 525 1
+output 2d
+> inkey 525 2
+output 1b,2d
+> inkey 525 4
+output 2d
+> inkey 525 5
+output 2d
+> inkey 525 7
+output 1b,2d
+> inkey 526 0
+output 2e
+> inkey 526 1
+output 2e
+> inkey 526 2
+output 1b,2e
+> inkey 526 4
+output 2e
+> inkey 526 5
+output 2e
+> inkey 526 7
+output 1b,2e
+> inkey 527 0
+output 2f
+> inkey 527 1
+output 2f
+> inkey 527 2
+output 1b,2f
+> inkey 527 4
+output 2f
+> inkey 527 5
+output 2f
+> inkey 527 7
+output 1b,2f
+> inkey 528 0
+output a
+> inkey 528 1
+output a
+> inkey 528 2
+output 1b,a
+> inkey 528 4
+output a
+> inkey 528 5
+output a
+> inkey 528 7
+output 1b,a
+> inkey 529 0
+output 3d
+> inkey 529 1
+output 3d
+> inkey 529 2
+output 1b,3d
+> inkey 529 4
+output 3d
+> inkey 529 5
+output 3d
+> inkey 529 7
+output 1b,3d
+> inkey 20 0
+> inkey 20 1
+> inkey 20 2
+> inkey 20 4
+> inkey 20 5
+> inkey 20 7
+> inkey 280 0
+> inkey 280 1
+> inkey 280 2
+> inkey 280 4
+> inkey 280 5
+> inkey 280 7
+> inkey 550 0
+> inkey 550 1
+> inkey 550 2
+> inkey 550 4
+> inkey 550 5
+> inkey 550 7
+> push 1b5b3e3175
+> inkey 0 0
+> inkey 0 1
+> inkey 0 2
+> inkey 0 4
+> inkey 0 5
+> inkey 0 7
+> inkey 1 0
+output d
+> inkey 1 1
+output 9b,31,33,3b,32,75
+> inkey 1 2
+output 9b,31,33,3b,33,75
+> inkey 1 4
+output 9b,31,33,3b,35,75
+> inkey 1 5
+output 9b,31,33,3b,36,75
+> inkey 1 7
+output 9b,31,33,3b,38,75
+> inkey 2 0
+output 9
+> inkey 2 1
+output 9b,39,3b,32,75
+> inkey 2 2
+output 9b,39,3b,33,75
+> inkey 2 4
+output 9b,39,3b,35,75
+> inkey 2 5
+output 9b,39,3b,36,75
+> inkey 2 7
+output 9b,39,3b,38,75
+> inkey 3 0
+output 7f
+> inkey 3 1
+output 9b,31,32,37,3b,32,75
+> inkey 3 2
+output 9b,31,32,37,3b,33,75
+> inkey 3 4
+output 9b,31,32,37,3b,35,75
+> inkey 3 5
+output 9b,31,32,37,3b,36,75
+> inkey 3 7
+output 9b,31,32,37,3b,38,75
+> inkey 4 0
+output 9b,32,37,3b,31,75
+> inkey 4 1
+output 9b,32,37,3b,32,75
+> inkey 4 2
+output 9b,32,37,3b,33,75
+> inkey 4 4
+output 9b,32,37,3b,35,75
+> inkey 4 5
+output 9b,32,37,3b,36,75
+> inkey 4 7
+output 9b,32,37,3b,38,75
+> inkey 5 0
+output 9b,41
+> inkey 5 1
+output 9b,31,3b,32,41
+> inkey 5 2
+output 9b,31,3b,33,41
+> inkey 5 4
+output 9b,31,3b,35,41
+> inkey 5 5
+output 9b,31,3b,36,41
+> inkey 5 7
+output 9b,31,3b,38,41
+> inkey 6 0
+output 9b,42
+> inkey 6 1
+output 9b,31,3b,32,42
+> inkey 6 2
+output 9b,31,3b,33,42
+> inkey 6 4
+output 9b,31,3b,35,42
+> inkey 6 5
+output 9b,31,3b,36,42
+> inkey 6 7
+output 9b,31,3b,38,42
+> inkey 7 0
+output 9b,44
+> inkey 7 1
+output 9b,31,3b,32,44
+> inkey 7 2
+output 9b,31,3b,33,44
+> inkey 7 4
+output 9b,31,3b,35,44
+> inkey 7 5
+output 9b,31,3b,36,44
+> inkey 7 7
+output 9b,31,3b,38,44
+> inkey 8 0
+output 9b,43
+> inkey 8 1
+output 9b,31,3b,32,43
+> inkey 8 2
+output 9b,31,3b,33,43
+> inkey 8 4
+output 9b,31,3b,35,43
+> inkey 8 5
+output 9b,31,3b,36,43
+> inkey 8 7
+output 9b,31,3b,38,43
+> inkey 9 0
+output 9b,32,7e
+> inkey 9 1
+output 9b,32,3b,32,7e
+> inkey 9 2
+output 9b,32,3b,33,7e
+> inkey 9 4
+output 9b,32,3b,35,7e
+> inkey 9 5
+output 9b,32,3b,36,7e
+> inkey 9 7
+output 9b,32,3b,38,7e
+> inkey 10 0
+output 9b,33,7e
+> inkey 10 1
+output 9b,33,3b,32,7e
+> inkey 10 2
+output 9b,33,3b,33,7e
+> inkey 10 4
+output 9b,33,3b,35,7e
+> inkey 10 5
+output 9b,33,3b,36,7e
+> inkey 10 7
+output 9b,33,3b,38,7e
+> inkey 11 0
+output 9b,48
+> inkey 11 1
+output 9b,31,3b,32,48
+> inkey 11 2
+output 9b,31,3b,33,48
+> inkey 11 4
+output 9b,31,3b,35,48
+> inkey 11 5
+output 9b,31,3b,36,48
+> inkey 11 7
+output 9b,31,3b,38,48
+> inkey 12 0
+output 9b,46
+> inkey 12 1
+output 9b,31,3b,32,46
+> inkey 12 2
+output 9b,31,3b,33,46
+> inkey 12 4
+output 9b,31,3b,35,46
+> inkey 12 5
+output 9b,31,3b,36,46
+> inkey 12 7
+output 9b,31,3b,38,46
+> inkey 13 0
+output 9b,35,7e
+> inkey 13 1
+output 9b,35,3b,32,7e
+> inkey 13 2
+output 9b,35,3b,33,7e
+> inkey 13 4
+output 9b,35,3b,35,7e
+> inkey 13 5
+output 9b,35,3b,36,7e
+> inkey 13 7
+output 9b,35,3b,38,7e
+> inkey 14 0
+output 9b,36,7e
+> inkey 14 1
+output 9b,36,3b,32,7e
+> inkey 14 2
+output 9b,36,3b,33,7e
+> inkey 14 4
+output 9b,36,3b,35,7e
+> inkey 14 5
+output 9b,36,3b,36,7e
+> inkey 14 7
+output 9b,36,3b,38,7e
+> inkey 256 0
+> inkey 256 1
+> inkey 256 2
+> inkey 256 4
+> inkey 256 5
+> inkey 256 7
+> inkey 257 0
+output 8f,50
+> inkey 257 1
+output 9b,31,3b,32,50
+> inkey 257 2
+output 9b,31,3b,33,50
+> inkey 257 4
+output 9b,31,3b,35,50
+> inkey 257 5
+output 9b,31,3b,36,50
+> inkey 257 7
+output 9b,31,3b,38,50
+> inkey 258 0
+output 8f,51
+> inkey 258 1
+output 9b,31,3b,32,51
+> inkey 258 2
+output 9b,31,3b,33,51
+> inkey 258 4
+output 9b,31,3b,35,51
+> inkey 258 5
+output 9b,31,3b,36,51
+> inkey 258 7
+output 9b,31,3b,38,51
+> inkey 259 0
+output 8f,52
+> inkey 259 1
+output 9b,31,3b,32,52
+> inkey 259 2
+output 9b,31,3b,33,52
+> inkey 259 4
+output 9b,31,3b,35,52
+> inkey 259 5
+output 9b,31,3b,36,52
+> inkey 259 7
+output 9b,31,3b,38,52
+> inkey 260 0
+output 8f,53
+> inkey 260 1
+output 9b,31,3b,32,53
+> inkey 260 2
+output 9b,31,3b,33,53
+> inkey 260 4
+output 9b,31,3b,35,53
+> inkey 260 5
+output 9b,31,3b,36,53
+> inkey 260 7
+output 9b,31,3b,38,53
+> inkey 261 0
+output 9b,31,35,7e
+> inkey 261 1
+output 9b,31,35,3b,32,7e
+> inkey 261 2
+output 9b,31,35,3b,33,7e
+> inkey 261 4
+output 9b,31,35,3b,35,7e
+> inkey 261 5
+output 9b,31,35,3b,36,7e
+> inkey 261 7
+output 9b,31,35,3b,38,7e
+> inkey 262 0
+output 9b,31,37,7e
+> inkey 262 1
+output 9b,31,37,3b,32,7e
+> inkey 262 2
+output 9b,31,37,3b,33,7e
+> inkey 262 4
+output 9b,31,37,3b,35,7e
+> inkey 262 5
+output 9b,31,37,3b,36,7e
+> inkey 262 7
+output 9b,31,37,3b,38,7e
+> inkey 263 0
+output 9b,31,38,7e
+> inkey 263 1
+output 9b,31,38,3b,32,7e
+> inkey 263 2
+output 9b,31,38,3b,33,7e
+> inkey 263 4
+output 9b,31,38,3b,35,7e
+> inkey 263 5
+output 9b,31,38,3b,36,7e
+> inkey 263 7
+output 9b,31,38,3b,38,7e
+> inkey 264 0
+output 9b,31,39,7e
+> inkey 264 1
+output 9b,31,39,3b,32,7e
+> inkey 264 2
+output 9b,31,39,3b,33,7e
+> inkey 264 4
+output 9b,31,39,3b,35,7e
+> inkey 264 5
+output 9b,31,39,3b,36,7e
+> inkey 264 7
+output 9b,31,39,3b,38,7e
+> inkey 265 0
+output 9b,32,30,7e
+> inkey 265 1
+output 9b,32,30,3b,32,7e
+> inkey 265 2
+output 9b,32,30,3b,33,7e
+> inkey 265 4
+output 9b,32,30,3b,35,7e
+> inkey 265 5
+output 9b,32,30,3b,36,7e
+> inkey 265 7
+output 9b,32,30,3b,38,7e
+> inkey 266 0
+output 9b,32,31,7e
+> inkey 266 1
+output 9b,32,31,3b,32,7e
+> inkey 266 2
+output 9b,32,31,3b,33,7e
+> inkey 266 4
+output 9b,32,31,3b,35,7e
+> inkey 266 5
+output 9b,32,31,3b,36,7e
+> inkey 266 7
+output 9b,32,31,3b,38,7e
+> inkey 267 0
+output 9b,32,33,7e
+> inkey 267 1
+output 9b,32,33,3b,32,7e
+> inkey 267 2
+output 9b,32,33,3b,33,7e
+> inkey 267 4
+output 9b,32,33,3b,35,7e
+> inkey 267 5
+output 9b,32,33,3b,36,7e
+> inkey 267 7
+output 9b,32,33,3b,38,7e
+> inkey 268 0
+output 9b,32,34,7e
+> inkey 268 1
+output 9b,32,34,3b,32,7e
+> inkey 268 2
+output 9b,32,34,3b,33,7e
+> inkey 268 4
+output 9b,32,34,3b,35,7e
+> inkey 268 5
+output 9b,32,34,3b,36,7e
+> inkey 268 7
+output 9b,32,34,3b,38,7e
+> inkey 512 0
+output 9b,35,37,33,39,39,3b,31,75
+> inkey 512 1
+output 9b,35,37,33,39,39,3b,32,75
+> inkey 512 2
+output 9b,35,37,33,39,39,3b,33,75
+> inkey 512 4
+output 9b,35,37,33,39,39,3b,35,75
+> inkey 512 5
+output 9b,35,37,33,39,39,3b,36,75
+> inkey 512 7
+output 9b,35,37,33,39,39,3b,38,75
+> inkey 513 0
+output 9b,35,37,34,30,30,3b,31,75
+> inkey 513 1
+output 9b,35,37,34,30,30,3b,32,75
+> inkey 513 2
+output 9b,35,37,34,30,30,3b,33,75
+> inkey 513 4
+output 9b,35,37,34,30,30,3b,35,75
+> inkey 513 5
+output 9b,35,37,34,30,30,3b,36,75
+> inkey 513 7
+output 9b,35,37,34,30,30,3b,38,75
+> inkey 514 0
+output 9b,35,37,34,30,31,3b,31,75
+> inkey 514 1
+output 9b,35,37,34,30,31,3b,32,75
+> inkey 514 2
+output 9b,35,37,34,30,31,3b,33,75
+> inkey 514 4
+output 9b,35,37,34,30,31,3b,35,75
+> inkey 514 5
+output 9b,35,37,34,30,31,3b,36,75
+> inkey 514 7
+output 9b,35,37,34,30,31,3b,38,75
+> inkey 515 0
+output 9b,35,37,34,30,32,3b,31,75
+> inkey 515 1
+output 9b,35,37,34,30,32,3b,32,75
+> inkey 515 2
+output 9b,35,37,34,30,32,3b,33,75
+> inkey 515 4
+output 9b,35,37,34,30,32,3b,35,75
+> inkey 515 5
+output 9b,35,37,34,30,32,3b,36,75
+> inkey 515 7
+output 9b,35,37,34,30,32,3b,38,75
+> inkey 516 0
+output 9b,35,37,34,30,33,3b,31,75
+> inkey 516 1
+output 9b,35,37,34,30,33,3b,32,75
+> inkey 516 2
+output 9b,35,37,34,30,33,3b,33,75
+> inkey 516 4
+output 9b,35,37,34,30,33,3b,35,75
+> inkey 516 5
+output 9b,35,37,34,30,33,3b,36,75
+> inkey 516 7
+output 9b,35,37,34,30,33,3b,38,75
+> inkey 517 0
+output 9b,35,37,34,30,34,3b,31,75
+> inkey 517 1
+output 9b,35,37,34,30,34,3b,32,75
+> inkey 517 2
+output 9b,35,37,34,30,34,3b,33,75
+> inkey 517 4
+output 9b,35,37,34,30,34,3b,35,75
+> inkey 517 5
+output 9b,35,37,34,30,34,3b,36,75
+> inkey 517 7
+output 9b,35,37,34,30,34,3b,38,75
+> inkey 518 0
+output 9b,35,37,34,30,35,3b,31,75
+> inkey 518 1
+output 9b,35,37,34,30,35,3b,32,75
+> inkey 518 2
+output 9b,35,37,34,30,35,3b,33,75
+> inkey 518 4
+output 9b,35,37,34,30,35,3b,35,75
+> inkey 518 5
+output 9b,35,37,34,30,35,3b,36,75
+> inkey 518 7
+output 9b,35,37,34,30,35,3b,38,75
+> inkey 519 0
+output 9b,35,37,34,30,36,3b,31,75
+> inkey 519 1
+output 9b,35,37,34,30,36,3b,32,75
+> inkey 519 2
+output 9b,35,37,34,30,36,3b,33,75
+> inkey 519 4
+output 9b,35,37,34,30,36,3b,35,75
+> inkey 519 5
+output 9b,35,37,34,30,36,3b,36,75
+> inkey 519 7
+output 9b,35,37,34,30,36,3b,38,75
+> inkey 520 0
+output 9b,35,37,34,30,37,3b,31,75
+> inkey 520 1
+output 9b,35,37,34,30,37,3b,32,75
+> inkey 520 2
+output 9b,35,37,34,30,37,3b,33,75
+> inkey 520 4
+output 9b,35,37,34,30,37,3b,35,75
+> inkey 520 5
+output 9b,35,37,34,30,37,3b,36,75
+> inkey 520 7
+output 9b,35,37,34,30,37,3b,38,75
+> inkey 521 0
+output 9b,35,37,34,30,38,3b,31,75
+> inkey 521 1
+output 9b,35,37,34,30,38,3b,32,75
+> inkey 521 2
+output 9b,35,37,34,30,38,3b,33,75
+> inkey 521 4
+output 9b,35,37,34,30,38,3b,35,75
+> inkey 521 5
+output 9b,35,37,34,30,38,3b,36,75
+> inkey 521 7
+output 9b,35,37,34,30,38,3b,38,75
+> inkey 522 0
+output 9b,35,37,34,31,31,3b,31,75
+> inkey 522 1
+output 9b,35,37,34,31,31,3b,32,75
+> inkey 522 2
+output 9b,35,37,34,31,31,3b,33,75
+> inkey 522 4
+output 9b,35,37,34,31,31,3b,35,75
+> inkey 522 5
+output 9b,35,37,34,31,31,3b,36,75
+> inkey 522 7
+output 9b,35,37,34,31,31,3b,38,75
+> inkey 523 0
+output 9b,35,37,34,31,33,3b,31,75
+> inkey 523 1
+output 9b,35,37,34,31,33,3b,32,75
+> inkey 523 2
+output 9b,35,37,34,31,33,3b,33,75
+> inkey 523 4
+output 9b,35,37,34,31,33,3b,35,75
+> inkey 523 5
+output 9b,35,37,34,31,33,3b,36,75
+> inkey 523 7
+output 9b,35,37,34,31,33,3b,38,75
+> inkey 524 0
+output 9b,35,37,34,31,36,3b,31,75
+> inkey 524 1
+output 9b,35,37,34,31,36,3b,32,75
+> inkey 524 2
+output 9b,35,37,34,31,36,3b,33,75
+> inkey 524 4
+output 9b,35,37,34,31,36,3b,35,75
+> inkey 524 5
+output 9b,35,37,34,31,36,3b,36,75
+> inkey 524 7
+output 9b,35,37,34,31,36,3b,38,75
+> inkey 525 0
+output 9b,35,37,34,31,32,3b,31,75
+> inkey 525 1
+output 9b,35,37,34,31,32,3b,32,75
+> inkey 525 2
+output 9b,35,37,34,31,32,3b,33,75
+> inkey 525 4
+output 9b,35,37,34,31,32,3b,35,75
+> inkey 525 5
+output 9b,35,37,34,31,32,3b,36,75
+> inkey 525 7
+output 9b,35,37,34,31,32,3b,38,75
+> inkey 526 0
+output 9b,35,37,34,30,39,3b,31,75
+> inkey 526 1
+output 9b,35,37,34,30,39,3b,32,75
+> inkey 526 2
+output 9b,35,37,34,30,39,3b,33,75
+> inkey 526 4
+output 9b,35,37,34,30,39,3b,35,75
+> inkey 526 5
+output 9b,35,37,34,30,39,3b,36,75
+> inkey 526 7
+output 9b,35,37,34,30,39,3b,38,75
+> inkey 527 0
+output 9b,35,37,34,31,30,3b,31,75
+> inkey 527 1
+output 9b,35,37,34,31,30,3b,32,75
+> inkey 527 2
+output 9b,35,37,34,31,30,3b,33,75
+> inkey 527 4
+output 9b,35,37,34,31,30,3b,35,75
+> inkey 527 5
+output 9b,35,37,34,31,30,3b,36,75
+> inkey 527 7
+output 9b,35,37,34,31,30,3b,38,75
+> inkey 528 0
+output 9b,35,37,34,31,34,3b,31,75
+> inkey 528 1
+output 9b,35,37,34,31,34,3b,32,75
+> inkey 528 2
+output 9b,35,37,34,31,34,3b,33,75
+> inkey 528 4
+output 9b,35,37,34,31,34,3b,35,75
+> inkey 528 5
+output 9b,35,37,34,31,34,3b,36,75
+> inkey 528 7
+output 9b,35,37,34,31,34,3b,38,75
+> inkey 529 0
+output 9b,35,37,34,31,35,3b,31,75
+> inkey 529 1
+output 9b,35,37,34,31,35,3b,32,75
+> inkey 529 2
+output 9b,35,37,34,31,35,3b,33,75
+> inkey 529 4
+output 9b,35,37,34,31,35,3b,35,75
+> inkey 529 5
+output 9b,35,37,34,31,35,3b,36,75
+> inkey 529 7
+output 9b,35,37,34,31,35,3b,38,75
+> inkey 20 0
+> inkey 20 1
+> inkey 20 2
+> inkey 20 4
+> inkey 20 5
+> inkey 20 7
+> inkey 280 0
+> inkey 280 1
+> inkey 280 2
+> inkey 280 4
+> inkey 280 5
+> inkey 280 7
+> inkey 550 0
+> inkey 550 1
+> inkey 550 2
+> inkey 550 4
+> inkey 550 5
+> inkey 550 7
+> push 1b5b3f3230303468
+> startpaste
+output 9b,32,30,30,7e
+> endpaste
+output 9b,32,30,31,7e
+> push 1b5b3f323030346c
+> push 1b2046
+> push 1b5b3f3168
+> inkey 5 0
+output 1b,4f,41
+> inkey 5 1
+output 1b,5b,31,3b,32,41
+> inkey 6 0
+output 1b,4f,42
+> inkey 6 1
+output 1b,5b,31,3b,32,42
+> inkey 7 0
+output 1b,4f,44
+> inkey 7 1
+output 1b,5b,31,3b,32,44
+> inkey 8 0
+output 1b,4f,43
+> inkey 8 1
+output 1b,5b,31,3b,32,43
+> inkey 11 0
+output 1b,4f,48
+> inkey 11 1
+output 1b,5b,31,3b,32,48
+> inkey 12 0
+output 1b,4f,46
+> inkey 12 1
+output 1b,5b,31,3b,32,46
+> push 1b5b3f316c
+> push 1b3d
+> inkey 512 0
+output 1b,4f,70
+> inkey 512 4
+output 1b,5b,31,3b,35,70
+> inkey 513 0
+output 1b,4f,71
+> inkey 513 4
+output 1b,5b,31,3b,35,71
+> inkey 514 0
+output 1b,4f,72
+> inkey 514 4
+output 1b,5b,31,3b,35,72
+> inkey 515 0
+output 1b,4f,73
+> inkey 515 4
+output 1b,5b,31,3b,35,73
+> inkey 516 0
+output 1b,4f,74
+> inkey 516 4
+output 1b,5b,31,3b,35,74
+> inkey 517 0
+output 1b,4f,75
+> inkey 517 4
+output 1b,5b,31,3b,35,75
+> inkey 518 0
+output 1b,4f,76
+> inkey 518 4
+output 1b,5b,31,3b,35,76
+> inkey 519 0
+output 1b,4f,77
+> inkey 519 4
+output 1b,5b,31,3b,35,77
+> inkey 520 0
+output 1b,4f,78
+> inkey 520 4
+output 1b,5b,31,3b,35,78
+> inkey 521 0
+output 1b,4f,79
+> inkey 521 4
+output 1b,5b,31,3b,35,79
+> inkey 522 0
+output 1b,4f,6a
+> inkey 522 4
+output 1b,5b,31,3b,35,6a
+> inkey 523 0
+output 1b,4f,6b
+> inkey 523 4
+output 1b,5b,31,3b,35,6b
+> inkey 524 0
+output 1b,4f,6c
+> inkey 524 4
+output 1b,5b,31,3b,35,6c
+> inkey 525 0
+output 1b,4f,6d
+> inkey 525 4
+output 1b,5b,31,3b,35,6d
+> inkey 526 0
+output 1b,4f,6e
+> inkey 526 4
+output 1b,5b,31,3b,35,6e
+> inkey 527 0
+output 1b,4f,6f
+> inkey 527 4
+output 1b,5b,31,3b,35,6f
+> inkey 528 0
+output 1b,4f,4d
+> inkey 528 4
+output 1b,5b,31,3b,35,4d
+> inkey 529 0
+output 1b,4f,58
+> inkey 529 4
+output 1b,5b,31,3b,35,58
+> push 1b3e
+> push 1b5b323068
+> inkey 1 0
+output d,a
+> inkey 1 2
+output d,a
+> push 1b5b32306c
+> push 1b5b3f31303439681b5b3e3175
+> inchar 61 4
+output 1b,5b,39,37,3b,35,75
+> push 1b5b3f313034396c
+> inchar 61 4
+output 1b,5b,39,37,3b,35,75
+> inchar e9 0
+output c3,a9
+> inchar e9 1
+output c3,a9
+> inchar e9 2
+output 1b,5b,32,33,33,3b,33,75
+> inchar e9 4
+output 1b,5b,32,33,33,3b,35,75
+> inchar d55c 0
+output ed,95,9c
+> inchar d55c 1
+output ed,95,9c
+> inchar d55c 2
+output 1b,5b,35,34,36,32,30,3b,33,75
+> inchar d55c 4
+output 1b,5b,35,34,36,32,30,3b,35,75
+> inchar 1f600 0
+output f0,9f,98,80
+> inchar 1f600 1
+output f0,9f,98,80
+> inchar 1f600 2
+output 1b,5b,31,32,38,35,31,32,3b,33,75
+> inchar 1f600 4
+output 1b,5b,31,32,38,35,31,32,3b,35,75
+> push 1b5b3e3175
+> inchar e9 2
+output 1b,5b,32,33,33,3b,33,75
+> inchar e9 4
+output 1b,5b,32,33,33,3b,35,75
+> inchar d55c 2
+output 1b,5b,35,34,36,32,30,3b,33,75
+> inchar d55c 4
+output 1b,5b,35,34,36,32,30,3b,35,75
+> inchar 1f600 2
+output 1b,5b,31,32,38,35,31,32,3b,33,75
+> inchar 1f600 4
+output 1b,5b,31,32,38,35,31,32,3b,35,75
+> push 1b5b3c75
+> inchar 20 4
+output 1b,5b,33,32,3b,35,75
+> inchar 20 6
+output 1b,5b,33,32,3b,37,75
+> inchar 40 4
+output 1b,5b,36,34,3b,35,75
+> inchar 40 6
+output 1b,5b,36,34,3b,37,75
+> inchar 5b 4
+output 1b,5b,39,31,3b,35,75
+> inchar 5b 6
+output 1b,5b,39,31,3b,37,75
+> inchar 5c 4
+output 1b,5b,39,32,3b,35,75
+> inchar 5c 6
+output 1b,5b,39,32,3b,37,75
+> inchar 5d 4
+output 1b,5b,39,33,3b,35,75
+> inchar 5d 6
+output 1b,5b,39,33,3b,37,75
+> inchar 5e 4
+output 1b,5b,39,34,3b,35,75
+> inchar 5e 6
+output 1b,5b,39,34,3b,37,75
+> inchar 5f 4
+output 1b,5b,39,35,3b,35,75
+> inchar 5f 6
+output 1b,5b,39,35,3b,37,75
+> inchar 7e 4
+output 1b,5b,31,32,36,3b,35,75
+> inchar 7e 6
+output 1b,5b,31,32,36,3b,37,75
+> inchar 7f 4
+output 1b,5b,31,32,37,3b,35,75
+> inchar 7f 6
+output 1b,5b,31,32,37,3b,37,75
+> init 25 80
+> wantstate p
+> push 1b5b3f3130303268
+settermprop 8 2
+> push 1b5b3f313030366c1b5b3f313030356c1b5b3f313031356c
+> push 1b2046
+> mousemove 2 3 0
+> mousebtn d 8 0
+> mousemove 2 4 1
+> mousebtn d 2 2
+output 1b,5b,4d,29,25,23
+> mousemove 3 4 4
+output 1b,5b,4d,51,25,24
+> mousebtn u 2 0
+output 1b,5b,4d,23,25,24
+> mousemove 3 5 7
+> mousebtn u 8 0
+output 1b,5b,4d,23,26,24
+> mousebtn d 11 3
+> mousemove 4 5 3
+> mousebtn u 11 3
+output 1b,5b,4d,2f,26,25
+> mousebtn d 12 0
+> mousebtn u 12 0
+> push 1b2047
+> mousemove 2 3 0
+> mousebtn d 8 0
+> mousemove 2 4 1
+> mousebtn d 2 2
+output 9b,4d,29,25,23
+> mousemove 3 4 4
+output 9b,4d,51,25,24
+> mousebtn u 2 0
+output 9b,4d,23,25,24
+> mousemove 3 5 7
+> mousebtn u 8 0
+output 9b,4d,23,26,24
+> mousebtn d 11 3
+> mousemove 4 5 3
+> mousebtn u 11 3
+output 9b,4d,2f,26,25
+> mousebtn d 12 0
+> mousebtn u 12 0
+> push 1b5b3f3130303568
+> push 1b2046
+> mousemove 2 3 0
+> mousebtn d 8 0
+output 1b,5b,4d,c2,a0,24,23
+> mousemove 2 4 1
+output 1b,5b,4d,c3,84,25,23
+> mousebtn d 2 2
+output 1b,5b,4d,29,25,23
+> mousemove 3 4 4
+output 1b,5b,4d,51,25,24
+> mousebtn u 2 0
+output 1b,5b,4d,23,25,24
+> mousemove 3 5 7
+output 1b,5b,4d,c3,9c,26,24
+> mousebtn u 8 0
+output 1b,5b,4d,23,26,24
+> mousebtn d 11 3
+output 1b,5b,4d,c2,af,26,24
+> mousemove 4 5 3
+output 1b,5b,4d,c3,8f,26,25
+> mousebtn u 11 3
+output 1b,5b,4d,2f,26,25
+> mousebtn d 12 0
+> mousebtn u 12 0
+> push 1b2047
+> mousemove 2 3 0
+> mousebtn d 8 0
+output 9b,4d,c2,a0,24,23
+> mousemove 2 4 1
+output 9b,4d,c3,84,25,23
+> mousebtn d 2 2
+output 9b,4d,29,25,23
+> mousemove 3 4 4
+output 9b,4d,51,25,24
+> mousebtn u 2 0
+output 9b,4d,23,25,24
+> mousemove 3 5 7
+output 9b,4d,c3,9c,26,24
+> mousebtn u 8 0
+output 9b,4d,23,26,24
+> mousebtn d 11 3
+output 9b,4d,c2,af,26,24
+> mousemove 4 5 3
+output 9b,4d,c3,8f,26,25
+> mousebtn u 11 3
+output 9b,4d,2f,26,25
+> mousebtn d 12 0
+> mousebtn u 12 0
+> push 1b5b3f3130303668
+> push 1b2046
+> mousemove 2 3 0
+> mousebtn d 8 0
+output 1b,5b,3c,31,32,38,3b,34,3b,33,4d
+> mousemove 2 4 1
+output 1b,5b,3c,31,36,34,3b,35,3b,33,4d
+> mousebtn d 2 2
+output 1b,5b,3c,39,3b,35,3b,33,4d
+> mousemove 3 4 4
+output 1b,5b,3c,34,39,3b,35,3b,34,4d
+> mousebtn u 2 0
+output 1b,5b,3c,31,3b,35,3b,34,6d
+> mousemove 3 5 7
+output 1b,5b,3c,31,38,38,3b,36,3b,34,4d
+> mousebtn u 8 0
+output 1b,5b,3c,31,32,38,3b,36,3b,34,6d
+> mousebtn d 11 3
+output 1b,5b,3c,31,34,33,3b,36,3b,34,4d
+> mousemove 4 5 3
+output 1b,5b,3c,31,37,35,3b,36,3b,35,4d
+> mousebtn u 11 3
+output 1b,5b,3c,31,34,33,3b,36,3b,35,6d
+> mousebtn d 12 0
+> mousebtn u 12 0
+> push 1b2047
+> mousemove 2 3 0
+> mousebtn d 8 0
+output 9b,3c,31,32,38,3b,34,3b,33,4d
+> mousemove 2 4 1
+output 9b,3c,31,36,34,3b,35,3b,33,4d
+> mousebtn d 2 2
+output 9b,3c,39,3b,35,3b,33,4d
+> mousemove 3 4 4
+output 9b,3c,34,39,3b,35,3b,34,4d
+> mousebtn u 2 0
+output 9b,3c,31,3b,35,3b,34,6d
+> mousemove 3 5 7
+output 9b,3c,31,38,38,3b,36,3b,34,4d
+> mousebtn u 8 0
+output 9b,3c,31,32,38,3b,36,3b,34,6d
+> mousebtn d 11 3
+output 9b,3c,31,34,33,3b,36,3b,34,4d
+> mousemove 4 5 3
+output 9b,3c,31,37,35,3b,36,3b,35,4d
+> mousebtn u 11 3
+output 9b,3c,31,34,33,3b,36,3b,35,6d
+> mousebtn d 12 0
+> mousebtn u 12 0
+> push 1b5b3f3130313568
+> push 1b2046
+> mousemove 2 3 0
+> mousebtn d 8 0
+output 1b,5b,31,32,38,3b,34,3b,33,4d
+> mousemove 2 4 1
+output 1b,5b,31,36,34,3b,35,3b,33,4d
+> mousebtn d 2 2
+output 1b,5b,39,3b,35,3b,33,4d
+> mousemove 3 4 4
+output 1b,5b,34,39,3b,35,3b,34,4d
+> mousebtn u 2 0
+output 1b,5b,33,3b,35,3b,34,4d
+> mousemove 3 5 7
+output 1b,5b,31,38,38,3b,36,3b,34,4d
+> mousebtn u 8 0
+output 1b,5b,33,3b,36,3b,34,4d
+> mousebtn d 11 3
+output 1b,5b,31,34,33,3b,36,3b,34,4d
+> mousemove 4 5 3
+output 1b,5b,31,37,35,3b,36,3b,35,4d
+> mousebtn u 11 3
+output 1b,5b,31,35,3b,36,3b,35,4d
+> mousebtn d 12 0
+> mousebtn u 12 0
+> push 1b2047
+> mousemove 2 3 0
+> mousebtn d 8 0
+output 9b,31,32,38,3b,34,3b,33,4d
+> mousemove 2 4 1
+output 9b,31,36,34,3b,35,3b,33,4d
+> mousebtn d 2 2
+output 9b,39,3b,35,3b,33,4d
+> mousemove 3 4 4
+output 9b,34,39,3b,35,3b,34,4d
+> mousebtn u 2 0
+output 9b,33,3b,35,3b,34,4d
+> mousemove 3 5 7
+output 9b,31,38,38,3b,36,3b,34,4d
+> mousebtn u 8 0
+output 9b,33,3b,36,3b,34,4d
+> mousebtn d 11 3
+output 9b,31,34,33,3b,36,3b,34,4d
+> mousemove 4 5 3
+output 9b,31,37,35,3b,36,3b,35,4d
+> mousebtn u 11 3
+output 9b,31,35,3b,36,3b,35,4d
+> mousebtn d 12 0
+> mousebtn u 12 0
+> push 1b2046

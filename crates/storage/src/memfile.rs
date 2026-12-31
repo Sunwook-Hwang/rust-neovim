@@ -25,6 +25,9 @@ pub fn swap_names(name: CString) -> SwapNames {
 
 /// Closes the swap file but keeps its names and all blocks.
 pub fn close_descriptor(file: &mut MemFile) -> Result<(), SwapError> {
+    reovim_base::async_flush::cancel(&reovim_base::async_flush::FlushKey::Swap(
+        file.id().as_u64(),
+    ));
     file.take_descriptor().map_or(Ok(()), close_swap)
 }
 
@@ -61,6 +64,38 @@ fn full_fsync(file: &File) -> bool {
 #[cfg(not(unix))]
 fn full_fsync(file: &File) -> bool {
     file.sync_all().is_ok()
+}
+
+/// Flushes a duplicated swap descriptor on a worker thread, ignoring unsyncable-fd statuses.
+#[cfg(unix)]
+fn swap_async_fsync(file: &File) -> bool {
+    use std::os::fd::AsRawFd;
+    let status = crate::upcalls::reovim_upcall_l2_mf_os_fsync(file.as_raw_fd());
+    status == 0 || crate::filesystem_buffered::is_ignorable_fsync_error(status)
+}
+
+/// Hands a typing/idle swap `fsync` to the shared worker pool (coalesced per [`MemFileId`]).
+/// Falls back to synchronous [`full_fsync`] if cloning fails or the editor is draining for exit.
+fn schedule_swap_sync(id: MemFileId, file: &File) -> bool {
+    #[cfg(unix)]
+    if let Ok(cloned) = file.try_clone() {
+        let key = reovim_base::async_flush::FlushKey::Swap(id.as_u64());
+        if reovim_base::async_flush::submit(
+            key,
+            cloned,
+            swap_async_fsync,
+            Box::new(|| {
+                if !reovim_base::editor_globals::exiting() {
+                    SwapError::Write.report();
+                }
+            }),
+        ) {
+            return true;
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = id;
+    full_fsync(file)
 }
 
 /// Orders the writes to `file` before any later write without a full device flush (APFS
@@ -135,11 +170,20 @@ pub fn sync(buf: &mut LiveBufferMut<'_>, flags: i32) -> bool {
             if flags & 4 == 0 {
                 return ok;
             }
-            let synced = file.descriptor().is_some_and(|file| {
+            let key = reovim_base::async_flush::FlushKey::Swap(file.id().as_u64());
+            let synced = file.descriptor().is_some_and(|descriptor| {
                 if flags & MFS_BARRIER != 0 {
-                    barrier_fsync(file)
+                    reovim_base::async_flush::clear_pending(&key);
+                    barrier_fsync(descriptor)
+                } else if flags & MFS_ASYNC != 0 {
+                    if ok {
+                        schedule_swap_sync(file.id(), descriptor)
+                    } else {
+                        false
+                    }
                 } else {
-                    full_fsync(file)
+                    reovim_base::async_flush::clear_pending(&key);
+                    full_fsync(descriptor)
                 }
             });
             ok && synced

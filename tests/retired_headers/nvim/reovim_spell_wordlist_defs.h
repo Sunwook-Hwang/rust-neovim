@@ -1,0 +1,3 @@
+#pragma once
+typedef struct ReovimSpellWordListHost ReovimSpellWordListHost;
+extern const ReovimSpellWordListHost reovim_spell_wordlist_host;

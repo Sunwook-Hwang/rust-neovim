@@ -76,6 +76,18 @@ pub fn save_common(
             return 0;
         }
     }
+    save_lines(buf, top, bottom, new_bottom, reload, true)
+}
+
+/// [`save_common`] when it is clear that the text may change. CTRL-C ends it if it is `interruptible`.
+pub(super) fn save_lines(
+    buf: &mut LiveBufferMut<'_>,
+    top: i32,
+    bottom: i32,
+    new_bottom: i32,
+    reload: bool,
+    interruptible: bool,
+) -> i32 {
     let size = bottom - top - 1;
     if buf.read(buf::UNDO_SYNCED) {
         if !begin_step(buf) {
@@ -96,9 +108,11 @@ pub fn save_common(
         ..Entry::default()
     };
     for line in top + 1..bottom {
-        super::retired::fast_breakcheck();
-        if reovim_base::editor_globals::got_int() {
-            return 0;
+        if interruptible {
+            super::retired::fast_breakcheck();
+            if reovim_base::editor_globals::got_int() {
+                return 0;
+            }
         }
         memline::save_line(buf, line, bottom - line, &mut entry.lines);
     }

@@ -382,10 +382,12 @@ pub(super) fn busy() -> i32 {
 /// A quickfix command starts: location stacks stay until [`leave`].
 pub(super) fn enter() {
     STACKS.with(|stacks| stacks.busy.set(stacks.busy.get() + 1));
+    super::retired::enter_name_cache();
 }
 
 /// A quickfix command ends. The outermost one frees the location stacks that were let go.
 pub(super) fn leave() {
+    super::retired::leave_name_cache();
     let left = STACKS.with(|stacks| {
         stacks.busy.set(stacks.busy.get() - 1);
         stacks.busy.get()

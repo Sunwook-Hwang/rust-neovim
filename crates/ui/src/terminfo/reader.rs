@@ -5,6 +5,25 @@
 //! values rejects the whole entry. Capability indices are unibilium enum values.
 //! Self-contained (std only) so `tests/terminfo_reader_verify.py` can build it
 //! with `rustc --test` and diff it against libunibilium.
+// The notice of unibilium.c, which has `unibi_from_mem`. uniutil.c, which has `unibi_from_term`, has the same one with
+// "Copyright 2008, 2010, 2012 Lukas Mai.". The licences are in third_party/unibilium.
+//
+// Copyright 2008, 2010, 2012, 2013, 2015 Lukas Mai.
+//
+// This file is part of unibilium.
+//
+// Unibilium is free software: you can redistribute it and/or modify
+// it under the terms of the GNU Lesser General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// Unibilium is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License
+// along with unibilium.  If not, see <http://www.gnu.org/licenses/>.
 use std::{
     ffi::{CStr, OsString},
     fs::File,

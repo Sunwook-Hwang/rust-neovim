@@ -2,6 +2,24 @@
 pub mod directory;
 
 use crate::grapheme::cluster_len;
+use core::sync::atomic::{AtomicU64, Ordering};
+
+static CWD_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+/// Monotonic counter bumped whenever the process working directory changes via `os::chdir`.
+#[inline]
+pub fn cwd_generation() -> u64 {
+    CWD_GENERATION.load(Ordering::Relaxed)
+}
+
+/// Advances [`cwd_generation`] after a successful directory change.
+#[inline]
+pub fn bump_cwd_generation() -> u64 {
+    CWD_GENERATION
+        .fetch_add(1, Ordering::Relaxed)
+        .wrapping_add(1)
+}
+
 /// nvim's `MAXPATHL`: 4096 on every platform, also where `PATH_MAX` is smaller (macOS: 1024).
 pub const MAXPATHL: usize = 4096;
 pub const UNIX: u32 = 1;

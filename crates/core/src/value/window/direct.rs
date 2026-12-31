@@ -791,7 +791,7 @@ pub mod host_fns {
         crate::upcalls_l2_storage::reovim_upcall_l2s_storage_close(buffer, true)
     }
     #[inline]
-    pub(crate) fn memline_timestamp(buffer: &mut LiveBufferMut<'_>) {
+    pub fn memline_timestamp(buffer: &mut LiveBufferMut<'_>) {
         crate::upcalls_l2_storage::reovim_upcall_l2s_storage_update_header(buffer, 0)
     }
     #[inline]

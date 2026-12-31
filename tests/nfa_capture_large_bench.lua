@@ -1,0 +1,38 @@
+-- Call actual production executor with a compiled pattern; compilation excluded.
+local ffi=require('ffi')
+ffi.cdef[[
+typedef struct {int lnum; int col;} FocusPos;
+typedef struct {void *prog; char *startp[10]; char *endp[10]; int col; bool ic;} FocusSingle;
+typedef struct {void *prog; FocusPos startpos[10]; FocusPos endpos[10]; int col; int ic; int maxcol;} FocusMulti;
+void *vim_regcomp(const char *,int);
+void vim_regfree(void *);
+bool vim_regexec(FocusSingle *,const char *,int);
+int vim_regexec_multi(FocusMulti *,void *,void *,int,int,void *,int *);
+extern void *curwin; extern void *curbuf;
+]]
+vim.o.regexpengine=2;vim.o.swapfile=false
+local cases={
+ {'capture9',[[\(a\)\(b\)\(c\)\(d\)\(e\)\(f\)\(g\)\(h\)\(i\)]],'xxabcdefghiyy'},
+ {'backref9',[[\(a\)\(b\)\(c\)\(d\)\(e\)\(f\)\(g\)\(h\)\(i\)\9]],'xxabcdefghiiyy'},
+ {'capture9_long',[[\(a\+\)\(b\+\)\(c\+\)\(d\+\)\(e\+\)\(f\+\)\(g\+\)\(h\+\)\(i\+\)]],string.rep('a',10)..string.rep('b',10)..string.rep('c',10)..string.rep('d',10)..string.rep('e',10)..string.rep('f',10)..string.rep('g',10)..string.rep('h',10)..string.rep('i',10)},
+ {'capture9_unicode',[[\(한\)\(글\)\(🙂\)\(a\)\(b\)\(c\)\(d\)\(e\)\(f\)]],'xx한글🙂abcdefyy'},
+}
+local report={};local iterations=tonumber(vim.env.FOCUS_ITERATIONS)or 10000
+for _,case in ipairs(cases)do
+ for _,mode in ipairs({'single','multi'})do
+  -- Syntax external captures require syntax compilation context; skip unsupported \z here.
+  if not case[2]:find('\\z',1,true)then
+   local text=case[3];local lines=vim.split(text,'\n',{plain=true});vim.api.nvim_buf_set_lines(0,0,-1,false,lines)
+   local m=ffi.new(mode=='single'and'FocusSingle[1]'or'FocusMulti[1]');m[0].prog=ffi.C.vim_regcomp(case[2],mode=='single'and 3 or 1);assert(m[0].prog~=nil,case[1])
+   local function run()if mode=='single'then return ffi.C.vim_regexec(m,text,0)and 1 or 0 else return ffi.C.vim_regexec_multi(m,ffi.C.curwin,ffi.C.curbuf,1,0,nil,nil)end end
+   local expected=run();local checksum=0;local start=vim.uv.hrtime()
+   for _=1,iterations do checksum=checksum+run()end
+   local elapsed=vim.uv.hrtime()-start
+   local signature=mode=='single'and tostring(m[0].startp[0]~=nil)or tostring(m[0].startpos[0].lnum)..':'..tostring(m[0].startpos[0].col)..':'..tostring(m[0].endpos[0].lnum)..':'..tostring(m[0].endpos[0].col)
+   assert(checksum==expected*iterations)
+   report[#report+1]={case=case[1],mode=mode,ns=elapsed/iterations,result=expected,checksum=checksum,signature=signature}
+   ffi.C.vim_regfree(m[0].prog)
+  end
+ end
+end
+vim.fn.writefile({vim.json.encode(report)},vim.env.REOVIM_REPORT);vim.cmd('qa!')

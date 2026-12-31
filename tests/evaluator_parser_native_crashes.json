@@ -1,0 +1,82 @@
+{
+  ":1401": {
+    "expression": "\"&&+&a. :] :==\"",
+    "native_exit_code": -11
+  },
+  ":1684": {
+    "expression": "\"==}is( '||is+ais\\t\"",
+    "native_exit_code": -11
+  },
+  ":1886": {
+    "expression": "\"})2:]:).==+1a\"",
+    "native_exit_code": -11
+  },
+  "m:1401": {
+    "expression": "\"&&+&a. :] :==\"",
+    "native_exit_code": -11
+  },
+  "m:1684": {
+    "expression": "\"==}is( '||is+ais\\t\"",
+    "native_exit_code": -11
+  },
+  "E:1401": {
+    "expression": "\"&&+&a. :] :==\"",
+    "native_exit_code": -11
+  },
+  "E:1684": {
+    "expression": "\"==}is( '||is+ais\\t\"",
+    "native_exit_code": -11
+  },
+  "E:1886": {
+    "expression": "\"})2:]:).==+1a\"",
+    "native_exit_code": -11
+  },
+  "l:1401": {
+    "expression": "\"&&+&a. :] :==\"",
+    "native_exit_code": -11
+  },
+  "l:1684": {
+    "expression": "\"==}is( '||is+ais\\t\"",
+    "native_exit_code": -11
+  },
+  "l:1886": {
+    "expression": "\"})2:]:).==+1a\"",
+    "native_exit_code": -11
+  },
+  "mE:1401": {
+    "expression": "\"&&+&a. :] :==\"",
+    "native_exit_code": -11
+  },
+  "mE:1684": {
+    "expression": "\"==}is( '||is+ais\\t\"",
+    "native_exit_code": -11
+  },
+  "lE:1401": {
+    "expression": "\"&&+&a. :] :==\"",
+    "native_exit_code": -11
+  },
+  "lE:1684": {
+    "expression": "\"==}is( '||is+ais\\t\"",
+    "native_exit_code": -11
+  },
+  "lE:1886": {
+    "expression": "\"})2:]:).==+1a\"",
+    "native_exit_code": -11
+  },
+  "ml:1401": {
+    "expression": "\"&&+&a. :] :==\"",
+    "native_exit_code": -11
+  },
+  "ml:1684": {
+    "expression": "\"==}is( '||is+ais\\t\"",
+    "native_exit_code": -11
+  },
+  "mlE:1401": {
+    "expression": "\"&&+&a. :] :==\"",
+    "native_exit_code": -11
+  },
+  "mlE:1684": {
+    "expression": "\"==}is( '||is+ais\\t\"",
+    "native_exit_code": -11
+  }
+}

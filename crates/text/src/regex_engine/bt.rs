@@ -1,4 +1,43 @@
 //! Backtracking compiler paths share parser state and bytecode emission in Rust.
+// The notice of the backtracking engine in Neovim's regexp.c, from which this file is translated:
+//
+// Backtracking regular expression implementation.
+//
+// NOTICE:
+//
+// This is NOT the original regular expression code as written by Henry
+// Spencer.  This code has been modified specifically for use with the VIM
+// editor, and should not be used separately from Vim.  If you want a good
+// regular expression library, get the original code.  The copyright notice
+// that follows is from the original.
+//
+// END NOTICE
+//
+//      Copyright (c) 1986 by University of Toronto.
+//      Written by Henry Spencer.  Not derived from licensed software.
+//
+//      Permission is granted to anyone to use this software for any
+//      purpose on any computer system, and to redistribute it freely,
+//      subject to the following restrictions:
+//
+//      1. The author is not responsible for the consequences of use of
+//              this software, no matter how awful, even if they arise
+//              from defects in it.
+//
+//      2. The origin of this software must not be misrepresented, either
+//              by explicit claim or by omission.
+//
+//      3. Altered versions must be plainly marked as such, and must not
+//              be misrepresented as being the original software.
+//
+// Beware that some of this code is subtly aware of the way operator
+// precedence is structured in regular expressions.  Serious changes in
+// regular-expression syntax might require a total rethink.
+//
+// Changes have been made by Tony Andrews, Olaf 'Rhialto' Seibert, Robert
+// Webb, Ciaran McCreesh and Bram Moolenaar.
+// Named character class support added by Walter Briscoe (1998 Jul 01)
+
 use super::*;
 mod execution;
 use execution::Need;
@@ -310,7 +349,7 @@ fn reg(paren: i32, flagp: &mut i32) -> Option<usize> {
     }
     Some(ret)
 }
-pub(super) fn bt_regcomp(expr: &core::ffi::CStr, flags: i32) -> Option<(u32, Code)> {
+pub(super) fn bt_regcomp(expr: &core::ffi::CStr, flags: i32) -> Option<(u32, Asks, Code)> {
     regcomp_start_bytes(expr.to_bytes(), flags);
     regc(0o234);
     let mut compiled = 0;
@@ -376,7 +415,7 @@ pub(super) fn bt_regcomp(expr: &core::ffi::CStr, flags: i32) -> Option<(u32, Cod
         must_length: longest_len as i32,
         zgroups: super::re_has_z_get() == 1,
     };
-    Some((prog_flags, Code::Bt(program)))
+    Some((prog_flags, super::PATTERN_ASKS.get(), Code::Bt(program)))
 }
 
 /// Whether the end of the line can be taken for a line break here.

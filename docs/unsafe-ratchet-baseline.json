@@ -1,0 +1,199 @@
+{
+  "crates": {
+    "base": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 1,
+      "unsafe_blocks": 37,
+      "unsafe_fn": 16
+    },
+    "command": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "core": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 47,
+      "unsafe_fn": 20
+    },
+    "display": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 1,
+      "unsafe_fn": 1
+    },
+    "edit": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 6,
+      "unsafe_fn": 8
+    },
+    "eval": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "events": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 2
+    },
+    "expr": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 1,
+      "unsafe_fn": 4
+    },
+    "features": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 5,
+      "unsafe_fn": 2
+    },
+    "lpeg": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 1,
+      "unsafe_fn": 0
+    },
+    "lua": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 73,
+      "unsafe_fn": 5
+    },
+    "options": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "pty-helper": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "runtime": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 1
+    },
+    "rvi": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "state": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "storage": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 1,
+      "unsafe_fn": 0
+    },
+    "text": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "ui": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 8,
+      "unsafe_fn": 12
+    },
+    "value": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "xdiff": {
+      "raw_deref_safe_fn": 0,
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    }
+  },
+  "generated": {
+    "api_dispatch_wrappers.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "api_keysets.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "builtin_definitions.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "embedded_stdlib.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "ex_cmds_defs.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "keydict_masks.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "lua_api_bindings.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "lua_modules.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "nvim_version.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "option_ids.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "options_table.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    },
+    "utf8proc_tables.rs": {
+      "static_mut": 0,
+      "unsafe_blocks": 0,
+      "unsafe_fn": 0
+    }
+  },
+  "schema": "v0.5.0-unsafe-ratchet-v1",
+  "totals": {
+    "raw_deref_safe_fn": 0,
+    "static_mut": 1,
+    "unsafe_blocks": 180,
+    "unsafe_fn": 71
+  }
+}

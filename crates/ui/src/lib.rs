@@ -32,6 +32,7 @@ pub mod compositor;
 pub mod drawline;
 use crate::script::api_value as event_args;
 pub mod grid;
+pub mod live_files;
 pub mod matches;
 pub mod menu;
 pub mod popupmenu;
