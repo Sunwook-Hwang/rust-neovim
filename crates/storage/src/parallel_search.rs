@@ -13,7 +13,7 @@ use core::ffi::c_void;
 use core::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use memchr::memmem::Finder;
 use reovim_base::grapheme;
-use reovim_base::text_scan::{Literal, LiteralScan};
+use reovim_base::text_scan::{Literal, LiteralScan, find_any_case};
 use reovim_base::typed_refs::LiveBufferMut;
 
 /// Minimum line count or byte count before spawning worker threads.
@@ -274,33 +274,6 @@ fn worker_count(total_lines: i32, total_bytes: usize, num_blocks: usize) -> usiz
     }
 }
 
-/// Case-insensitive ASCII substring search using `memchr2` SIMD on the first byte.
-#[inline]
-fn find_ascii_ic(haystack: &[u8], needle_lower: &[u8]) -> Option<usize> {
-    let nlen = needle_lower.len();
-    if nlen == 0 || haystack.len() < nlen {
-        return None;
-    }
-    let first_lo = needle_lower[0];
-    let first_hi = first_lo.to_ascii_uppercase();
-    let end_limit = haystack.len() - nlen + 1;
-    let search_slice = &haystack[..end_limit];
-    let mut pos = 0;
-    while pos < search_slice.len() {
-        let rel = if first_lo == first_hi {
-            memchr::memchr(first_lo, &search_slice[pos..])
-        } else {
-            memchr::memchr2(first_lo, first_hi, &search_slice[pos..])
-        }?;
-        let idx = pos + rel;
-        if haystack[idx..idx + nlen].eq_ignore_ascii_case(needle_lower) {
-            return Some(idx);
-        }
-        pos = idx + 1;
-    }
-    None
-}
-
 struct PreparedMatcher<'a> {
     kind: SimplePatKind,
     needle: &'a [u8],
@@ -345,7 +318,7 @@ impl<'a> PreparedMatcher<'a> {
     fn find(&self, text: &[u8]) -> Option<usize> {
         match &self.finder {
             Some(finder) => finder.find(text),
-            None => find_ascii_ic(text, &self.needle_lower),
+            None => find_any_case(text, &self.needle_lower),
         }
     }
 
@@ -451,7 +424,7 @@ impl<'a> PreparedMatcher<'a> {
                     let rel = if let Some(ref f) = self.finder {
                         f.find(&line[from..])
                     } else {
-                        find_ascii_ic(&line[from..], &self.needle_lower)
+                        find_any_case(&line[from..], &self.needle_lower)
                     };
                     let Some(r) = rel else {
                         break;

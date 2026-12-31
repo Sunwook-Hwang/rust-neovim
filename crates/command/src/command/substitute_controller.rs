@@ -244,11 +244,14 @@ fn literal<'a>(
     // The first change tells FileChangedRO, which can change the text that was searched.
     let told = live_buffer().read(buf::READONLY) != 0
         && crate::autocmd::dispatch::direct::has_event(FILE_CHANGED_RO);
-    let plain = !(flags.do_ask || flags.do_count || shows || told)
-        && !regex.ignores_case()
-        && !regex.is_multiline();
+    let plain = !(flags.do_ask || flags.do_count || shows || told) && !regex.is_multiline();
     let pattern = pattern.filter(|_| plain)?;
-    LiteralReplace::new(pattern.to_bytes(), new_text.to_bytes(), regex.engine()?)
+    LiteralReplace::new(
+        pattern.to_bytes(),
+        new_text.to_bytes(),
+        regex.engine()?,
+        regex.ignores_case(),
+    )
 }
 
 /// Puts the cursor at the end of its line.

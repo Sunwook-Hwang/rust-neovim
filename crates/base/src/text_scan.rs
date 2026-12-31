@@ -281,6 +281,21 @@ pub fn has_ascii_fold(text: &[u8]) -> bool {
     })
 }
 
+/// The first place of a text in `haystack`, whatever the case of its ASCII letters. `lower` is the text in
+/// lower case.
+#[inline]
+pub fn find_any_case(haystack: &[u8], lower: &[u8]) -> Option<usize> {
+    let &first = lower.first()?;
+    let starts = haystack.get(..(haystack.len() + 1).checked_sub(lower.len())?)?;
+    let upper = first.to_ascii_uppercase();
+    let is_here = |&at: &usize| haystack[at..at + lower.len()].eq_ignore_ascii_case(lower);
+    if first == upper {
+        memchr::memchr_iter(first, starts).find(is_here)
+    } else {
+        memchr::memchr2_iter(first, upper, starts).find(is_here)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
