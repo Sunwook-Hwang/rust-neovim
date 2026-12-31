@@ -61,6 +61,9 @@ A session is a table with: ~
   title         what it shows as its title
   buf           the buffer of the |terminal|
   pane          the pane of herdr
+  place         string that stays the same while the terminal or pane exists
+  pid           process id of the agent, if it is known
+  turn          number that changes with every change of `state`
 
 						*vim.rvim.sessions.find()*
 vim.rvim.sessions.find({opts}, {callback})

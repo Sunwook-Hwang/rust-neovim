@@ -251,9 +251,10 @@ vim.rvim.restore.list({opts}, {callback})
 
                                                   *vim.rvim.restore.changes()*
 vim.rvim.restore.changes({id}, {opts}, {callback})
-    The result has `changes`, a list of { file, status } with the files that
-    are not as they were at the point. `status` is "added", "modified" or
-    "deleted".
+    The result has the `root` of the project, `changes`, a list of
+    { file, status } with the files that are not as they were at the point
+    (`status` is "added", "modified" or "deleted"), and `left_out`, a list of
+    { file, reason } for files that were not compared.
 
                                                      *vim.rvim.restore.read()*
 vim.rvim.restore.read({id}, {file}, {opts}, {callback})
@@ -263,11 +264,12 @@ vim.rvim.restore.read({id}, {file}, {opts}, {callback})
                                                   *vim.rvim.restore.restore()*
 vim.rvim.restore.restore({id}, {opts}, {callback})
     Brings the files back to the point, or only those in the list `files` in
-    {opts}. Records before how they are: the result has the number of that
-    point in `undo`, and restoring it undoes this. The other lists in the
-    result are `written`, `removed` and `skipped`, a list of { file, reason }.
-    Skipped are files with changes in a buffer that are not saved, files that
-    were not recorded, and files that change at the same time.
+    {opts}. Records before how they are: the result has the `root` of the
+    project, the number of that point in `undo` (restoring it undoes this),
+    and the lists `written`, `removed` and `skipped`, a list of
+    { file, reason }. Skipped are files with changes in a buffer that are not
+    saved, files that were not recorded, and files that change at the same
+    time.
 
 ==============================================================================
 Clipboard                                                     *rvim-clipboard*
@@ -295,8 +297,8 @@ rvim does not send the text again.
 					*rvim-ui-clipboard*
 A |ui| with the option "rvim_clipboard" gets these events:
 
-	["clipboard_set", selection, text, regtype]
-	["clipboard_get", selection, id]
+	["clipboard_set", [selection, text, regtype]]
+	["clipboard_get", [selection, id]]
 
 "selection" is "clipboard" or "primary", "regtype" is as for |getregtype()|.
 The answer to "clipboard_get" is >
@@ -305,5 +307,119 @@ The answer to "clipboard_get" is >
 With the id 0, `[0, nil, "changed"]` notifies the editor that this screen's
 clipboard changed outside rvim (send before the next key); any other reason is
 a message for the user.
+
+==============================================================================
+Explorer primitives                    *lua-rvim-explorer* *vim.rvim.explorer*
+
+Low-level helpers for file-explorer buffers backed by Rust primitives.
+
+                                                *vim.rvim.explorer.scan_dir()*
+vim.rvim.explorer.scan_dir({dir} [, {opts}])
+    Scans {dir} (byte-exact on Unix) and returns a list of entries sorted
+    directories-first. {opts} is a table with `hidden` (boolean, default
+    true), `sort` ("name", "size" or "mtime", default "name") and `reverse`
+    (boolean, default false). Each entry is a table with `name`, `path`,
+    `key` ("<type>:<dev>:<ino>" as from |uv.fs_lstat()|), `size`, `mtime`
+    (seconds), `directory` (true for symlinks to directories too) and
+    `symlink`. Returns an empty list if {dir} is missing or unreadable.
+
+                                             *vim.rvim.explorer.render_rows()*
+vim.rvim.explorer.render_rows({buf}, {rows}, {row_ns} [, {tree_ns}])
+    Writes {rows} into {buf} if the lines changed (clearing 'modified' and
+    preserving 'modifiable' and 'undolevels'), sets row-tracking extmarks in
+    {row_ns} and, when {tree_ns} is given and lines changed, draws tree
+    guides and dimmed highlights. Each item in {rows} has `line` and optional
+    `id`, `prefix_len`, `label`, `indent` (default 0), `depth` (default
+    indent / 2), `dimmed` (default false) and `path`; `id`, `prefix_len` and
+    `label` are parsed from a "/<id> " prefix when omitted. Returns
+    `{ changed, line_count }`.
+
+                                                  *vim.rvim.explorer.render()*
+vim.rvim.explorer.render({buf}, {opts})
+    Scans `opts.root` recursively over `opts.expanded` (a `{ [path] = true }`
+    set) and renders into {buf} via |vim.rvim.explorer.render_rows()|.
+    Other fields of {opts}: `hidden` (default true), `show_ignored` (default
+    true), `sort` (default "name"), `reverse` (default false), `ignored`
+    (`{ [path] = boolean }`), `row_ns` (default 0), `tree_ns` and `reveal`
+    (optional path). Returns `{ changed, line_count }`, plus 1-based
+    `reveal_row` and 0-based `reveal_col` when `reveal` matched a row, or nil
+    if {opts} or `opts.root` is missing.
+
+                                               *vim.rvim.explorer.draw_tree()*
+vim.rvim.explorer.draw_tree({buf}, {first}, {last}, {tree_ns}, {row_ns},
+                            {root} [, {ignored}])
+    Clears {tree_ns} over 0-based lines [{first}, {last}) (`-1` for end) and
+    draws indent guides and dimmed highlights for dot-entries and paths
+    marked true in {ignored} (`{ [path] = boolean }`). Returns nothing.
+
+                                             *vim.rvim.explorer.name_column()*
+vim.rvim.explorer.name_column({buf}, {row}, {row_ns})
+    Returns the 0-based byte column where the entry name starts on 1-based
+    {row}, or nil if {row} is out of range or has no "/<id> " prefix.
+
+                                            *vim.rvim.explorer.clamp_cursor()*
+vim.rvim.explorer.clamp_cursor({buf}, {win}, {row_ns})
+    Moves {win}'s cursor to |vim.rvim.explorer.name_column()| if it is left
+    of the entry name. Returns true if the cursor was moved, false otherwise.
+
+                                               *vim.rvim.explorer.track_row()*
+vim.rvim.explorer.track_row({buf}, {idx}, {line}, {indent}, {row_ns})
+    Places a row-tracking extmark in {row_ns} at 0-based line {idx} for
+    {line} (which must start with "/<id> ") with {indent}. Returns the
+    extmark id, or nil.
+
+                                                *vim.rvim.explorer.path_row()*
+vim.rvim.explorer.path_row({buf}, {path})
+    Returns the 1-based row recorded for {path} by the last `render_rows()`
+    or `render()` on {buf}, or nil.
+
+==============================================================================
+Which-key primitives                   *lua-rvim-whichkey* *vim.rvim.whichkey*
+
+Helpers for leader-key guide popups backed by Rust primitives.
+
+                                       *vim.rvim.whichkey.collect_mappings()*
+vim.rvim.whichkey.collect_mappings({buf} [, {leader}])
+    Collects global and {buf}-local Normal-mode mappings starting with
+    {leader} (default `"<leader>"`, expanded with |nvim_replace_termcodes()|;
+    buffer-local overrides global). Returns a table mapping each raw `lhsraw`
+    string to `{ lhs, desc }` (`desc` omitted when absent).
+
+                                                *vim.rvim.whichkey.choices()*
+vim.rvim.whichkey.choices({buf}, {suffix} [, {groups} [, {leader}]])
+    Computes next-key choices under `{leader}{suffix}` for {buf} ({suffix}
+    defaults to "", {leader} to `"<leader>"`). {groups} is an optional
+    `{ [prefix] = label }` map for multi-key prefixes, shown as `"+ <label>"`.
+    Returns a sorted list of `"<key>  <label>"` strings.
+
+                                            *vim.rvim.whichkey.layout_grid()*
+vim.rvim.whichkey.layout_grid({entries}, {width} [, {max_height}])
+    Arranges the list of strings {entries} into 1 to 3 columns within
+    {width} cells and at most {max_height} rows (default 20), truncating
+    long cells with `"…"`. Returns a list of padded line strings.
+
+                                           *vim.rvim.whichkey.render_popup()*
+vim.rvim.whichkey.render_popup({win}, {entries} [, {leader} [, {suffix}
+                               [, {border} [, {zindex}]]]])
+    Opens or updates a non-focusable floating window at the bottom of the
+    editor showing {entries} laid out by `layout_grid()` and redraws. Pass a
+    positive window handle {win} to reuse it, or nil to open a new one.
+    Defaults: {leader} `"<leader>"`, {suffix} "", {border} `"rounded"`,
+    {zindex} 80. Returns the window handle, or nil.
+
+                                            *vim.rvim.whichkey.close_popup()*
+vim.rvim.whichkey.close_popup({win})
+    Closes floating window {win} if it is a positive, valid window handle.
+    Returns nothing.
+
+==============================================================================
+Worker threads                                          *$RVIM_SEARCH_THREADS*
+
+rvim uses a shared background worker pool for parallel buffer search and
+background parsing. The environment variable `$RVIM_SEARCH_THREADS` sets the
+thread count when it is a positive integer, clamped to at most 8. When unset
+or not a positive integer, the available CPU count (clamped to 8) is used.
+Setting `RVIM_SEARCH_THREADS=1` runs parallel buffer search on one thread and
+limits the shared worker pool to one worker thread.
 
  vim:tw=78:ts=8:noet:ft=help:norl:
