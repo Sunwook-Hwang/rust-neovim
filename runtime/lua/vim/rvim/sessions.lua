@@ -329,6 +329,10 @@ local function set_session(project, session)
   local known = current[project.root]
   local before = known.session
   local is_other = not before or is_same(before, session) == false
+  -- Two looks can overlap: what the older one saw does not come back.
+  if not is_other and session.where == 'terminal' and (session.turn or 0) < (before.turn or 0) then
+    session = before
+  end
   known.session = session
   if is_other or before.state ~= session.state then
     changed(project)
@@ -357,7 +361,8 @@ local function look_again(project)
     local session = known.session --[[@as vim.rvim.Session]]
     return session, look_at(session)
   end, function(err, session, now)
-    local is_late = known.look == 'again'
+    -- What was seen of a session that was stored anew meanwhile is not used.
+    local is_late = known.look == 'again' or known.session ~= session
     known.look = nil
     if not err and known.session == session then
       set_session(project, now)

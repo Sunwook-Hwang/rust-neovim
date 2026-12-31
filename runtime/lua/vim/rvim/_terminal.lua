@@ -177,7 +177,7 @@ function M.send(session, text)
 end
 
 --- @param session vim.rvim.Session
---- @param callback fun(goes_on: boolean) It is time to look. Not called after `stop`.
+--- @param callback fun(goes_on: boolean) It is time to look, also at the start. Not called after `stop`.
 --- @return fun() stop
 function M.watch(session, callback)
   local stopped = false
@@ -192,6 +192,8 @@ function M.watch(session, callback)
   if event then
     event:start(own.events, {}, vim.schedule_wrap(look))
   end
+  -- What came after the last look and before this is not told by anything else.
+  vim.schedule(look)
   return function()
     if not stopped then
       stopped = true

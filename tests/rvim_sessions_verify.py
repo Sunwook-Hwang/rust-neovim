@@ -112,6 +112,8 @@ tty.setraw(0)
 fire("SessionStart", "startup", session_id=args[args.index("--session-id") + 1] if hooks else "", source="startup")
 (here / "claude-ready").touch()
 os.set_blocking(0, False)
+# It says that it works when it has the paste, before the Enter.
+is_early, is_told = (here / "early").exists(), False
 got, done = b"", 0
 end = time.monotonic() + 60
 while time.monotonic() < end:
@@ -119,11 +121,15 @@ while time.monotonic() < end:
         got += os.read(0, 65536)
     except BlockingIOError:
         pass
+    if is_early and not is_told and got.endswith(b"\x1b[201~"):
+        fire("UserPromptSubmit")
+        is_told = True
     if got.endswith(b"\r"):
         with (here / "calls").open("a") as file:
             file.write(json.dumps(["typed", got.decode()]) + "\n")
-        fire("UserPromptSubmit")
-        got = b""
+        if not is_told:
+            fire("UserPromptSubmit")
+        got, is_told = b"", False
     orders = (here / "orders").read_text().split() if (here / "orders").exists() else []
     for order in orders[done:]:
         done += 1
@@ -517,6 +523,25 @@ def terminal(world: World) -> None:
     check("typed", world.calls("typed"), [["\x1b[200~if x:\n\ty()\x1b[201~\r"], ["\x1b[200~batch 2\n\nbatch 3\x1b[201~\r"]])
 
 
+def told_while_sending(world: World) -> None:
+    """The agent works before the sending ends. The state that was read before does not come back."""
+    (world.dir / "early").touch()
+    got = world.lua(r"""
+      local events = {}
+      vim.api.nvim_create_autocmd('User', { pattern = 'RvimSession', callback = function(a)
+        if events[#events] ~= a.data.session.state then events[#events + 1] = a.data.session.state end
+      end })
+      get('start', 'claude', nil)
+      local function state() return sessions.status().session.state end
+      vim.wait(10000, function() return state() == 'waiting' end, 5)
+      show(send(1))
+      vim.wait(3000, function() return state() == 'working' end, 5)
+      vim.wait(300)
+      show(state(), vim.list_slice(events, #events - 1))
+    """)
+    check("told while sending", got, ["sent", "working", ["waiting", "working"]])
+
+
 def cleared(world: World) -> None:
     """The user begins another conversation in the session."""
     got = world.lua(ORDER + r"""
@@ -610,7 +635,7 @@ def removing(world: World) -> None:
 
 
 CASES = [not_loaded, states, refusal, end_while_sending, once, other_session, versions, finding, text, starting, terminal,
-         cleared, terminal_of_the_user, codex, input_goes_on, removing]
+         told_while_sending, cleared, terminal_of_the_user, codex, input_goes_on, removing]
 
 
 def main() -> None:
@@ -618,7 +643,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="rvim-sessions-") as directory:
         for case in CASES:
             if not only or case.__name__ in only:
-                case(World(Path(directory) / case.__name__, with_herdr=case not in (terminal, cleared, terminal_of_the_user)))
+                case(World(Path(directory) / case.__name__, with_herdr=case not in (terminal, told_while_sending, cleared, terminal_of_the_user)))
                 print(f"ok {case.__name__}", flush=True)
 
 
