@@ -54,7 +54,7 @@ put('shada', vim.fn.msgpackparse(vim.fn.readfile(shada, 'b'))[4].version)
 vim.env.PATH = '' -- without git the report does not ask the network for a newer version
 vim.cmd('checkhealth vim.health')
 put('checkhealth', table.concat(vim.tbl_filter(function(line)
-  return line:find('vim version:', 1, true)
+  return line:lower():find('vim version:', 1, true)
 end, vim.api.nvim_buf_get_lines(0, 0, -1, false)), '\n') .. '\n')
 vim.fn.writefile({ vim.json.encode(out) }, vim.env.PROBE_OUT)
 """
