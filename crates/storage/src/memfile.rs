@@ -1,7 +1,7 @@
 //! What the memfile of a buffer needs the editor for: writing it out, closing it, giving memory back.
 //! The file itself is [`reovim_base::memfile`].
 use crate::{
-    memline::{lines, with_buf_line},
+    memline::{lines, name_pages, with_buf_line},
     upcalls::{
         reovim_upcall_l2_mf_full_name_save as full_name_save,
         reovim_upcall_l2s_storage_open_file as ml_open_file,
@@ -138,29 +138,60 @@ pub fn sync(buf: &mut LiveBufferMut<'_>, flags: i32) -> bool {
     let interrupted = got_int();
     set_got_int(false);
     let mut ok = true;
-    let mut next = 0;
-    // Each block is written in a borrow of its own: the calls behind it can reach the editor.
-    while let Some(Some(written)) = lines.with_file(|file| {
-        let id = file.next_to_sync(&mut next, flags, ok)?;
-        Some(file.write(id))
-    }) {
-        if let Err(error) = written {
-            error.report();
-            if !ok {
+    let mut stopped = false;
+    let mut pointers = Vec::new();
+    let mut again = true;
+    while again && ok && !stopped {
+        again = false;
+        pointers.clear();
+        let mut next = 0;
+        // Each block is written in a borrow of its own: the calls behind it can reach the editor.
+        while let Some(Some(written)) = lines.with_file(|file| {
+            loop {
+                let id = file.next_to_sync(&mut next, flags, ok)?;
+                if !file.block(id).is_pointer() {
+                    return Some(file.write(id));
+                }
+                pointers.push(file.block(id).number());
+            }
+        }) {
+            // A negative block goes to the end when it gets its page, and the last one takes its place,
+            // which was passed.
+            again = flags & 1 != 0;
+            if let Err(error) = written {
+                error.report();
+                if !ok {
+                    break;
+                }
+                ok = false;
+            }
+            if flags & 2 != 0 {
+                stopped = os_char_avail();
+            } else if !main_loop_is_recursive() {
+                os_breakcheck();
+            }
+            stopped |= got_int();
+            if stopped {
                 break;
             }
-            ok = false;
         }
-        if flags & 2 != 0 {
-            if os_char_avail() {
-                break;
+    }
+    if ok && !stopped && flags & 8 == 0 {
+        let written = lines.with_text_tree(|tree| {
+            // `:preserve` makes the changed blocks safe before the tree needs them.
+            let flushed = flags & (1 | 4 | MFS_BARRIER) != 5
+                || !tree.has_translations()
+                || tree.descriptor().is_some_and(full_fsync);
+            write_pointers(tree, pointers).map(|()| flushed)
+        });
+        ok = match written {
+            Some(Err(error)) => {
+                error.report();
+                false
             }
-        } else if !main_loop_is_recursive() {
-            os_breakcheck();
-        }
-        if got_int() {
-            break;
-        }
+            Some(Ok(flushed)) => flushed,
+            None => true,
+        };
     }
     ok = lines
         .with_file(|file| {
@@ -191,6 +222,35 @@ pub fn sync(buf: &mut LiveBufferMut<'_>, flags: i32) -> bool {
         .unwrap_or(false);
     set_got_int(got_int() | interrupted);
     ok
+}
+
+/// Writes the pointer blocks `changed` and those that do not know yet which page a block got.
+///
+/// They come after all blocks that they name, the root last, and only when every one of those was
+/// written. So a hard end at any time, also one between two calls of [`sync`] when a typed key stopped
+/// the first, leaves no pointer block that names a page which nobody wrote, and recovery always finds a
+/// block. A block that was changed for the first time is then still named as the one in the original
+/// file, with the old text. Nothing stops this: there is one pointer block for more than a hundred others.
+pub(crate) fn write_pointers(
+    tree: &mut TextTree<'_>,
+    mut changed: Vec<BlockNr>,
+) -> Result<(), SwapError> {
+    if tree.has_translations() {
+        name_pages(tree);
+        changed = tree
+            .pointer_blocks()
+            .map(|id| tree.block(id).number())
+            .collect();
+    }
+    changed.sort_unstable_by_key(|number| core::cmp::Reverse(number.0));
+    for number in changed {
+        if let Some(id) = tree.find(number)
+            && tree.block(id).is_dirty()
+        {
+            tree.write(id)?;
+        }
+    }
+    Ok(())
 }
 
 /// Closes and removes the swap file of `buf`; its blocks stay in memory. `getlines` first loads all
@@ -263,6 +323,9 @@ fn release_blocks(buf: &mut LiveBufferMut<'_>) -> bool {
                 place += 1;
             }
         }
+    }
+    if let Some(Err(error)) = lines.with_text_tree(|tree| write_pointers(tree, Vec::new())) {
+        error.report();
     }
     released
 }

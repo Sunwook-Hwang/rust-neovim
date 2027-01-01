@@ -628,6 +628,7 @@ test: rvi-bin
 	python3 tests/run_script_tests.py --bin "$(RVIM_BIN)"
 	python3 tests/buffer_snapshot_parity.py "$(RVIM_BIN)"
 	python3 tests/live_files_verify.py "$(RVIM_BIN)"
+	python3 tests/swap_file_hard_end_verify.py "$(RVIM_BIN)"
 	python3 tests/live_files_stress.py "$(RVIM_BIN)" --changes 300
 	python3 tests/remote_ui_reattach_stress.py "$(RVIM_BIN)"
 	python3 tests/lsp_completion_batch_parity.py "$(RVIM_BIN)"

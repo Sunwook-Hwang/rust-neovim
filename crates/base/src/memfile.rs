@@ -32,6 +32,8 @@ pub type Page = Arc<Vec<u8>>;
 
 const DIRTY: u32 = 1;
 const LOCKED: u32 = 2;
+/// The block names others by their numbers.
+const POINTER: u32 = 4;
 /// With `4` (fsync): order the swap writes before later writes instead of flushing the device
 /// (`RS-180`). `:w` uses it because the target file's own full fsync follows and makes both durable.
 pub const MFS_BARRIER: i32 = 0x20;
@@ -139,6 +141,23 @@ impl Block {
     #[inline]
     pub fn mark_dirty(&mut self) {
         self.flags |= DIRTY;
+    }
+
+    /// The next `sync` writes the block.
+    #[inline]
+    pub fn is_dirty(&self) -> bool {
+        self.flags & DIRTY != 0
+    }
+
+    /// Notes that the block names others by their numbers, which it does for as long as it lives.
+    #[inline]
+    pub fn mark_pointer(&mut self) {
+        self.flags |= POINTER;
+    }
+
+    #[inline]
+    pub fn is_pointer(&self) -> bool {
+        self.flags & POINTER != 0
     }
 
     /// Keeps the block in memory until [`MemFile::put`].
@@ -983,6 +1002,20 @@ impl MemFile {
             .map_or(old, |&number| BlockNr(number))
     }
 
+    /// Whether a pointer block can still name a block by the negative number that it had.
+    #[inline]
+    pub fn has_translations(&self) -> bool {
+        !self.translations.is_empty()
+    }
+
+    /// The pointer blocks. All of them are in memory: [`Self::release`] leaves them there.
+    pub fn pointer_blocks(&self) -> impl Iterator<Item = BlockId> {
+        self.order
+            .iter()
+            .copied()
+            .filter(|&id| self.block(id).is_pointer())
+    }
+
     /// Whether there is any block.
     pub fn has_blocks(&self) -> bool {
         !self.order.is_empty()
@@ -1056,12 +1089,12 @@ impl MemFile {
         None
     }
 
-    /// Drops the block at `place` of the order if it is not locked, after writing it if it is dirty.
-    /// Returns whether it is gone, `None` if there is no such place.
+    /// Drops the block at `place` of the order, after writing it if it is dirty. A locked block stays, and
+    /// so does a pointer block: it can name a block by a number that is given up here. Returns whether it is gone, `None` if there is no such place.
     pub fn release(&mut self, place: usize) -> Option<Result<bool, SwapError>> {
         let id = *self.order.get(place)?;
         let flags = self.block(id).flags;
-        if flags & LOCKED != 0 {
+        if flags & (LOCKED | POINTER) != 0 {
             return Some(Ok(false));
         }
         if flags & DIRTY != 0

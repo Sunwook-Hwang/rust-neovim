@@ -111,16 +111,13 @@ fn set_dirty_and_fileformat(
 }
 
 #[inline]
-fn preserve_sync_flags(before_write: bool, fsync: bool, has_negative: bool) -> (i32, i32) {
+fn preserve_sync_flags(before_write: bool, fsync: bool) -> i32 {
     let barrier = if before_write {
         memfile::MFS_BARRIER
     } else {
         0
     };
-    let flush_first_pass = fsync && (!before_write || !has_negative);
-    let pass1_flags = 1 | barrier | if flush_first_pass { 4 } else { 0 };
-    let pass2_flags = 1 | barrier | if fsync { 4 } else { 0 };
-    (pass1_flags, pass2_flags)
+    1 | barrier | if fsync { 4 } else { 0 }
 }
 
 #[inline]
@@ -618,7 +615,7 @@ fn preserve(buf_mut: &mut LiveBufferMut<'_>, message: bool, fsync: bool, before_
     reovim_base::editor_globals::set_got_int(false);
     ml_flush_live(buf_mut, false);
     let done = if reovim_storage::large_file::is_active(buf_mut.as_ref()) {
-        let (_, flags) = preserve_sync_flags(before_write, fsync, false);
+        let flags = preserve_sync_flags(before_write, fsync);
         let blocks = sync_large_file(buf_mut, true, || {
             super::native::line_breakcheck();
             false
@@ -640,26 +637,9 @@ fn preserve(buf_mut: &mut LiveBufferMut<'_>, message: bool, fsync: bool, before_
 /// Writes all blocks, the negative ones after giving them their pages.
 fn preserve_blocks(buf_mut: &mut LiveBufferMut<'_>, fsync: bool, before_write: bool) -> bool {
     ml_find_live(buf_mut, 0, 2);
-    // The target file flush can cover a swap barrier only along the write path.
-    let has_negative =
-        with_buffer_file(buf_mut.as_ref(), |file| file.negative_count() != 0).unwrap_or(false);
-    let (pass1_flags, pass2_flags) = preserve_sync_flags(before_write, fsync, has_negative);
-    let done = memfile::sync(buf_mut, pass1_flags);
+    let done = memfile::sync(buf_mut, preserve_sync_flags(before_write, fsync));
     lines(buf_mut).top.set(0);
-    if !needs_translation(buf_mut) || reovim_base::editor_globals::got_int() {
-        return done;
-    }
-    let mut n = 1;
-    while needs_translation(buf_mut) && n <= buf_mut.read(buf::LINES) {
-        if ml_find_live(buf_mut, n, 0x13).is_none() {
-            return false;
-        }
-        n = lines(buf_mut).high.get() + 1;
-    }
-    ml_find_live(buf_mut, 0, 2);
-    let translated = memfile::sync(buf_mut, pass2_flags);
-    lines(buf_mut).top.set(0);
-    done && translated
+    done
 }
 pub(crate) fn close_all(delete_files: bool) {
     reovim_storage_all(1, delete_files);
@@ -1006,15 +986,9 @@ mod tests {
         assert_eq!(name[899], 0);
         assert_eq!(name[898], 0b1100 | 3);
 
-        assert_eq!(preserve_sync_flags(false, true, true), (5, 5));
-        assert_eq!(
-            preserve_sync_flags(true, true, true),
-            (1 | memfile::MFS_BARRIER, 5 | memfile::MFS_BARRIER)
-        );
-        assert_eq!(
-            preserve_sync_flags(true, true, false),
-            (5 | memfile::MFS_BARRIER, 5 | memfile::MFS_BARRIER)
-        );
+        assert_eq!(preserve_sync_flags(false, true), 5);
+        assert_eq!(preserve_sync_flags(true, true), 5 | memfile::MFS_BARRIER);
+        assert_eq!(preserve_sync_flags(true, false), 1 | memfile::MFS_BARRIER);
         assert_eq!(sync_all_flags(true, true, true), 6 | memfile::MFS_ASYNC);
         assert_eq!(sync_all_flags(false, true, true), 4);
         assert_eq!(sync_all_flags(false, true, false), 0);

@@ -1082,7 +1082,47 @@ pub fn new_pointer_block(file: &mut MemFile) -> BlockId {
         maximum,
     }
     .write(file.block_mut(id).data_mut());
+    file.block_mut(id).mark_pointer();
     id
+}
+
+/// Makes every pointer block name its blocks by the pages that they have. A block of the original file
+/// has a negative number until it is changed. The way down the tree to it takes the page over, but no
+/// one may have gone there since.
+///
+/// Nothing is looked at when there is no such number, and no block of text otherwise.
+pub(crate) fn name_pages(tree: &mut TextTree<'_>) {
+    if !tree.has_translations() {
+        return;
+    }
+    let pointers: Vec<BlockId> = tree.pointer_blocks().collect();
+    let mut old = Vec::new();
+    for id in pointers {
+        let entries = pointer_entries(tree.block(id).data()).unwrap_or_default();
+        old.clear();
+        old.extend(
+            entries
+                .iter()
+                .map(|entry| Entry::read(entry).number)
+                .enumerate()
+                .filter(|&(_, number)| number < 0),
+        );
+        for &(index, number) in &old {
+            let page = tree.translate_delete(BlockNr(number)).0;
+            if page == number {
+                continue;
+            }
+            let block = tree.block_mut(id);
+            if let Some(mut node) = LockedPointerBlock::new(block) {
+                node.update(index, |entry| entry.number = page);
+            }
+            block.mark_dirty();
+            tree.note_change();
+        }
+        if !tree.has_translations() {
+            return;
+        }
+    }
 }
 
 /// Which of the first blocks of a new memfile did not get its number.
@@ -4101,6 +4141,64 @@ mod tests {
         // A tree with another number of lines than the buffer has no snapshot.
         lines.filled(100);
         assert_eq!(last_lines(&lines), None);
+    }
+
+    /// The numbers of the data blocks in the two lower pointer blocks.
+    fn data_numbers(file: &mut MemFile) -> Vec<i64> {
+        let mut numbers = Vec::new();
+        for number in 2..=3 {
+            let (_, block) = file.fetch(super::BlockNr(number), 1).unwrap().unwrap();
+            let node = LockedPointerBlock::new(block).expect("a pointer block");
+            numbers.extend(node.active_entries().map(|entry| entry.number));
+        }
+        numbers
+    }
+
+    #[test]
+    fn pointer_blocks_in_the_swap_file_name_the_pages_of_changed_blocks() {
+        use crate::memfile::{SwapNames, write_pointers};
+        let path = std::env::temp_dir().join(format!("rvim-pointers-{}", std::process::id()));
+        let name = std::ffi::CString::new(path.to_str().unwrap()).unwrap();
+        let names = || SwapNames::new(name.clone(), name.clone());
+        let lines = tree_of_100_lines();
+        let old: Vec<i64> = (1..=20).map(|number| -number).collect();
+        let pages = lines
+            .with_text_tree(|tree| {
+                tree.open_file(names()).unwrap();
+                for number in 0..=3 {
+                    let id = tree.find(super::BlockNr(number)).unwrap();
+                    let _ = tree.put(id, true, false);
+                    tree.write(id).unwrap();
+                }
+                // Blocks are changed, and nobody goes down the tree to them again.
+                let changed = [-3, -4, -20].map(|number| {
+                    let id = tree.find(super::BlockNr(number)).unwrap();
+                    tree.put(id, true, true).unwrap();
+                    tree.write(id).unwrap();
+                    tree.block(id).number().0
+                });
+                assert_eq!(data_numbers(tree), old);
+                write_pointers(tree, Vec::new()).unwrap();
+                assert!(!tree.has_translations());
+                changed
+            })
+            .unwrap();
+        assert!(pages.iter().all(|&page| page > 3));
+        let mut want = old;
+        [want[2], want[3], want[19]] = pages;
+        let mut swap = MemFile::open(Some(names()), OpenMode::Recover).unwrap();
+        let found = data_numbers(&mut swap);
+        // The blocks that hold numbers stay in memory: a number can be given up later.
+        let kept = lines.with_file(|file| {
+            let mut place = 0;
+            while let Some(gone) = file.release(place) {
+                place += usize::from(!gone.unwrap());
+            }
+            file.pointer_blocks().count()
+        });
+        std::fs::remove_file(&path).unwrap();
+        assert_eq!(found, want);
+        assert_eq!(kept, Some(3));
     }
 
     #[test]
