@@ -31,11 +31,11 @@ const VIM_VERSIONS: [&CStr; 5] = [c"8.1", c"8.2", c"9.0", c"9.1", c"9.2"];
 pub static version_buildtype: SyncCell<*mut u8> =
     SyncCell::new(VERSION_BUILDTYPE.as_ptr().cast_mut().cast());
 
-/// `rvim <version>` (from build.rs). Display only: `v:version`, `has('nvim')` and the API
+/// `RVIM <version>` (from build.rs). Display only: `v:version`, `has('nvim')` and the API
 /// version stay Neovim's for plugin compatibility.
 const RVIM_VERSION: &CStr = match CStr::from_bytes_until_nul(crate::RVI_VERSION_CSTR) {
     Ok(s) => s,
-    Err(_) => c"rvim",
+    Err(_) => c"RVIM",
 };
 
 // rvim intro (`:intro`, empty start): rvim name/version and help entry points; the first

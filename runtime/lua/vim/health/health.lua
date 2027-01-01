@@ -637,7 +637,7 @@ local function check_sysinfo()
 
   vim.health.info(('Nvim version: `%s` %s'):format(nvim_version, commit))
   -- rvim: modified (Apache-2.0 4(b)): rvim's own version, which :version has in its first line
-  vim.health.info(('rvim version: `%s` (rust-neovim)'):format(version_out:match('^%s*rvim (%S+)') or 'unknown'))
+  vim.health.info(('RVIM version: `%s` (rust-neovim)'):format(version_out:match('^%s*RVIM (%S+)') or 'unknown'))
   vim.health.info('Operating system: ' .. os_string)
   vim.health.info('Terminal: ' .. terminal)
   vim.health.info('$TERM: ' .. term_env)

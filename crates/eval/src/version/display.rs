@@ -287,7 +287,7 @@ fn plan_intro_spans(bytes: &[u8], logo: bool, arabic_shaping: bool) -> Vec<Intro
     }
     let separated = cluster_len(bytes, arabic_shaping) == 3
         && crate::utf8::decode_with_length_slice(bytes).1 == 0x2500;
-    let version = bytes.starts_with(b"rvim ");
+    let version = bytes.starts_with(b"RVIM ");
     let mut seen_diagonal = false;
     let mut pos = 0;
     while pos < bytes.len() {
@@ -463,7 +463,7 @@ mod intro_tests {
             ]
         );
         assert_eq!(
-            plan_intro_spans(b"rvim 1", false, false),
+            plan_intro_spans(b"RVIM 1", false, false),
             vec![
                 IntroSpan {
                     bytes: b"r",

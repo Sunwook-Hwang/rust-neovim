@@ -238,7 +238,7 @@ pub mod upcalls_runtime;
 
 include!(concat!(env!("OUT_DIR"), "/nvim_version.rs"));
 
-pub const RVI_VERSION_CSTR: &[u8] = concat!("rvim ", env!("RVI_VERSION"), "\0").as_bytes();
+pub const RVI_VERSION_CSTR: &[u8] = concat!("RVIM ", env!("RVI_VERSION"), "\0").as_bytes();
 
 /// The entry of a higher crate that the text crate calls and the unit tests here link.
 #[cfg(test)]

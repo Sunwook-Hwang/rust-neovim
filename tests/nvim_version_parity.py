@@ -87,11 +87,11 @@ def as_nvim(rows: list[tuple[str, object]], failures: list[str]) -> list[tuple[s
         if key in ("--help", "-h"):
             changes = [(r"\AUsage:\n  rvim ", "Usage:\n  nvim ")]
         elif key in ("--version", "-v", "-V1 -v", ":version", "verbose version"):
-            changes = [(r"\A(\n*)rvim \S+ \(rust-neovim\)\n(?=NVIM v)", r"\1")]
+            changes = [(r"\A(\n*)RVIM \S+ \(rust-neovim\)\n(?=NVIM v)", r"\1")]
             if key in ("--version", "-v", ":version"):
                 changes.append((r'(?<=\nRun ")rvim(?= -V1 -v")', "nvim"))
         elif key == "checkhealth":
-            changes = [(r"(?m)^- rvim version: `(?!unknown)\S+` \(rust-neovim\)\n", "")]
+            changes = [(r"(?m)^- RVIM version: `(?!unknown)\S+` \(rust-neovim\)\n", "")]
         else:
             changes = []
         for pattern, text in changes:

@@ -15,7 +15,7 @@ from _editor_env import oracle_path
 ROOT = Path(__file__).resolve().parents[1]
 CAPTURE = ROOT / "tests/screen/intro_capture.lua"
 EXPECTED = [
-    re.compile(r"rvim (v\d+\.\d+\.\d+\S*|[0-9a-f]{7,}|dev)"),
+    re.compile(r"RVIM (v\d+\.\d+\.\d+\S*|[0-9a-f]{7,}|dev)"),
     "─" * 44,
     "Neovim 0.12 compatible, with a Rust core",
     "Config: init.lua, as in Neovim",
