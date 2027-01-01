@@ -129,6 +129,9 @@ def run(binary: Path, home: Path, lines: list[str]) -> list:
     text = out.read_text(encoding="utf-8").replace("\\/", "/")
     for path, name in ((home, "<home>"), (binary.parent.parent / "lib/nvim", "<lib>")):
         text = text.replace(str(path), name)
+    # The line of `:version` that names rust-neovim, and the command in its last line.
+    text = re.sub(r"RVIM [^\\n]+ \(rust-neovim\)\\n", "", text)
+    text = text.replace('Run \\"rvim -V1 -v\\"', 'Run \\"nvim -V1 -v\\"')
     # The number of a Lua function, the address of a C one and the build of LuaJIT.
     return json.loads(re.sub(r"<Lua \d+: |at 0x[0-9a-f]+|LuaJIT 2\.1\.\d+", "<Lua>", text))
 
