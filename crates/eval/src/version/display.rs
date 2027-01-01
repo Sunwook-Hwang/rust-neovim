@@ -466,19 +466,19 @@ mod intro_tests {
             plan_intro_spans(b"RVIM 1", false, false),
             vec![
                 IntroSpan {
-                    bytes: b"r",
+                    bytes: b"R",
                     color: IntroSpanColor::String
                 },
                 IntroSpan {
-                    bytes: b"v",
+                    bytes: b"V",
                     color: IntroSpanColor::String
                 },
                 IntroSpan {
-                    bytes: b"i",
+                    bytes: b"I",
                     color: IntroSpanColor::String
                 },
                 IntroSpan {
-                    bytes: b"m",
+                    bytes: b"M",
                     color: IntroSpanColor::String
                 },
                 IntroSpan {
