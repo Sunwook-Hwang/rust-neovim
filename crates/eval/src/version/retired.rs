@@ -33,7 +33,7 @@ pub static version_buildtype: SyncCell<*mut u8> =
 
 /// `rvim <version>` (from build.rs). Display only: `v:version`, `has('nvim')` and the API
 /// version stay Neovim's for plugin compatibility.
-const RVI_INTRO_VERSION: &CStr = match CStr::from_bytes_until_nul(crate::RVI_VERSION_CSTR) {
+const RVIM_VERSION: &CStr = match CStr::from_bytes_until_nul(crate::RVI_VERSION_CSTR) {
     Ok(s) => s,
     Err(_) => c"rvim",
 };
@@ -45,7 +45,7 @@ static INTRO_LINES: [&CStr; 18] = [
     c"",
     c"",
     c"",
-    RVI_INTRO_VERSION,
+    RVIM_VERSION,
     c"────────────────────────────────────────────",
     c"Neovim %s.%s compatible, with a Rust core",
     c"Config: init.lua, as in Neovim",
@@ -120,6 +120,7 @@ pub extern "C-unwind" fn list_lua_version() {
 
 pub extern "C-unwind" fn list_version() {
     let info = VersionInfo {
+        rvim: RVIM_VERSION,
         long: crate::NVIM_LONG_VERSION,
         build_type: VERSION_BUILDTYPE,
         versions: VIM_VERSIONS,

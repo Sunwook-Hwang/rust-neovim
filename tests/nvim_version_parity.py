@@ -8,6 +8,9 @@ has('nvim-0.12.6') was 0. The version must also be the pinned upstream tag, and
 tests/fixtures/nvim_api_info.mpack, which the reovim-core unit test compares the generated
 API metadata with, must be what the pinned nvim prints for --api-info.
 
+Only for people: the first line of the version names rvim and its own version, and the help and
+the hint name the command `rvim`; the health report has its version too. The rest of these texts is nvim's.
+
 Usage: nvim_version_parity.py [rvi-binary]
 """
 from __future__ import annotations
@@ -48,6 +51,11 @@ end
 local shada = vim.env.PROBE_OUT .. '.shada'
 vim.cmd.wshada({ shada, bang = true })
 put('shada', vim.fn.msgpackparse(vim.fn.readfile(shada, 'b'))[4].version)
+vim.env.PATH = '' -- without git the report does not ask the network for a newer version
+vim.cmd('checkhealth vim.health')
+put('checkhealth', table.concat(vim.tbl_filter(function(line)
+  return line:find('vim version:', 1, true)
+end, vim.api.nvim_buf_get_lines(0, 0, -1, false)), '\n') .. '\n')
 vim.fn.writefile({ vim.json.encode(out) }, vim.env.PROBE_OUT)
 """
 
@@ -57,7 +65,7 @@ def run(binary: Path, runtime: Path | None) -> list[tuple[str, object]]:
     if runtime is not None:
         env["VIMRUNTIME"] = str(runtime)
     rows: list[tuple[str, object]] = []
-    for args in (["--version"], ["-v"], ["-V1", "-v"]):
+    for args in (["--version"], ["-v"], ["-V1", "-v"], ["--help"], ["-h"]):
         text = subprocess.run([str(binary), *args], env=env, capture_output=True, text=True, timeout=60).stdout
         rows.append((" ".join(args), re.sub(r"LuaJIT .*", "LuaJIT", text)))
     with tempfile.TemporaryDirectory() as tmp:
@@ -72,6 +80,28 @@ def run(binary: Path, runtime: Path | None) -> list[tuple[str, object]]:
     return rows
 
 
+def as_nvim(rows: list[tuple[str, object]], failures: list[str]) -> list[tuple[str, object]]:
+    """The rows without what names rvim, which has to be there."""
+    plain = []
+    for key, value in rows:
+        if key in ("--help", "-h"):
+            changes = [(r"\AUsage:\n  rvim ", "Usage:\n  nvim ")]
+        elif key in ("--version", "-v", "-V1 -v", ":version", "verbose version"):
+            changes = [(r"\A(\n*)rvim \S+ \(rust-neovim\)\n(?=NVIM v)", r"\1")]
+            if key in ("--version", "-v", ":version"):
+                changes.append((r'(?<=\nRun ")rvim(?= -V1 -v")', "nvim"))
+        elif key == "checkhealth":
+            changes = [(r"(?m)^- rvim version: `(?!unknown)\S+` \(rust-neovim\)\n", "")]
+        else:
+            changes = []
+        for pattern, text in changes:
+            value, count = re.subn(pattern, text, value)
+            if count != 1:
+                failures.append(f"{key}: no {pattern!r} in {value!r}")
+        plain.append((key, value))
+    return plain
+
+
 def decoded(oracle: Path, metadata: bytes) -> dict:
     code = "io.write(vim.json.encode(vim.mpack.decode(io.read('*a'))))"
     with tempfile.TemporaryDirectory() as tmp:
@@ -84,8 +114,8 @@ def decoded(oracle: Path, metadata: bytes) -> dict:
 
 def main() -> int:
     rvi = Path(sys.argv[1] if len(sys.argv) > 1 else ROOT / "target/release/rvi").resolve()
-    got = run(rvi, ROOT / "runtime")
-    failures = []
+    failures: list[str] = []
+    got = as_nvim(run(rvi, ROOT / "runtime"), failures)
 
     spec = dict(re.findall(r"^set\((NVIM_\w+) ([^)]*)\)", (ROOT / "spec/version.txt").read_text(), re.M))
     version = "v{NVIM_VERSION_MAJOR}.{NVIM_VERSION_MINOR}.{NVIM_VERSION_PATCH}".format(**spec)

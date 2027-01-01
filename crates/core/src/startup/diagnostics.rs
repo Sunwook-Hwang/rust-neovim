@@ -59,7 +59,7 @@ pub(super) fn usage() {
     let mut out = std::io::stdout();
     for line in [
         "Usage:\n",
-        "  nvim [options] [file ...]\n",
+        "  rvim [options] [file ...]\n",
         "\nOptions:\n",
         "  --cmd <cmd>           Execute <cmd> before any config\n",
         "  +<cmd>, -c <cmd>      Execute <cmd> after config and first file\n",

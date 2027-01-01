@@ -139,6 +139,7 @@ pub(super) fn reovim_ex_version(empty_args: bool, messages: i32) {
 }
 
 pub(super) struct VersionInfo<'a> {
+    pub(super) rvim: &'a CStr,
     pub(super) long: &'a CStr,
     pub(super) build_type: &'a CStr,
     pub(super) versions: [&'a CStr; 5],
@@ -150,6 +151,9 @@ pub(super) struct VersionInfo<'a> {
 
 pub(super) fn reovim_list_version(info: &VersionInfo<'_>) {
     msg_ext_set_kind(reovim_base::message_kind::MessageKind::ListCmd);
+    crate::message::msg_puts_bytes(info.rvim.to_bytes());
+    crate::message::msg_puts_bytes(b" (rust-neovim)");
+    msg_putchar(10);
     crate::message::msg_puts_bytes(info.long.to_bytes());
     msg_putchar(10);
     crate::message::msg_puts_bytes(info.build_type.to_bytes());
@@ -187,7 +191,7 @@ pub(super) fn reovim_list_version(info: &VersionInfo<'_>) {
     let hint = if verbose {
         c"\nRun :checkhealth for more info"
     } else if reovim_base::editor_globals::starting() != 0 {
-        c"\nRun \"nvim -V1 -v\" for more info"
+        c"\nRun \"rvim -V1 -v\" for more info"
     } else {
         c"\nRun \":verbose version\" for more info"
     };

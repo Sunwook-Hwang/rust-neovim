@@ -142,6 +142,7 @@ def run(binary, args):
         text = f"{text.count('NVIM v')} versions"
     name = re.escape(Path(binary).name)
     text = re.sub(rf'^{name}(?=: )|(?<=with "){name}(?= -h)', "NAME", text, flags=re.M)
+    text = re.sub(r"(?<=\AUsage:\n  )[nr]vim(?= \[options])", "NAME", text)
     return {"code": code, "text": text, "state": state, "left": left}
 
 
