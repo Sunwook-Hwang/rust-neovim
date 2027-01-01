@@ -115,7 +115,7 @@ package. `RELEASE_TAG` names the version and must be set.
 
 - **macOS (Apple Silicon, native):**
   ```sh
-  RELEASE_TAG=v0.5.1 sh scripts/build-portable.sh macos-arm64
+  RELEASE_TAG=v0.5.2 sh scripts/build-portable.sh macos-arm64
   # Output: build/artifacts/rust-neovim-macos-arm64.tar.gz
   ```
   This needs a `rustup` toolchain. With Homebrew's Rust, set `RVI_ALLOW_HOMEBREW_RUST=1` for a build that
@@ -126,7 +126,7 @@ package. `RELEASE_TAG` names the version and must be set.
   crashes of `cmake 3.31` on `virtiofs` in Docker VMs on macOS:
   ```sh
   mkdir -p build/artifacts
-  docker run --rm --privileged --platform linux/amd64 -e RELEASE_TAG=v0.5.1 \
+  docker run --rm --privileged --platform linux/amd64 -e RELEASE_TAG=v0.5.2 \
     -v "$PWD:/src:ro" -v "$PWD/build/artifacts:/out" \
     quay.io/pypa/manylinux_2_28_x86_64 bash -ec '
       test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.28"

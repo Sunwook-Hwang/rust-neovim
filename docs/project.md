@@ -21,9 +21,9 @@ language. A change made for speed has to show its gain in a measurement and must
 
 | Item | Baseline |
 | --- | --- |
-| Current release | [`v0.5.1`](https://github.com/Sunwook-Hwang/rust-neovim/releases/tag/v0.5.1), 2026-12-31 |
+| Current release | [`v0.5.2`](https://github.com/Sunwook-Hwang/rust-neovim/releases/tag/v0.5.2), 2027-01-02 |
 | Release and default branch | `main` |
-| Editor source revision | `7c0c840c84150f0081025018a7468bb8f2ee8d7a` |
+| Editor source revision | `b9716dee57669d9233faebf27c162e49a77b6d32` |
 | Neovim base | `v0.12.6`, revision `779c36969e31080503be2dfccbcc3f999e289606` |
 | Platforms | Apple Silicon, macOS 15 or later; Linux x86_64, glibc 2.28 or later |
 

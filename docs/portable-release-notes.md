@@ -1,4 +1,4 @@
-# rust-neovim v0.5.1
+# rust-neovim v0.5.2
 
 rust-neovim is a fork of Neovim 0.12.6 whose core has been ported from C to Rust. It is faster than Neovim, also on a single CPU core, for these reasons:
 
@@ -88,6 +88,13 @@ Each editor has its own files, so nothing you do in one changes the other:
   let &packpath = &runtimepath
   source ~/.vimrc
   ```
+
+## What is new in v0.5.2
+
+- Unsaved text could be lost when the editor was killed or crashed. After a command that changes many lines at once, such as `:%s`, `gggUG` or a plugin that replaces the whole buffer, the swap file could still name the old text, and `:recover` brought that back. Now the swap file has every change that was written to it. Files saved with `:w` were never affected.
+- An error that happens while the swap or undo file is stored on the disk in the background is now reported before the editor counts that work as done.
+
+Everything else is as in v0.5.1.
 
 ## What is new in v0.5.1
 
