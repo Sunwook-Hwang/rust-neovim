@@ -1077,6 +1077,12 @@ impl MemFile {
         Err(SwapError::Write)
     }
 
+    /// Whether the swap file has a page for the block, with the block as it was before.
+    #[inline]
+    pub fn is_on_disk(&self, id: BlockId) -> bool {
+        block_is_on_disk(self.block(id).number.0, self.infile)
+    }
+
     /// The next block that `sync` has to write, from place `*next` of the order.
     pub fn next_to_sync(&self, next: &mut usize, sync_flags: i32, ok: bool) -> Option<BlockId> {
         while let Some(&id) = self.order.get(*next) {

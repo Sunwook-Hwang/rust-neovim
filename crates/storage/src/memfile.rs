@@ -117,7 +117,30 @@ fn main_loop_is_recursive() -> bool {
     reovim_base::editor_globals::running_polls() != 0
 }
 
+/// Whether [`sync`] goes on after a write, which is reported when it failed: not after a second failure or
+/// CTRL-C, and with 2 in `flags` not when a character was typed.
+fn goes_on(written: Result<(), SwapError>, flags: i32, ok: &mut bool) -> bool {
+    if let Err(error) = written {
+        error.report();
+        if !core::mem::replace(ok, false) {
+            return false;
+        }
+    }
+    if flags & 2 == 0 {
+        if !main_loop_is_recursive() {
+            os_breakcheck();
+        }
+    } else if os_char_avail() {
+        return false;
+    }
+    !got_int()
+}
+
 /// Writes the changed blocks of `buf` to its swap file and returns whether that worked.
+///
+/// The swap file must be good for recovery at any time. So blocks that are not in it yet come first: a
+/// hard end or a typed key among them leaves the text as it was. Then follow the blocks that take the
+/// place of what they were, and the blocks that name all others.
 ///
 /// `flags`: 1 also negative blocks, 2 stop when a character was typed, 4 fsync (with
 /// [`MFS_BARRIER`] only a barrier), 8 only block 0.
@@ -138,45 +161,48 @@ pub fn sync(buf: &mut LiveBufferMut<'_>, flags: i32) -> bool {
     let interrupted = got_int();
     set_got_int(false);
     let mut ok = true;
-    let mut stopped = false;
-    let mut pointers = Vec::new();
+    let mut complete = true;
+    let (mut in_place, mut pointers) = (Vec::new(), Vec::new());
     let mut again = true;
-    while again && ok && !stopped {
+    while again && ok && complete {
         again = false;
+        in_place.clear();
         pointers.clear();
         let mut next = 0;
         // Each block is written in a borrow of its own: the calls behind it can reach the editor.
-        while let Some(Some(written)) = lines.with_file(|file| {
-            loop {
-                let id = file.next_to_sync(&mut next, flags, ok)?;
-                if !file.block(id).is_pointer() {
-                    return Some(file.write(id));
+        while complete
+            && let Some(Some(written)) = lines.with_file(|file| {
+                loop {
+                    let id = file.next_to_sync(&mut next, flags, ok)?;
+                    let later = if file.block(id).is_pointer() {
+                        &mut pointers
+                    } else if file.is_on_disk(id) {
+                        &mut in_place
+                    } else {
+                        return Some(file.write(id));
+                    };
+                    later.push(file.block(id).number());
                 }
-                pointers.push(file.block(id).number());
-            }
-        }) {
+            })
+        {
             // A negative block goes to the end when it gets its page, and the last one takes its place,
             // which was passed.
             again = flags & 1 != 0;
-            if let Err(error) = written {
-                error.report();
-                if !ok {
-                    break;
-                }
-                ok = false;
-            }
-            if flags & 2 != 0 {
-                stopped = os_char_avail();
-            } else if !main_loop_is_recursive() {
-                os_breakcheck();
-            }
-            stopped |= got_int();
-            if stopped {
-                break;
-            }
+            complete = goes_on(written, flags, &mut ok);
         }
     }
-    if ok && !stopped && flags & 8 == 0 {
+    let mut in_place = in_place.into_iter();
+    let write = |number| {
+        let written = lines.with_file(|file| {
+            let id = file.find(number)?;
+            file.block(id).is_dirty().then(|| file.write(id))
+        });
+        written.flatten()
+    };
+    while complete && let Some(written) = in_place.find_map(write) {
+        complete = goes_on(written, flags, &mut ok);
+    }
+    if ok && complete && flags & 8 == 0 {
         let written = lines.with_text_tree(|tree| {
             // `:preserve` makes the changed blocks safe before the tree needs them.
             let flushed = flags & (1 | 4 | MFS_BARRIER) != 5
@@ -227,10 +253,10 @@ pub fn sync(buf: &mut LiveBufferMut<'_>, flags: i32) -> bool {
 /// Writes the pointer blocks `changed` and those that do not know yet which page a block got.
 ///
 /// They come after all blocks that they name, the root last, and only when every one of those was
-/// written. So a hard end at any time, also one between two calls of [`sync`] when a typed key stopped
-/// the first, leaves no pointer block that names a page which nobody wrote, and recovery always finds a
-/// block. A block that was changed for the first time is then still named as the one in the original
-/// file, with the old text. Nothing stops this: there is one pointer block for more than a hundred others.
+/// written, so no pointer block names a page which nobody wrote. Until then a block that was changed for
+/// the first time is named as the one in the original file, with the old text. Lines that moved from a page
+/// to another one are not found between the write of that page and the one here. Nothing stops this:
+/// there is one pointer block for more than a hundred others.
 pub(crate) fn write_pointers(
     tree: &mut TextTree<'_>,
     mut changed: Vec<BlockNr>,
