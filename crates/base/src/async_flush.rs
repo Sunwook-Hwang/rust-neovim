@@ -337,6 +337,16 @@ impl<F: Send + 'static> FlushQueue<F> {
                 let action = {
                     let mut state = queue_for_done.lock();
                     let action = state.complete(&key, succeeded);
+                    // Before the queue counts as empty: who waits for that finds the error reported.
+                    if let CompleteAction::RunNext {
+                        report_error: true, ..
+                    }
+                    | CompleteAction::Finished {
+                        report_error: true, ..
+                    } = &action
+                    {
+                        (queue_for_done.report)(on_error);
+                    }
                     queue_for_done
                         .active
                         .store(state.active_count(), Ordering::Release);
@@ -349,26 +359,10 @@ impl<F: Send + 'static> FlushQueue<F> {
                     action
                 };
                 match action {
-                    CompleteAction::RunNext { report_error, next } => {
-                        if report_error {
-                            (queue_for_done.report)(on_error);
-                        } else {
-                            drop(on_error);
-                        }
+                    CompleteAction::RunNext { next, .. } => {
                         queue_for_done.dispatch(pool, key, next, sync_fn);
                     }
-                    CompleteAction::Finished {
-                        report_error,
-                        dropped,
-                        ..
-                    } => {
-                        drop(dropped);
-                        if report_error {
-                            (queue_for_done.report)(on_error);
-                        } else {
-                            drop(on_error);
-                        }
-                    }
+                    CompleteAction::Finished { dropped, .. } => drop(dropped),
                 }
             },
         );
